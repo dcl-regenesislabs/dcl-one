@@ -61,8 +61,7 @@ const CREATIONS_API = `${serviceUrl('marketplaceApi')}/v3/catalog/items`
 /** unity-explorer's passport asks for the first 100 of each category and stops there. */
 const CREATIONS_PER_CATEGORY = 100
 
-async function fetchCreationsOf(creator: string, category: ShopCategory, signal?: AbortSignal): Promise<CreationItem[]> {
-  const params = new URLSearchParams({ category, creator, includeSocialEmotes: 'false', first: String(CREATIONS_PER_CATEGORY) })
+async function fetchCatalogItems(params: URLSearchParams, signal?: AbortSignal): Promise<CreationItem[]> {
   const res = await fetch(`${CREATIONS_API}?${params}`, { signal })
   if (!res.ok) {
     // Release the unread error body rather than leave the connection holding it.
@@ -72,6 +71,18 @@ async function fetchCreationsOf(creator: string, category: ShopCategory, signal?
   const body = (await res.json()) as { data?: CreationItem[] }
   if (!Array.isArray(body.data)) throw new Error('Marketplace returned an unexpected response')
   return body.data
+}
+
+const fetchCreationsOf = (creator: string, category: ShopCategory, signal?: AbortSignal): Promise<CreationItem[]> =>
+  fetchCatalogItems(new URLSearchParams({ category, creator, includeSocialEmotes: 'false', first: String(CREATIONS_PER_CATEGORY) }), signal)
+
+/** The catalogue's rows for these item urns, in one request: what the passport reads to tell which equipped
+ *  items are on sale, and at what price. An urn the catalogue does not list has no row. */
+export async function fetchCatalogItemsByUrn(urns: string[], signal?: AbortSignal): Promise<CreationItem[]> {
+  if (urns.length === 0) return []
+  const params = new URLSearchParams({ first: String(urns.length) })
+  for (const urn of urns) params.append('urn', urn)
+  return fetchCatalogItems(params, signal)
 }
 
 /** The wearables and emotes a player created (unity-explorer's passport Creations section). */
@@ -91,6 +102,18 @@ export function shopItemPrice(item: ShopItem): string {
   const wei = item.isOnSale ? item.price : item.minListingPrice
   if (wei == null) return 'Not for sale'
   return wei === '0' ? 'Free' : `${formatMana(wei)} MANA`
+}
+
+/** Whether an item urn names a Polygon collection item (collections-v2: a 20-byte contract and a numeric item ID), the
+ *  kind the in-world Shop's catalogue lists and reads by `<contract>-<itemId>`. */
+export function inWorldShopItem(urn: string): boolean {
+  return inWorldShopLine(urn) != null
+}
+
+/** An in-world Shop item's collection contract and item id, read from its urn; null for any other urn. */
+export function inWorldShopLine(urn: string): { contract: string; itemId: string } | null {
+  const match = /^urn:decentraland:(?:matic|amoy):collections-v2:(0x[0-9a-fA-F]{40}):(\d+)$/.exec(urn)
+  return match ? { contract: match[1].toLowerCase(), itemId: match[2] } : null
 }
 
 export function marketplaceUrl(item: ShopItem): string {

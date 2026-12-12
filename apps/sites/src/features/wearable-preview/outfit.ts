@@ -96,6 +96,9 @@ const DEFAULT_BODY = "urn:decentraland:off-chain:base-avatars:BaseMale";
 export const FACIAL_CATS = new Set(["eyes", "eyebrows", "mouth"]);
 
 const itemUrn = (urn: string): string => {
+  // Profile Lambdas preserve legacy base wearables. Active content entities use their URN pointers.
+  const legacy = /^dcl:\/\/base-avatars\/([a-zA-Z0-9._~-]+)$/.exec(urn);
+  if (legacy) return "urn:decentraland:off-chain:base-avatars:" + legacy[1];
   const p = urn.split(":");
   return p.length === 7 && p[3] !== undefined && /^collections-v[12]$/.test(p[3])
     ? p.slice(0, 6).join(":")

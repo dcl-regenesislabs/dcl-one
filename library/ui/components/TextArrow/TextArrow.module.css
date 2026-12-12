@@ -1,0 +1,103 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    --text-arrow-height: 38px;
+    --text-arrow-chevron: 24px;
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    min-height: var(--text-arrow-height);
+    color: var(--dcl-neutrals-snow);
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    line-height: 1.25;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .root[data-size='sm'] {
+    font-size: var(--dcl-font-size-label-sm-caps);
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+
+  .root[data-size='lg'] {
+    --text-arrow-height: 44px;
+    --text-arrow-chevron: 30px;
+    font-size: var(--dcl-font-size-heading-3);
+    letter-spacing: normal;
+  }
+
+  .root[data-size='sm']:is([data-viewport='mobile'], [data-viewport='responsive']) {
+    --text-arrow-height: 44px;
+  }
+
+  .root[data-size='lg']:is([data-viewport='mobile'], [data-viewport='responsive']) {
+    --text-arrow-height: 48px;
+  }
+
+  @media (min-width: 768px) {
+    .root[data-size='sm'][data-viewport='responsive'] {
+      --text-arrow-height: 38px;
+    }
+
+    .root[data-size='lg'][data-viewport='responsive'] {
+      --text-arrow-height: 44px;
+    }
+  }
+
+  /* The mobile link has no hover state; the responsive one takes it from 768px up. */
+  @media (hover: hover) {
+    .root[data-viewport='desktop']:hover .label {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  @media (hover: hover) and (min-width: 768px) {
+    .root[data-viewport='responsive']:hover .label {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  .root:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+    border-radius: var(--dcl-radius-sm);
+  }
+
+  /* The underline is always drawn and fades in on hover, so the state change animates. */
+  .label {
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    transition: text-decoration-color 100ms ease-out;
+  }
+
+  /* Figma text-arrow: the arrow is Primary in every variant, the label stays Snow. */
+  .chevron {
+    flex-shrink: 0;
+    width: var(--text-arrow-chevron);
+    height: var(--text-arrow-chevron);
+    color: var(--dcl-primary-primary);
+  }
+
+  @media (forced-colors: active) {
+    .root:focus-visible {
+      outline-color: Highlight;
+    }
+
+    /* Forced colours repaint the transparent underline, so it is left out there. */
+    .label {
+      text-decoration-line: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .label {
+      transition: none;
+    }
+  }
+}

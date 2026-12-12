@@ -1,0 +1,168 @@
+@layer dcl.components {
+  /* shop-filters: the sections stack with no gap. The library's Inter for the caller's sections too, whatever the
+     host's own font. */
+  .panel {
+    /* The sliders' handles and ends on the contents' space/12 line too, as the price fields over them. */
+    --price-range-slider-outset: var(--dcl-space-4);
+
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    font-family: 'Inter', sans-serif;
+  }
+
+  /* filter-section: space/8 above and below. */
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    padding: var(--dcl-space-8) 0;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dcl-space-8);
+    width: 100%;
+    /* filter-section's Header: the title space/12 in, on the line of the category rows' icons, and the chevron
+       space/12 from the right. */
+    padding: var(--dcl-space-8) var(--dcl-space-12);
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: transparent;
+    color: var(--dcl-text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .head:hover {
+    background: var(--dcl-bg-hover);
+  }
+  /* A header that is only a title (My Items): nothing to press. */
+  .head[data-fixed] {
+    cursor: default;
+  }
+  .head[data-fixed]:hover {
+    background: transparent;
+  }
+  .head:focus-visible {
+    outline: 2px solid var(--dcl-brand-purple);
+    outline-offset: 2px;
+  }
+  .title {
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+
+    color: var(--dcl-text-primary);
+  }
+  /* body/xs-caps in text/secondary: the panel's own name over its sections, as My Items is titled. */
+  .label {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+
+    color: var(--dcl-text-secondary);
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  /* general/down-chevron closed and general/up-chevron open: the down chevron turned over. */
+  .chevron {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--dcl-text-primary);
+    transition: transform 0.15s ease;
+  }
+  .head[aria-expanded='true'] .chevron {
+    transform: rotate(180deg);
+  }
+  /* body/xs, on the line height and in the capitals the summary has always had. */
+  .summary {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+
+    margin: 0;
+    padding: 0 var(--dcl-space-12);
+    color: var(--shop-filters-summary-color, var(--dcl-text-secondary));
+    line-height: normal;
+    text-transform: capitalize;
+  }
+  /* The content's height animates open and closed; its first block starts space/8 under the header, inside the
+     collapse, so a closed section keeps no gap. */
+  .collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.22s ease;
+  }
+  .collapse[data-open] {
+    grid-template-rows: 1fr;
+  }
+  .inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+  .inner > :first-child {
+    margin-top: var(--dcl-space-8);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .collapse,
+    .chevron {
+      transition: none;
+    }
+  }
+
+  /* The filter-section's divider: Transparencies/White 20, space/8 over the next section's own space/8. */
+  .divider {
+    width: 100%;
+    height: 1px;
+    margin: 0;
+    border: 0;
+    background: var(--dcl-transparencies-white-20);
+  }
+  .panel .divider {
+    margin-bottom: var(--dcl-space-8);
+  }
+
+  /* bold/menu-item with a trailing switch, size sm (28x18: a White 10 track, action/primary when on, a 14px Snow
+     knob). */
+  .switchRow {
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    width: 100%;
+    height: 36px;
+    padding: 0 var(--dcl-space-12);
+    color: var(--dcl-text-primary);
+  }
+  .switchRow > svg {
+    flex: none;
+  }
+  .switchLabel {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .switchLabel[data-upper] {
+    text-transform: uppercase;
+  }
+  .switch {
+    --toggle-w: 28px;
+    --toggle-h: 18px;
+    --toggle-pad: 2px;
+    --toggle-off: var(--dcl-transparencies-white-10);
+    --toggle-on: var(--dcl-action-primary);
+    --toggle-knob: var(--dcl-neutrals-snow);
+    --toggle-knob-shadow: none;
+  }
+
+  /* The sheet's bg/surface-brand takes the on-brand secondary text, as Modal's own texts there do (7.85:1 vs 4.56:1). */
+  .sheet {
+    --shop-filters-summary-color: var(--dcl-text-secondary-on-brand);
+  }
+  .sheetAction {
+    width: 100%;
+  }
+}

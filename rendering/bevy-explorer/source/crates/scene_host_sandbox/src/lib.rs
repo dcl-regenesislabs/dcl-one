@@ -6,9 +6,8 @@
 //!
 //! - Landlock allows reads of system libraries, TLS and resolver configuration, time zone data,
 //!   this process's own `/proc` entry, CPU count and quota files, the kernel's memory overcommit
-//!   setting and `/dev/urandom`. `/dev/null` is the only writable path. Engine-owned files and
-//!   the supervisor's control pipes are outside the allowlist. The runtime keeps its already
-//!   open engine IPC connection. Where the kernel supports it,
+//!   setting and `/dev/urandom`. `/dev/null` is the only writable path in the allowlist. The
+//!   runtime keeps its already open IPC and diagnostic streams. Where the kernel supports it,
 //!   signals and abstract Unix sockets are also scoped to the sandbox.
 //! - seccomp denies starting programs, reaching other processes (ptrace, memory access, pidfds,
 //!   signals, signal ownership, limits, scheduling and memory policy of another pid, System V
@@ -41,8 +40,34 @@ pub enum Mode {
     Off,
     /// Apply what the kernel offers and report it.
     On,
-    /// Fail unless seccomp applied and Landlock is at least partially enforced.
+    /// Require seccomp, no_new_privs and Landlock filesystem ABI 3 or later.
     Require,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::On, Self::Require];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+            Self::Require => "require",
+        }
+    }
+}
+
+impl std::str::FromStr for Mode {
+    type Err = anyhow::Error;
+
+    fn from_str(mode: &str) -> anyhow::Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == mode)
+            .ok_or_else(|| {
+                let expected = Self::ALL.map(Self::as_str).join(", ");
+                anyhow::anyhow!("unknown sandbox mode {mode:?}: expected one of {expected}")
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +76,19 @@ pub struct Status {
     pub landlock: Landlock,
     pub seccomp: bool,
     pub no_new_privs: bool,
+}
+
+impl Status {
+    /// Only required mode demands an enforced policy.
+    pub fn satisfies(&self, mode: Mode) -> bool {
+        mode != Mode::Require
+            || (self.seccomp
+                && self.no_new_privs
+                && matches!(
+                    self.landlock,
+                    Landlock::FullyEnforced | Landlock::PartiallyEnforced
+                ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +101,8 @@ pub enum Landlock {
     NotEnforced,
     /// The platform has no Landlock.
     Unsupported,
+    /// A ruleset is enforced, but the filesystem ABI lacks file truncation controls.
+    BelowRequiredAbi,
 }
 
 /// One named result per check. Each field is true when the check holds: the action was denied for

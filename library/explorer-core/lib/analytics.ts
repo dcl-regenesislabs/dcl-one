@@ -18,6 +18,8 @@ export interface QueuedEvent {
   messageId?: string
   // Transport-only. The engine cannot assign a wallet to a click made before sign-in.
   preAuth?: true
+  // Transport-only. A saved event cannot establish the current deployment's eligibility.
+  restored?: true
 }
 
 export type EngineConsole = (line: string) => Promise<string>
@@ -50,7 +52,9 @@ const persist = (): void => {
 function restore(): QueuedEvent[] {
   try {
     const parsed: unknown = JSON.parse(getPref(PREF.analyticsQueue) || '[]')
-    return Array.isArray(parsed) ? parsed.filter(isQueuedEvent) : []
+    return Array.isArray(parsed)
+      ? parsed.filter(isQueuedEvent).map((event) => ({ ...event, restored: true }))
+      : []
   } catch {
     return []
   }

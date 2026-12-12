@@ -685,10 +685,11 @@ async fn the_operator_plane_end_to_end_against_a_running_node() {
     let a = node.get(MANIFEST).await;
     assert_eq!(a.status, 200, "{}", String::from_utf8_lossy(&a.bytes));
     assert_eq!(a.header("x-ab-cdn-source"), "upstream");
-    assert!(
-        a.header("cache-control").contains("immutable"),
-        "{}",
-        a.header("cache-control")
+    // A manifest is rewritten in place by its producer: revalidated, never immutable.
+    assert_eq!(
+        a.header("cache-control"),
+        "private, max-age=0, no-cache",
+        "a manifest's producer policy"
     );
     assert!(a.body.is_object() || a.body.is_array(), "a JSON manifest");
     let a = node.get(MANIFEST).await;
@@ -696,10 +697,16 @@ async fn the_operator_plane_end_to_end_against_a_running_node() {
     assert_eq!(
         a.header("x-ab-cdn-source"),
         "store",
-        "the second read is the file cache"
+        "the second read, within the manifest's lifetime, is the memory copy"
     );
+    assert_eq!(a.header("cache-control"), "private, max-age=0, no-cache");
     let a = node.send("head", MANIFEST, Vec::new(), None).await;
     assert_eq!(a.status, 200);
+    assert!(
+        !a.header("cache-control").contains("immutable"),
+        "{}",
+        a.header("cache-control")
+    );
     let a = node
         .get("/ab-cdn/v49/assets/bafybeiavdidhzkd4qnzesiwzsh6kjbtyezmwbfcj2w67nminlqmvfjikja_mac")
         .await;

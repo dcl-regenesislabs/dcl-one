@@ -75,6 +75,7 @@ export type TagProps = TagCommon &
         container?: never
         emphasis?: never
         icon?: never
+        viewport?: never
       }
     | {
         /** Figma's generic `tag` (3742:28456): a short status or value, such as a purchase's "Processing". */
@@ -83,14 +84,18 @@ export type TagProps = TagCommon &
         container?: 'none' | 'light' | 'dark'
         /** `primary` (the default): semibold primary text. `secondary`: regular secondary text. */
         emphasis?: 'primary' | 'secondary'
+        /** Figma's icon on: a decorative mark before the text, 18px (16px below 1024px), in the text's colour. */
+        icon?: ReactNode
         tone?: never
         size?: never
-        icon?: never
+        viewport?: never
       }
     | {
         variant: 'item'
-        /** The 16px mark before the text, decorative. */
+        /** The mark before the text, decorative: 16px on desktop, 14px on mobile. */
         icon?: ReactNode
+        /** Figma's viewport: `desktop` 26px (the default), `mobile` 24px; `responsive` is the mobile tag below 768px or on a coarse pointer. */
+        viewport?: 'desktop' | 'mobile' | 'responsive'
         tone?: never
         size?: never
         container?: never
@@ -103,6 +108,7 @@ export type TagProps = TagCommon &
         container?: never
         emphasis?: never
         icon?: never
+        viewport?: never
       }
   )
 
@@ -207,6 +213,7 @@ export function Tag({
   container,
   emphasis,
   icon,
+  viewport,
   className,
   ...rest
 }: TagProps) {
@@ -226,8 +233,9 @@ export function Tag({
       data-appearance={appearance}
       {...(variant === 'category' ? { 'data-tone': tone ?? 'about', 'data-size': size ?? 'md' } : null)}
       {...(variant === 'label' ? { 'data-container': container ?? 'light', 'data-emphasis': emphasis ?? 'primary' } : null)}
+      {...(variant === 'item' ? { 'data-viewport': viewport ?? 'desktop' } : null)}
     >
-      {variant === 'item' ? (icon != null ? <span className={styles.itemIcon} aria-hidden="true">{icon}</span> : null) : mark(variant)}
+      {variant === 'item' || variant === 'label' ? (icon != null ? <span className={styles.itemIcon} aria-hidden="true">{icon}</span> : null) : mark(variant)}
       {variant === 'role' ? text : text != null && <span className={styles.text}>{text}</span>}
       {WITH_COUNT.has(variant) && count != null ? (
         <span className={styles.count}>

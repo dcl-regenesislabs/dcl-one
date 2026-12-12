@@ -685,35 +685,29 @@ impl SnapshotGenerator {
             advertised,
             actual, "Stored snapshot does not hash to its advertised CID; re-keying"
         );
-        match storage.rekey(advertised, &actual).await {
-            Ok(true) => {}
-            Ok(false) => return Reuse::No,
-            Err(e) => {
-                error!(advertised, actual, error = %e, "Failed to re-key snapshot content");
-                return Reuse::No;
-            }
-        }
-        match update_snapshot_hash(
+        match rekey_snapshot(
             &self.content.pool,
+            storage,
             &candidate.time_range,
             advertised,
             &actual,
         )
         .await
         {
-            Ok(true) => {
+            Ok(Rekey::Moved) => {
                 self.verified.lock().insert(actual);
                 Reuse::Rekeyed
             }
-            Ok(false) => {
+            Ok(Rekey::RowMoved) => {
                 warn!(
                     advertised,
                     "Snapshot row already moved by another writer; regenerating"
                 );
                 Reuse::No
             }
+            Ok(Rekey::FileGone) => Reuse::No,
             Err(e) => {
-                error!(advertised, actual, error = %e, "Failed to re-key snapshot row");
+                error!(advertised, actual, error = %e, "Failed to re-key snapshot content");
                 Reuse::No
             }
         }
@@ -1255,10 +1249,52 @@ pub async fn all_snapshots(pool: &PgPool) -> Result<Vec<SnapshotMetadata>, Gener
     Ok(crate::queries::all_snapshots(pool).await?)
 }
 
+/// How [`rekey_snapshot`] ended.
+enum Rekey {
+    /// The file and the row both name the hash the bytes have.
+    Moved,
+    /// Another writer moved the row first; nothing changed.
+    RowMoved,
+    /// No file was stored under the advertised hash; nothing changed.
+    FileGone,
+}
+
+/// Re-keys a window's file and row together under the shared store lock: the row naming
+/// `new_hash` commits before an unlink batch can recheck it, and `Storage::rekey` restarts the
+/// moved file's age. The row moves first, so a file that is no longer there rolls it back.
+/// A failed commit or a crash after the rename leaves the row on a missing file; it is not
+/// renamed back, since a failed commit may have committed. The next pass finds no file under the
+/// row's hash and regenerates the window.
+async fn rekey_snapshot(
+    pool: &PgPool,
+    storage: &crate::storage::Storage,
+    window: &TimeRange,
+    old_hash: &str,
+    new_hash: &str,
+) -> Result<Rekey, GenerationError> {
+    let mut tx = pool.begin().await?;
+    // As `generate_window`: the rows lock first, so a wait behind the deleter repair holds no
+    // store lock, and the row moves before the store lock is asked for.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+        .bind(SNAPSHOT_ROWS_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    if !update_snapshot_hash(&mut tx, window, old_hash, new_hash).await? {
+        return Ok(Rekey::RowMoved);
+    }
+    crate::storage::gc::lock_store_shared_within(&mut tx, crate::storage::gc::SHARED_LOCK_WAIT)
+        .await?;
+    if !storage.rekey(old_hash, new_hash).await? {
+        return Ok(Rekey::FileGone);
+    }
+    tx.commit().await?;
+    Ok(Rekey::Moved)
+}
+
 /// Pinned to the old hash as well as the window, so two repairs racing for
 /// one row cannot both claim it: the second matches nothing and regenerates.
 async fn update_snapshot_hash(
-    pool: &PgPool,
+    conn: &mut sqlx::PgConnection,
     window: &TimeRange,
     old_hash: &str,
     new_hash: &str,
@@ -1271,7 +1307,7 @@ async fn update_snapshot_hash(
     .bind(old_hash)
     .bind(naive(window.init_timestamp)?)
     .bind(naive(window.end_timestamp)?)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
 }
@@ -2132,5 +2168,224 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(named, 1);
+    }
+
+    async fn rekey_fixture(
+        tag: &str,
+    ) -> (
+        crate::db::scratch::OwnedDatabase,
+        Arc<crate::storage::Storage>,
+        crate::sync_test_support::RemoveOnDrop,
+        TimeRange,
+        String,
+        String,
+    ) {
+        use crate::db::scratch::{OwnedDatabase, Schema};
+        // Its own database: the store lock is per database.
+        let db = OwnedDatabase::new(tag, Schema::Full, 4)
+            .await
+            .expect("scratch database");
+        let (storage, root) = crate::sync_test_support::temp_storage(tag).await;
+        let window = TimeRange {
+            init_timestamp: SNAPSHOTS_INIT_TIMESTAMP_MS,
+            end_timestamp: SNAPSHOTS_INIT_TIMESTAMP_MS + 86_400_000,
+        };
+        let bytes = bytes::Bytes::from(format!("window bytes {tag}"));
+        let actual = crate::auth::hash_bytes_v1(&bytes);
+        let advertised = crate::auth::hash_bytes_v1(format!("broken DAG {tag}").as_bytes());
+        storage.store(&advertised, bytes).await.unwrap();
+        sqlx::query(
+            "INSERT INTO content.snapshots
+                 (hash, init_timestamp, end_timestamp, replaced_hashes, number_of_entities, generation_time)
+             VALUES ($1, $2, $3, '{}', 0, timezone('UTC', now()))",
+        )
+        .bind(&advertised)
+        .bind(naive(window.init_timestamp).unwrap())
+        .bind(naive(window.end_timestamp).unwrap())
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        (
+            db,
+            storage,
+            crate::sync_test_support::RemoveOnDrop(root),
+            window,
+            advertised,
+            actual,
+        )
+    }
+
+    async fn row_hash(pool: &PgPool) -> String {
+        sqlx::query_scalar("SELECT hash FROM content.snapshots")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The row and the file move to the hash of the bytes, and the moved file is young again.
+    #[tokio::test]
+    async fn a_rekey_moves_the_row_and_the_file_together() {
+        if std::env::var("CATALYST_TEST_DATABASE_URL").is_err() {
+            return;
+        }
+        let (db, storage, _root, window, advertised, actual) = rekey_fixture("rekey-moved").await;
+        let old = storage.file_path(&advertised).await.unwrap().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+            .unwrap();
+        let outcome = rekey_snapshot(&db.pool, &storage, &window, &advertised, &actual)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, Rekey::Moved));
+        assert_eq!(row_hash(&db.pool).await, actual);
+        assert!(!storage.exist(&advertised).await.unwrap());
+        let moved = storage.file_info(&actual).await.unwrap().unwrap();
+        assert!(moved.modified.unwrap().elapsed().unwrap() < Duration::from_secs(600));
+    }
+
+    /// A row another writer moved first is left alone, and so is the file.
+    #[tokio::test]
+    async fn a_rekey_of_a_row_already_moved_changes_nothing() {
+        if std::env::var("CATALYST_TEST_DATABASE_URL").is_err() {
+            return;
+        }
+        let (db, storage, _root, window, advertised, actual) =
+            rekey_fixture("rekey-row-moved").await;
+        let other = crate::auth::hash_bytes_v1(b"another writer's hash");
+        sqlx::query("UPDATE content.snapshots SET hash = $1")
+            .bind(&other)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let outcome = rekey_snapshot(&db.pool, &storage, &window, &advertised, &actual)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, Rekey::RowMoved));
+        assert_eq!(row_hash(&db.pool).await, other);
+        assert!(storage.exist(&advertised).await.unwrap());
+        assert!(!storage.exist(&actual).await.unwrap());
+    }
+
+    /// No file under the advertised hash: the row update rolls back.
+    #[tokio::test]
+    async fn a_rekey_with_no_file_rolls_the_row_back() {
+        if std::env::var("CATALYST_TEST_DATABASE_URL").is_err() {
+            return;
+        }
+        let (db, storage, _root, window, advertised, actual) =
+            rekey_fixture("rekey-file-gone").await;
+        storage.delete_strict(&advertised).await.unwrap();
+        let outcome = rekey_snapshot(&db.pool, &storage, &window, &advertised, &actual)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, Rekey::FileGone));
+        assert_eq!(row_hash(&db.pool).await, advertised);
+        assert!(!storage.exist(&actual).await.unwrap());
+    }
+
+    /// An unlink batch holding the store lock past the shared wait: an error, and neither the row
+    /// nor the file moved.
+    #[tokio::test]
+    async fn a_rekey_that_cannot_take_the_store_lock_changes_nothing() {
+        if std::env::var("CATALYST_TEST_DATABASE_URL").is_err() {
+            return;
+        }
+        let (db, storage, _root, window, advertised, actual) =
+            rekey_fixture("rekey-lock-timeout").await;
+        let unlinking = crate::storage::gc::lock_store_exclusive(&db.pool)
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let error = rekey_snapshot(&db.pool, &storage, &window, &advertised, &actual)
+            .await
+            .err()
+            .expect("the shared wait gives up");
+        assert!(
+            matches!(
+                error,
+                GenerationError::StoreLock(crate::storage::gc::GcError::LockTimeout)
+            ),
+            "{error}"
+        );
+        assert!(started.elapsed() >= crate::storage::gc::SHARED_LOCK_WAIT);
+        unlinking.rollback().await.unwrap();
+        assert_eq!(row_hash(&db.pool).await, advertised);
+        assert!(storage.exist(&advertised).await.unwrap());
+        assert!(!storage.exist(&actual).await.unwrap());
+    }
+
+    /// A re-key interrupted after its rename (failed commit, crash) leaves the row on a missing
+    /// file. The next pass regenerates the window, so every listed row names a stored file.
+    #[tokio::test]
+    async fn a_row_left_on_a_missing_file_by_a_rekey_is_regenerated() {
+        use crate::db::scratch::{OwnedDatabase, Schema};
+        crate::tests::support::require_test_db!(
+            Some(db) = OwnedDatabase::new("rekey-interrupted", Schema::Full, 4).await
+        );
+        let node = crate::tests::support::TestNode::with_pool_settings(
+            "rekey-interrupted",
+            db.pool.clone(),
+            crate::Settings::for_tests(),
+        )
+        .await;
+        let day = 86_400_000;
+        sqlx::query(
+            "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id,
+                 entity_metadata, entity_timestamp, entity_pointers, local_timestamp, auth_chain)
+             VALUES ('0x0', 'v3', 'profile', 'bafkreirekeyinterrupted', '{}',
+                     $1, ARRAY['0xrekey'], $1, '[]')",
+        )
+        .bind(naive(SNAPSHOTS_INIT_TIMESTAMP_MS + day).unwrap())
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let end = SNAPSHOTS_INIT_TIMESTAMP_MS + 10 * day;
+        let settings = Settings::from_hours(6).unwrap();
+        let generator = SnapshotGenerator::new(node.state.clone(), false, settings);
+        let (rows, _) = generator.generate(end).await.unwrap();
+        let storage = &node.state.storage;
+        let interrupted = rows
+            .iter()
+            .find(|r| r.number_of_entities > 0)
+            .expect("a window holds the deployment")
+            .clone();
+        let elsewhere = crate::auth::hash_bytes_v1(b"the rename's destination");
+        assert!(storage.rekey(&interrupted.hash, &elsewhere).await.unwrap());
+        assert!(!storage.exist(&interrupted.hash).await.unwrap());
+
+        let fresh = SnapshotGenerator::new(node.state.clone(), false, settings);
+        let (rows, summary) = fresh.generate(end).await.unwrap();
+        assert_eq!((summary.generated, summary.rekeyed), (1, 0));
+        for row in &rows {
+            assert!(
+                storage.exist(&row.hash).await.unwrap(),
+                "{} names a stored file",
+                row.hash
+            );
+        }
+
+        // The file the interrupted re-key moved still holds the window's bytes under the wrong
+        // key; a row naming that key is re-keyed by a fresh pass and the window reused.
+        let regenerated = rows
+            .iter()
+            .find(|r| r.number_of_entities > 0)
+            .unwrap()
+            .clone();
+        sqlx::query("UPDATE content.snapshots SET hash = $1 WHERE hash = $2")
+            .bind(&elsewhere)
+            .bind(&regenerated.hash)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        storage.delete_strict(&regenerated.hash).await.unwrap();
+        let fresh = SnapshotGenerator::new(node.state.clone(), false, settings);
+        let (rows, summary) = fresh.generate(end).await.unwrap();
+        assert_eq!((summary.generated, summary.rekeyed), (0, 1));
+        assert!(rows.iter().any(|r| r.hash == regenerated.hash));
+        assert!(!storage.exist(&elsewhere).await.unwrap());
+        assert!(storage.exist(&regenerated.hash).await.unwrap());
     }
 }

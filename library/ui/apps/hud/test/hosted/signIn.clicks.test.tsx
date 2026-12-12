@@ -1,7 +1,7 @@
 // The sign-in screens after LOGIN OR SIGNUP: the methods, the email code, and what each answer does.
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PopupHost, resetPopups } from '../../design'
 import { EmailLoginError } from '@explorer-core/features/auth/thirdweb'
@@ -39,7 +39,7 @@ async function toCode(f: LoginFlow): Promise<void> {
 
 describe('sign-in methods', () => {
   afterEach(() => {
-    resetPopups()
+    act(() => resetPopups())
     vi.useRealTimers()
   })
 
@@ -91,7 +91,7 @@ describe('sign-in methods', () => {
 })
 
 describe('verification code', () => {
-  afterEach(() => resetPopups())
+  afterEach(() => act(() => resetPopups()))
 
   it('a full code is checked at once and a right one shows Success', async () => {
     const f = flow()

@@ -71,7 +71,15 @@ function chromeCandidates(env) {
   );
 }
 
-const isFile = (file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+/** Whether a regular file is at `file`. A path that cannot be read, such as one below a `PATH`
+ *  directory of another user, is not a candidate, as in the benchmark's Rust finder (`is_file`). */
+function isFile(file) {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
 
 /** How much of the page's console is kept. */
 const CONSOLE_KEEP = 300;

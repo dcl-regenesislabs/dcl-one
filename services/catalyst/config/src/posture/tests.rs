@@ -35,6 +35,67 @@ fn parsed_with_flags(pairs: &[(&str, &str)], flags: &[&str]) -> Config {
     Config::parse_env_with_flags_for_tests(all, flags).unwrap()
 }
 
+#[test]
+fn translation_requires_explicit_settings_under_every_posture() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    for pairs in [
+        vec![db],
+        vec![db, (ENV, "mirror")],
+        vec![db, (ENV, "island")],
+        vec![db, (ENV, "journey")],
+    ] {
+        let config = parsed(&pairs).social;
+        assert!(config.translate_backend.is_empty(), "{pairs:?}");
+        assert!(config.translate_backend_url.is_empty(), "{pairs:?}");
+    }
+}
+
+#[test]
+fn translation_explicit_settings_override_posture_defaults() {
+    for posture in Posture::ALL {
+        for (backend, url) in [
+            ("http", "https://translate.example.org"),
+            ("", "https://translate.example.org"),
+            ("disabled", "https://translate.example.org"),
+            ("disabled", ""),
+            ("", ""),
+        ] {
+            let config = parsed(&[
+                ("DATABASE_URL", "postgres:///catalyst"),
+                (ENV, posture.name()),
+                ("TRANSLATE_BACKEND", backend),
+                ("TRANSLATE_BACKEND_URL", url),
+            ])
+            .social;
+            assert_eq!(config.translate_backend, backend);
+            assert_eq!(config.translate_backend_url, url);
+        }
+    }
+}
+
+#[test]
+fn worlds_mirror_filters_are_opt_in() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let defaults = parsed(&[db, (ENV, "mirror")]).worlds_content;
+    assert!(defaults.worlds_content_mirror_scheduled_names.is_empty());
+    assert!(!defaults.worlds_content_mirror_public_only);
+    let configured = parsed(&[
+        db,
+        (ENV, "mirror"),
+        (
+            "WORLDS_CONTENT_MIRROR_SCHEDULED_NAMES",
+            "a.dcl.eth,b.dcl.eth",
+        ),
+        ("WORLDS_CONTENT_MIRROR_PUBLIC_ONLY", "true"),
+    ])
+    .worlds_content;
+    assert_eq!(
+        configured.worlds_content_mirror_scheduled_names,
+        "a.dcl.eth,b.dcl.eth"
+    );
+    assert!(configured.worlds_content_mirror_public_only);
+}
+
 /// The posture expands from the environment before the arguments are
 /// parsed. A command-line override that hands a network back to the mirror
 /// after the posture took it as owned (its mirror left off; on mainnet its
@@ -735,18 +796,19 @@ fn a_mirror_weighs_place_likes_with_snapshot_scores() {
 }
 
 /// A node that takes user writes without a score API is warned about at
-/// startup; a stock mirror (writes off) and a node with the URL set are not.
+/// startup, off the mirror posture; a stock mirror (writes off) and a node
+/// with the URL set are not.
 #[test]
 fn user_writes_without_a_score_api_are_warned_about() {
     let db = ("DATABASE_URL", "postgres:///catalyst");
     let writes = ("DATA_WRITES_ENABLED", "true");
     let mirror = (ENV, "mirror");
-    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs));
+    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs)).unwrap();
 
     for pairs in [
         &[db, writes][..],
         &[db, writes, ("SNAPSHOT_SCORE_URL", " ")][..],
-        &[db, writes, mirror, ("SNAPSHOT_SCORE_URL", "")][..],
+        &[db, writes, (ENV, "island")][..],
         &[db, (ENV, "journey")][..],
     ] {
         let warning = run(pairs).unwrap_or_else(|| panic!("{pairs:?}"));
@@ -755,9 +817,87 @@ fn user_writes_without_a_score_api_are_warned_about() {
     for pairs in [
         &[db][..],
         &[db, mirror][..],
+        &[db, mirror, ("SNAPSHOT_SCORE_URL", "")][..],
         &[db, (ENV, "island")][..],
         &[db, writes, mirror][..],
         &[db, writes, ("SNAPSHOT_SCORE_URL", "https://score.example/")][..],
+    ] {
+        assert_eq!(run(pairs), None, "{pairs:?}");
+    }
+}
+
+/// A mirror's score API is its default, so one that takes user writes with
+/// the URL blanked would store every local vote unweighted: refused, naming
+/// the three ways out. Another score API starts.
+#[test]
+fn a_mirror_refuses_user_writes_without_a_score_api() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let writes = ("DATA_WRITES_ENABLED", "true");
+    let mirror = (ENV, "mirror");
+    let run = |pairs: &[(&str, &str)]| unscored_votes(&parsed(pairs));
+
+    assert_eq!(run(&[db, writes, mirror]).unwrap(), None);
+    for blank in ["", " "] {
+        let err = run(&[db, writes, mirror, ("SNAPSHOT_SCORE_URL", blank)])
+            .unwrap_err()
+            .to_string();
+        for part in [
+            "NODE_POSTURE=mirror",
+            "SNAPSHOT_SCORE_URL is empty",
+            "0 voting power",
+            "Unset it",
+            "a placeholder URL",
+            "DATA_WRITES_ENABLED off",
+            "whole data-plane write switch",
+            "among others",
+            "DATA_WRITES_ENABLED in `catalyst serve --help`",
+        ] {
+            assert!(err.contains(part), "{blank:?} lacks {part:?}: {err}");
+        }
+    }
+    let own = ("SNAPSHOT_SCORE_URL", "https://score.example/");
+    assert_eq!(run(&[db, writes, mirror, own]).unwrap(), None);
+    // The flag reaches the same refusal as the variable.
+    let flagged = parsed_with_flags(&[db, writes, mirror], &["--snapshot-score-url="]);
+    assert!(unscored_votes(&flagged).is_err());
+    // The indexer shares this environment and records no vote: the shared
+    // check leaves the refusal to serve.
+    let blank = [db, writes, mirror, ("SNAPSHOT_SCORE_URL", "")];
+    check(&parsed(&blank), &lookup(&env(&blank))).unwrap();
+}
+
+/// A named world manifest copy with the explorer mirrors off leaves the
+/// route unavailable, so it is warned about at startup; a stock mirror, a
+/// node with no copy named and one that runs the mirrors are not.
+#[test]
+fn a_world_manifest_copy_without_the_explorer_mirrors_is_warned_about() {
+    let db = ("DATABASE_URL", "postgres:///catalyst");
+    let url = (
+        "WORLD_MANIFEST_UPSTREAM_URL",
+        "https://manifest.example/WorldManifest.json",
+    );
+    let off = ("EXPLORER_MIRRORS_ENABLED", "false");
+    let on = ("EXPLORER_MIRRORS_ENABLED", "true");
+    let mirror = (ENV, "mirror");
+    let run = |pairs: &[(&str, &str)]| unmirrored_world_manifest(&parsed(pairs));
+
+    for pairs in [&[db, url][..], &[db, url, off][..], &[db, mirror, off][..]] {
+        let warning = run(pairs).unwrap_or_else(|| panic!("{pairs:?}"));
+        assert!(
+            warning.contains("EXPLORER_MIRRORS_ENABLED") && warning.contains("503"),
+            "{warning}"
+        );
+    }
+    for pairs in [
+        &[db][..],
+        &[db, mirror][..],
+        &[db, (ENV, "island")][..],
+        &[db, (ENV, "journey")][..],
+        &[db, url, on][..],
+        &[db, mirror, off, ("WORLD_MANIFEST_UPSTREAM_URL", " ")][..],
+        // The route reads a bare `/` as no copy and serves the computed manifest.
+        &[db, mirror, off, ("WORLD_MANIFEST_UPSTREAM_URL", "/")][..],
+        &[db, mirror, off, ("WORLD_MANIFEST_UPSTREAM_URL", " / ")][..],
     ] {
         assert_eq!(run(pairs), None, "{pairs:?}");
     }
@@ -1049,6 +1189,7 @@ fn island_sets_every_upstream_empty_and_every_follower_switch_off() {
         "TRADES_SYNC_UPSTREAM_URL",
         "RPC_UPSTREAM_MAINNET",
         "ABGEN_UPSTREAM_AB_CDN",
+        "SATELLITE_MAPS_UPSTREAM_URL",
         "BVIMPOSTERS_UPSTREAM_URL",
         "EXPLORER_REGISTRY_SOURCE_URL",
         "OPENSEA_FALLBACK_URL",

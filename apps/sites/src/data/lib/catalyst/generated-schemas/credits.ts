@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AuthorizeCreditOut } from "@catalyst-api/credits/AuthorizeCreditOut";
 import type { AuthorizedCreditOut } from "@catalyst-api/credits/AuthorizedCreditOut";
 import type { BalanceOut } from "@catalyst-api/credits/BalanceOut";
+import type { CardAccess } from "@catalyst-api/credits/CardAccess";
 import type { CheckoutSessionOut } from "@catalyst-api/credits/CheckoutSessionOut";
 import type { ClaimCreditsResponse } from "@catalyst-api/credits/ClaimCreditsResponse";
 import type { CreditFlagReason } from "@catalyst-api/credits/CreditFlagReason";
@@ -69,6 +70,8 @@ export const BalanceOutSchema = z.object({
   address: z.string(),
   available: z.string(),
 });
+
+export const CardAccessSchema = z.enum(["open", "paused"]);
 
 export const CheckoutSessionOutSchema = z.object({
   orderId: z.string(),
@@ -308,6 +311,7 @@ export const UserCreditsResponseSchema = z.object({
   totalCredits: z.number(),
   totals: CreditsTotalsSchema,
   usd: UsdCreditsSchema,
+  cardPurchases: CardAccessSchema,
 });
 
 type AssignableTo<Sub, Sup> = Sub extends Sup ? true : false;
@@ -317,6 +321,7 @@ type Assert<T extends true> = T;
 export type _AssertAuthorizeCreditOut = Assert<Mutual<AuthorizeCreditOut, z.infer<typeof AuthorizeCreditOutSchema>>>;
 export type _AssertAuthorizedCreditOut = Assert<Mutual<AuthorizedCreditOut, z.infer<typeof AuthorizedCreditOutSchema>>>;
 export type _AssertBalanceOut = Assert<Mutual<BalanceOut, z.infer<typeof BalanceOutSchema>>>;
+export type _AssertCardAccess = Assert<Mutual<CardAccess, z.infer<typeof CardAccessSchema>>>;
 export type _AssertCheckoutSessionOut = Assert<Mutual<CheckoutSessionOut, z.infer<typeof CheckoutSessionOutSchema>>>;
 export type _AssertClaimCreditsResponse = Assert<Mutual<ClaimCreditsResponse, z.infer<typeof ClaimCreditsResponseSchema>>>;
 export type _AssertCreditFlagReason = Assert<Mutual<CreditFlagReason, z.infer<typeof CreditFlagReasonSchema>>>;

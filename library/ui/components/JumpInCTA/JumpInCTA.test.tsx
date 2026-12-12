@@ -57,6 +57,15 @@ describe('JumpInCTA', () => {
     })
   })
 
+  describe('when given a viewport', () => {
+    it('marks a responsive one for the mobile height and leaves the default unmarked', () => {
+      const { rerender } = render(<JumpInCTA size="lg" viewport="responsive" />)
+      expect(screen.getByRole('button', { name: 'Jump in' })).toHaveAttribute('data-viewport', 'responsive')
+      rerender(<JumpInCTA size="lg" />)
+      expect(screen.getByRole('button', { name: 'Jump in' })).not.toHaveAttribute('data-viewport')
+    })
+  })
+
   describe('when it takes the hud appearance', () => {
     it('adds the hud class beside its size and keeps the consumer class', () => {
       render(<JumpInCTA appearance="hud" size="md" className="placed" />)

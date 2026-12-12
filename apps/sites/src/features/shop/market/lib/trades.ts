@@ -297,12 +297,20 @@ export async function createUsdPeggedListing(
   return sign(opts.provider, seller, built, opts.review);
 }
 
+/**
+ * The uses a primary listing is signed with: at least one, whole. The listing's builder signs this and its confirmation
+ * points confirm it, so a screen's count of units left (none, or a fraction from an API) can't differ from the order.
+ */
+export function primaryListingUses(uses: number | undefined): number {
+  return Math.max(1, Math.floor(uses ?? 1));
+}
+
 export async function createPrimaryUsdPeggedListing(
   opts: { provider: Eip1193Provider; review: ReviewToken; item: { contractAddress: string; itemId: string; chainId: ChainId }; usdCents: number; expiresAtMs: number; uses?: number },
   deps: TradeDeps = {},
 ): Promise<TradeCreation> {
   const creator = await walletAccount(opts.provider);
-  const uses = Math.max(1, Math.floor(opts.uses ?? 1));
+  const uses = primaryListingUses(opts.uses);
   const built = await draft(
     creator,
     opts.item.chainId,

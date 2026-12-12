@@ -12,7 +12,9 @@ import tempfile
 PLATFORMS = {'apis': ('amd64', 'arm64'), 'sites': ('amd64', 'arm64'), 'gateway': ('amd64', 'arm64'),
              'bevy-explorer-web': ('amd64', 'arm64'), 'bevy-explorer-headless': ('amd64', 'arm64'),
              'sites-polygon-credits': ('amd64', 'arm64'), 'scene-supervisor': ('amd64', 'arm64'), 'multiplayer': ('amd64', 'arm64'),
-             'scene-insights': ('amd64', 'arm64')}
+             'scene-insights': ('amd64', 'arm64'),
+             # Its cluster has ARM64 nodes alone, and its renderer is a cold Explorer build.
+             'profile-images': ('arm64',)}
 # Architectures published only when their tested archive is present: the Linux ARM64 headless
 # engine until its packaging lane has passed on main once.
 OPTIONAL_PLATFORMS = {'bevy-explorer-headless': ('arm64',)}

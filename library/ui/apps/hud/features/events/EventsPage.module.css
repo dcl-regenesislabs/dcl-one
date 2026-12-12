@@ -1,5 +1,8 @@
 /* Events — on the menu's reference canvas. The header is a 68px band across the canvas; below it
-   the content keeps a 1920-wide frame, centred when the canvas is wider. */
+   the content keeps a 1920-wide frame, centred when the canvas is wider.
+   The page holds its own backdrop under a see-through menu body, so the page itself never fades:
+   the world would show behind it on every switch to this tab. The header and the content fade in
+   over the backdrop instead. */
 .page {
   position: relative;
   height: 100%;
@@ -7,7 +10,6 @@
   color: var(--text);
   font-family: var(--font-family);
   pointer-events: auto;
-  animation: pageIn var(--dur-panel) linear;
 }
 @keyframes pageIn {
   from {
@@ -28,7 +30,9 @@
   /* the frame sits 25px in; a presenting card keeps its close button clear (--menu-title-end) */
   padding-right: calc(var(--menu-title-end, 25px) - 25px);
   background: var(--scrim-head);
-  animation: headerIn var(--dur-panel) var(--ease-outquad);
+  animation:
+    headerIn var(--dur-panel) var(--ease-outquad),
+    pageIn var(--dur-panel) linear;
 }
 @keyframes headerIn {
   from {
@@ -85,6 +89,7 @@
   right: 0;
   bottom: 0;
   left: 0;
+  animation: pageIn var(--dur-panel) linear;
 }
 .frame {
   position: relative;
@@ -103,8 +108,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .page,
-  .header {
+  .header,
+  .content {
     animation: none;
   }
 }

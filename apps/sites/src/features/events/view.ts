@@ -207,10 +207,16 @@ export function liveNowItems(data: LiveNowData, minUsers = DEFAULT_MIN_USERS): {
 }
 
 /** A calendar day in a zone, as YYYY-MM-DD. */
+/** One formatter per zone: building one costs far more than formatting with it, and a calendar formats thousands. */
+const dayKeyFormats = new Map<Zone, Intl.DateTimeFormat>();
+
 export function dayKey(instant: Date | number, timeZone: Zone): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
-    instant,
-  );
+  let format = dayKeyFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayKeyFormats.set(timeZone, format);
+  }
+  return format.format(instant);
 }
 
 /** The `count` calendar days from `offset` days after today, in the zone. */
@@ -258,14 +264,14 @@ export type Occurrence = { event: Event; start: string; finish: string | undefin
  * The event's occurrences inside the visible days: every listed date of a recurring event, else its
  * next start. Occurrences that already ended are left out, as source drops them from Today.
  */
-export function occurrences(event: Event, now: number): Occurrence[] {
+export function occurrences(event: Event, now: number, within?: { from: number; to: number }): Occurrence[] {
   const { start, finish } = eventOccurrence(event);
   const duration = start && finish ? Date.parse(finish) - Date.parse(start) : undefined;
   const dates = event.recurrent && event.recurrent_dates?.length ? event.recurrent_dates : start ? [start] : [];
   const out: Occurrence[] = [];
   for (const date of dates) {
     const at = Date.parse(date);
-    if (Number.isNaN(at)) continue;
+    if (Number.isNaN(at) || (within && (at < within.from || at >= within.to))) continue;
     const end = duration !== undefined && duration > 0 ? at + duration : undefined;
     if (end !== undefined && end < now) continue;
     const live = date === start ? event.live : end !== undefined && at <= now && now <= end;
@@ -288,8 +294,16 @@ export function bucketByDay(
 ): Occurrence[][] {
   const index = new Map(days.map((key, i) => [key, i]));
   const buckets: Occurrence[][] = days.map(() => []);
+  if (days.length === 0) return buckets;
+  // A day starts at most 14 hours before its UTC midnight and ends at most 12 after the next: a day around the
+  // days is enough margin, so a recurring event's dates far from them are never formatted.
+  const keys = [...days].sort();
+  const within = {
+    from: Date.parse(`${keys[0]}T00:00:00Z`) - DAY_MS,
+    to: Date.parse(`${keys[keys.length - 1]}T00:00:00Z`) + 2 * DAY_MS,
+  };
   for (const event of events) {
-    for (const occurrence of occurrences(event, now)) {
+    for (const occurrence of occurrences(event, now, within)) {
       const i = index.get(dayKey(Date.parse(occurrence.start), timeZone));
       if (i !== undefined) buckets[i]!.push(occurrence);
     }

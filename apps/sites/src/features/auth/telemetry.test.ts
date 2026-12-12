@@ -27,10 +27,27 @@ afterEach(() => {
 const tracks = () => bodies.filter((b) => b.type === "track").map((b) => [b.event, b.properties]);
 
 describe("authTracker", () => {
+  it.each([
+    ["metamask", "web3"],
+    ["email", "web2"],
+    ["google", "web2"],
+  ] as const)("%s sign-in emits ordinary analytics without checkpoint progress", (method, type) => {
+    const tracker = authTracker("sid-1");
+    tracker.loginClick(method, type);
+    if (method === "email") tracker.otpVerified();
+    tracker.loginSuccess(ACCOUNT, type);
+    expect(bodies.map((body) => body.event)).toEqual([
+      "Click Login Button",
+      ...(method === "email" ? ["OTP Verification Success"] : []),
+      "Login Success",
+    ]);
+    expect(JSON.stringify(bodies).toLowerCase()).not.toContain(ACCOUNT.slice(2).toLowerCase());
+    for (const body of bodies) expect(body.userId).toBeUndefined();
+  });
+
   it("sends upstream's sign-in events, with their names and properties, to the auth source", () => {
     const tracker = authTracker("sid-1");
     tracker.loginClick("metamask", "web3");
-    tracker.checkpointReached(ACCOUNT, "metamask");
     tracker.loginSuccess(ACCOUNT, "web3");
     tracker.loginError(Object.assign(new Error("User rejected the request."), { code: 4001 }), "Browser wallet sign-in");
     tracker.otpVerified();
@@ -38,7 +55,6 @@ describe("authTracker", () => {
     tracker.otpResent();
     expect(tracks()).toEqual([
       ["Click Login Button", { method: "metamask", type: "web3" }],
-      ["Onboarding Checkpoint", { checkpointId: 2, action: "reached", source: "auth", metadata: { loginMethod: "metamask" } }],
       ["Login Success", { type: "web3" }],
       ["Login Error", { error: "user_rejected", context: "Browser wallet sign-in" }],
       ["OTP Verification Success", {}],
@@ -86,7 +102,6 @@ describe("authTracker", () => {
     const tracker = authTracker("sid-1");
     tracker.loginClick("email", "web2");
     tracker.otpVerified();
-    tracker.checkpointReached(ACCOUNT, "email");
     tracker.loginSuccess(ACCOUNT, "web2");
     const raw = JSON.stringify(bodies);
     expect(raw).not.toMatch(/"email"\s*:/);

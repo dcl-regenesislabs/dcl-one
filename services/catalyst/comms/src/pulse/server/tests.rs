@@ -117,6 +117,97 @@ fn authed(srv: &mut PulseServer, peer: u32, wallet: &str) {
     srv.board.set_active(peer);
 }
 
+#[tokio::test(start_paused = true)]
+async fn world_avatar_admission_excludes_guest_and_removes_expired_views() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Policy {
+        unavailable: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl AvatarAuthority for Policy {
+        async fn admit(&self, _: &str, wallet: &str, _: &str) -> AvatarAdmissionVerdict {
+            if self.unavailable.load(Ordering::SeqCst) {
+                AvatarAdmissionVerdict::Unavailable
+            } else if wallet == "guest" {
+                AvatarAdmissionVerdict::Denied
+            } else {
+                AvatarAdmissionVerdict::Allowed(Duration::from_secs(10))
+            }
+        }
+    }
+
+    let policy = Arc::new(Policy::default());
+    let mut server = PulseServer::new().with_avatar_authority(policy.clone());
+    let now = 100;
+    let teleport = client_msg(client_message::Message::Teleport(teleport_request(
+        0,
+        "invitation-only",
+    )));
+    authed(&mut server, 0, "guest");
+    server.request_avatar_placement(
+        0,
+        now,
+        Placement::Initial(PlayerInitialState {
+            state: Some(valid_state(0)),
+            realm: "invitation-only".into(),
+            ..Default::default()
+        }),
+    );
+    assert!(server.board.try_read(0).is_none());
+    for (peer, wallet) in [(1, "invited-a"), (2, "invited-b")] {
+        authed(&mut server, peer, wallet);
+        assert_eq!(
+            server.dispatch(peer, channel::RELIABLE, &teleport, 0, now),
+            Action::Applied
+        );
+        assert!(server.board.try_read(peer).is_none());
+    }
+    for _ in 0..3 {
+        if let Some(update) = server.avatar_admissions.as_mut().unwrap().completed().await {
+            server.apply_avatar_update(update, now);
+        }
+    }
+    assert_eq!(
+        server.dispatch(0, channel::RELIABLE, &teleport, 0, now),
+        Action::Applied
+    );
+    assert!(server.board.try_read(0).is_none());
+    let out = server.simulate(now + 50);
+    assert!(out.iter().all(|m| m.target != 0));
+    assert!(out.iter().any(|m| m.target == 1
+        && matches!(&m.message.message,
+        Some(server_message::Message::PlayerJoined(j)) if j.user_id == "invited-b")));
+    assert!(out.iter().all(|m| !matches!(&m.message.message,
+        Some(server_message::Message::PlayerJoined(j)) if j.user_id == "guest")));
+
+    policy.unavailable.store(true, Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(9)).await;
+    let admissions = server.avatar_admissions.as_mut().unwrap();
+    let instant = tokio::time::Instant::now();
+    assert!(admissions.expire(instant).is_empty());
+    admissions.schedule(instant);
+    for _ in 0..3 {
+        assert!(admissions.completed().await.is_none());
+    }
+    tokio::time::advance(Duration::from_secs(1)).await;
+    for peer in admissions.expire(tokio::time::Instant::now()) {
+        server.suspend_avatar(peer);
+    }
+    assert!(server.board.try_read(1).is_none());
+    assert!(server.board.try_read(2).is_none());
+    assert!(server.avatar_departures.iter().any(|m| m.target == 1
+        && matches!(&m.message.message,
+        Some(server_message::Message::PlayerLeft(left)) if left.subject_id == 2)));
+    assert!(server.simulate(now + 10_200).iter().all(|m| !matches!(
+        &m.message.message,
+        Some(server_message::Message::PlayerJoined(_))
+    )));
+}
+
 #[test]
 fn gameplay_from_unauthenticated_peer_is_ignored() {
     let mut srv = PulseServer::new();

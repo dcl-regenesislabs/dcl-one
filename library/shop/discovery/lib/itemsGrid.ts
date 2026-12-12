@@ -35,6 +35,8 @@ export function itemsPageRequest(key: readonly unknown[] | null, page: number) {
 
 export type ItemsGridScope = {
   contracts?: string[];
+  /** Single items (`<contract>-<itemId>`) the page lists besides its contracts' items; only the listings feed takes them. */
+  itemIds?: string[];
   hideNames?: boolean;
   lockStatus?: FilterStatus;
   /** Whether resales may show (market/access.tsx); off, the grid lists primary sales only, as the old shop. */
@@ -83,7 +85,7 @@ export type ItemsFilterState = ReturnType<typeof itemsFilterDefaults>;
 
 export const dealsRequestedIn = (searchParams: FilterParams, creatorSales: boolean): boolean => creatorSales && searchParams.get("deals") === "true";
 
-export function itemsGrid(filterState: ItemsFilterState, q: string, creatorSales: boolean, { contracts, hideNames = false, lockStatus, marketplace = false }: ItemsGridScope = {}) {
+export function itemsGrid(filterState: ItemsFilterState, q: string, creatorSales: boolean, { contracts, itemIds, hideNames = false, lockStatus, marketplace = false }: ItemsGridScope = {}) {
   const { subCategory, rarities, priceMin, priceMax, smart, sort } = filterState;
   const defaultStatus = defaultStatusFor(!!q);
   const bodyShape = ["male", "female", "unisex"].includes(filterState.bodyShape) ? filterState.bodyShape : "all";
@@ -94,7 +96,7 @@ export function itemsGrid(filterState: ItemsFilterState, q: string, creatorSales
   const offered = CATEGORIES.map((c) => c.key).filter((key) => !(hideNames && key === "names"));
   const category = offered.includes(filterState.category) ? filterState.category : "all";
   const status: FilterStatus = lockStatus ?? (STATUSES.includes(filterState.status as FilterStatus) ? (filterState.status as FilterStatus) : defaultStatus);
-  const selectsNothing = contracts !== undefined && contracts.length === 0;
+  const selectsNothing = contracts !== undefined && contracts.length === 0 && !itemIds?.length;
   // A deal is a discount on a listing, so every deal is on sale: Deals reads the listings feed whatever Status says,
   // which matters while searching, where Status defaults to All (upstream's shop#575). The full catalogue cannot
   // filter by discount, so routing there dropped the filter. Deals with Not for Sale selects nothing.
@@ -126,6 +128,8 @@ export function itemsGrid(filterState: ItemsFilterState, q: string, creatorSales
     discounted: deals || undefined,
     listingType: (marketplace ? listingType : "primary") as "primary" | "secondary" | undefined,
     contractAddresses: selectedContracts?.length ? selectedContracts : undefined,
+    // The feed unions them with the contracts' items.
+    itemIds: itemIds?.length ? itemIds : undefined,
     creators: creators.length ? creators : undefined,
     ...emote,
   };

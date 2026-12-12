@@ -27,7 +27,8 @@ export type NamesHubProps = NamesPageProps & { client?: ShopClient };
 export default function NamesHub(props: NamesHubProps) {
   const [params, setParams] = useSearchParams();
   // While the access is pending a resale link waits, rather than mounting the claim page (its SEO and reads) first.
-  const access = useMarketplaceAccess();
+  // NAME resales settle on Ethereum, which only a web3 wallet can pay gas on.
+  const access = useMarketplaceAccess("web3");
   const auth = useChromeAuth();
   const asked = params.get("section") === "resale";
   const section: ShopNamesSection = access === "on" && asked ? "resale" : "unique";
@@ -62,7 +63,12 @@ export default function NamesHub(props: NamesHubProps) {
         {section === "resale" ? (
           <NamesBrowse client={props.client} />
         ) : (
-          <NamesPage avatar={auth.signedIn ? auth.bodyUrl : undefined} {...props} modal={{ ...props.modal, iapMode }} />
+          <NamesPage
+            avatar={auth.signedIn ? auth.bodyUrl : undefined}
+            account={auth.signedIn && auth.account ? auth.account : undefined}
+            {...props}
+            modal={{ ...props.modal, iapMode }}
+          />
         )}
       </div>
     </div>

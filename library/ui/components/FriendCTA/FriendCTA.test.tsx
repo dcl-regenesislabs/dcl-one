@@ -29,6 +29,13 @@ describe('FriendCTA', () => {
       expect(ref.current).toBe(screen.getByTestId('cta'))
     })
 
+    it('marks the fixed width only when asked for it', () => {
+      const { rerender } = render(<FriendCTA status="sent" />)
+      expect(screen.getByRole('button')).not.toHaveAttribute('data-fixed-width')
+      rerender(<FriendCTA status="sent" fixedWidth />)
+      expect(screen.getByRole('button')).toHaveAttribute('data-fixed-width')
+    })
+
     it('renders on the server without a browser', () => {
       expect(renderToString(<FriendCTA status="friend" viewport="mobile" />)).toContain(
         'data-viewport="mobile"'

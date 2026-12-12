@@ -1,0 +1,15 @@
+[Unit]
+Description=Update the Genesis City satellite map after scene deployments
+
+[Service]
+Type=exec
+NoNewPrivileges=yes
+ProtectSystem=full
+EnvironmentFile=%h/.config/dcl-one/satellite-map.env
+ExecStart=/usr/bin/env python3 /opt/dcl-one/tooling/satellite-map-publisher.py --root ${MAP_DIRECTORY} --realm ${REALM_ORIGIN} --content-server ${CONTENT_URL} --capture-image ${CAPTURE_IMAGE} --capture-network ${CAPTURE_NETWORK} watch
+Restart=on-failure
+RestartSec=15s
+UMask=0022
+
+[Install]
+WantedBy=default.target

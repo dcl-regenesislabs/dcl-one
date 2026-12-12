@@ -19,7 +19,7 @@ const keys: KeyElement[] = [
   { name: "hero.title", selector: HERO_H1 },
   // dcl-one renders both layouts: the harness keeps the visible matches, so the first "Download for <OS>" link
   // (download/DownloadActions.tsx) or App Store badge is the Hero's, and the last of each Come Hang Out's.
-  { name: "hero.cta", selector: { reference: "xpath=(//main//a[contains(@href,'landing-hero') or contains(@href,'apps.apple.com')])[1]", "dcl-one": "xpath=//main//a[starts-with(normalize-space(),'Download for')] || xpath=//main//a[@aria-label='Download on the App Store']" } },
+  { name: "hero.cta", selector: { reference: "xpath=(//main//a[contains(@href,'landing-hero') or contains(@href,'apps.apple.com')])[1]", "dcl-one": "xpath=//main//a[starts-with(normalize-space(),'Download for')] || xpath=//main//a[contains(@href,'apps.apple.com')]" } },
   // The Epic button is the desktop Hero's only (sites Hero.tsx isDesktop; dcl-one .heroDesktop, hidden under 991px).
   { name: "hero.cta.epic", selector: { reference: "xpath=//main//a[contains(@href,'store.epicgames.com')][1]", "dcl-one": 'main a[href*="store.epicgames.com"]' }, absentOn: "mobile" },
   { name: "whatson.title", selector: heading("Jump Into What's Happening") },
@@ -34,7 +34,7 @@ const keys: KeyElement[] = [
   { name: "rituals.title", selector: heading("Your Weekly Rituals") },
   { name: "rituals.card", selector: { reference: `${after("Your Weekly Rituals", "")}//button[string-length(normalize-space())=0 and not(@aria-label) and .//img]`, "dcl-one": `${after("Your Weekly Rituals", "")}//a[.//img]` }, max: 5 },
   { name: "banner.title", selector: heading("Come Hang Out") },
-  { name: "banner.cta", selector: { reference: "xpath=(//main//a[contains(@href,'place=come-hang-out') or contains(@href,'apps.apple.com')])[last()]", "dcl-one": "xpath=(//main//a[starts-with(normalize-space(),'Download for')])[last()] || xpath=(//main//a[@aria-label='Download on the App Store'])[last()]" } },
+  { name: "banner.cta", selector: { reference: "xpath=(//main//a[contains(@href,'place=come-hang-out') or contains(@href,'apps.apple.com')])[last()]", "dcl-one": "xpath=(//main//a[starts-with(normalize-space(),'Download for')])[last()] || xpath=(//main//a[contains(@href,'apps.apple.com')])[last()]" } },
 ];
 
 /**

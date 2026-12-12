@@ -931,9 +931,9 @@ pub fn unified_trades_cte(now_p: &str, since_p: &str) -> String {
     unified_trades_cte_of(now_p, since_p, None)
 }
 
-/// [`unified_trades_cte`]; with `contracts_p` (a bound `text[]`), only the
-/// trades that sell from those contracts, as a semi-join that stays hashed
-/// whatever the array's length.
+/// [`unified_trades_cte`]; with `contracts_p` (a `text[]` parameter or
+/// expression), only the trades that sell from those contracts, as a
+/// semi-join that stays hashed whatever the array's length.
 pub fn unified_trades_cte_of(now_p: &str, since_p: &str, contracts_p: Option<&str>) -> String {
     unified_trades_cte_for_listing(now_p, since_p, contracts_p, None, None)
 }
@@ -1366,8 +1366,9 @@ pub(super) fn unified_trades_cte_for_offer_keys(
     )
 }
 
-/// What `unified_trades` sells from: the contracts of a bound `text[]`, and
-/// the item keys of [`ItemKeysSql`]; each, when given, a restriction.
+/// What `unified_trades` sells from: the contracts of a `text[]` parameter
+/// or expression, and the item keys of [`ItemKeysSql`]; each, when given, a
+/// restriction.
 #[derive(Clone, Copy, Default)]
 struct TradeScope<'a> {
     contracts: Option<&'a str>,
@@ -1831,6 +1832,29 @@ fn listing_contracts(f: &CatalogFilters) -> Vec<String> {
         .collect()
 }
 
+/// The contracts that bound the order aggregation, as a `text[]` expression:
+/// [`listing_contracts`] bound as given, else, for a filter that names item
+/// URNs, the contracts of the items holding those URNs in any of their
+/// spellings ([`expand_urn_network_forms`]): an uncorrelated subquery on the
+/// `urn` key, evaluated once where it appears (once per trade leg and per
+/// legacy network branch). `None` leaves the aggregation unbounded. Every
+/// row the page can return is an item of one of these contracts, and an
+/// item's aggregated orders all sell from its own contract, so the bound
+/// changes no row the page returns.
+fn bind_listing_contracts(b: &mut Builder, f: &CatalogFilters) -> Option<String> {
+    let contracts = listing_contracts(f);
+    if !contracts.is_empty() {
+        return Some(b.bind_strings(&contracts));
+    }
+    if f.urns.is_empty() {
+        return None;
+    }
+    let urns = b.bind_strings(&expand_urn_network_forms(&f.urns));
+    Some(format!(
+        "ARRAY(SELECT DISTINCT i.contract_address::text FROM shop.items i WHERE i.urn = ANY({urns}::text[]))"
+    ))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LegacyRows {
     Book,
@@ -1849,8 +1873,11 @@ fn build_legacy_orders_cte(
     page_first: bool,
     rows: LegacyRows,
 ) {
-    let contracts = listing_contracts(f);
-    let contracts = (!page_first && !contracts.is_empty()).then(|| b.bind_strings(&contracts));
+    let contracts = if page_first {
+        None
+    } else {
+        bind_listing_contracts(b, f)
+    };
     let min = f.min_price.as_ref().map(|v| b.bind_string(v.clone()));
     let max = f.max_price.as_ref().map(|v| b.bind_string(v.clone()));
     // Ranking by resale inputs probes the whole Polygon book. Read the
@@ -2057,15 +2084,9 @@ fn build_projected_orders_cte(
         ProjectedRows::All => {
             let nets: Vec<String> = books.nets.iter().map(|n| n.db_name().to_owned()).collect();
             let nets = b.bind_strings(&nets);
-            let contracts = listing_contracts(f);
-            let contracts = if contracts.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " AND q.contract = ANY({}::text[])",
-                    b.bind_strings(&contracts)
-                )
-            };
+            let contracts = bind_listing_contracts(b, f)
+                .map(|contracts| format!(" AND q.contract = ANY({contracts}::text[])"))
+                .unwrap_or_default();
             format!("{select} WHERE q.network = ANY({nets}::text[]){contracts} AND {live}")
         }
         ProjectedRows::Candidates => books
@@ -2947,8 +2968,7 @@ fn build_catalog_page_query(
     if is_v2 {
         let now_p = b.bind_time(now);
         let since_p = b.bind_opt_time(since);
-        let contracts = listing_contracts(f);
-        let contracts_p = (!contracts.is_empty()).then(|| b.bind_strings(&contracts));
+        let contracts_p = bind_listing_contracts(&mut b, f);
         b.push(&unified_trades_cte_of(
             &now_p,
             &since_p,
@@ -3383,7 +3403,11 @@ async fn catalog_scope(
                     .is_none_or(|network| network.db_name() == net.db_name())
         })
         .collect();
-    if !f.contract_addresses.is_empty() || !f.ids.is_empty() || f.item_id.is_some() {
+    if !f.contract_addresses.is_empty()
+        || !f.ids.is_empty()
+        || f.item_id.is_some()
+        || !f.urns.is_empty()
+    {
         let mut b = Builder::new();
         b.push("SELECT DISTINCT items.network");
         catalog_item_joins(&mut b, false);
@@ -3778,6 +3802,69 @@ pub(super) async fn fixture_catalog_page(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A page that names items by URN bounds both order aggregates, the
+    /// off-chain trades and the legacy book (or its projected rows), to the
+    /// contracts of the URNs' items. A contract filter, when given too, is
+    /// the bound instead.
+    #[test]
+    fn a_page_by_urn_bounds_its_order_aggregates_to_the_urns_contracts() {
+        let build = |is_v2: bool, projected: bool, query: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = query
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let f = parse_catalog_filters(&pairs).unwrap();
+            let mut scope = CatalogScope::new(Catalogue::Mainnet, vec![ChainNet::Matic]);
+            scope.reads_book = true;
+            scope.projected = projected;
+            scope.v3_mints = scope.nets.clone();
+            scope.v3_resales = scope.nets.clone();
+            let now = chrono::Utc::now().naive_utc();
+            build_catalog_page_query(&f, is_v2, now, None, false, Some(&scope), None).0
+        };
+        let page = |query: &[(&str, &str)]| build(true, false, query);
+        let contract = "0x0000000000000000000000000000000000000001";
+        let urn = format!("urn:decentraland:matic:collections-v2:{contract}:0");
+        let of_urns =
+            "ARRAY(SELECT DISTINCT i.contract_address::text FROM shop.items i WHERE i.urn = ANY(";
+        let sql = page(&[
+            ("urn", urn.as_str()),
+            ("network", "MATIC"),
+            ("isOnSale", "true"),
+            ("first", "1"),
+        ]);
+        let book = sql.split("legacy_orders AS (").nth(1).unwrap();
+        assert!(
+            book.contains(&format!("o.contract_address = ANY({of_urns}")),
+            "{sql}"
+        );
+        // Every trade leg the same page by ID bounds, and only those.
+        let id = format!("{contract}-0");
+        let by_id = page(&[("id", id.as_str()), ("isOnSale", "true"), ("first", "1")]);
+        let legs = by_id.matches("IN (SELECT unnest($").count();
+        assert!(legs > 0, "{by_id}");
+        assert_eq!(
+            sql.matches(&format!("IN (SELECT unnest({of_urns}")).count(),
+            legs,
+            "{sql}"
+        );
+        assert_eq!(sql.matches("IN (SELECT unnest(").count(), legs, "{sql}");
+        let sql = build(false, true, &[("urn", urn.as_str()), ("isOnSale", "true")]);
+        assert!(
+            sql.contains(&format!("q.contract = ANY({of_urns}")),
+            "projected rows: {sql}"
+        );
+        let sql = page(&[
+            ("urn", urn.as_str()),
+            ("contractAddress", contract),
+            ("isOnSale", "true"),
+        ]);
+        assert!(!sql.contains(of_urns), "{sql}");
+        assert!(sql.contains("o.contract_address = ANY($"), "{sql}");
+        let sql = page(&[("network", "MATIC"), ("isOnSale", "true")]);
+        assert!(!sql.contains("o.contract_address = ANY("), "{sql}");
+    }
 
     #[tokio::test]
     async fn pick_revision_does_not_accept_an_old_inflight_fill_and_keeps_outage_fallback() {

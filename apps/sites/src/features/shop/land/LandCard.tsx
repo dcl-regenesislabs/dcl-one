@@ -2,12 +2,15 @@
 // (formatWeiToAssetCard)}, webapp/src/components/AssetCard/{ParcelTags,EstateTags}/*.tsx (the LAND badges
 // of the browse card)
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
+import { useMemo } from "react";
 import { ShopLandCard, ChromeLink } from "@dcl/one-ui";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { nodeMapImage } from "@web-core/thumbnail";
-import { landData } from "@shop/land/api";
+import { landData, landParcels } from "@shop/land/api";
 import { isRentalOpen, maxPriceOfPeriods } from "@shop/land/rentalTerms";
+import { EnsureQueryClient } from "../market/components/kit";
+import { useLandAerial } from "./satelliteImagery";
 
 export function landHref(result: NftResult): string {
   return `/shop/token/${result.nft.contractAddress.toLowerCase()}/${result.nft.tokenId}`;
@@ -33,8 +36,18 @@ export function cardManaAmount(n: number): string {
   return COMPACT.format(n);
 }
 
-export default function LandCard({ result, position }: { result: NftResult; position?: number }) {
+export default function LandCard(props: { result: NftResult; position?: number }) {
+  return (
+    <EnsureQueryClient>
+      <ResultCard {...props} />
+    </EnsureQueryClient>
+  );
+}
+
+function ResultCard({ result, position }: { result: NftResult; position?: number }) {
   const { nft, order } = result;
+  const parcels = useMemo(() => landParcels(result), [result]);
+  const aerial = useLandAerial(parcels);
   const rental = isRentalOpen(result.rental) ? result.rental : null;
   const onSale = order && order.status === "open" ? order : null;
   const d = landData(result);
@@ -43,5 +56,5 @@ export default function LandCard({ result, position }: { result: NftResult; posi
   return <ShopLandCard name={nft.name} href={landHref(result)} linkLabel={`${nft.name}, ${landBadge(result)}`} linkComponent={ChromeLink}
     image={nft.image ? nodeMapImage(nft.image) : undefined} position={position} network={network}
     sale={onSale ? cardManaText(onSale.price) : undefined} rent={rental ? cardManaText(maxPriceOfPeriods(rental)) : undefined} location={location}
-    kind={d.kind === "estate" ? "estate" : "parcel"} />;
+    kind={d.kind === "estate" ? "estate" : "parcel"} aerial={aerial} />;
 }

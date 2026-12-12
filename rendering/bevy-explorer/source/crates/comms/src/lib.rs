@@ -13,6 +13,11 @@ mod gait;
 pub mod global_crdt;
 #[cfg(feature = "livekit")]
 pub mod livekit;
+/// Publishes the messages queued on the LiveKit rooms; without LiveKit there is none to publish.
+#[cfg(feature = "livekit")]
+pub use livekit::room::plugin::process_network_message as publish_outgoing_messages;
+#[cfg(not(feature = "livekit"))]
+pub fn publish_outgoing_messages() {}
 pub mod moderation;
 mod movement_animation;
 pub mod nearby_mutes;
@@ -101,14 +106,36 @@ pub mod chat_marker_things {
     pub const ALL: [char; 3] = [EMOTE, '␑', '␆'];
 }
 
-pub struct CommsPlugin;
+/// The local state shared by scene runners with and without network transports.
+/// Offline renderers install only this plugin and never start account or room services.
+pub struct LocalSceneCommsPlugin;
 
-impl Plugin for CommsPlugin {
+impl Plugin for LocalSceneCommsPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<SetCurrentScene>()
             .init_resource::<SceneRoomConnection>()
             .init_resource::<SceneAdmission>()
             .init_resource::<ServerSceneRooms>()
+            .init_resource::<MicState>()
+            .init_resource::<global_crdt::NearbyPanning>()
+            .init_resource::<nearby_mutes::NearbyMutes>()
+            .init_resource::<profile::CurrentUserProfile>()
+            .add_event::<common::structs::PreviewCommand>()
+            .add_event::<common::structs::PlayerTeleported>()
+            .add_event::<common::runtime_analytics::RuntimeAnalytics>()
+            .add_plugins((
+                GlobalCrdtPlugin,
+                chat_reaction::ChatReactionPlugin,
+                scene_topics::SceneTopicsPlugin,
+            ));
+    }
+}
+
+pub struct CommsPlugin;
+
+impl Plugin for CommsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(LocalSceneCommsPlugin)
             .init_resource::<DisableSceneRoomGatekeeper>()
             .insert_resource(SceneRoomAdapterOverride(
                 std::env::var("DCL_SCENE_ROOM_ADAPTER").ok(),
@@ -121,13 +148,10 @@ impl Plugin for CommsPlugin {
             SignedLoginPlugin,
             ArchipelagoPlugin,
             BroadcastPositionPlugin,
-            GlobalCrdtPlugin,
-            chat_reaction::ChatReactionPlugin,
             UserProfilePlugin,
             PreviewPlugin,
             automation::CommsAutomationPlugin,
             nearby_mutes::NearbyMutesPlugin,
-            scene_topics::SceneTopicsPlugin,
             speaking::SpeakingPlugin,
         ));
 
@@ -137,9 +161,6 @@ impl Plugin for CommsPlugin {
             private_chat::PrivateChatPlugin,
             voice_chat::VoiceChatPlugin,
         ));
-        app.init_resource::<MicState>()
-            .init_resource::<global_crdt::NearbyPanning>();
-
         // Pulse movement transport. Inert until a `pulse::plugin::PulseConfig` resource is
         // inserted; the driver (native ENet thread / wasm no-op) is selected at compile time.
         app.add_plugins(pulse::plugin::PulsePlugin);
@@ -275,6 +296,13 @@ pub trait Broadcast: Send + Sync {
         let _ = ctx;
         None
     }
+    /// Whether a client also sends this, when it targets Pulse alone, to the scene's
+    /// `authoritative-server` on every LiveKit room. Only profile announcements: the server
+    /// consumes them from a room, while it reads avatar state from Pulse and drops it from byte
+    /// transports (`global_crdt::process_transport_updates`).
+    fn copy_to_auth_server(&self) -> bool {
+        false
+    }
 }
 
 /// The trivial carrier: already-encoded rfc4 bytes. Byte-only senders encode upfront (via the
@@ -408,6 +436,10 @@ impl Broadcast for rfc4::AnnounceProfileVersion {
             kind: FrameKind::Control,
         })
     }
+
+    fn copy_to_auth_server(&self) -> bool {
+        true
+    }
 }
 
 /// A local profile update. Dual-representation: byte transports get the full rfc4 `ProfileResponse`
@@ -443,6 +475,10 @@ impl Broadcast for ProfileUpdate {
             reliability: PulseReliability::Reliable,
             kind: FrameKind::Control,
         })
+    }
+
+    fn copy_to_auth_server(&self) -> bool {
+        true
     }
 }
 
@@ -507,12 +543,28 @@ pub fn broadcast<'a, B: Broadcast + Clone + 'static>(
     unreliable: bool,
     message: B,
 ) {
-    // Avatar state that rides Pulse still has to reach the LiveKit `authoritative-server` participant
-    // (scene room / a LiveKit realm island) while it has no Pulse feed. So a Pulse-targeted broadcast
-    // also fans a copy out to the auth server on every LiveKit transport (a no-op where no such
-    // participant exists), targeted at the auth server alone: human peers already get avatar state
-    // via Pulse. Client only: a server is the auth server. Temporary.
-    let auth_server_fanout = !common::structs::server_mode()
+    broadcast_as(
+        transports,
+        target,
+        unreliable,
+        message,
+        common::structs::server_mode(),
+    );
+}
+
+/// [`broadcast`] for a client (`server == false`) or a server. A client also sends a Pulse-only
+/// message that [`Broadcast::copy_to_auth_server`] names to the `authoritative-server` on every
+/// LiveKit room (a no-op where none is in it); human peers get it from Pulse. A server is the
+/// auth server and sends no copy.
+fn broadcast_as<'a, B: Broadcast + Clone + 'static>(
+    transports: impl Iterator<Item = &'a Transport>,
+    target: BroadcastTarget,
+    unreliable: bool,
+    message: B,
+    server: bool,
+) {
+    let auth_server_copy = !server
+        && message.copy_to_auth_server()
         && target.contains(BroadcastTarget::PULSE)
         && !target.contains(BroadcastTarget::LIVEKIT);
 
@@ -524,8 +576,7 @@ pub fn broadcast<'a, B: Broadcast + Clone + 'static>(
                 recipient: NetworkMessageRecipient::All,
                 topic: None,
             });
-        } else if auth_server_fanout && BroadcastTarget::LIVEKIT.includes(&transport.transport_type)
-        {
+        } else if auth_server_copy && BroadcastTarget::LIVEKIT.includes(&transport.transport_type) {
             let _ = transport.sender.try_send(NetworkMessage {
                 message: Box::new(message.clone()),
                 unreliable,
@@ -969,5 +1020,181 @@ mod scene_room_metadata_tests {
         assert_eq!(meta["realm"]["serverName"], "w.dcl.eth");
         assert_eq!(meta["secret"], "s3cret");
         assert!(meta.get("deviceIdentifier").is_none());
+    }
+}
+
+#[cfg(test)]
+mod broadcast_tests {
+    use tokio::sync::mpsc::{self, Receiver};
+
+    use super::*;
+
+    /// A client's or server's transports: the realm's Pulse, a LiveKit room and the websocket
+    /// dev server, each with the receiving end of its outgoing channel.
+    struct Transports {
+        transports: Vec<Transport>,
+        pulse: Receiver<NetworkMessage>,
+        livekit: Receiver<NetworkMessage>,
+        websocket: Receiver<NetworkMessage>,
+    }
+
+    fn transports() -> Transports {
+        let context = Entity::PLACEHOLDER;
+        let transport = |transport_type| {
+            let (sender, receiver) = mpsc::channel(16);
+            (
+                Transport {
+                    transport_type,
+                    sender,
+                    control: None,
+                    context,
+                },
+                receiver,
+            )
+        };
+        let (pulse, pulse_rx) = transport(TransportType::Pulse);
+        let (livekit, livekit_rx) = transport(TransportType::Livekit);
+        let (websocket, websocket_rx) = transport(TransportType::WebsocketRoom);
+        Transports {
+            transports: vec![pulse, livekit, websocket],
+            pulse: pulse_rx,
+            livekit: livekit_rx,
+            websocket: websocket_rx,
+        }
+    }
+
+    impl Transports {
+        fn send<B: Broadcast + Clone + 'static>(&self, message: B, server: bool) {
+            broadcast_as(
+                self.transports.iter(),
+                BroadcastTarget::PULSE,
+                false,
+                message,
+                server,
+            );
+        }
+    }
+
+    /// Each queued message's recipient and the rfc4 message it carries on a byte transport.
+    fn drain(
+        receiver: &mut Receiver<NetworkMessage>,
+    ) -> Vec<(NetworkMessageRecipient, Option<rfc4::packet::Message>)> {
+        std::iter::from_fn(|| receiver.try_recv().ok())
+            .map(|sent| {
+                let message = sent
+                    .message
+                    .to_rfc4()
+                    .and_then(|bytes| rfc4::Packet::decode(bytes.as_slice()).ok())
+                    .and_then(|packet| packet.message);
+                (sent.recipient, message)
+            })
+            .collect()
+    }
+
+    fn movement() -> rfc4::Movement {
+        rfc4::Movement {
+            position_x: 12.0,
+            position_y: 1.0,
+            position_z: -3.0,
+            ..Default::default()
+        }
+    }
+
+    fn emote(stopping: bool) -> Emote {
+        Emote {
+            urn: "wave".to_owned(),
+            incremental_id: 1,
+            timestamp: 0.0,
+            duration_ms: Some(2_000),
+            stopping,
+            mask: EmoteMask::default(),
+        }
+    }
+
+    fn profile_update() -> ProfileUpdate {
+        ProfileUpdate {
+            serialized_profile: "{}".to_owned(),
+            base_url: "https://example.com/content/contents/".to_owned(),
+            version: 7,
+        }
+    }
+
+    /// A server of this engine reads avatar state from Pulse and drops it from byte transports,
+    /// so a client's movement and emotes go to Pulse alone: no copy on any LiveKit room.
+    #[test]
+    fn a_clients_avatar_state_goes_to_pulse_alone() {
+        let mut client = transports();
+        client.send(movement(), false);
+        client.send(emote(false), false);
+        client.send(emote(true), false);
+
+        let pulse = drain(&mut client.pulse);
+        assert_eq!(pulse.len(), 3);
+        assert!(pulse
+            .iter()
+            .all(|(recipient, _)| matches!(recipient, NetworkMessageRecipient::All)));
+        assert!(drain(&mut client.livekit).is_empty());
+        assert!(drain(&mut client.websocket).is_empty());
+    }
+
+    /// The server consumes profile announcements from its room, so a client still sends them to
+    /// the auth server on LiveKit, to it alone, as well as to Pulse.
+    #[test]
+    fn a_clients_profile_announcements_also_go_to_the_auth_server() {
+        let mut client = transports();
+        client.send(rfc4::AnnounceProfileVersion { profile_version: 7 }, false);
+        client.send(profile_update(), false);
+
+        assert_eq!(drain(&mut client.pulse).len(), 2);
+        let livekit = drain(&mut client.livekit);
+        assert!(matches!(
+            &livekit[..],
+            [
+                (
+                    NetworkMessageRecipient::AuthServer,
+                    Some(rfc4::packet::Message::ProfileVersion(
+                        rfc4::AnnounceProfileVersion { profile_version: 7 }
+                    ))
+                ),
+                (
+                    NetworkMessageRecipient::AuthServer,
+                    Some(rfc4::packet::Message::ProfileResponse(_))
+                ),
+            ]
+        ));
+        assert!(drain(&mut client.websocket).is_empty());
+    }
+
+    /// A server is the auth server: it sends nothing to one.
+    #[test]
+    fn a_server_sends_no_auth_server_copy() {
+        let mut server = transports();
+        server.send(movement(), true);
+        server.send(emote(false), true);
+        server.send(rfc4::AnnounceProfileVersion { profile_version: 7 }, true);
+        server.send(profile_update(), true);
+
+        assert_eq!(drain(&mut server.pulse).len(), 4);
+        assert!(drain(&mut server.livekit).is_empty());
+        assert!(drain(&mut server.websocket).is_empty());
+    }
+
+    /// A message aimed at LiveKit itself goes to the whole room, once, never as a copy.
+    #[test]
+    fn a_livekit_target_sends_one_message_to_the_room() {
+        let mut client = transports();
+        broadcast_as(
+            client.transports.iter(),
+            BroadcastTarget::PULSE | BroadcastTarget::LIVEKIT,
+            false,
+            rfc4::AnnounceProfileVersion { profile_version: 7 },
+            false,
+        );
+
+        assert!(matches!(
+            &drain(&mut client.livekit)[..],
+            [(NetworkMessageRecipient::All, Some(_))]
+        ));
+        assert_eq!(drain(&mut client.pulse).len(), 1);
     }
 }

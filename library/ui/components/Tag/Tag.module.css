@@ -214,6 +214,27 @@
     height: 100%;
   }
 
+  /* Figma item-category-tag, viewport=mobile: 24px with a 14px icon. */
+  .root[data-variant='item'][data-viewport='mobile'] {
+    height: 24px;
+  }
+
+  .root[data-variant='item'][data-viewport='mobile'] .itemIcon {
+    width: 14px;
+    height: 14px;
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    .root[data-variant='item'][data-viewport='responsive'] {
+      height: 24px;
+    }
+
+    .root[data-variant='item'][data-viewport='responsive'] .itemIcon {
+      width: 14px;
+      height: 14px;
+    }
+  }
+
   .root[data-appearance='overlay'] {
     gap: var(--dcl-space-4);
     height: 32px;
@@ -300,15 +321,27 @@
    * body/sm-strong in text/primary; `secondary` is body/sm regular in text/secondary. The `light` surface is white at
    * 10%, `dark` black at 40%, and `none` has none. */
   .root[data-variant='label'] {
+    gap: var(--dcl-space-4);
     min-height: var(--dcl-space-24);
     padding: 0 var(--dcl-space-8);
     border-radius: var(--dcl-radius-sm);
     line-height: 1.5;
   }
 
+  /* The tag's icon (Figma's icon on): 16px in the 24px tag, 18px in the 26px one. */
+  .root[data-variant='label'] .itemIcon {
+    width: 16px;
+    height: 16px;
+  }
+
   @media (min-width: 1024px) {
     .root[data-variant='label'] {
       min-height: 26px;
+    }
+
+    .root[data-variant='label'] .itemIcon {
+      width: 18px;
+      height: 18px;
     }
   }
 
@@ -368,6 +401,8 @@
 
     /* Their own fill and text colour outrank the plain root's: give them the system colours too. */
     .root[data-variant='item'],
+    .root[data-variant='label'],
+    .root[data-variant='label'][data-emphasis='secondary'],
     .root[data-appearance='overlay'] {
       background: Canvas;
       color: CanvasText;

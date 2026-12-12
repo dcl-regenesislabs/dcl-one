@@ -36,12 +36,12 @@
 //! frame of a standing idle clip (`BoothInstance::frozen`), so two runs of one payload
 //! frame the same silhouette. The in-world idle shifts its weight to one leg and is not used.
 //!
-//! Lighting is the Backpack preview's, not the photo booth's: no directional or spot
-//! light, no sky, no fog; the cameras carry the flat ambient light the Backpack's
-//! camera layer sets (`ambientBrightnessOverride: 5`, as `texture_camera` turns it into an
-//! `AmbientLight`) and the texture camera's own tonemapping and grading. The toon shader
-//! then draws the body in its base colour, flat, with a faint rim light and a shade only
-//! on surfaces turning down and away from the camera; the eyes, eyebrows and mouth take
+//! Lighting is flat, as the Backpack preview's is, not the photo booth's: no directional or
+//! spot light, no sky, no fog; the cameras carry a flat ambient light (the brightness
+//! `texture_camera` gives a scene's camera layer with an ambient override of 5) and the
+//! engine's tonemapping, grading and bloom, which the Backpack's camera leaves out. The toon
+//! shader then draws the body in its base colour, flat, with a faint rim light and a shade
+//! only on surfaces turning down and away from the camera; the eyes, eyebrows and mouth take
 //! the shader's fixed facial ambient (see `toon.wgsl`).
 //!
 //! The realm defaults to `DCL_PEER_BASE`, else `baseUrl` without its `/content`; the content
@@ -266,11 +266,10 @@ fn ortho(height: f32, distance: f32) -> Projection {
     .into()
 }
 
-/// The ambient brightness override the Backpack preview's camera layer sets
-/// (`avatarPreview.tsx`: `ambientBrightnessOverride: 5`). Turned into a brightness as
-/// `texture_camera` does, it is far above one light unit, so the toon shader lights the avatar
-/// flat.
-const BACKPACK_AMBIENT_OVERRIDE: f32 = 5.0;
+/// The pictures' flat ambient light, as a camera layer's ambient brightness override. Turned
+/// into a brightness as `texture_camera` does for a scene's layer, it is far above one light
+/// unit, so the toon shader lights the avatar flat.
+const AMBIENT_OVERRIDE: f32 = 5.0;
 
 /// The size of a picture as the payload gives it, else `default`.
 fn picture_size(
@@ -381,7 +380,10 @@ fn main() -> AppExit {
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| root.clone());
 
-    init_runtime().unwrap();
+    if let Err(error) = init_runtime() {
+        eprintln!("avatar_render: failed to start the scene runtime: {error:#}");
+        return AppExit::from_code(EXIT_FAILED);
+    }
 
     let base_config: AppConfig = serialized_app_config();
     let final_config = AppConfig {
@@ -540,24 +542,24 @@ fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, config: Res<AppConfig>, mut com
             commands.spawn((
                 Camera3d::default(),
                 Camera {
-                    // as the Backpack's texture camera
+                    // as a texture camera
                     hdr: true,
                     clear_color: ClearColorConfig::Custom(Color::NONE),
                     target: RenderTarget::Image(shot.target.clone().into()),
                     ..default()
                 },
                 shot.projection.clone(),
-                // the Backpack's lighting: the texture camera's tonemapping and grading, and
-                // the flat ambient its layer sets; no light is spawned
+                // the engine's tonemapping, grading and bloom, and a flat ambient; no light is
+                // spawned
                 default_camera_components(),
-                // the colour is the global ambient colour, which the Backpack's layer takes and which
-                // is white unless a scene tints it. At this brightness the toon and mask shaders
+                // the colour is the global ambient colour, which a layer with no colour override
+                // takes and which is white unless a scene tints it. At this brightness the toon and mask shaders
                 // light every channel at one (`toon_light` saturates the ambient times 4 once a
                 // channel is above 0.05), so the colour does not change the picture
                 AmbientLight {
                     color: Color::WHITE,
                     brightness: texture_camera::layer_ambient_brightness(
-                        Some(BACKPACK_AMBIENT_OVERRIDE),
+                        Some(AMBIENT_OVERRIDE),
                         1.0,
                         config.graphics.ambient_brightness,
                     ),

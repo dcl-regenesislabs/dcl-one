@@ -1,0 +1,29 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+/* Figma's button height table, the one source for Button and ToggleIconTextButton: 56, 48, 40 and 32px on
+   desktop, 56, 52, 48 and 44px on mobile. It sets `--button-height`, which each composer reads. */
+@layer dcl.components {
+  .sized {
+    --button-height: 56px;
+  }
+  .sized[data-size='lg'] {
+    --button-mobile-height: 52px;
+    --button-height: 48px;
+  }
+  .sized[data-size='md'] {
+    --button-mobile-height: 48px;
+    --button-height: 40px;
+  }
+  .sized[data-size='sm'] {
+    --button-mobile-height: 44px;
+    --button-height: 32px;
+  }
+  .sized[data-viewport='mobile']:not([data-size='xl']) {
+    --button-height: var(--button-mobile-height);
+  }
+  @media (max-width: 767px), (pointer: coarse) {
+    .sized[data-viewport='responsive']:not([data-size='xl']) {
+      --button-height: var(--button-mobile-height);
+    }
+  }
+}

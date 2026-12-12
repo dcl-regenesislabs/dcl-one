@@ -1,5 +1,7 @@
 /* Source's Live Now panel: a lit purple card on desktop, an edge-to-edge band on phones. */
 .root {
+  --card-cap: 629px;
+  --row-card-width: min(var(--card-cap), max(300px, (100cqi - 48px) / 4));
   position: relative;
   margin-top: var(--dcl-space-32);
   padding: var(--dcl-space-32) var(--dcl-space-24);
@@ -46,34 +48,102 @@
   }
 }
 
-/* Room for the hover lift and glow inside the scroller. */
-/* Cards keep their own height (cover plus body), as source; stretching them to the tallest leaves
-   empty space under the by-line. */
-.track {
-  align-items: stretch;
-  justify-content: safe center;
-  gap: var(--dcl-space-16);
-  margin: calc(-1 * var(--dcl-space-24)) calc(-1 * var(--dcl-space-16))
-    calc(-1 * var(--dcl-space-16));
-  padding: var(--dcl-space-24) var(--dcl-space-16) var(--dcl-space-16);
-  scroll-padding-inline: var(--dcl-space-16);
+/* The rail is the container its cards size from. */
+.rail {
+  container-type: inline-size;
 }
 
 /* Four cards share a desktop row, each at least 300px and at most 629px, the design's large event card
-   (629 by 450 with its 16:9 cover), so one or two cards never grow a taller cover than the design's. */
-.slide {
+   (629 by 450 with its 16:9 cover), so one or two cards never grow a taller cover than the design's. Cards keep
+   their own height (cover plus body), as source; stretching them to the tallest leaves empty space under the
+   by-line. A row shorter than the rail is centred. The rail's own track rules are matched by class, so these
+   name the section too. */
+.root .slide {
   container-type: inline-size;
-  flex: 1 1 0;
-  /* The fluid minimum never passes the cap: on ultrawide screens a quarter row is wider than 629px. */
-  min-width: min(629px, max(300px, calc((100% - 48px) / 4)));
-  max-width: 629px;
-  scroll-snap-align: start;
+  flex: 1 0 auto;
+  /* The fluid width never passes the cap: on ultrawide screens a quarter row is wider than 629px. */
+  width: var(--row-card-width);
+  max-width: var(--card-cap);
+}
+
+.root .slide:first-child {
+  margin-left: auto;
+}
+
+.root .slide:last-child {
+  margin-right: auto;
 }
 
 @media (max-width: 767px) {
-  .slide {
-    flex: 0 0 100%;
-    min-width: 0;
+  .root .slide {
+    flex: 0 0 auto;
+    width: 100cqi;
     max-width: none;
+  }
+}
+
+/* Before the first response the rail can hold one large card or a row with pagination.
+   Keep room for either result. A hydrated rail already knows its contents. */
+.root:has(.reserved) {
+  container-type: inline-size;
+}
+
+.reserved {
+  --cover-height: calc(min(var(--card-cap), 100cqi) * 9 / 16);
+  --paged-cover-height: calc(var(--row-card-width) * 9 / 16);
+  --body-height: var(--dcl-space-96);
+  --pager-height: calc(var(--dcl-space-24) + 14px + var(--dcl-space-8));
+  min-height: calc(
+    var(--body-height) + max(var(--cover-height), var(--paged-cover-height) + var(--pager-height))
+  );
+}
+
+.placeholder {
+  display: block;
+  width: min(100%, var(--card-cap));
+  overflow: hidden;
+  background: var(--dcl-neutrals-onix);
+  margin-inline: auto;
+  border-radius: var(--dcl-radius-lg);
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  height: var(--cover-height);
+}
+
+.details {
+  height: var(--body-height);
+  padding-inline: var(--dcl-space-16);
+  display: grid;
+  align-content: center;
+  gap: var(--dcl-space-8);
+}
+
+.name {
+  width: 65%;
+  height: var(--dcl-space-16);
+}
+
+.host {
+  width: 35%;
+  height: var(--dcl-space-12);
+}
+
+@media (hover: none), (max-width: 767px) {
+  .reserved {
+    --body-height: 160px;
+  }
+}
+
+@media (max-width: 767px) {
+  .reserved {
+    --cover-height: 56.25cqi;
+    --paged-cover-height: var(--cover-height);
+  }
+
+  .placeholder {
+    width: 100%;
   }
 }

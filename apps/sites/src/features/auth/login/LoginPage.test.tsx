@@ -39,6 +39,11 @@ vi.mock("./magic", async (original) => ({
   ...(await original<typeof import("./magic")>()),
   startMagicSignIn: magic.start,
 }));
+const attribute = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/data/lib/catalyst/social/referrals", async (original) => ({
+  ...(await original<typeof import("@/data/lib/catalyst/social/referrals")>()),
+  attributeInvitedSignIn: attribute,
+}));
 
 const SIGNER = "0x4e9c4a2502fdf71e93ed8ed6ca9ddbd891d6f295";
 const assign = vi.fn();
@@ -78,6 +83,7 @@ beforeEach(() => {
     replace,
   });
   localStorage.clear();
+  sessionStorage.clear();
   setIdentity(null);
 });
 afterEach(() => {
@@ -216,9 +222,60 @@ describe("the sign-in page", () => {
       "Coinbase",
       "WalletConnect",
     ]);
-    // Without the extension MetaMask cannot be used, and the tooltip says why.
-    expect((within(grid).getByRole("button", { name: "MetaMask" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(grid).getByText(/install the MetaMask Browser Extension/)).toBeTruthy();
+    // Without the extension MetaMask cannot be used.
+    expect(within(grid).getByRole("button", { name: "MetaMask" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  describe("when the browser has no MetaMask and a keyboard reaches its option", () => {
+    it("should describe the option with the install tip while it has focus and close the tip on Escape", async () => {
+      const user = userEvent.setup();
+      page();
+      await user.click(screen.getByRole("button", { name: "More Options" }));
+      const metamask = screen.getByRole("button", { name: "MetaMask" });
+      // The closed tip is not in the page, so a screen reader does not read it with the option.
+      expect(screen.queryByText(/install the MetaMask Browser Extension/)).toBeNull();
+
+      while (document.activeElement !== metamask && document.activeElement !== document.body) await user.tab();
+      expect(document.activeElement).toBe(metamask);
+      const description = () =>
+        (metamask.getAttribute("aria-describedby") ?? "")
+          .split(" ")
+          .map((id) => document.getElementById(id)?.textContent ?? "")
+          .join(" ");
+      expect(description()).toMatch(/install the MetaMask Browser Extension/);
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(description()).not.toMatch(/install the MetaMask Browser Extension/);
+    });
+
+    it("should not describe an available option with its own name", async () => {
+      const user = userEvent.setup();
+      page();
+      await user.click(screen.getByRole("button", { name: "More Options" }));
+      const discord = screen.getByRole("button", { name: "Discord" });
+      while (document.activeElement !== discord && document.activeElement !== document.body) await user.tab();
+      expect(document.activeElement).toBe(discord);
+      expect(screen.getByRole("tooltip").textContent).toBe("Discord");
+      expect(discord.hasAttribute("aria-describedby")).toBe(false);
+    });
+
+    it("should open the install tip when the pointer rests on the option", async () => {
+      const user = userEvent.setup();
+      page();
+      await user.click(screen.getByRole("button", { name: "More Options" }));
+      await user.hover(screen.getByRole("button", { name: "MetaMask" }));
+      expect(screen.getByRole("tooltip").textContent).toMatch(/install the MetaMask Browser Extension/);
+    });
+
+    it("should not start a connection when the option is pressed", async () => {
+      const user = userEvent.setup();
+      page();
+      await user.click(screen.getByRole("button", { name: "More Options" }));
+      act(() => screen.getByRole("button", { name: "MetaMask" }).focus());
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 
   it("offers MetaMask beside Google once the browser carries it", () => {
@@ -1077,5 +1134,39 @@ describe("a device clock the sign-in relay disagrees with", () => {
       fireEvent.click(within(modal).getByRole("button", { name: "Continue" }));
     });
     expect(onSignedIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not attribute an already-signed-in visitor who opens /auth/login with a referrer", async () => {
+    const inviter = "0xabcdef0123456789abcdef0123456789abcdef01";
+    setIdentity({
+      signer: SIGNER,
+      ephemeral: { address: `0x${"c".repeat(40)}`, privateKey: `0x${"12".repeat(32)}` },
+      expiration: new Date(Date.now() + 86_400_000).toISOString(),
+      authChain: [],
+    });
+    await act(async () => {
+      render(<LoginPage redirectTo="/download" layoutVariant="two-options" magicApiKey={MAGIC_KEY} referrer={inviter} />);
+    });
+    expect(replace).toHaveBeenCalledWith("/download");
+    expect(attribute).not.toHaveBeenCalled();
+  });
+
+  it("attributes a fresh sign-in completed on LoginPage with the invite referrer before navigating", async () => {
+    const inviter = "0xabcdef0123456789abcdef0123456789abcdef01";
+    const freshIdentity: AuthIdentity = {
+      signer: SIGNER,
+      ephemeral: { address: `0x${"c".repeat(40)}`, privateKey: `0x${"12".repeat(32)}` },
+      expiration: new Date(Date.now() + 86_400_000).toISOString(),
+      authChain: [],
+    };
+    auth.verifyEmailSignIn.mockResolvedValueOnce(freshIdentity);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ timestamp: Date.now() }), { status: 200 })));
+    render(<LoginPage redirectTo="/download" layoutVariant="two-options" magicApiKey={MAGIC_KEY} referrer={inviter} />);
+    await openCodeModal();
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
+    });
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/download"));
+    expect(attribute).toHaveBeenCalledWith(freshIdentity, inviter);
   });
 });

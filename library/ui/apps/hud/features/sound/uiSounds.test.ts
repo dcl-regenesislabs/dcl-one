@@ -154,10 +154,50 @@ describe('HUD control sounds', () => {
     })
   })
 
-  it('a slider sounds as its value changes, and no other field does', () => {
+  describe('a button that says it equips or unequips', () => {
+    it('sounds the item going on or coming off, and highlights', () => {
+      expect(click('<button data-ui-sound="equip">EQUIP</button>', 'button')).toBe('backpackEquip')
+      expect(click('<span role="button" data-ui-sound="unequip">UNEQUIP</span>', 'span')).toBe('backpackUnequip')
+      expect(hover('<button data-ui-sound="unequip" aria-label="Unequip Hat"></button>', 'button')).toBe('buttonHover')
+      expect(click('<button data-ui-sound="equip" disabled>EQUIP</button>', 'button')).toBeNull()
+    })
+
+    it('sounds inside the card it belongs to, which presses as a button', () => {
+      const html = '<button aria-label="Cool Hat"><span class="art"></span><span role="button" data-ui-sound="equip">EQUIP</span></button>'
+      expect(click(html, '[role="button"]')).toBe('backpackEquip')
+      expect(click(html, '.art')).toBe('buttonPress')
+    })
+
+    it('is not read from a name, which may be the name of a creator\'s item', () => {
+      for (const label of ['Equip', 'EQUIP', 'Unequip', 'Unequip Hat']) {
+        expect(click(`<button aria-label="${label}"></button>`, 'button')).toBe('buttonPress')
+        expect(click(`<button>${label}</button>`, 'button')).toBe('buttonPress')
+      }
+    })
+  })
+
+  it('a map marker highlights and clicks with the sounds of the map', () => {
+    expect(hover('<button data-ui-sound="map"><img></button>', 'img')).toBe('mapHover')
+    expect(click('<button data-ui-sound="map"><img></button>', 'img')).toBe('mapClick')
+    expect(click('<button data-ui-sound="map" disabled></button>', 'button')).toBeNull()
+  })
+
+  it('a control whose press the feature sounds highlights, and its click is silent here', () => {
+    expect(hover('<button data-ui-sound="hover" aria-label="Zoom in"></button>', 'button')).toBe('buttonHover')
+    expect(click('<button data-ui-sound="hover" aria-label="Zoom in"></button>', 'button')).toBeNull()
+  })
+
+  it('a slider sounds as its value changes, and no other field does unless it says so', () => {
     expect(changeSound(at('<input type="range">', 'input'))).toBe('sliderStep')
     expect(changeSound(at('<input type="range" disabled>', 'input'))).toBeNull()
     expect(changeSound(at('<input type="text">', 'input'))).toBeNull()
     expect(changeSound(at('<input type="checkbox">', 'input'))).toBeNull()
+  })
+
+  it('a search field sounds as its text changes', () => {
+    expect(changeSound(at('<input type="text" data-ui-sound="typing">', 'input'))).toBe('searchInput')
+    expect(changeSound(at('<input type="search" data-ui-sound="typing">', 'input'))).toBe('searchInput')
+    expect(changeSound(at('<input type="text" data-ui-sound="typing" disabled>', 'input'))).toBeNull()
+    expect(changeSound(at('<div data-ui-sound="off"><input type="text" data-ui-sound="typing"></div>', 'input'))).toBeNull()
   })
 })

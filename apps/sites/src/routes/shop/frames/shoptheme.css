@@ -231,17 +231,55 @@
 .shop-chrome *::after { box-sizing: border-box; }
 
 .shop-chrome {
+  /* The holiday lights' depth under the bar, glow included: HolidayLights' HOLIDAY_LIGHTS_HEIGHT_PX (ShopChrome.test keeps them equal). */
+  --shop-holiday-band: 44px;
   color: var(--shop-soft-white);
   font-family: var(--shop-sans);
   -webkit-font-smoothing: antialiased;
   background: transparent;
 }
+/* Over the front layer of snow (Snowfall's z-index 35), so no flake crosses the bar. */
 .shop-chrome > .cs__tools {
   display: block;
   padding: 0;
   flex: 0 0 auto;
   position: relative;
   z-index: 40;
+}
+
+/* The holiday campaign's night field (theme "holidays"): moonlight banked up from the bottom edge as off a field of
+   snow, and a faint warm glow at the top where the lights hang. Keyed to the lights being mounted, so it goes with
+   them. Its navy stops and glows are this campaign's own: no token covers them. */
+html [data-site-layout]:has([data-holiday-lights]) {
+  --site-layout-background:
+    radial-gradient(60% 40% at 50% 106%, rgba(186, 220, 255, 0.3) 0%, rgba(140, 186, 255, 0.1) 48%, rgba(140, 186, 255, 0) 78%) fixed,
+    radial-gradient(70% 26% at 50% -4%, rgba(255, 196, 120, 0.14) 0%, rgba(255, 196, 120, 0) 70%) fixed,
+    radial-gradient(61.64% 109.58% at 50% 54.49%, #2c3577 0%, #222a64 25%, #19204f 50%, #10153a 75%, #080b22 100%) fixed;
+}
+
+/* The lights hang from the bar into the page, deeper than most pages' own top padding (28px, 14px on settings, none
+   on your account), so they would sit on its first line. Under them every page starts the band lower and keeps its
+   own spacing below that. A page that opens on art (a campaign's
+   banner and the overview's hero on a wider screen, an account's banner) keeps its place: there they hang over the
+   art. */
+.shop-chrome:has([data-holiday-lights]) > .cs__body:not(:has(.shop-campaign, .shop-overview, .acct-banner)) {
+  padding-top: var(--shop-holiday-band);
+}
+/* A catalogue page (`.shop-page`, always its page's root, and LAND's browser, drawn in its frame) keeps the web Shop's
+   52px under the bar: the band plus 8px of its own, in place of its 28px. */
+.shop-chrome:has([data-holiday-lights]) > .cs__body:not(:has(.shop-campaign, .shop-overview, .acct-banner)) :is(.shop-page, .shop-lb) {
+  padding-top: var(--dcl-space-8);
+}
+/* Up to 768px a campaign's art (the overview's hero, the event's banner) is the phone one, its lettering at the very
+   top, where the bulbs would cut into it. There those pages take the band too, and the overview's hero, the campaign's
+   or the default one a campaign without art for the locale leaves, gives back the 16px it tucks under the bar. */
+@media (max-width: 768px) {
+  .shop-chrome:has([data-holiday-lights]) > .cs__body:has(.shop-overview, .shop-campaign) {
+    padding-top: var(--shop-holiday-band);
+  }
+  .shop-chrome:has([data-holiday-lights]) .shop-overview > :is(.shop-overview__campaign, .shop-overview__hero) {
+    margin-top: 0;
+  }
 }
 .shop-chrome > .cs__body {
   container-type: inline-size;
@@ -312,17 +350,7 @@
   text-decoration: none;
   transition: filter 0.15s ease;
 }
-.shop-chrome .shop-overview__cta[data-testid="hero-credits-cta"]::before {
-  content: "";
-  width: 18px;
-  height: 18px;
-  flex: none;
-  background-color: currentColor;
-  -webkit-mask: url("@/features/creators/assets/icons/credits.svg") center / contain no-repeat;
-  mask: url("@/features/creators/assets/icons/credits.svg") center / contain no-repeat;
-}
-.shop-chrome .shop-overview__cta::after,
-.shop-chrome .shop-buy-ring::after {
+.shop-chrome .shop-overview__cta::after {
   content: "";
   position: absolute;
   inset: -3px;
@@ -332,12 +360,9 @@
   transition: opacity 0.15s ease;
   pointer-events: none;
 }
-.shop-chrome .shop-overview__cta:hover,
-.shop-chrome .shop-buy-ring:hover { filter: brightness(1.08); }
-.shop-chrome .shop-overview__cta:hover::after,
-.shop-chrome .shop-buy-ring:hover::after { opacity: 1; }
-.shop-chrome .shop-overview__cta:active,
-.shop-chrome .shop-buy-ring:active { filter: brightness(0.95); }
+.shop-chrome .shop-overview__cta:hover { filter: brightness(1.08); }
+.shop-chrome .shop-overview__cta:hover::after { opacity: 1; }
+.shop-chrome .shop-overview__cta:active { filter: brightness(0.95); }
 
 @media (max-width: 768px) {
   .shop-chrome .shop-overview > .shop-overview__hero {

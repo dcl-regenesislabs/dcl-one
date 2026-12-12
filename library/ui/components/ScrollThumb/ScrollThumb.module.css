@@ -2,11 +2,15 @@
    `outline` and `solid` handles have no token. */
 .root {
   position: absolute;
-  top: 0;
-  bottom: 0;
   width: var(--scroll-thumb-w, 14px);
   pointer-events: none;
   touch-action: none;
+}
+/* The default inset has no specificity: a bundle can carry this stylesheet again after the host's, and the host's
+   class must still win. */
+:where(.root) {
+  top: 0;
+  bottom: 0;
 }
 /* Only while there is something to scroll: a track with a hidden pill takes no press. */
 .root[data-scrolls] {

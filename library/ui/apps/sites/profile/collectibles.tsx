@@ -42,9 +42,9 @@ import {
   BackpackTiara,
   BackpackUpperBody,
   GeneralName,
-  GeneralRightArrow,
   GeneralSmartItem
 } from '../../../foundations/icons'
+import { TextArrow } from '../../../components/TextArrow/TextArrow'
 
 import styles from './collectibles.module.css'
 
@@ -300,7 +300,7 @@ export function CollectiblesPanel({
             {state.action}
           </div>
         ) : null}
-        {state.kind === 'empty' ? state.children : null}
+        {state.kind === 'empty' ? <div className={styles.empty}>{state.children}</div> : null}
         {list ? (
           <ul ref={list.listRef} className={styles[list.layout ?? 'grid']}>
             {list.children}
@@ -327,12 +327,7 @@ export function ViewAllLink({
   label: string
   linkComponent: ComponentType<CollectibleLinkProps>
 }) {
-  return (
-    <Link to={href} className={styles.viewAll}>
-      {label}
-      <GeneralRightArrow size={16} aria-hidden="true" />
-    </Link>
-  )
+  return <TextArrow as={Link} to={href} label={label} viewport="responsive" />
 }
 
 /** A NAME as a row: the NAME tile, the name and its `.dcl.eth` suffix, and its actions. */

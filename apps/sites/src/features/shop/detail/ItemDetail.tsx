@@ -5,10 +5,10 @@
 //       v2 ui3/src/marketplace/pages/MkAssetDetailView.tsx, MkAssetPage.tsx (superseded)
 // Licence of the Marketplace parts: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd.
 
-import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useHref, useLinkClickHandler, useLocation, useNavigate, useParams } from "react-router";
 
-import { Button, EmptyState, ShopBadgeSkeleton, ShopOfferStock, ShopSaleTimer, Tooltip, ShopIndexNotice as IndexNotice, useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
+import { Button, EmptyState, GeneralEdit, GeneralHideUi, GeneralTransfer, ItemThumb, RarityTag, ShopBadgeSkeleton, ShopSale, Tag, TextArrow, Tooltip, ShopIndexNotice as IndexNotice, useShopQuery, ShopGlyph as Icon, type RarityTagRarity } from "@dcl/one-ui";
 import { useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { cartLineId } from "@shop/cart/store";
 import { sameAsset, type AssetId } from "@shop/model/asset";
@@ -29,7 +29,6 @@ import { useMarketplaceAccess } from "@dcl/one-ui/apps/shop/capabilities";
 import { DetailCollection, DetailCreator } from "./components/DetailBadges";
 
 import Rail from "../discovery/components/Rail";
-import { ShopSaleTag as SaleTag } from "@dcl/one-ui";
 import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "../discovery/components/SuggestedForYouRow";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { indexUnavailable } from "@shop/discovery/freshness";
@@ -37,13 +36,17 @@ import { useSaleActive } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../discovery/catalogue-document";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { categoryHref, rarityHref, smartHref } from "@shop/discovery/lib/chip-links";
-import { categoryIcon, genderIcon } from "../discovery/lib/itemIcons";
+import type { IconName } from "@shop/discovery/lib/iconName";
+import { categoryHref, genderHref, rarityHref, smartHref } from "@shop/discovery/lib/chip-links";
+import { genderIcon, slotIcon } from "../discovery/lib/itemIcons";
+import { listingKey } from "@shop/discovery/lib/listingKey";
+import { ManaAmount } from "../discovery/components/PriceTag";
+import { detailRouteFor } from "@shop/discovery/lib/routes";
 import { isListingForSale } from "@shop/discovery/lib/pricing";
-import { MAX_SUPPLY, rarityCardPalette, rarityDescription, rarityGlowCoreRgb, rarityGlowRgb, rarityLabel } from "@shop/discovery/lib/rarity";
+import { MAX_SUPPLY, rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { recordViewed } from "../discovery/lib/recently-viewed";
 import { itemRoute, routeSegment, tokenRoute } from "@shop/discovery/lib/routes";
-import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
+import { offerStockShown, saleUnitsHint } from "@shop/discovery/lib/sale";
 import { mergeSuggestions, SUGGESTIONS_TARGET } from "@shop/discovery/lib/suggestions";
 
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
@@ -65,20 +68,21 @@ import ItemPreview from "./components/ItemPreview";
 import NotifyMe from "./components/NotifyMe";
 import { pdpText } from "@shop/detail/lib/copy";
 import PaymentPanel from "./components/PaymentPanel";
-import ResaleOffers from "./components/ResaleOffers";
-import { ItemOwners, LatestSales } from "./components/TradeHistory";
+import ItemActivity, { type ActivityTab } from "./components/ItemActivity";
+import { LatestSales } from "./components/TradeHistory";
 import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
 import { railIdentity } from "./lib/railIdentity";
 import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
-import { fetchVrmExportBlocked } from "./lib/wearable-rules";
+import { fetchItemHides, fetchVrmExportBlocked } from "./lib/wearable-rules";
 import { purchaseIdentity, purchaseReviewKey } from "./lib/purchaseIdentity";
 import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "./offers";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
-import { useManaBalance } from "../credits/hooks";
+import { manaRelayed, shownManaBalance, useManaBalance } from "../credits/hooks";
+import { decodeCardPurchases } from "@shop/credits/credits";
 import { useBuysInPlace, usePurchaseLauncher } from "./purchase";
 import { takeBuyNowReturn, type BuyNowReturn } from "../credits/returns";
-import { listingTypeFor } from "@shop/market/access-rule";
+import { isResale, listingTypeFor, relayedTransfer } from "@shop/market/access-rule";
 import { landCategoryOf } from "@shop/land/contracts";
 import { serviceBase } from "@web-core/catalyst/client";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
@@ -112,6 +116,42 @@ function genderLabel(gender: CatalogItem["gender"]): string | null {
   if (gender === "female") return t("itemDetail.genderFemale");
   if (gender === "unisex") return t("itemDetail.genderUnisex");
   return null;
+}
+
+const TAG_RARITIES = new Set<string>(["base", "common", "uncommon", "rare", "epic", "legendary", "exotic", "mythic", "unique"]);
+
+/** Room left above the resale list when a button scrolls to it: the holiday band's height and a gap. */
+const RESALES_SCROLL_GAP = 48;
+
+/** A design-system Button that navigates through the router, as the owner's actions do. */
+function LinkButton({ to, variant, icon, testId, children }: { to: string; variant: "secondary" | "dark" | "text"; icon?: ReactNode; testId: string; children: string }) {
+  const href = useHref(to);
+  const onClick = useLinkClickHandler<HTMLAnchorElement>(to);
+  return (
+    <Button variant={variant} size="lg" className="shop-detail__manage-action" href={href} onClick={onClick} startIcon={icon} data-testid={testId}>
+      {children}
+    </Button>
+  );
+}
+
+/** The rarity the tags and thumbnails have colours for, or undefined for any other. */
+function knownRarity(rarity: string | null | undefined): RarityTagRarity | undefined {
+  const key = rarity?.toLowerCase();
+  return key && TAG_RARITIES.has(key) ? (key as RarityTagRarity) : undefined;
+}
+
+/** The rarity tag's colour: the item's rarity, or Common's for one the design has no colour for. */
+function tagRarity(rarity: string): RarityTagRarity {
+  return knownRarity(rarity) ?? "common";
+}
+
+/** Figma's item-category-tag: the item's category, gender or trait with its icon, 26px (24 on one column). */
+function ItemTag({ icon, testId, children }: { icon: IconName | null; testId?: string; children: ReactNode }) {
+  return (
+    <Tag variant="item" viewport="responsive" icon={icon ? <Icon name={icon} size={16} /> : undefined} data-testid={testId}>
+      {children}
+    </Tag>
+  );
 }
 
 function categoryLabel(item: Pick<CatalogItem, "category" | "wearableCategory">): string {
@@ -283,10 +323,14 @@ export default function ItemDetail() {
   const { session, account } = wallet;
   const launch = usePurchaseLauncher();
   const buysInPlace = useBuysInPlace();
-  // Resales, bids, owner actions, LAND, owners and sales are the Marketplace: on only for a web3 wallet session
-  // while the rollout is on (market/access.tsx). Off, the page is the old shop's: the item and its primary sale.
-  const marketplaceAccess = useMarketplaceAccess();
+  // Resales, bids, owner actions, LAND, owners and sales are the Marketplace (market/access.tsx), by audience
+  // (access-rule.ts): spending Polygon MANA (resales, offers) is "mana", what anyone may see (owners, sales, LAND) is
+  // "everyone", and selling or anything on Ethereum is "web3". Off, the page is the old shop's: the item and its sale.
+  const marketplaceAccess = useMarketplaceAccess("mana");
   const marketplace = marketplaceAccess === "on";
+  const publicAccess = useMarketplaceAccess("everyone");
+  const marketplacePublic = publicAccess === "on";
+  const marketplaceWeb3 = useMarketplaceAccess("web3") === "on";
 
   const contractAddress = (routeSegment(params.contractAddress) ?? "").toLowerCase();
   const routeItemId = routeSegment(params.itemId) ?? null;
@@ -464,7 +508,9 @@ export default function ItemDetail() {
     [current.tradeId, current.acquisition, legacyOrder],
   );
   // A token's sale is always a resale (or a LAND order): the Marketplace's, so without it the token is not for sale here.
-  const forSale = (isTokenRoute ? marketplace && !!current.onSale : isListingForSale(current)) && !unidentified;
+  // An Ethereum resale stays on sale for whoever sees resales: an email account that can't pay it there is shown the
+  // price, and Buy says what it takes (PaymentPanel's buy guide).
+  const forSale = (isTokenRoute ? marketplace && !!current.onSale : isListingForSale(current) && (!isResale(current) || marketplace)) && !unidentified;
   const queries: OfferQuery[] = useMemo(
     () => (asset && forSale ? [{ key: offerQueryKey(asset, listingRef), asset, listing: listingRef }] : []),
     [asset, forSale, listingRef],
@@ -477,11 +523,15 @@ export default function ItemDetail() {
   const creditsBalance = creditsQ.data ? balanceCents(creditsQ.data) : null;
   const manaChain = (offer ? offerSettlementKey(offer, "mana")?.chainId : null) ?? current.chainId;
   // The checkout's own read (one key, one cache): Buy now's dialog and the cart then show it without asking again.
-  const manaQ = useManaBalance(session.kind === "web3" ? account : null, manaChain);
-  const manaBalance = manaQ.data != null ? (manaQ.data as ManaWei) : null;
+  // A web2 account's too: one that holds MANA is offered it (offersMana).
+  const manaQ = useManaBalance(session.kind !== "signedOut" ? account : null, manaChain);
+  // What decides whether MANA is shown, as in the checkout (with the relay off a web2 account is shown none).
+  const manaBalance = shownManaBalance(session, manaQ.data, manaRelayed(services.gasless));
 
   const urnForTraits = shownMeta?.urn ?? current.urn ?? (isPolygon(current.chainId) ? itemUrn(current) : null);
   const vrmQ = useShopQuery(urnForTraits && current.category === "wearable" ? ["item-vrm", urnForTraits] : null, () => fetchVrmExportBlocked(urnForTraits!), { staleMs: 30 * 60_000 });
+  // The same entity the VRM flag reads, so the slots it hides cost no request of their own.
+  const hidesQ = useShopQuery(urnForTraits && current.category === "wearable" ? ["item-hides", urnForTraits] : null, () => fetchItemHides(urnForTraits!), { staleMs: 30 * 60_000 });
   const videoQ = useShopQuery(current.isSmart && detailItemId ? ["item-video", contractAddress, detailItemId] : null, (signal) => fetchItemVideoUrl(contractAddress, detailItemId!, signal), { staleMs: 30 * 60_000 });
   const permissionsQ = useShopQuery(current.isSmart && urnForTraits ? ["item-permissions", urnForTraits] : null, (signal) => fetchSmartWearableRequiredPermissions(urnForTraits!, signal), { staleMs: 30 * 60_000 });
 
@@ -528,6 +578,38 @@ export default function ItemDetail() {
     [collectionItemsQ.data, creatorItemsQ.data, relatedQ.data, railAnchor],
   );
 
+  // Figma pdp-buy-section, type=not-on-sale: three of the related items that are on sale, and the rail's View all.
+  const similar = useMemo(
+    () =>
+      rail.items
+        .filter((item) => item.priceCredits > 0 && item.available !== 0)
+        .flatMap((item) => {
+          const to = detailRouteFor(item);
+          return to ? [{ item, to }] : [];
+        })
+        .slice(0, 3),
+    [rail.items],
+  );
+  // Figma pdp-buy-section, type=secondary: with no creator's sale left (the item page's listing prefers one), its offer is
+  // the cheapest resale, MANA only; it reaches a session the Marketplace serves (its switch on, a web3 session).
+  const openResales = () => {
+    setActivityTab("listings");
+    requestAnimationFrame(() => {
+      const list = document.getElementById("shop-resales");
+      if (!list) return;
+      // Land the list under the Shop's pinned bars (the site's nav and the Shop's tools row) and the holiday band that hangs
+      // from them, not behind them as a plain scrollIntoView would.
+      const pinned = document.querySelector(".cs__tools")?.getBoundingClientRect().bottom ?? 0;
+      // A visitor who asks for reduced motion lands on it at once.
+      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: list.getBoundingClientRect().top + window.scrollY - pinned - RESALES_SCROLL_GAP, behavior: reduced ? "auto" : "smooth" });
+    });
+  };
+  const resaleOffer = !isTokenRoute && isResale(current) ? { soldOut: shownMeta?.available === 0, onViewAll: openResales } : null;
+  // The rail shows items on sale, so its View all opens the same list filtered to what's on sale.
+  const similarAllBase = rail.isCollectionOnly ? `${SHOP_BASE}/collection/${contractAddress}` : categoryHref(current);
+  const similarAllTo = similarAllBase ? `${similarAllBase}${similarAllBase.includes("?") ? "&" : "?"}status=on_sale` : undefined;
+
   const personalExclude = useMemo(() => (pageItemId ? [`${contractAddress}-${pageItemId}`] : undefined), [contractAddress, pageItemId]);
   const cardInput = cartInputFor(current, "item_detail");
   const nextContract = cardInput?.asset.contract;
@@ -558,7 +640,8 @@ export default function ItemDetail() {
   const saleActive = useSaleActive({ priceCredits: current.priceCredits, compareAtCredits: current.compareAtCredits, saleEndsAt: current.saleEndsAt });
   const [rarityAnchor, setRarityAnchor] = useState<HTMLElement | null>(null);
   const [availabilityAnchor, setAvailabilityAnchor] = useState<HTMLSpanElement | null>(null);
-  const [resaleListOpen, setResaleListOpen] = useState(false);
+  // The activity's tab (Figma pdp-activity): Listings unless the visitor picks another; the page's resale links open it.
+  const [activityTab, setActivityTab] = useState<ActivityTab>("listings");
   // Each purchase dialog keeps what it opened on (`reviewed`, the page's `reviewKey` then): see `reviewKey`.
   const [buyingOrder, setBuyingOrder] = useState<{ order: LegacyOrderRef; quoted: ManaWei | null; reviewed: string | null } | null>(null);
   // An order that went out (confirmed, or still confirming) has the page read again once its dialog closes, or the page
@@ -657,7 +740,7 @@ export default function ItemDetail() {
 
   const rarity = current.rarity || "common";
   const gender = genderLabel(current.gender);
-  const catIco = categoryIcon(current);
+  const catIco = slotIcon(current);
   const genderIco = genderIcon(current.gender);
   const itemHref = isTokenRoute ? tokenRoute(contractAddress, routeTokenId!) : itemRoute(contractAddress, pageItemId ?? "");
   const eligibility = cardEligibility(current, session);
@@ -676,9 +759,26 @@ export default function ItemDetail() {
   const inPlace = buysInPlace && session.kind !== "signedOut" && !!cartInput && !!eligibility?.allowed.includes("credits");
   const supply = isTokenRoute ? null : (current.available ?? null);
   const maxSupply = MAX_SUPPLY[rarity.toLowerCase()];
-  const outOfStock = !isTokenRoute && supply === 0;
-  const unitsLeft = showCompareAt ? saleUnitsHint(current.saleUnitsLeft) : null;
+  // A resale is a reseller's copy, not the creator's stock: the creator selling out (Figma type=secondary's "Sold out")
+  // leaves the resale on sale.
+  const outOfStock = !isTokenRoute && supply === 0 && !isResale(current);
+  // Figma pdp-buy-section, type=offer: the sale is drawn in the buy section's price row (PaymentPanel), the coupon's
+  // scale only when the coupon runs out before the stock.
+  const sale = showCompareAt
+    ? {
+        was: current.compareAtCredits!,
+        until: current.saleEndsAt,
+        offerStock: offerStockShown(current.coupon?.checks?.uses ? { used: current.coupon.used, uses: Number(current.coupon.checks.uses) } : null, supply),
+        unitsLeft: saleUnitsHint(current.saleUnitsLeft),
+      }
+    : null;
   const owns = isTokenRoute && !!ownedQ.data;
+  // The owner's own listing price (Figma owner-remove), read from the listing whatever the owner may pay with.
+  const ownListingMana = owns && ownedQ.data?.isOnSale ? parseManaWei(current.manaWei ?? null) : null;
+  // An owner transfers on Polygon through the relay whatever the account, on Ethereum only from a web3 wallet; selling,
+  // editing and taking a listing down stay web3 until a web2 seller is told the sale pays MANA, not Credits.
+  const canTransfer = marketplaceWeb3 || (marketplacePublic && relayedTransfer({ chainId: current.chainId, category: current.category }));
+  const ownerActions = ownedQ.data?.isOnSale ? marketplacePublic : canTransfer;
   const ownedCount = ownedCountQ.data ?? 0;
   const description = shownMeta?.description ?? "";
   const utility = shownMeta?.utility ?? null;
@@ -709,7 +809,28 @@ export default function ItemDetail() {
   const hasResales = resales.length > 0 || (classicQ.data?.length ?? 0) > 0;
   const isLand = current.category === "parcel" || current.category === "estate";
   const canBuyResale = marketplace && !!pageItemId && !isLand;
-  const showResales = canBuyResale && ((hasResales && !isTokenRoute) || resaleListOpen);
+  // The activity reads the item its listings are read under (saleItemId): on a token page that is the token row's item,
+  // never the token ID's collections-v2 decoding, which names another item for an Ethereum collections-v1 token. A token
+  // page whose item can't be named (no item on its row, or a token read that failed) has no item activity to read.
+  const activityItemId = saleItemId;
+  // The activity is anyone's (its Owners tab); its Listings and Offers only for who can trade (`marketplace`).
+  const showActivity = marketplacePublic && validContract && !isLand && !!activityItemId;
+  // Listings has answered once both of its reads have. A retry re-reads only what failed: the buy panel reads the
+  // resales too.
+  const listingsRead = {
+    loaded: !!resalesQ.data && !!classicQ.data,
+    failed:
+      resalesQ.error || classicQ.error
+        ? {
+            onRetry: () => {
+              if (resalesQ.error) resalesQ.refetch();
+              if (classicQ.error) classicQ.refetch();
+            },
+          }
+        : null,
+  };
+  // "Buy resale" under "Not for Sale" leads to the resellers' list, so it shows only while that list has a copy to buy.
+  const offersResale = canBuyResale && hasResales;
   const bidHref = isTokenRoute ? shopPath("tokenBid", params2) : shopPath("itemBid", { contractAddress, itemId: pageItemId ?? "" });
   const stock = supply !== null && maxSupply ? { supply, max: maxSupply } : null;
   const siblings = collectionItemsQ.data?.items ?? [];
@@ -725,7 +846,6 @@ export default function ItemDetail() {
   const collectionPending = validContract && !collectionQ.data?.name && collectionQ.isLoading;
   const showCreator = !!current.creator && network !== "ethereum" && (!isTokenRoute || isLand);
   const showOwner = isTokenRoute && isLand && !!current.seller;
-  const collectionThumbs = siblings.map((s) => s.thumbnail).filter(Boolean).slice(0, 4);
 
   return (
     <div className="shop-page shop-detail shop-pdp" data-route={isTokenRoute ? "token" : "item"}>
@@ -735,10 +855,9 @@ export default function ItemDetail() {
         <span aria-current="page">{current.name || t("itemDetail.itemFallback")}</span>
       </nav>
 
-      <div className="shop-detail__main" style={{ "--glow-rgb": rarityGlowRgb(rarity), "--glow-core": rarityGlowCoreRgb(rarity) } as CSSProperties}>
+      <div className="shop-detail__main">
         <div className="shop-detail__preview" data-testid="item-preview">
           {current.name ? <ItemPreview item={current} /> : <div aria-busy="true" aria-label={t("itemDetail.previewLoading")} />}
-          {favItemId ? <FavoriteButton contractAddress={contractAddress} itemId={favItemId} name={current.name} placement="preview" /> : null}
           <div className="shop-detail__preview-actions">
             {videoQ.data ? (
               <a className="shop-pdp__pill" href={videoQ.data} target="_blank" rel="noopener noreferrer" data-testid="play-showcase">
@@ -766,153 +885,194 @@ export default function ItemDetail() {
             </div>
           ) : (
             <>
-              {showCompareAt ? <SaleTag pct={saleDiscountPct(current.compareAtCredits!, current.priceCredits)} size="lg" testId="detail-sale-badge" /> : null}
-              <div className="shop-pdp__head">
-                <h1 className="shop-pdp__title">
-                  {current.name}
-                  {isTokenRoute && current.issuedId ? ` #${current.issuedId}` : ""}
-                </h1>
-                {favItemId ? <FavoriteButton contractAddress={contractAddress} itemId={favItemId} name={current.name} placement="title" /> : null}
-              </div>
-              <div className="shop-detail__chips">
-                <Tooltip anchor={rarityAnchor} label={rarityTip(rarity)} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
-                  {rarityHref(rarity) ? (
-                    <Link ref={setRarityAnchor} className="shop-detail__chip" data-variant="rarity" to={rarityHref(rarity)!} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties} data-testid="detail-rarity-link">
-                      {rarityLabel(rarity)}
-                    </Link>
-                  ) : (
-                    <span ref={setRarityAnchor} className="shop-detail__chip" data-variant="rarity" tabIndex={0} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties}>
-                      {rarityLabel(rarity)}
-                    </span>
-                  )}
-                </Tooltip>
-                {categoryHref(current) ? (
-                  <Link className="shop-detail__chip" to={categoryHref(current)!} title={t("filter.browseByCategory", { category: categoryLabel(current) })} data-testid="detail-category-link">
-                    {catIco ? <Icon name={catIco} size={18} /> : null}
-                    {categoryLabel(current)}
-                  </Link>
-                ) : (
-                  <span className="shop-detail__chip">
-                    {catIco ? <Icon name={catIco} size={18} /> : null}
-                    {categoryLabel(current)}
-                  </span>
-                )}
-                {gender ? (
-                  <span className="shop-detail__chip">
-                    {genderIco ? <Icon name={genderIco} size={18} /> : null}
-                    {gender}
-                  </span>
-                ) : null}
-                {current.isSmart ? (
-                  <Link className="shop-detail__chip" to={smartHref()} title={t("filter.browseBySmart")} data-testid="detail-smart">
-                    <Icon name="smart" size={18} />
-                    {t("itemDetail.smart")}
-                  </Link>
-                ) : null}
-                {emoteTraits.emoteLoop != null ? (
-                  <span className="shop-detail__chip" data-testid="detail-play-mode">
-                    <Icon name={emoteTraits.emoteLoop ? "play-loop" : "play-once"} size={18} />
-                    {emoteTraits.emoteLoop ? t("itemDetail.playLoop") : t("itemDetail.playOnce")}
-                  </span>
-                ) : null}
-                {emoteTraits.emoteHasSound ? (
-                  <span className="shop-detail__chip" data-testid="detail-sound">
-                    <Icon name="sound" size={18} />
-                    {t("itemDetail.emoteSound")}
-                  </span>
-                ) : null}
-                {emoteTraits.emoteHasProps ? (
-                  <span className="shop-detail__chip" data-testid="detail-props">
-                    <Icon name="props" size={18} />
-                    {t("itemDetail.emoteProps")}
-                  </span>
-                ) : null}
-                {vrmQ.data ? (
-                  <span className="shop-detail__chip" data-variant="blocked" tabIndex={0} title={t("itemDetail.exportBlockedTooltip")} aria-label={t("itemDetail.exportBlockedTooltip")} data-testid="detail-export-blocked">
-                    <Icon name="ban" size={16} />
-                    {t("itemDetail.exportBlocked")}
-                  </span>
+              {/* Figma pdp-info: the name and its tags, then the description, the utility and the creator, each a section. */}
+              <div className="shop-pdp__about">
+                <div className="shop-pdp__intro">
+                  <div className="shop-pdp__name">
+                    <div className="shop-pdp__head">
+                      <h1 className="shop-pdp__title">
+                        {current.name}
+                        {isTokenRoute && current.issuedId ? ` #${current.issuedId}` : ""}
+                      </h1>
+                      {favItemId ? <FavoriteButton contractAddress={contractAddress} itemId={favItemId} name={current.name} /> : null}
+                    </div>
+                  </div>
+                  <div className="shop-detail__chips" data-testid="detail-tags">
+                    <Tooltip anchor={rarityAnchor} label={rarityTip(rarity)} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
+                      {rarityHref(rarity) ? (
+                        <Link ref={setRarityAnchor} className="shop-pdp__tag" to={rarityHref(rarity)!} data-testid="detail-rarity-link">
+                          <RarityTag rarity={tagRarity(rarity)} label={rarityLabel(rarity)} viewport="responsive" />
+                        </Link>
+                      ) : (
+                        <span ref={setRarityAnchor} className="shop-pdp__tag" tabIndex={0}>
+                          <RarityTag rarity={tagRarity(rarity)} label={rarityLabel(rarity)} viewport="responsive" />
+                        </span>
+                      )}
+                    </Tooltip>
+                    {categoryHref(current) ? (
+                      <Link className="shop-pdp__tag" to={categoryHref(current)!} title={t("filter.browseByCategory", { category: categoryLabel(current) })} data-testid="detail-category-link">
+                        <ItemTag icon={catIco}>{categoryLabel(current)}</ItemTag>
+                      </Link>
+                    ) : (
+                      <ItemTag icon={catIco}>{categoryLabel(current)}</ItemTag>
+                    )}
+                    {gender && genderHref(current) ? (
+                      <Link className="shop-pdp__tag" to={genderHref(current)!} title={t("itemDetail.browseBodyShape", { bodyShape: gender })} data-testid="detail-gender-link">
+                        <ItemTag icon={genderIco}>{gender}</ItemTag>
+                      </Link>
+                    ) : gender ? (
+                      <ItemTag icon={genderIco}>{gender}</ItemTag>
+                    ) : null}
+                    {current.isSmart ? (
+                      <Link className="shop-pdp__tag" to={smartHref()} title={t("filter.browseBySmart")} data-testid="detail-smart">
+                        <ItemTag icon="smart">{t("itemDetail.smart")}</ItemTag>
+                      </Link>
+                    ) : null}
+                    {emoteTraits.emoteLoop != null ? (
+                      <ItemTag icon={emoteTraits.emoteLoop ? "play-loop" : "play-once"} testId="detail-play-mode">
+                        {emoteTraits.emoteLoop ? t("itemDetail.playLoop") : t("itemDetail.playOnce")}
+                      </ItemTag>
+                    ) : null}
+                    {emoteTraits.emoteHasSound ? (
+                      <ItemTag icon="sound" testId="detail-sound">
+                        {t("itemDetail.emoteSound")}
+                      </ItemTag>
+                    ) : null}
+                    {emoteTraits.emoteHasProps ? (
+                      <ItemTag icon="props" testId="detail-props">
+                        {t("itemDetail.emoteProps")}
+                      </ItemTag>
+                    ) : null}
+                    {vrmQ.data ? (
+                      <Tag
+                        variant="item"
+                        viewport="responsive"
+                        className="shop-pdp__tag-blocked"
+                        icon={<Icon name="ban" size={16} />}
+                        tabIndex={0}
+                        title={t("itemDetail.exportBlockedTooltip")}
+                        aria-label={t("itemDetail.exportBlockedTooltip")}
+                        data-testid="detail-export-blocked"
+                      >
+                        {t("itemDetail.exportBlocked")}
+                      </Tag>
+                    ) : null}
+                    {utility ? (
+                      <ItemTag icon="utility" testId="detail-utility-chip">
+                        {t("itemDetail.utility")}
+                      </ItemTag>
+                    ) : null}
+                  </div>
+                </div>
+
+                {description ? (
+                  <section className="shop-pdp__section" data-testid="detail-description">
+                    <h2 className="shop-detail__label">{t("itemDetail.description")}</h2>
+                    <ClampedDescription key={description} text={description} />
+                  </section>
                 ) : null}
                 {utility ? (
-                  <span className="shop-detail__chip" data-testid="detail-utility-chip">
-                    <Icon name="utility" size={18} />
-                    {t("itemDetail.utility")}
-                  </span>
+                  <section className="shop-pdp__section" data-testid="detail-utility">
+                    <h2 className="shop-detail__label">{t("itemDetail.utility")}</h2>
+                    <p className="shop-pdp__text">{utility}</p>
+                  </section>
                 ) : null}
-              </div>
+                {permissionsQ.data?.length ? (
+                  <ul className="shop-detail__permissions" data-testid="detail-permissions">
+                    {permissionsQ.data.map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                ) : null}
 
-              {description || utility ? (
-                <div className="shop-detail__desc">
-                  {description ? (
-                    <div className="shop-pdp__col">
-                      <h2 className="shop-detail__label">{t("itemDetail.description")}</h2>
-                      <ClampedDescription key={description} text={description} />
-                    </div>
-                  ) : null}
-                  {utility ? (
-                    <div className="shop-pdp__col" data-testid="detail-utility">
-                      <h2 className="shop-detail__label">{t("itemDetail.utility")}</h2>
-                      <p data-expanded>{utility}</p>
-                    </div>
-                  ) : null}
-                  {permissionsQ.data?.length ? (
-                    <ul className="shop-detail__permissions" data-testid="detail-permissions">
-                      {permissionsQ.data.map((p) => (
-                        <li key={p}>{p}</li>
+                {showCreator || collectionQ.data?.name || collectionPending || showOwner ? (
+                  <div className="shop-detail__meta" data-testid="detail-meta">
+                    {showCreator ? <DetailCreator address={current.creator} /> : null}
+                    {collectionQ.data?.name ? (
+                      <DetailCollection contractAddress={contractAddress} name={collectionQ.data.name} image={current.thumbnail} rarity={knownRarity(current.rarity)} label={(name) => <>{t("itemDetail.collection")} {name}</>} />
+                    ) : collectionPending ? (
+                      <ShopBadgeSkeleton testId="collection-loading" />
+                    ) : null}
+                    {showOwner ? (
+                      <div className="shop-pdp__col">
+                        <h2 className="shop-detail__label">{t("itemDetail.owner")}</h2>
+                        <span className="shop-pdp__owner" data-testid="detail-owner">{shortAddress(current.seller!)}</span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {hidesQ.data?.length ? (
+                  <section className="shop-pdp__section" data-testid="detail-hides">
+                    <h2 className="shop-detail__label shop-pdp__hides-label">
+                      <GeneralHideUi size={20} aria-hidden="true" />
+                      {t("itemDetail.hides")}
+                    </h2>
+                    <ul className="shop-pdp__hides">
+                      {hidesQ.data.map((slot) => (
+                        <li key={slot}>
+                          <ItemTag icon={slotIcon({ category: "wearable", wearableCategory: slot })}>{slot.replace(/_/g, " ")}</ItemTag>
+                        </li>
                       ))}
                     </ul>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {showCreator || collectionQ.data?.name || collectionPending || showOwner ? (
-                <div className="shop-detail__meta" data-testid="detail-meta">
-                  {showCreator ? <DetailCreator address={current.creator} /> : null}
-                  {collectionQ.data?.name ? (
-                    <DetailCollection contractAddress={contractAddress} name={collectionQ.data.name} thumbnails={collectionThumbs} label={(name) => <>{t("itemDetail.collection")} {name}</>} />
-                  ) : collectionPending ? (
-                    <ShopBadgeSkeleton testId="collection-loading" />
-                  ) : null}
-                  {showOwner ? (
-                    <div className="shop-pdp__col">
-                      <h2 className="shop-detail__label">{t("itemDetail.owner")}</h2>
-                      <span className="shop-pdp__owner" data-testid="detail-owner">{shortAddress(current.seller!)}</span>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
+                  </section>
+                ) : null}
+              </div>
 
               <hr className="shop-detail__divider" />
 
-              {showCompareAt ? (
-                <div className="shop-detail__sale">
-                  <span className="shop-detail__was" data-testid="detail-price-was">
-                    {t("assetCard.credits", { count: current.compareAtCredits! })}
-                  </span>
-                  <ShopSaleTimer until={current.saleEndsAt} testId="detail-countdown" />
-                  {current.coupon?.checks?.uses ? <ShopOfferStock claimed={current.coupon.used} total={Number(current.coupon.checks.uses)} testId="detail-offer-stock" /> : null}
-                  {unitsLeft != null ? <p className="shop-detail__units">{t("assetCard.unitsLeftAtThisPrice", { count: unitsLeft })}</p> : null}
-                </div>
-              ) : null}
-
               {owns ? (
-                <div className="shop-detail__manage" data-testid="manage-actions">
-                  <p>{t("itemDetail.ownToken")}</p>
-                  {marketplace ? (
-                    <div className="shop-detail__manage-links">
-                      {ownedQ.data?.isOnSale ? (
-                        <Link data-variant="scrim" to={shopPath("tokenCancel", params2)}>{t("itemDetail.manageCancel")}</Link>
-                      ) : (
-                        <Link data-variant="dark" to={shopPath("tokenSell", params2)}>{t("itemDetail.manageSell")}</Link>
-                      )}
-                      <Link data-variant="scrim" to={shopPath("tokenTransfer", params2)}>{t("itemDetail.manageTransfer")}</Link>
-                      <div className="shop-detail__manage-more">
-                        <Link to={shopPath("tokenBids", params2)}>{t("itemDetail.bids")}</Link>
-                        <Link to={shopPath("tokenManage", params2)}>{t("itemDetail.manage")}</Link>
-                      </div>
+                // Figma pdp-buy-section, types owner-sale (not listed: transfer it or resell it) and owner-remove (listed:
+                // its price, edit it or take it off sale). Its bids and the token's own page stay as links under them.
+                <section className="shop-detail__manage" data-testid="manage-actions" aria-label={t("itemDetail.ownToken")}>
+                  {ownerActions ? (
+                    ownedQ.data?.isOnSale ? (
+                      <>
+                        {ownListingMana ? (
+                          <div className="shop-pay__row">
+                            <div className="shop-pay__pricecol">
+                              <span className="shop-pay__caption">{t("itemDetail.price")}</span>
+                              <div className="shop-pay__price" data-testid="owner-price">
+                                <ManaAmount wei={ownListingMana} network={isPolygon(current.chainId) ? "polygon" : "ethereum"} size="lg" />
+                              </div>
+                            </div>
+                          </div>
+                        ) : null}
+                        {marketplaceWeb3 ? (
+                          <>
+                            <LinkButton to={shopPath("tokenSell", params2)} variant="secondary" icon={<GeneralEdit size={24} />} testId="owner-edit-price">
+                              {pdpText("itemDetail.editPrice")}
+                            </LinkButton>
+                            <LinkButton to={shopPath("tokenCancel", params2)} variant="dark" testId="owner-remove">
+                              {t("itemDetail.manageCancel")}
+                            </LinkButton>
+                          </>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        {canTransfer ? (
+                          <LinkButton to={shopPath("tokenTransfer", params2)} variant="dark" icon={<GeneralTransfer size={24} />} testId="owner-transfer">
+                            {t("itemDetail.manageTransfer")}
+                          </LinkButton>
+                        ) : null}
+                        {marketplaceWeb3 ? (
+                          <LinkButton to={shopPath("tokenSell", params2)} variant="text" testId="owner-resell">
+                            {pdpText("itemDetail.resell")}
+                          </LinkButton>
+                        ) : null}
+                      </>
+                    )
+                  ) : (
+                    <p>{t("itemDetail.ownToken")}</p>
+                  )}
+                  {marketplaceWeb3 ? (
+                    <div className="shop-detail__manage-more">
+                      <Link to={shopPath("tokenBids", params2)}>{t("itemDetail.bids")}</Link>
+                      <Link to={shopPath("tokenManage", params2)}>{t("itemDetail.manage")}</Link>
                     </div>
                   ) : null}
-                </div>
+                </section>
               ) : awaitingIdentity || (forSale && !outOfStock) ? (
                 purchase.kind === "conflict" ? (
                   <div className="shop-pay__block shop-pdp__nfs">
@@ -939,11 +1099,14 @@ export default function ItemDetail() {
                   }}
                   item={{ name: current.name, href: itemHref }}
                   creditsBalance={creditsBalance}
+                  cardPurchases={creditsQ.data ? decodeCardPurchases(creditsQ.data.cardPurchases) : undefined}
                   manaBalance={manaBalance}
                   inCart={!!cartLine && isTokenRoute}
                   atStockCap={atStockCap}
                   canAdd={!!cartInput}
-                  stock={stock}
+                  stock={resaleOffer ? null : stock}
+                  sale={sale}
+                  resale={resaleOffer}
                   setupUrl={services.walletSetupUrl}
                   revalidation={offersRevalidation(offers.status, offers.retry)}
                   onRetry={purchase.kind === "pending" ? () => identityReads.forEach((q) => q.refetch()) : offers.retry}
@@ -953,55 +1116,73 @@ export default function ItemDetail() {
                 />
                 )
               ) : (
-                <>
-                  <div className="shop-pay__block shop-pdp__nfs">
-                    <div className="shop-pay__row">
-                      <div className="shop-pay__pricecol">
-                        <div className="shop-pay__price" data-variant="none" data-testid="item-price">
-                          <span>{outOfStock ? t("itemDetail.soldOut") : t("itemDetail.notForSale")}</span>
-                          <Tooltip anchor={availabilityAnchor} label={NOT_FOR_SALE_HINT} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
-                            <span ref={setAvailabilityAnchor} className="shop-pay__info" tabIndex={0} role="img" aria-label="Availability information" aria-description={NOT_FOR_SALE_HINT}>
-                              <Icon name="info" size={14} />
-                            </span>
-                          </Tooltip>
-                        </div>
-                      </div>
-                      {stock ? (
-                        <div className="shop-pay__stockcol" data-testid="detail-stock">
-                          <span className="shop-pay__caption">{t("itemDetail.stock")}</span>{" "}
-                          <span className="shop-pay__stock">
-                            {stock.supply.toLocaleString("en-US")}/{stock.max.toLocaleString("en-US")}
-                          </span>
-                          {outOfStock ? (
-                            <span className="shop-pay__stock" data-out data-testid="out-of-stock">
-                              {t("itemDetail.outOfStock")}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
+                // Figma pdp-buy-section, type=not-on-sale: "Not for Sale" and why, the stock (or that it is out), then notify me
+                // and the resale, then a few similar items on sale.
+                <section className="shop-pdp__nfs" data-testid="detail-not-for-sale" aria-label={t("itemDetail.notForSale")}>
+                  <div className="shop-pdp__status">
+                    <div className="shop-pay__price" data-variant="none" data-testid="item-price">
+                      <span>{t("itemDetail.notForSale")}</span>
+                      <Tooltip anchor={availabilityAnchor} label={NOT_FOR_SALE_HINT} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
+                        <span ref={setAvailabilityAnchor} className="shop-pay__info" tabIndex={0} role="img" aria-label="Availability information" aria-description={NOT_FOR_SALE_HINT}>
+                          <Icon name="info" size={16} />
+                        </span>
+                      </Tooltip>
                     </div>
-                  </div>
-                  <div className="shop-pdp__ctas">
-                    {pageItemId ? <NotifyMe contractAddress={contractAddress} itemId={pageItemId} chainId={current.chainId} /> : null}
-                    {canBuyResale ? (
-                      <button
-                        type="button"
-                        className="shop-pdp__textlink"
-                        data-testid="buy-resale"
-                        aria-controls="shop-resales"
-                        onClick={() => {
-                          setResaleListOpen(true);
-                          requestAnimationFrame(() => document.getElementById("shop-resales")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-                        }}
-                      >
-                        {pdpText("itemDetail.buyResale")}
-                      </button>
+                    {outOfStock ? (
+                      <span className="shop-pdp__out" data-testid="out-of-stock">
+                        {t("itemDetail.outOfStock")}
+                      </span>
+                    ) : stock ? (
+                      <div className="shop-pay__stockcol" data-testid="detail-stock">
+                        <span className="shop-pay__caption">{t("itemDetail.stock")}</span>{" "}
+                        <span className="shop-pay__stock">
+                          {stock.supply.toLocaleString("en-US")}/{stock.max.toLocaleString("en-US")}
+                        </span>
+                      </div>
                     ) : null}
                   </div>
-                </>
+                  {pageItemId || offersResale ? (
+                    <div className="shop-pdp__ctas">
+                      {pageItemId ? <NotifyMe contractAddress={contractAddress} itemId={pageItemId} chainId={current.chainId} /> : null}
+                      {offersResale ? (
+                        <Button
+                          variant="text"
+                          size="lg"
+                          className="shop-pdp__resale"
+                          startIcon={<ShopSale size={20} aria-hidden="true" />}
+                          data-testid="buy-resale"
+                          aria-controls="shop-resales"
+                          onClick={openResales}
+                        >
+                          {pdpText("itemDetail.buyResale")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {similar.length > 0 ? (
+                    <div className="shop-pdp__similar" data-testid="detail-similar">
+                      <div className="shop-pdp__similar-head">
+                        <h2 className="shop-pdp__similar-title">{pdpText("itemDetail.similarOnSale")}</h2>
+                        {similarAllTo ? <TextArrow as={Link} to={similarAllTo} label={t("overview.viewAll")} size="sm" /> : null}
+                      </div>
+                      <ul className="shop-pdp__similar-cards">
+                        {similar.map(({ item, to }) => {
+                          const glyph = slotIcon(item);
+                          return (
+                            <li key={listingKey(item)}>
+                              <Link to={to} state={{ item }} aria-label={item.name}>
+                                <ItemThumb image={item.thumbnail} rarity={knownRarity(item.rarity)} categoryIcon={glyph ? <Icon name={glyph} size={16} /> : undefined} className="shop-pdp__similar-thumb" />
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : null}
+                </section>
               )}
 
-              {!owns && isLand && marketplace ? (
+              {!owns && isLand && marketplaceWeb3 ? (
                 <p className="shop-detail__offer">
                   <Link className="shop-pdp__textlink" to={bidHref} data-testid="make-offer">
                     {t("itemDetail.placeBid")}
@@ -1021,8 +1202,8 @@ export default function ItemDetail() {
 
       {/* A LAND or Estate registry token is a LAND page from the start: its skeleton, in the LAND page's layout, stands
           in while the Marketplace switch is read and the page's code loads, never the item page's. */}
-      {isTokenRoute && (landToken || current.category === "parcel" || current.category === "estate") && marketplaceAccess !== "off" ? (
-        marketplace ? (
+      {isTokenRoute && (landToken || current.category === "parcel" || current.category === "estate") && publicAccess !== "off" ? (
+        marketplacePublic ? (
           <Suspense fallback={<LandTokenSkeleton />}>
             <LandBranch contractAddress={contractAddress} tokenId={routeTokenId!} viewer={account} />
           </Suspense>
@@ -1031,14 +1212,27 @@ export default function ItemDetail() {
         ) : null
       ) : null}
 
-      {showResales ? (
-        <ResaleOffers contractAddress={contractAddress} resales={resales} classic={classicQ.data ?? []} network={network} currentTokenId={routeTokenId ?? undefined} viewer={account} />
+      {/* Figma pdp-activity: the item's listings, owners and offers, with the Marketplace (LAND has its own). */}
+      {showActivity ? (
+        <ItemActivity
+          contractAddress={contractAddress}
+          itemId={activityItemId!}
+          tokenId={isTokenRoute ? routeTokenId : null}
+          resales={resales}
+          classic={classicQ.data ?? []}
+          listingsRead={listingsRead}
+          network={network}
+          viewer={account}
+          bidHref={bidHref}
+          tab={activityTab}
+          onTab={setActivityTab}
+          trades={marketplace}
+        />
       ) : null}
 
       {/* A token route waits for its token: until then the category is the placeholder's, and LAND has its
           own sales table. */}
-      {marketplace && validContract && !isTokenRoute && !isLand && pageItemId ? <ItemOwners contractAddress={contractAddress} itemId={pageItemId} /> : null}
-      {marketplace && validContract && !isLand && (isTokenRoute ? routeTokenId && token : pageItemId) ? (
+      {marketplacePublic && validContract && !isLand && (isTokenRoute ? routeTokenId && token : pageItemId) ? (
         <LatestSales contractAddress={contractAddress} tokenId={isTokenRoute ? routeTokenId! : undefined} itemId={isTokenRoute ? undefined : pageItemId!} />
       ) : null}
 
@@ -1048,7 +1242,8 @@ export default function ItemDetail() {
           title={rail.isCollectionOnly ? t("itemDetail.moreFromCollection") : t("itemDetail.youMightAlsoLike")}
           items={rail.items}
           source="related"
-          viewAllTo={rail.isCollectionOnly ? `${SHOP_BASE}/collection/${contractAddress}` : undefined}
+          // Figma shop-carousel's View all: the collection, or for related items the catalogue at the item's category.
+          viewAllTo={similarAllTo}
           testId="detail-rail"
           variant="collection"
           className="shop-pdp__rail"

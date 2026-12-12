@@ -2,15 +2,19 @@ import type { Exclusion, GalleryEntry } from '../registry'
 import { actionEntries } from './actions'
 import { backgroundEntries } from './backgrounds'
 import { cardEntries } from './cards'
+import { creditsCardEntry } from './creditsCard'
 import { feedbackEntries } from './feedback'
 import { formEntries } from './forms'
 import { navigationEntries } from './navigation'
+import { shopFiltersEntry } from './shopFilters'
 
 export const entries: readonly GalleryEntry[] = [
   ...actionEntries,
   ...formEntries,
+  shopFiltersEntry,
   ...navigationEntries,
   ...cardEntries,
+  creditsCardEntry,
   ...feedbackEntries,
   ...backgroundEntries
 ]

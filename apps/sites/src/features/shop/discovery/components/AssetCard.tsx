@@ -2,7 +2,7 @@
 //       app/src/components/CreatorBadge/CreatorBadge.tsx;
 //       shop@2d3bf62:app/src/hooks/useFavoriteCount.ts, app/src/components/CreatorName/CreatorName.tsx
 
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { ShopCard, ShopCardFavorite, ShopCart, ShopCreatorBadge, ShopView, shopCreditsCoinUrl, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
@@ -38,7 +38,7 @@ import styles from "./AssetCard.module.css";
 import accessibility from "../../ShopAccessibility.module.css";
 
 export type CardSource =
-  "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search";
+  "grid" | "trending" | "deals" | "new_creations" | "suggested" | "related" | "recently_viewed" | "collection" | "creator" | "search" | "campaign";
 
 export type AssetCardProps = {
   item: CatalogItem;
@@ -46,6 +46,8 @@ export type AssetCardProps = {
   source?: CardSource;
   position?: number;
   creatorName?: string | null;
+  /** Why the card is shown (a suggestion's reason): the card's note, under the creator. */
+  note?: ReactNode;
 };
 
 export function assetOf(item: CatalogItem): AssetId | null {
@@ -146,7 +148,7 @@ export function CardCreator({
   return <ShopCreatorBadge size="card" name={shown} picture={face} fallback={{initial: avatarInitial(name || own, address), color: addressAvatarColor(address)}} accessibleLabel={t("search.byCreator", {name: shown})}/>;
 }
 
-export default function AssetCard({ item, mode = "shop", source = "grid", position, creatorName }: AssetCardProps) {
+export default function AssetCard({ item, mode = "shop", source = "grid", position, creatorName, note }: AssetCardProps) {
   const thumbnailBase = useThumbnailPublicBase();
   const { session } = useShopWallet();
   const lines = useCart((s) => s.lines);
@@ -228,6 +230,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
         data-position={position}
         data-sale={showSale || undefined}
         name={item.name}
+        note={note}
         href={detailPath ?? undefined}
         linkComponent={CardLink}
         favorite={<CardFav item={item} />}

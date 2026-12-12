@@ -1,9 +1,10 @@
 import { Button, Switch } from '@dcl/one-ui'
 import { useEffect, useRef, useState } from 'react'
 import { debugPanelLauncherEnabled } from '@explorer-core/lib/debugPanelLauncher'
-import { ModalShell, Select, TextInput } from '../../design'
+import { ModalShell, Select, showToast, TextInput } from '../../design'
 import { Mark } from '../../design/Glyphs'
 import type { EngineSession } from '../session/useEngineSession'
+import { buildDiagnosticLogs, copyTextToClipboard } from './copyLogs'
 import { closeDebugPanel, useDebugPanel } from './useDebugPanel'
 import { isEditableTarget } from '../../lib/bindingLabels'
 import styles from './DebugPanel.module.css'
@@ -291,6 +292,20 @@ function DebugPanel({ run, initial, className }: { run: RunCommand; initial: str
   const { value: sections, error } = useCommandResult<DebugSection[]>(run, '/debug_panel', false)
   const [filter, setFilter] = useState(initial)
   const [expanded, setExpanded] = useState<string[]>(initial ? [initial.toLowerCase()] : [])
+  const [copying, setCopying] = useState(false)
+  async function handleCopyAllLogs() {
+    if (copying) return
+    setCopying(true)
+    try {
+      await copyTextToClipboard(buildDiagnosticLogs(run, sections))
+      showToast('Copied all logs', { key: 'debug-copy-logs' })
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      showToast(`Could not copy logs: ${message}`, { key: 'debug-copy-logs', tone: 'error' })
+    } finally {
+      setCopying(false)
+    }
+  }
   const isOpen = (s: DebugSection) => expanded.includes(s.title.toLowerCase())
   const toggle = (s: DebugSection) => {
     const id = s.title.toLowerCase()
@@ -305,6 +320,14 @@ function DebugPanel({ run, initial, className }: { run: RunCommand; initial: str
       className={className}>
       {/* a tester's controls, not the HUD's: they are silent (features/sound/uiSounds) */}
       <div onClick={releasePointerFocus} data-ui-sound="off">
+        <div className={styles.topActions}>
+          <Button appearance="hud" size="sm" variant="secondary" disabled={copying}
+            title="Copies debug sections (including session, room, and chat state) and recent logs"
+            onClick={() => void handleCopyAllLogs()}>
+            {copying ? 'Copying logs…' : 'Copy all logs'}
+          </Button>
+          <span className={styles.copyNote}>Includes session &amp; chat state</span>
+        </div>
         <TextInput type="search" aria-label="Find debug controls" placeholder="Find a section or control"
           value={filter} onChange={setFilter} />
         {error ? <p role="status">Could not load debug sections. {error}</p> :

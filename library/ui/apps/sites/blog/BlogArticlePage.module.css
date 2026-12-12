@@ -7,24 +7,7 @@
 }
 
 .back {
-  display: inline-flex;
-  align-items: center;
   align-self: flex-start;
-  gap: var(--dcl-space-8);
-  color: var(--dcl-text-secondary);
-  font-size: var(--dcl-font-size-body-md-strong);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.back:hover {
-  color: var(--dcl-text-primary);
-}
-
-.back:focus-visible {
-  outline: 2px solid var(--dcl-text-primary);
-  outline-offset: 2px;
-  border-radius: var(--dcl-radius-sm);
 }
 
 .meta {

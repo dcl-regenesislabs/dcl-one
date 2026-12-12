@@ -142,6 +142,7 @@
 }
 
 .body {
+  --profile-avatar-top-padding: var(--dcl-space-24);
   position: relative;
   display: flex;
   box-sizing: border-box;
@@ -149,7 +150,18 @@
   justify-content: center;
   width: 100%;
   height: 360px;
-  padding-block-start: var(--dcl-space-24);
+  padding-block-start: var(--profile-avatar-top-padding);
+}
+
+.bodyPreview {
+  position: absolute;
+  inset: var(--profile-avatar-top-padding) 0 0;
+  /* The rendering canvas suppresses touch scrolling when it is the hit target. */
+  pointer-events: none;
+}
+
+.bodyPreview[aria-hidden='true'] {
+  visibility: hidden;
 }
 
 .bodyImage {
@@ -173,7 +185,7 @@
 
 @media (min-width: 1024px) {
   .body {
+    --profile-avatar-top-padding: calc(var(--dcl-space-32) + var(--dcl-space-8));
     height: 706px;
-    padding-block-start: calc(var(--dcl-space-32) + var(--dcl-space-8));
   }
 }

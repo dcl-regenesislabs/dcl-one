@@ -1,7 +1,7 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
 
-/* Not from Figma's pagination and page-number (Navigation): the Explorer HUD's pager. Its violet washes, the white hover of the `shop` arrows and the 10px
-   corners of the `shop` current page have no token. */
+/* The HUD variants are not from Figma's pagination and page-number (Navigation): they keep the Explorer HUD's pager. Its violet washes and the
+   white hover of the `shop` arrows have no token. */
 @layer dcl.components {
   .root {
     display: flex;
@@ -56,6 +56,11 @@
   .current:hover {
     background: var(--dcl-brand-orange);
   }
+  .root .arrow:focus-visible,
+  .root .page:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
 
   /* The `shop` variant: 38px round pages, white-washed arrows, an ellipsis after the window. */
   .shop {
@@ -80,7 +85,7 @@
   }
   .shop .current,
   .shop .current:hover {
-    border-radius: 10px; /* = HUD --r-control */
+    border-radius: var(--dcl-radius-sm);
   }
   .more {
     display: flex;
@@ -91,96 +96,83 @@
     font-weight: 600;
   }
 
-  .root[data-variant='catalogue'] {
+  /* The web catalogue, from Figma's `pagination` and `page-number`. The arrows are the shared NavArrow. */
+  .catalogue {
     display: flex;
     align-items: center;
+    /* Centred under the list it pages; `safe` keeps the start reachable when the row overflows. */
     justify-content: flex-start;
-    justify-content: safe flex-end;
+    justify-content: safe center;
     overflow-x: auto;
-    padding-block: var(--dcl-space-4);
-    gap: var(--dcl-space-12);
+    /* Room for the NavArrow glyph, which overhangs its button by a few pixels, and for the focus ring. */
+    padding: var(--dcl-space-4);
+    gap: 9px; /* = Figma's space-4 on each side of the invisible divider beside each arrow */
     font-variant-numeric: tabular-nums;
   }
-
-  .root[data-variant='catalogue'] .arrow,
-  .root[data-variant='catalogue'] .page {
+  .catalogue .pages {
+    gap: var(--dcl-space-4);
+  }
+  .catalogue .page,
+  .catalogue .gap {
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    border: 0.5px solid rgba(255, 255, 255, 0.5);
+    width: 36px;
+    height: 36px;
     border-radius: var(--dcl-radius-sm);
-    background: transparent;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.46px;
     color: var(--dcl-neutrals-snow);
-    cursor: pointer;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
   }
-
-  .root[data-variant='catalogue'] .arrow:hover:not(:disabled),
-  .root[data-variant='catalogue'] .page:hover:not(:disabled) {
-    border-color: var(--dcl-neutrals-snow);
+  .catalogue .page {
+    background: transparent;
+  }
+  .catalogue .page:hover {
     background: var(--dcl-transparencies-white-10);
   }
-
-  .root[data-variant='catalogue'] .arrow:focus-visible,
-  .root[data-variant='catalogue'] .page:focus-visible {
+  .catalogue .page:focus-visible {
     outline: 2px solid var(--dcl-neutrals-snow);
     outline-offset: 2px;
   }
-
-  .root[data-variant='catalogue'] .arrow:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-
-  /* Page numbers are soft filled tiles; only the arrows carry the hairline. */
-  .root[data-variant='catalogue'] .page {
-    border-color: transparent;
-    background: var(--dcl-transparencies-white-10);
-  }
-
-  /* The page you are on is the one solid control in the row. */
-  .root[data-variant='catalogue'] .page[aria-current='page'],
-  .root[data-variant='catalogue'] .page[aria-current='page']:hover {
+  .catalogue .page[aria-current='page'],
+  .catalogue .page[aria-current='page']:hover {
     background: var(--dcl-neutrals-snow);
-    border-color: var(--dcl-neutrals-snow);
     color: var(--dcl-neutrals-shadow);
     cursor: default;
   }
-
-  /* As wide as a page number, so a slot holding the ellipsis takes the same room as one holding a page. */
-  .root[data-variant='catalogue'] .gap {
+  .catalogue .counter {
     flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    font-size: 12px;
-    color: var(--dcl-neutrals-gray);
+    color: var(--dcl-neutrals-snow);
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+  }
+  /* Figma's mobile counter, which the pager draws when five page slots do not fit its width. */
+  .catalogue[data-layout='counter'] {
+    gap: var(--dcl-space-12);
   }
 
-  /* Nine controls in a phone's width: tighter, but never wrapping, which would move the arrows too. */
-  @media (max-width: 768px) {
-    .root[data-variant='catalogue'] {
-      gap: 6px;
-    }
+  /* In a table footer's row (table-footer): the free width, flush right. No block padding, but the inline padding
+     stays: the NavArrow glyph overhangs its button, and without it the pager's own scroller overflows by a few pixels
+     (a 15px scrollbar where scrollbars take room). The end margin puts the last arrow on the row's edge. */
+  .catalogue.footer {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    min-width: 0;
+    padding-block: 0;
+    margin-inline-end: calc(-1 * var(--dcl-space-4));
   }
-
-  @media (max-width: 380px) {
-    .root[data-variant='catalogue'] .arrow,
-    .root[data-variant='catalogue'] .page,
-    .root[data-variant='catalogue'] .gap {
-      width: 26px;
-    }
-  }
-
-  .root[data-variant='catalogue'] .pages {
-    gap: inherit;
+  .visuallyHidden {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }

@@ -20,6 +20,13 @@
 //! | `GET /v1/campaign-collections?tag=` | the Builder's `{ok, data: [address]}`: the collections of every tag named, deduplicated |
 //! | `PUT`/`DELETE /admin/campaigns/{id}` | the operator upserts or removes a campaign |
 //! | `PUT /admin/campaigns/{id}/collections` | the operator sets the collections of the campaign's main tag, each an approved collection of the mirror |
+//! | `PUT /admin/campaigns/{id}/items` | the operator sets the campaign's single items, each an item of an approved collection of the mirror |
+//! | `POST /admin/campaign-images`, `GET /v1/campaign-images/{hash}` | the banner art ([`images`]) |
+//!
+//! A campaign's content (its label per locale, its banner, its accent and
+//! theme) is typed and validated on write ([`content`]), so both clients,
+//! the web Shop and the in-world Shop, read one shape and show the banner
+//! and the campaign's items only while `/v1/campaigns/active` answers one.
 //!
 //! A campaign's collections feed the catalog's own `contractAddress`
 //! selection (`GET /v3/catalog/unified?contractAddress=`), which fails
@@ -28,7 +35,7 @@
 use crate::shared::routing::{erase, get, put};
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDateTime, Utc};
@@ -42,10 +49,19 @@ use super::market::mirrors::Mirror;
 use super::market::wire::ApiError;
 use super::market::{MarketplaceState, SharedState, is_valid_eth_address};
 
+pub mod content;
+pub mod images;
+#[cfg(test)]
+mod tests_db;
+
+use content::{Accent, Banner, Localized};
+
 pub const MAX_TAGS: usize = 16;
 pub const MAX_COLLECTIONS_PER_TAG: usize = 120;
+pub const MAX_ITEMS: usize = 120;
 pub const MAX_BANNER_BYTES: usize = 32 * 1024;
 
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "market/"))]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CampaignCollection {
@@ -54,24 +70,44 @@ pub struct CampaignCollection {
     pub contract_address: String,
 }
 
+/// A single item a campaign shows beside its collections'.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "market/"))]
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CampaignItem {
+    pub network: String,
+    pub contract_address: String,
+    pub item_id: String,
+}
+
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "market/"))]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Campaign {
     pub id: String,
     pub name: String,
+    /// The tab, rail and page title, per locale.
+    pub label: Localized,
+    /// `label.en`, for the readers of the single tab name.
     pub tab_name: Option<String>,
+    pub theme: Option<String>,
     pub main_tag: String,
     pub tags: Vec<String>,
     /// Milliseconds; `None` = open-ended.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub starts_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub ends_at: Option<i64>,
     pub enabled: bool,
     /// Whether the window contains now and the campaign is enabled.
     pub active: bool,
-    /// The banner content as the operator stored it (the CMS fields the
-    /// upstream `CampaignBanner` reads; opaque here).
-    pub banner: Value,
+    /// `None` without a banner, or for a document stored before banners
+    /// were typed.
+    pub banner: Option<Banner>,
+    pub accent: Option<Accent>,
     pub collections: Vec<CampaignCollection>,
+    pub items: Vec<CampaignItem>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: i64,
 }
 
@@ -88,25 +124,42 @@ fn active_now(
     enabled && starts_at.is_none_or(|s| s <= now) && ends_at.is_none_or(|e| now < e)
 }
 
-const CAMPAIGN_COLUMNS: &str =
-    "id, name, tab_name, main_tag, tags, starts_at, ends_at, enabled, banner, updated_at";
+const CAMPAIGN_COLUMNS: &str = "id, name, tab_name, label, theme, main_tag, tags, starts_at, ends_at, enabled, banner, accent, updated_at";
+
+/// The stored label, or one made of the tab name (or the name) for a row
+/// written before labels.
+fn label_of(stored: &Value, tab_name: Option<&str>, name: &str) -> Localized {
+    serde_json::from_value::<Localized>(stored.clone())
+        .ok()
+        .and_then(|l| content::localized("label", &l, usize::MAX).ok())
+        .unwrap_or_else(|| Localized::en(tab_name.filter(|t| !t.trim().is_empty()).unwrap_or(name)))
+}
 
 fn campaign_row(r: &sqlx::postgres::PgRow, now: NaiveDateTime) -> Campaign {
     let starts_at: Option<NaiveDateTime> = r.get("starts_at");
     let ends_at: Option<NaiveDateTime> = r.get("ends_at");
     let enabled: bool = r.get("enabled");
+    let name: String = r.get("name");
+    let tab_name: Option<String> = r.get("tab_name");
+    let label = label_of(&r.get::<Value, _>("label"), tab_name.as_deref(), &name);
     Campaign {
         id: r.get("id"),
-        name: r.get("name"),
-        tab_name: r.get("tab_name"),
+        tab_name: label.fallback().map(str::to_string),
+        name,
+        label,
+        theme: r.get("theme"),
         main_tag: r.get("main_tag"),
         tags: r.get("tags"),
         starts_at: ms(starts_at),
         ends_at: ms(ends_at),
         enabled,
         active: active_now(enabled, starts_at, ends_at, now),
-        banner: r.get("banner"),
+        banner: serde_json::from_value(r.get::<Value, _>("banner")).ok(),
+        accent: r
+            .get::<Option<Value>, _>("accent")
+            .and_then(|a| serde_json::from_value(a).ok()),
         collections: Vec::new(),
+        items: Vec::new(),
         updated_at: r
             .get::<NaiveDateTime, _>("updated_at")
             .and_utc()
@@ -129,6 +182,18 @@ async fn with_collections(pool: &PgPool, mut campaign: Campaign) -> Result<Campa
             tag: r.get("tag"),
             network: r.get("network"),
             contract_address: r.get("contract_address"),
+        })
+        .collect();
+    let rows = sqlx::query("SELECT network, contract_address, item_id::text AS item_id FROM shop.campaign_items WHERE campaign_id = $1 ORDER BY network, contract_address, item_id")
+        .bind(&campaign.id)
+        .fetch_all(pool)
+        .await?;
+    campaign.items = rows
+        .iter()
+        .map(|r| CampaignItem {
+            network: r.get("network"),
+            contract_address: r.get("contract_address"),
+            item_id: r.get("item_id"),
         })
         .collect();
     Ok(campaign)
@@ -178,8 +243,14 @@ pub async fn collections_by_tags(pool: &PgPool, tags: &[String]) -> Result<Vec<S
 #[serde(rename_all = "camelCase")]
 pub struct CampaignUpsert {
     pub name: String,
+    /// The tab, rail and page title per locale; without it, `tabName` (or
+    /// the name) is the English one.
+    #[serde(default)]
+    pub label: Option<Localized>,
     #[serde(default)]
     pub tab_name: Option<String>,
+    #[serde(default)]
+    pub theme: Option<String>,
     pub main_tag: String,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -190,7 +261,19 @@ pub struct CampaignUpsert {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
-    pub banner: Option<Value>,
+    pub banner: Option<Banner>,
+    #[serde(default)]
+    pub accent: Option<Accent>,
+}
+
+/// An upsert as it is stored: every content field validated and
+/// normalized.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidUpsert {
+    pub label: Localized,
+    pub theme: Option<String>,
+    pub banner: Option<Banner>,
+    pub accent: Option<Accent>,
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -219,7 +302,7 @@ fn ms_to_naive(v: Option<i64>, field: &str) -> Result<Option<NaiveDateTime>, Api
     }
 }
 
-pub fn validate_upsert(body: &CampaignUpsert) -> Result<(), ApiError> {
+pub fn validate_upsert(body: &CampaignUpsert) -> Result<ValidUpsert, ApiError> {
     if body.name.trim().is_empty() || body.name.chars().count() > 120 {
         return Err(ApiError::bad_request(
             "name must be between 1 and 120 characters",
@@ -240,21 +323,70 @@ pub fn validate_upsert(body: &CampaignUpsert) -> Result<(), ApiError> {
     {
         return Err(ApiError::bad_request("startsAt must be before endsAt"));
     }
-    if let Some(banner) = &body.banner {
-        if !banner.is_object() {
-            return Err(ApiError::bad_request("banner must be an object"));
-        }
-        if serde_json::to_vec(banner)
+    // Without a label, the tab name (or the name) is its English text, and an error names the field that was sent.
+    let tab_name = body
+        .tab_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let (label, source) = match (&body.label, tab_name) {
+        (Some(label), _) => (label.clone(), None),
+        (None, Some(tab)) => (Localized::en(tab), Some("tabName")),
+        (None, None) => (Localized::en(body.name.trim()), Some("name")),
+    };
+    // A derived label too long for the tab says how to send a longer one; any other failure of it (a control character)
+    // keeps its own message, under the field that was sent.
+    if let Some(field) = source
+        && label
+            .0
+            .values()
+            .any(|t| t.trim().chars().count() > content::MAX_LABEL_CHARS)
+    {
+        return Err(ApiError::bad_request(format!(
+            "{field} is the tab's English text when no label is sent, so it must be at most {} characters; send a label for a longer {field}",
+            content::MAX_LABEL_CHARS
+        )));
+    }
+    let label = content::localized("label", &label, content::MAX_LABEL_CHARS).map_err(|e| {
+        ApiError::bad_request(match source {
+            None => e,
+            Some(field) => e.replacen("label.en", field, 1),
+        })
+    })?;
+    let theme = body
+        .theme
+        .as_deref()
+        .map(content::theme)
+        .transpose()
+        .map_err(ApiError::bad_request)?;
+    let banner = body
+        .banner
+        .as_ref()
+        .map(content::banner)
+        .transpose()
+        .map_err(ApiError::bad_request)?;
+    if let Some(banner) = &banner
+        && serde_json::to_vec(banner)
             .map(|b| b.len())
             .unwrap_or(usize::MAX)
             > MAX_BANNER_BYTES
-        {
-            return Err(ApiError::bad_request(format!(
-                "banner must be at most {MAX_BANNER_BYTES} bytes"
-            )));
-        }
+    {
+        return Err(ApiError::bad_request(format!(
+            "banner must be at most {MAX_BANNER_BYTES} bytes"
+        )));
     }
-    Ok(())
+    let accent = body
+        .accent
+        .as_ref()
+        .map(content::accent)
+        .transpose()
+        .map_err(ApiError::bad_request)?;
+    Ok(ValidUpsert {
+        label,
+        theme,
+        banner,
+        accent,
+    })
 }
 
 pub async fn upsert_campaign(
@@ -263,30 +395,51 @@ pub async fn upsert_campaign(
     body: &CampaignUpsert,
     actor: &str,
 ) -> Result<Campaign, ApiError> {
-    validate_upsert(body)?;
+    let valid = validate_upsert(body)?;
     let starts_at = ms_to_naive(body.starts_at, "startsAt")?;
     let ends_at = ms_to_naive(body.ends_at, "endsAt")?;
     let mut tags = body.tags.clone();
     tags.dedup();
+    let mut tx = pool.begin().await?;
+    // No image row is ever deleted, so an image held here stays held.
+    let refs = valid
+        .banner
+        .as_ref()
+        .map(content::image_refs)
+        .unwrap_or_default();
+    if let Some(missing) = images::missing(&mut tx, &refs).await?.first() {
+        return Err(ApiError::bad_request(format!(
+            "banner names the image {missing}, which this node does not hold: upload it to /admin/campaign-images first"
+        )));
+    }
     sqlx::query(
-        "INSERT INTO shop.campaigns (id, name, tab_name, main_tag, tags, starts_at, ends_at, enabled, banner, updated_by, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, timezone('UTC', now())) \
-         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, tab_name = EXCLUDED.tab_name, main_tag = EXCLUDED.main_tag, tags = EXCLUDED.tags, \
-             starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, enabled = EXCLUDED.enabled, banner = EXCLUDED.banner, \
-             updated_by = EXCLUDED.updated_by, updated_at = timezone('UTC', now())",
+        "INSERT INTO shop.campaigns (id, name, tab_name, label, theme, main_tag, tags, starts_at, ends_at, enabled, banner, accent, updated_by, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, timezone('UTC', now())) \
+         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, tab_name = EXCLUDED.tab_name, label = EXCLUDED.label, theme = EXCLUDED.theme, \
+             main_tag = EXCLUDED.main_tag, tags = EXCLUDED.tags, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, enabled = EXCLUDED.enabled, \
+             banner = EXCLUDED.banner, accent = EXCLUDED.accent, updated_by = EXCLUDED.updated_by, updated_at = timezone('UTC', now())",
     )
     .bind(id)
     .bind(body.name.trim())
-    .bind(body.tab_name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(valid.label.fallback())
+    .bind(sqlx::types::Json(&valid.label))
+    .bind(valid.theme.as_deref())
     .bind(&body.main_tag)
     .bind(&tags)
     .bind(starts_at)
     .bind(ends_at)
     .bind(body.enabled)
-    .bind(body.banner.clone().unwrap_or_else(|| json!({})))
+    .bind(
+        valid
+            .banner
+            .as_ref()
+            .map_or_else(|| json!({}), |b| serde_json::to_value(b).unwrap_or_else(|_| json!({}))),
+    )
+    .bind(valid.accent.as_ref().map(sqlx::types::Json))
     .bind(actor)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     get_campaign(pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("the campaign vanished after its upsert"))
@@ -431,11 +584,10 @@ async fn admin(state: &MarketplaceState, headers: &HeaderMap) -> Result<String, 
 pub async fn put_campaign(
     State(state): State<SharedState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Option<Json<CampaignUpsert>>,
+    request: Request,
 ) -> Response {
-    let actor = match admin(&state, &headers).await {
-        Ok(a) => a,
+    let (actor, body) = match admin_body(&state, request, MAX_CAMPAIGN_BODY_BYTES).await {
+        Ok(read) => read,
         Err(r) => return r,
     };
     if !valid_id(&id) {
@@ -444,13 +596,42 @@ pub async fn put_campaign(
         )
         .into_response();
     }
-    let Some(Json(body)) = body else {
+    if body.is_empty() {
         return ApiError::bad_request("a campaign body is required").into_response();
+    }
+    let body: CampaignUpsert = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(e) => return ApiError::bad_request(format!("invalid campaign: {e}")).into_response(),
     };
     match upsert_campaign(&state.pool, &id, &body, &actor).await {
         Ok(c) => ok(c),
         Err(e) => e.into_response(),
     }
+}
+
+/// A campaign body: its documents at their caps (the banner's 32 KiB first) and the rest, with room to spare.
+pub const MAX_CAMPAIGN_BODY_BYTES: usize = 64 * 1024;
+/// An items body: at most [`MAX_ITEMS`] ids of about 50 characters.
+pub const MAX_ITEMS_BODY_BYTES: usize = 16 * 1024;
+
+/// The admin bearer first, then the body, read up to `limit`: a caller without the bearer has nothing of its body
+/// buffered or parsed, and one with it cannot make the node hold more than the route takes.
+async fn admin_body(
+    state: &MarketplaceState,
+    request: Request,
+    limit: usize,
+) -> Result<(String, axum::body::Bytes), Response> {
+    let (parts, body) = request.into_parts();
+    let actor = admin(state, &parts.headers).await?;
+    let bytes = axum::body::to_bytes(body, limit).await.map_err(|error| {
+        // Only a body past the cap is too large; one the client stopped sending is not.
+        if error.into_inner().is::<http_body_util::LengthLimitError>() {
+            ApiError::http(413, format!("the body is at most {limit} bytes")).into_response()
+        } else {
+            ApiError::bad_request("the body could not be read").into_response()
+        }
+    })?;
+    Ok((actor, bytes))
 }
 
 /// `DELETE /admin/campaigns/{id}`.
@@ -493,6 +674,181 @@ pub async fn put_collections(
     };
     match replace_tag_collections(&state, &campaign.main_tag, &body.contracts, &actor).await {
         Ok(rows) => (StatusCode::OK, ok(rows)).into_response(),
+        Err(Replace::Refused(envelope)) => envelope,
+        Err(Replace::Failed(e)) => e.into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemsBody {
+    /// `<contract>-<itemId>`, as the catalogue's ids read.
+    pub items: Vec<String>,
+}
+
+/// `<contract>-<itemId>` as a lowercased contract and a decimal item id.
+pub fn parse_item_ref(raw: &str) -> Option<(String, String)> {
+    let (contract, item) = raw.trim().rsplit_once('-')?;
+    let contract = contract.to_ascii_lowercase();
+    if !is_valid_eth_address(&contract)
+        || item.is_empty()
+        || item.len() > 78
+        || !item.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let item = item.trim_start_matches('0');
+    Some((
+        contract,
+        if item.is_empty() { "0" } else { item }.to_string(),
+    ))
+}
+
+/// Replaces the campaign's single items with those named, in `conn` (the
+/// catalogue read's transaction): each must be an item of an approved
+/// collection in this node's mirror, on whichever network holds it, or the
+/// write is a 400 naming it. The campaign row is locked first, so two
+/// replacements of one campaign's set run one after the other.
+pub async fn set_campaign_items(
+    conn: &mut sqlx::PgConnection,
+    campaign_id: &str,
+    items: &[String],
+    actor: &str,
+) -> Result<Vec<CampaignItem>, ApiError> {
+    if items.len() > MAX_ITEMS {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_ITEMS} items per campaign"
+        )));
+    }
+    let mut wanted = Vec::with_capacity(items.len());
+    for raw in items {
+        let Some(parsed) = parse_item_ref(raw) else {
+            return Err(ApiError::bad_request(format!(
+                "{raw} is not an item (<contract>-<itemId>)"
+            )));
+        };
+        wanted.push(parsed);
+    }
+    wanted.sort();
+    wanted.dedup();
+    let locked: Option<String> =
+        sqlx::query_scalar("SELECT id FROM shop.campaigns WHERE id = $1 FOR UPDATE")
+            .bind(campaign_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if locked.is_none() {
+        return Err(ApiError::not_found("campaign not found"));
+    }
+    let (contracts, ids): (Vec<String>, Vec<String>) = wanted.iter().cloned().unzip();
+    let found: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT i.network, i.contract_address, i.item_id::text \
+         FROM UNNEST($1::text[], $2::numeric[]) AS w(contract_address, item_id) \
+         JOIN shop.items i ON i.contract_address = w.contract_address AND i.item_id = w.item_id \
+         JOIN shop.collections c ON c.network = i.network AND c.contract_address = i.contract_address AND c.is_approved \
+         ORDER BY i.network, i.contract_address, i.item_id",
+    )
+    .bind(&contracts)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    if let Some((contract, id)) = wanted
+        .iter()
+        .find(|(c, i)| !found.iter().any(|(_, fc, fi)| fc == c && fi == i))
+    {
+        return Err(ApiError::bad_request(format!(
+            "{contract}-{id} is not an item of an approved collection in this node's mirror"
+        )));
+    }
+    sqlx::query("DELETE FROM shop.campaign_items WHERE campaign_id = $1")
+        .bind(campaign_id)
+        .execute(&mut *conn)
+        .await?;
+    let (networks, (addresses, item_ids)): (Vec<String>, (Vec<String>, Vec<String>)) = found
+        .iter()
+        .map(|(n, a, i)| (n.clone(), (a.clone(), i.clone())))
+        .unzip();
+    sqlx::query(
+        "INSERT INTO shop.campaign_items (campaign_id, network, contract_address, item_id, added_by) \
+         SELECT $1, n, a, i, $5 FROM UNNEST($2::text[], $3::text[], $4::numeric[]) AS s(n, a, i)",
+    )
+    .bind(campaign_id)
+    .bind(&networks)
+    .bind(&addresses)
+    .bind(&item_ids)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    Ok(found
+        .into_iter()
+        .map(|(network, contract_address, item_id)| CampaignItem {
+            network,
+            contract_address,
+            item_id,
+        })
+        .collect())
+}
+
+/// [`set_campaign_items`] in a catalogue read that commits, retried on a
+/// serialization failure as [`replace_tag_collections`] is.
+pub async fn replace_campaign_items(
+    state: &MarketplaceState,
+    campaign_id: &str,
+    items: &[String],
+    actor: &str,
+) -> Result<Vec<CampaignItem>, Replace> {
+    for attempt in 1..=TAG_WRITE_ATTEMPTS {
+        let written = {
+            let mut read = catalogue::begin(
+                state,
+                Purpose::Describe,
+                &[Mirror::Collections, Mirror::Items],
+                None,
+                Access::ReadWrite,
+            )
+            .await
+            .map_err(Replace::Refused)?;
+            match set_campaign_items(&mut read.tx, campaign_id, items, actor).await {
+                Ok(rows) => read
+                    .tx
+                    .commit()
+                    .await
+                    .map(|()| rows)
+                    .map_err(ApiError::from),
+                Err(e) => Err(e),
+            }
+        };
+        match written {
+            Err(ApiError::Database(e))
+                if attempt < TAG_WRITE_ATTEMPTS && serialization_failure(&e) =>
+            {
+                tokio::time::sleep(retry_pause(attempt)).await;
+            }
+            written => return written.map_err(Replace::Failed),
+        }
+    }
+    unreachable!("the last attempt returns")
+}
+
+/// `PUT /admin/campaigns/{id}/items`: the campaign's single items are
+/// exactly those in `items`.
+pub async fn put_items(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (actor, body) = match admin_body(&state, request, MAX_ITEMS_BODY_BYTES).await {
+        Ok(read) => read,
+        Err(r) => return r,
+    };
+    if !valid_id(&id) {
+        return ApiError::not_found("campaign not found").into_response();
+    }
+    let body: ItemsBody = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(_) => return ApiError::bad_request("items is required").into_response(),
+    };
+    match replace_campaign_items(&state, &id, &body.items, &actor).await {
+        Ok(rows) => ok(rows),
         Err(Replace::Refused(envelope)) => envelope,
         Err(Replace::Failed(e)) => e.into_response(),
     }
@@ -591,6 +947,7 @@ pub fn router() -> Router<SharedState> {
             put(put_campaign).delete(erase(delete_campaign_route)),
         )
         .route("/v1/admin/campaigns/{id}/collections", put(put_collections))
+        .route("/v1/admin/campaigns/{id}/items", put(put_items))
 }
 
 /// The operator routes under the canonical `/shop-api/admin` (`market::shop_admin_router`).
@@ -601,6 +958,7 @@ pub fn admin_router() -> Router<SharedState> {
             put(put_campaign).delete(erase(delete_campaign_route)),
         )
         .route("/admin/campaigns/{id}/collections", put(put_collections))
+        .route("/admin/campaigns/{id}/items", put(put_items))
 }
 
 #[cfg(test)]
@@ -833,17 +1191,106 @@ mod tests {
             validate_upsert(&body).is_err(),
             "a window that ends before it starts"
         );
+        assert!(
+            serde_json::from_value::<CampaignUpsert>(
+                json!({ "name": "Summer", "mainTag": "summer", "tags": ["a"], "banner": [] })
+            )
+            .is_err(),
+            "a banner is the typed object"
+        );
         let body: CampaignUpsert = serde_json::from_value(
-            json!({ "name": "Summer", "mainTag": "summer", "tags": ["a"], "banner": [] }),
+            json!({ "name": " Summer ", "mainTag": "summer", "enabled": true, "tabName": " Fiestas " }),
         )
         .unwrap();
-        assert!(validate_upsert(&body).is_err(), "a banner is an object");
-        let body: CampaignUpsert = serde_json::from_value(
-            json!({ "name": " Summer ", "mainTag": "summer", "enabled": true }),
-        )
-        .unwrap();
-        assert!(validate_upsert(&body).is_ok());
+        let valid = validate_upsert(&body).unwrap();
+        assert_eq!(
+            valid.label,
+            Localized::en("Fiestas"),
+            "tabName stands in for the label"
+        );
         assert!(!body.tags.iter().any(|t| t.is_empty()));
+    }
+
+    /// Each content rejection reaches the caller as a 400 from the upsert's
+    /// validation, before any write.
+    #[test]
+    fn the_upserts_content_is_validated() {
+        let h = "a".repeat(64);
+        let base = || {
+            json!({
+                "name": "JollyDays", "mainTag": "jollydays", "theme": "holidays",
+                "label": { "en": "JollyDays", "es": "JollyDays" },
+                "banner": { "images": { "en": { "desktop": h } }, "alt": { "en": "JollyDays" },
+                            "cta": { "label": { "en": "Explore collection" }, "target": "event" } },
+                "accent": { "from": "#ff3355", "to": "#33ff99" }
+            })
+        };
+        let check = |v: serde_json::Value| {
+            validate_upsert(&serde_json::from_value::<CampaignUpsert>(v).unwrap())
+        };
+        assert!(check(base()).is_ok());
+        let reject = |mutate: &dyn Fn(&mut serde_json::Value), needle: &str| {
+            let mut v = base();
+            mutate(&mut v);
+            let err = check(v).unwrap_err().message();
+            assert!(err.contains(needle), "{err:?} should mention {needle:?}");
+        };
+        reject(&|v| v["accent"]["from"] = json!("#ff335"), "accent.from");
+        reject(
+            &|v| v["label"]["pt"] = json!("Festas"),
+            "unknown locale \"pt\"",
+        );
+        reject(
+            &|v| v["label"] = json!({ "es": "Fiestas" }),
+            "label must have an \"en\"",
+        );
+        reject(
+            &|v| v["label"]["en"] = json!("x".repeat(content::MAX_LABEL_CHARS + 1)),
+            "label.en",
+        );
+        reject(
+            &|v| v["banner"]["cta"]["target"] = json!("http://example.org"),
+            "https URL",
+        );
+        reject(&|v| v["theme"] = json!("xmas"), "theme");
+    }
+
+    /// Without a label, a name or tab name too long for the tab is refused by the field that was sent.
+    #[test]
+    fn a_derived_label_names_its_source() {
+        let long = "x".repeat(content::MAX_LABEL_CHARS + 1);
+        let err = |v: serde_json::Value| {
+            validate_upsert(&serde_json::from_value::<CampaignUpsert>(v).unwrap())
+                .unwrap_err()
+                .message()
+        };
+        assert!(
+            err(json!({ "name": long, "mainTag": "t" }))
+                .starts_with("name is the tab's English text")
+        );
+        assert!(
+            err(json!({ "name": "Short", "tabName": long, "mainTag": "t" }))
+                .starts_with("tabName is the tab's English text")
+        );
+        assert!(
+            validate_upsert(
+                &serde_json::from_value::<CampaignUpsert>(
+                    json!({ "name": long, "mainTag": "t", "label": { "en": "Short" } })
+                )
+                .unwrap()
+            )
+            .is_ok(),
+            "a label lets the name be longer"
+        );
+        // A short one with a control character is refused for that, by the field that was sent.
+        assert_eq!(
+            err(json!({ "name": "Bad\u{7}name", "mainTag": "t" })),
+            "name must not hold control characters"
+        );
+        assert_eq!(
+            err(json!({ "name": "Short", "tabName": "Bad\u{7}tab", "mainTag": "t" })),
+            "tabName must not hold control characters"
+        );
     }
 
     #[test]
@@ -873,24 +1320,72 @@ mod tests {
         let c = Campaign {
             id: "summer".into(),
             name: "Summer".into(),
-            tab_name: None,
+            label: Localized::en("Summer"),
+            tab_name: Some("Summer".into()),
+            theme: None,
             main_tag: "summer".into(),
             tags: vec!["summer".into()],
             starts_at: None,
             ends_at: Some(5),
             enabled: true,
             active: true,
-            banner: json!({ "desktopTitle": "Hi" }),
+            banner: None,
+            accent: None,
             collections: vec![CampaignCollection {
                 tag: "summer".into(),
                 network: "matic".into(),
                 contract_address: "0xabc".into(),
             }],
+            items: vec![CampaignItem {
+                network: "matic".into(),
+                contract_address: "0xabc".into(),
+                item_id: "3".into(),
+            }],
             updated_at: 1,
         };
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["mainTag"], "summer");
+        assert_eq!(v["label"]["en"], "Summer");
         assert_eq!(v["collections"][0]["contractAddress"], "0xabc");
-        assert!(v["tabName"].is_null());
+        assert_eq!(v["items"][0]["itemId"], "3");
+        assert!(v["banner"].is_null() && v["theme"].is_null());
+    }
+
+    #[test]
+    fn an_item_ref_is_a_contract_and_a_decimal_id() {
+        let c = "0x00000000000000000000000000000000000000A1";
+        assert_eq!(
+            parse_item_ref(&format!("{c}-007")),
+            Some((c.to_lowercase(), "7".into()))
+        );
+        assert_eq!(parse_item_ref(&format!("{c}-0")).unwrap().1, "0");
+        assert!(parse_item_ref(&format!("{c}-")).is_none());
+        assert!(parse_item_ref(&format!("{c}-1a")).is_none());
+        assert!(parse_item_ref("0xabc-1").is_none());
+    }
+
+    /// A row stored before labels reads its tab name (or its name) as the
+    /// English label; a stored opaque banner reads as none.
+    #[test]
+    fn a_row_before_labels_reads_a_label_and_no_banner() {
+        assert_eq!(
+            label_of(&json!({}), Some("Fiestas"), "Holidays"),
+            Localized::en("Fiestas")
+        );
+        assert_eq!(
+            label_of(&json!({}), None, "Holidays"),
+            Localized::en("Holidays")
+        );
+        assert_eq!(
+            label_of(
+                &json!({ "en": "JollyDays", "es": "Fiestas" }),
+                Some("x"),
+                "y"
+            )
+            .0["es"],
+            "Fiestas"
+        );
+        assert!(serde_json::from_value::<Banner>(json!({})).is_err());
+        assert!(serde_json::from_value::<Banner>(json!({ "desktopTitle": "Hi" })).is_err());
     }
 }

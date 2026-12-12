@@ -174,9 +174,28 @@ pub async fn sweep_secret_attempts(pool: &PgPool, now: NaiveDateTime) -> anyhow:
             .await?
             .rows_affected();
         if removed < SWEEP_BATCH as u64 || started.elapsed() >= SWEEP_BUDGET {
-            return Ok(());
+            break;
         }
     }
+    let cleanup = async {
+        loop {
+            let removed = sqlx::query("DELETE FROM social.pulse_world_password_admissions WHERE (world_name,wallet,session) IN (SELECT world_name,wallet,session FROM social.pulse_world_password_admissions WHERE expires_at <= $1 ORDER BY expires_at LIMIT $2 FOR UPDATE SKIP LOCKED)")
+                .bind(now.and_utc())
+                .bind(SWEEP_BATCH)
+                .execute(pool)
+                .await?
+                .rows_affected();
+            if removed < SWEEP_BATCH as u64 {
+                return Ok::<_, sqlx::Error>(());
+            }
+        }
+    };
+    match tokio::time::timeout(SWEEP_BUDGET, cleanup).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "expired World password admission cleanup failed"),
+        Err(_) => tracing::warn!("expired World password admission cleanup timed out"),
+    }
+    Ok(())
 }
 
 fn too_many_attempts() -> ApiError {
@@ -704,6 +723,23 @@ async fn mint(
         .map_err(|error| error.world_error(world_name))?;
     if by_secret {
         attempts.clear().await;
+        if let Some((session, expires_ms)) = auth.avatar_session
+            && let Some(expires) = chrono::DateTime::from_timestamp_millis(expires_ms)
+        {
+            let result =
+                super::functions::bounded(super::avatar_policy::record_password_admission(
+                    &state.pool,
+                    world,
+                    &identity,
+                    &session,
+                    started,
+                    expires,
+                ))
+                .await;
+            if let Err(error) = result {
+                tracing::warn!(%error, "could not record Pulse password admission");
+            }
+        }
     }
     Ok(Json(CommsAdapterResponse {
         fixed_adapter: build_adapter_url(&state.livekit.client_url, &token),

@@ -664,16 +664,6 @@ pub(crate) fn signed_path(original: &OriginalUri, local: impl Into<String>) -> S
     SignedPath::new(original.0.path().to_string(), local)
 }
 
-/// Production's probes under the gateway prefix (`createStatusCheckComponent`
-/// in `src/components.ts` at `fb3dcb8`; captures `social/health-*`):
-/// `/health/live` answers `alive`, the other two the status checks' pass
-/// document. Nested under `/social-api` only: the root `/health/*` belong to
-/// the node.
-pub fn health_router() -> Router {
-    crate::shared::health::status_checks_router()
-        .layer(axum::middleware::from_fn(cors::social_api_cors))
-}
-
 /// The route table of the old `catalyrst-communities` service (its
 /// `openapi.rs`); an envelope body on a write route takes the federated
 /// branch (`fed::envelopes`). Mount with

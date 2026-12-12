@@ -38,4 +38,6 @@ export type MaterialInput = {
   albedoColorAlpha?: string;
   emissiveColor?: string;
   reflectivityColor?: string;
+  // No field edits it: a save writes it back as it was.
+  gltf?: { gltfSrc: string; name: string };
 };

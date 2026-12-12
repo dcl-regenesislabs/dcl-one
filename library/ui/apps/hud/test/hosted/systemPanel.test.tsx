@@ -25,21 +25,21 @@ describe('System panel', () => {
     expect(screen.getAllByRole('separator')).toHaveLength(1)
   })
 
-  it('draws Mouse / Key Controls and Create after Settings only when the bar gives their actions', () => {
-    panel({ onControls: vi.fn(), controlsKey: 'H', onCreate: vi.fn() })
-    expect(rows()).toEqual(['Settings', 'Mouse / Key Controls[H]', 'Create', 'FAQ', 'Report Bug', 'Contact Support', 'Discord'])
+  // Create is a rail button of its own, where this build offers the editor, not a row here
+  it('draws Mouse / Key Controls after Settings only when the bar gives its action', () => {
+    panel({ onControls: vi.fn(), controlsKey: 'H' })
+    expect(rows()).toEqual(['Settings', 'Mouse / Key Controls[H]', 'FAQ', 'Report Bug', 'Contact Support', 'Discord'])
   })
 
   it.each([
     ['Settings', 'onSettings'],
-    ['Mouse / Key Controls', 'onControls'],
-    ['Create', 'onCreate']
+    ['Mouse / Key Controls', 'onControls']
   ] as const)('%s runs its action once and closes the panel', async (name, action) => {
-    const props = panel({ onControls: vi.fn(), onCreate: vi.fn() })
+    const props = panel({ onControls: vi.fn() })
     await userEvent.click(screen.getByRole('button', { name }))
     expect(props[action]).toHaveBeenCalledTimes(1)
     expect(props.onClose).toHaveBeenCalledTimes(1)
-    for (const other of ['onSettings', 'onControls', 'onCreate'] as const) if (other !== action) expect(props[other]).not.toHaveBeenCalled()
+    for (const other of ['onSettings', 'onControls'] as const) if (other !== action) expect(props[other]).not.toHaveBeenCalled()
   })
 
   it.each([

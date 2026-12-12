@@ -17,9 +17,14 @@ SOURCE = 'rendering/bevy-explorer/source/'
 # The crates the engine compiles from tracked bytes. Bevy and the forked crates are git
 # dependencies: Cargo.lock, under SOURCE, names their revisions.
 VENDOR = 'rendering/bevy-explorer/vendor/'
+# The path crates outside the engine's tree it compiles, the web build included: the Basis Universal
+# transcoder and the satellite map tiles it shares with the catalyst node.
+LIBRARY_CRATES = ('library/vendor/basisu/', 'library/dcl-satellite-tiles/')
 PROTO = 'library/protocol/proto/'
 # Both the shell and the compiled engine read the commerce receipt contract.
 COMMERCE_WIRE = 'library/explorer-core/features/shop/commerceWire.json'
+# The launch-realm trust cases: the HUD's rule and the engine's `common` tests both check them.
+TRUSTED_REALM_CASES = 'library/explorer-core/lib/trustedRealmCases.json'
 # The avatar preview: its own workspace, compiled from the engine's crates (tools/package.py lays
 # it out under content-hashed names). Its modules depend on the engine's inputs and its crate; the
 # page and its packaging change only the assembled artifact. Its build outputs are never inputs.
@@ -135,7 +140,7 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             if (engine_only and not preview) or path.endswith('.md') or path.startswith(PREVIEW_OUTPUTS):
                 return False
             return not (engine_only and path.startswith(PREVIEW_PAGE))
-        return (path.startswith((SOURCE, VENDOR, PROTO, '.cargo/')) or path in shared or path in INPUTS
+        return (path.startswith((SOURCE, VENDOR, *LIBRARY_CRATES, PROTO, '.cargo/')) or path in shared or path in INPUTS
                 # bevy-ci.py selects the web lane for these paths and drops markdown.
                 or (not engine_only and ((path.startswith(BRIDGE_INPUTS) and not path.endswith('.md'))
                                         or path == 'tooling/check-local-hashing.mjs'))
@@ -175,7 +180,7 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root, text=True).split('\0')
         else:
             # Nix's filtered contract has no .git and contains only tracked inputs.
-            tracked = [p.relative_to(root).as_posix() for base in (SOURCE, VENDOR, PROTO, '.cargo')
+            tracked = [p.relative_to(root).as_posix() for base in (SOURCE, VENDOR, *LIBRARY_CRATES, PROTO, '.cargo')
                        for p in ([root / base] if (root / base).is_file() else (root / base).rglob('*'))
                        if p.is_file()]
             tracked += list(INPUTS) + list(shared)

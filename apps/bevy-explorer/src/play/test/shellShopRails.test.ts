@@ -102,7 +102,7 @@ function rails(opts: { trusted: string; kind: 'managed' | 'web3'; gasless?: bool
       client: () => shop.client,
       fetchItem: async () => LISTING,
       offers: () => async (queries, session) => Object.fromEntries(queries.map((q) => [q.key, storeMint(session)])),
-      balance: async () => ({ balanceCents: 7000 as UsdCents, credits: 700 }),
+      balance: async () => ({ balanceCents: 7000 as UsdCents, credits: 700, cardPurchases: 'open' as const }),
       resolvers: () => ({ trade: async () => null, store: async () => ({ priceWei: '2300000000000000000', available: 10 }) }),
       reader: () => chain,
       // What the chain says a hash's transaction is: the relay's and the wallet's, as the fake chain holds them.

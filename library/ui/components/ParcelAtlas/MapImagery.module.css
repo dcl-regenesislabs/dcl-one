@@ -1,0 +1,16 @@
+/* Photos over the map's stage, between the atlas image and the canvas. They take no pointer, so a
+   drag on them moves the map. */
+.root {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.image {
+  position: absolute;
+  display: block;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}

@@ -75,7 +75,7 @@ async function shortOnSites(search: string, buyCredits?: (purchaseDialogOpen: bo
       fetchItem: async () => LISTING,
       offers: () => async (queries, session) => Object.fromEntries(queries.map((q) => [q.key, storeMint(session)])),
       // One credit: short of the item's price.
-      balance: async () => ({ balanceCents: 10 as UsdCents, credits: 1 }),
+      balance: async () => ({ balanceCents: 10 as UsdCents, credits: 1, cardPurchases: 'open' as const }),
       resolvers: () => ({ trade: async () => null, store: async () => ({ priceWei: '2300000000000000000', available: 10 }) }),
       reader: () => createFakeChain(),
       primeFlags: async () => {},

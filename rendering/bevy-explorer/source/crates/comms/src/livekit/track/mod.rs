@@ -6,6 +6,8 @@ use bevy::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use common::structs::AudioDecoderError;
+#[cfg(target_arch = "wasm32")]
+use dcl_component::proto_components::sdk::components::VideoState;
 #[cfg(not(target_arch = "wasm32"))]
 use livekit::webrtc::prelude::I420Buffer;
 #[cfg(target_arch = "wasm32")]
@@ -132,7 +134,8 @@ struct AudioStreamingHandle {
 #[derive(Component)]
 struct VideoFrameReceiver {
     receiver: mpsc::Receiver<I420Buffer>,
-    last_received: f64,
+    last_automatic: Option<f64>,
+    last_selected: Option<f64>,
 }
 
 /// A track's page video element, adopted into the media host; dropping this releases it.
@@ -141,9 +144,11 @@ struct VideoFrameReceiver {
 struct HtmlMediaEntity {
     _commands: tokio::sync::mpsc::UnboundedSender<AVCommand>,
     video: tokio::sync::mpsc::Receiver<VideoData>,
+    element_state: tokio::sync::watch::Receiver<VideoState>,
     image: Handle<Image>,
     /// Whether the page has copied a frame of this element into the image.
     got_frame: bool,
+    last_frame: Option<f64>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -175,11 +180,15 @@ struct AutomaticVideoWatchdog {
 #[cfg(any(target_arch = "wasm32", test))]
 const HANDOVER_TIMEOUT_SECS: f64 = 3.0;
 /// How long the shown automatic track may go without its first frame before it is recovered.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 const FIRST_FRAME_TIMEOUT_SECS: f64 = 8.0;
-/// Recoveries tried for one showing of a track; a camera that is off draws no frame at all.
+/// Recoveries of one showing of a track before they slow down to one every
+/// [`SLOW_RECOVERY_SECS`]; a camera that is off draws no frame at all.
 #[cfg(any(target_arch = "wasm32", test))]
 const MAX_VIDEO_RECOVERIES: u8 = 3;
+/// How long a track that drew no frame after [`MAX_VIDEO_RECOVERIES`] waits between recoveries.
+#[cfg(any(target_arch = "wasm32", test))]
+const SLOW_RECOVERY_SECS: f64 = 30.0;
 
 /// Whether a track the automatic output stopped showing hands over (see [`HandingOver`]):
 /// only when the output switched away from it and it has an output to keep. When no screen
@@ -225,19 +234,29 @@ enum VideoRecovery {
     Reattach,
     /// Subscribe to the track again, which builds a new video element.
     Resubscribe,
-    GiveUp,
 }
 
-/// The next recovery of a shown track with no frame: a fresh element first, then a fresh
-/// subscription, which is also what a track with no output or no subscription needs.
+/// The next recovery of a shown track with no frame: a fresh element first, then fresh
+/// subscriptions, which is also what a track with no output or no subscription needs. After
+/// [`MAX_VIDEO_RECOVERIES`] only the element is renewed, so a camera that is off does not have
+/// its subscription dropped again and again.
 #[cfg(any(target_arch = "wasm32", test))]
 fn video_recovery(attempts: u8, subscribed: bool, attached: bool) -> VideoRecovery {
-    if attempts >= MAX_VIDEO_RECOVERIES {
-        VideoRecovery::GiveUp
-    } else if attempts == 0 && subscribed && attached {
+    let renews_element = attempts == 0 || attempts >= MAX_VIDEO_RECOVERIES;
+    if renews_element && subscribed && attached {
         VideoRecovery::Reattach
     } else {
         VideoRecovery::Resubscribe
+    }
+}
+
+/// How long a shown track with no frame waits for its next recovery.
+#[cfg(any(target_arch = "wasm32", test))]
+fn recovery_timeout(attempts: u8) -> f64 {
+    if attempts <= MAX_VIDEO_RECOVERIES {
+        FIRST_FRAME_TIMEOUT_SECS
+    } else {
+        SLOW_RECOVERY_SECS
     }
 }
 
@@ -344,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_video_is_reattached_then_resubscribed_then_left() {
+    fn a_stalled_video_is_reattached_then_resubscribed_then_only_reattached() {
         assert_eq!(video_recovery(0, true, true), VideoRecovery::Reattach);
         assert_eq!(video_recovery(1, true, true), VideoRecovery::Resubscribe);
         assert_eq!(
@@ -353,7 +372,21 @@ mod tests {
         );
         assert_eq!(
             video_recovery(MAX_VIDEO_RECOVERIES, true, true),
-            VideoRecovery::GiveUp
+            VideoRecovery::Reattach
+        );
+        assert_eq!(video_recovery(u8::MAX, true, true), VideoRecovery::Reattach);
+    }
+
+    #[test]
+    fn recoveries_slow_down_after_the_first_ones() {
+        assert_eq!(recovery_timeout(0), FIRST_FRAME_TIMEOUT_SECS);
+        assert_eq!(
+            recovery_timeout(MAX_VIDEO_RECOVERIES),
+            FIRST_FRAME_TIMEOUT_SECS
+        );
+        assert_eq!(
+            recovery_timeout(MAX_VIDEO_RECOVERIES + 1),
+            SLOW_RECOVERY_SECS
         );
     }
 
@@ -361,5 +394,9 @@ mod tests {
     fn a_video_with_no_output_or_subscription_is_resubscribed_first() {
         assert_eq!(video_recovery(0, true, false), VideoRecovery::Resubscribe);
         assert_eq!(video_recovery(0, false, false), VideoRecovery::Resubscribe);
+        assert_eq!(
+            video_recovery(MAX_VIDEO_RECOVERIES, false, false),
+            VideoRecovery::Resubscribe
+        );
     }
 }

@@ -11,6 +11,7 @@ import { AUTH_RETURN_PARAM } from '@explorer-core/features/auth/sso'
 import { migratePrefs } from '@explorer-core/lib/prefs'
 import { currentLogin, request } from './login'
 import { framedByAnotherOrigin } from './framing'
+import { createShellKeyGuard } from './keyGuard'
 import { onInWorld } from '@explorer-core/shell/googleTag'
 import { PAGE_DIR } from '../lib/publicUrl'
 import { loadOnce } from '../lib/loadOnce'
@@ -82,8 +83,10 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
   }
   // Back, a closed tab or a typed address would drop the session: while the app says one runs
   // (bevy-shell:session, said only when the player turned Ask Before Leaving the Page on in
-  // Settings), the browser asks first. The page's own exits (sign-in, the untrusted-link gate) go
-  // through leave().
+  // Settings), the browser asks first. It asks too while the app says a bound Ctrl or Cmd is held,
+  // when Ctrl+W would close the tab mid-walk, and tells the app as it asks (keyGuard.ts).
+  // The page's own exits (sign-in, the untrusted-link gate) go through leave().
+  const keys = createShellKeyGuard({ post: (message) => frame?.contentWindow?.postMessage(message, location.origin) })
   let live = false
   let leaving = false
   function leave(go: () => void): void {
@@ -95,9 +98,12 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
     leaving = false
   })
   function confirmLeave(e: BeforeUnloadEvent): void {
-    if (leaving || !live) return
+    const held = keys.armed()
+    if (leaving || !(live || held)) return
     e.preventDefault()
     e.returnValue = ''
+    // most likely Ctrl+W: the app hears of it now, and says what the browser did if the player stays
+    if (held) keys.asked()
   }
   function mount(): void {
     if (mounting) return
@@ -134,7 +140,11 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
     f.src = 'app.html' + (q.size > 0 ? '?' + q.toString() : '') + location.hash
     f.title = 'Decentraland'
     f.allow = 'fullscreen; microphone; clipboard-read; clipboard-write; autoplay; gamepad'
-    f.addEventListener('load', () => f.focus())
+    f.addEventListener('load', () => {
+      // a reloaded app starts with no modifier held: the one it said was held let go unheard
+      keys.modifier(false)
+      f.focus()
+    })
     document.body.appendChild(f)
     frame = f
     addEventListener('beforeunload', confirmLeave)
@@ -288,6 +298,17 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
       // a sign-in is under way or landed, or the app is back on its start screen
       case 'bevy-shell:session':
         live = m.live === true
+        break
+      // the keys the app binds, a bound Ctrl or Cmd held or let go, and the engine's Cancel with the
+      // cursor free in fullscreen (keyGuard.ts)
+      case 'bevy-shell:bindings':
+        keys.bindings(m.codes)
+        break
+      case 'bevy-shell:modifier':
+        keys.modifier(m.held)
+        break
+      case 'bevy-shell:exit-fullscreen':
+        keys.exitFullscreen()
         break
       // the session's first move in world: the Google Ads conversion (googleTag.ts), and GA4's ids
       // back to the app for Segment

@@ -278,8 +278,31 @@ pub async fn gc_content(State(state): State<SharedState>, headers: HeaderMap) ->
 }
 
 pub(super) async fn collect(state: &CommunitiesState) -> anyhow::Result<Value> {
-    let floor = chrono::Utc::now().naive_utc()
-        - chrono::Duration::from_std(crate::storage::gc::MIN_ORPHAN_AGE)?;
+    collect_within(state, COLLECT_LOCK_WAIT).await
+}
+
+/// How long a collector chunk waits for in-flight store writers, holding the uploads lock that
+/// uploads wait 2 s for, before deferring the rest of the pass.
+const COLLECT_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// The unreferenced bodies past the age floor, at most a chunk, by hash.
+const COLLECTABLE: &str = "SELECT cc.content_hash FROM social.community_contents cc \
+     WHERE cc.stored_at < $1 \
+       AND NOT EXISTS (SELECT 1 FROM social.community_signed_actions a WHERE a.content_hash = cc.content_hash) \
+       AND NOT EXISTS (SELECT 1 FROM social.community_content_uploads u WHERE u.content_hash = cc.content_hash) \
+     ORDER BY cc.content_hash LIMIT $2";
+
+/// [`collect`], waiting at most `wait` for in-flight store writers before deferring the rest.
+/// Each chunk scans the scenes for its candidates before any lock, then, under the uploads lock
+/// and the exclusive store lock (in the order uploads take them), deletes the rows and unlinks
+/// the blobs nothing else names, so another domain's writer cannot name a blob between the
+/// check and the unlink and the long scan holds no lock.
+pub(super) async fn collect_within(
+    state: &CommunitiesState,
+    wait: Duration,
+) -> anyhow::Result<Value> {
+    use crate::storage::gc;
+    let floor = chrono::Utc::now().naive_utc() - chrono::Duration::from_std(gc::MIN_ORPHAN_AGE)?;
     let scanned: i64 = sqlx::query_scalar("SELECT count(*) FROM social.community_contents")
         .fetch_one(&state.pool)
         .await?;
@@ -293,48 +316,72 @@ pub(super) async fn collect(state: &CommunitiesState) -> anyhow::Result<Value> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let mut removed = 0i64;
+    let (mut removed, mut failed) = (0i64, 0i64);
+    let mut deferred = false;
+    // Rows a hold takes: at most twice what the last hold settled, as the collector's holds.
+    let mut size = GC_CHUNK.min(crate::casts::len_i64(gc::UNLINK_BATCH));
     loop {
+        let candidates: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT cid FROM social.community_contents WHERE content_hash IN ({COLLECTABLE})"
+        )))
+        .bind(floor)
+        .bind(size)
+        .fetch_all(&state.pool)
+        .await?;
+        if candidates.is_empty() {
+            break;
+        }
+        let scan = gc::scan_scenes(&state.pool, &candidates).await?;
         let mut tx = state.pool.begin().await?;
         lock_uploads(&mut tx).await?;
-        let dropped: Vec<String> = sqlx::query_scalar(
-            "DELETE FROM social.community_contents WHERE content_hash IN ( \
-               SELECT cc.content_hash FROM social.community_contents cc \
-               WHERE cc.stored_at < $1 \
-                 AND NOT EXISTS (SELECT 1 FROM social.community_signed_actions a WHERE a.content_hash = cc.content_hash) \
-                 AND NOT EXISTS (SELECT 1 FROM social.community_content_uploads u WHERE u.content_hash = cc.content_hash) \
-               ORDER BY cc.content_hash LIMIT $2) \
-             RETURNING cid",
-        )
-        .bind(floor)
-        .bind(GC_CHUNK)
-        .fetch_all(&mut *tx)
-        .await?;
+        match gc::lock_store_exclusive_on(&mut tx, wait).await {
+            Ok(()) => {}
+            Err(gc::GcError::LockTimeout) => {
+                gc::LOCK_WRITER_TIMEOUTS.handle([]).increment(1);
+                deferred = true;
+                break;
+            }
+            Err(e) => return Err(e.into()),
+        }
+        let drop_rows = |cids: Vec<String>| {
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM social.community_contents \
+                 WHERE content_hash IN ({COLLECTABLE}) AND cid = ANY($3) RETURNING cid"
+            )))
+            .bind(floor)
+            .bind(size)
+            .bind(cids)
+        };
+        sqlx::query("SAVEPOINT collect").execute(&mut *tx).await?;
+        let dropped: Vec<String> = drop_rows(candidates).fetch_all(&mut *tx).await?;
         if dropped.is_empty() {
             break;
         }
-        removed += crate::casts::len_i64(dropped.len());
-        let held = crate::storage::gc::referenced_among_on(
-            &mut tx,
-            crate::storage::gc::Pins::new(&state.storage, &[]),
-            &dropped,
-        )
-        .await?;
-        for cid in dropped.iter().filter(|c| !held.contains(*c)) {
-            let registered_again: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM social.community_contents WHERE cid = $1)",
-            )
-            .bind(cid)
-            .fetch_one(&mut *tx)
-            .await?;
-            if !registered_again {
-                state.storage.delete_strict(cid).await?;
-            }
+        // Re-reads every reference (the rows left in this table included) and the pins.
+        let unlinked =
+            gc::unlink_orphans_on(&mut tx, gc::Pins::new(&state.storage, &[]), &dropped, &scan)
+                .await?;
+        let settled: Vec<String> = dropped
+            .iter()
+            .filter(|cid| !unlinked.unsettled.contains(cid))
+            .cloned()
+            .collect();
+        if settled.len() < dropped.len() {
+            // The rows of blobs the hold did not reach stay for the next hold.
+            sqlx::query("ROLLBACK TO SAVEPOINT collect")
+                .execute(&mut *tx)
+                .await?;
+            drop_rows(settled.clone()).fetch_all(&mut *tx).await?;
         }
+        removed += crate::casts::len_i64(settled.len());
+        failed += crate::casts::len_i64(unlinked.failed.len());
         tx.commit().await?;
+        size = GC_CHUNK.min(crate::casts::len_i64(
+            (settled.len().max(1) * 2).min(gc::UNLINK_BATCH),
+        ));
     }
     Ok(
-        json!({ "ok": true, "scanned": scanned, "kept": scanned - removed, "removed": removed, "referenced": referenced }),
+        json!({ "ok": true, "scanned": scanned, "kept": scanned - removed, "removed": removed, "referenced": referenced, "deferred": deferred, "unlinkFailed": failed }),
     )
 }
 

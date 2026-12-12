@@ -1145,6 +1145,170 @@ CREATE INDEX abgen_conversion_verify_idx ON ops.abgen_conversion USING btree (ne
 -- The failed-rows count (count(*) WHERE status = 'failed').
 CREATE INDEX abgen_conversion_failed_idx ON ops.abgen_conversion USING btree (entity_id)
     WHERE status = 'failed';
+
+-- Handoff pins (`storage::gc::pins`): a blob a request handed to a reader
+-- that opens it later, the gateway following an `X-Accel-Redirect`, stays on
+-- disk until `expires_at`. One row per (namespace, cid), written under the
+-- store's shared lock after the file was found stored, and only ever pushed
+-- later (GREATEST); every unlink check under the exclusive lock reads the live
+-- rows of its keys (`= ANY`, primary key) and keeps them. The database clock
+-- supplies the time, as in `rate_limit_buckets`, so every replica and the
+-- collector share it. The sweep deletes expired rows in batches of a
+-- sequential scan: no index holds `expires_at`, which every renewal changes. No
+-- FK: `cid` names a file, not a row. Logged, so a crash or a failover keeps the
+-- pins a collector on the recovered primary must honor. Fillfactor 70 leaves
+-- each page room for the new versions a renewal writes (HOT updates).
+CREATE TABLE ops.blob_handoff_pins (
+    namespace text NOT NULL,
+    cid text NOT NULL,
+    expires_at timestamp without time zone NOT NULL,
+    CONSTRAINT blob_handoff_pins_pkey PRIMARY KEY (namespace, cid),
+    CONSTRAINT blob_handoff_pins_namespace_check CHECK (length(namespace) BETWEEN 1 AND 64),
+    CONSTRAINT blob_handoff_pins_cid_check CHECK (length(cid) BETWEEN 1 AND 128)
+) WITH (fillfactor = 70);
+
+-- Which bytes each published key holds (`explore::publication`): the
+-- asset-bundle and imposter publications on their shared mounts. A writer
+-- reads the row and hashes the file outside any transaction, then locks the
+-- row FOR UPDATE and goes on only while `generation` is the one it read, so
+-- replicas decide one at a time; reads never touch it. Every write of a
+-- digest draws `generation` from `ops.file_publication_generation`, so a
+-- value never returns. A retirement locks the row, removes the file and
+-- deletes the row in one transaction. A row with no digest exists only
+-- inside the transaction that reserved it. One row per published file: at
+-- most the bundles and tiles a node publishes; publications are a few writes
+-- a minute. The hourly holding sweep walks the asset-bundle rows by primary
+-- key in batches of 1,000.
+CREATE SEQUENCE ops.file_publication_generation AS bigint;
+CREATE TABLE ops.file_publications (
+    namespace text NOT NULL,
+    key text NOT NULL,
+    sha256 bytea,
+    size bigint,
+    generation bigint NOT NULL DEFAULT 0,
+    published_at timestamp without time zone NOT NULL DEFAULT now(),
+    CONSTRAINT file_publications_pkey PRIMARY KEY (namespace, key),
+    CONSTRAINT file_publications_namespace_check CHECK (namespace IN ('asset-bundles', 'imposters')),
+    CONSTRAINT file_publications_key_check CHECK (length(key) BETWEEN 1 AND 2048),
+    CONSTRAINT file_publications_digest_check CHECK (
+        (sha256 IS NULL AND size IS NULL)
+        OR (sha256 IS NOT NULL AND size IS NOT NULL AND length(sha256) = 32 AND size >= 0)
+    )
+);
+
+-- The asset-bundle manifests of held entities (`explore::publication::manifests`),
+-- kept as rows, not files: one per `manifest/<entityId>_<platform>.json`
+-- with the producer's bytes as fetched. Written when a held entity's
+-- manifest is first fetched or converted, on reconversion and on removal: a
+-- few a minute. Read by primary key: `generation` alone before a fetch (at
+-- most one a minute per key and replica), `body` with `sha256` when no source
+-- answers and the replica's memory copy is gone; a body that does not hash to
+-- its `sha256` is not served. A writer stores its bytes in one
+-- statement, only while `generation` is the one it read before it fetched;
+-- every write and retirement draws it from `ops.file_publication_generation`.
+-- A retirement leaves a tombstone (no body, `retired_at` set) that the hourly
+-- staging-sweep job deletes after 7 days through the partial index. The
+-- hourly holding sweep joins `entity_id` against the catalogues, one
+-- statement over the live rows; nothing else reads by `entity_id`, so it has
+-- no index. `revision` is reserved for the manifest's
+-- `date`; nothing orders by it. Bodies were 0.2-32 KB in a sample of 20.
+-- `assets` is the shared bundle key (`<version>/assets/<file>`) of every
+-- file the manifest lists, written with the body; the tombstone of a denied
+-- entity keeps it, one merely not held drops it. A denial retires each
+-- shared bundle of the list that no live row lists: one probe of the GIN
+-- index per bundle, at the denial and in every holding sweep while the
+-- tombstone is kept. Every write sets the list; a live row without one (only
+-- a row written by hand) reads as listing every bundle, so none is retired while one is left; the
+-- holding sweep fills it from its body, or its next write does. A write locks the `ops.file_publications` rows of the
+-- shared bundles it relied on `FOR SHARE` in its transaction, which orders
+-- it against such a retirement.
+-- No FK: a manifest outlives its entity's holding until the sweep.
+CREATE TABLE ops.asset_bundle_manifests (
+    key text NOT NULL,
+    entity_id text NOT NULL,
+    body bytea,
+    sha256 bytea,
+    revision timestamp without time zone,
+    generation bigint NOT NULL,
+    published_at timestamp without time zone NOT NULL DEFAULT now(),
+    retired_at timestamp without time zone,
+    assets text[],
+    CONSTRAINT asset_bundle_manifests_pkey PRIMARY KEY (key),
+    CONSTRAINT asset_bundle_manifests_key_check CHECK (length(key) BETWEEN 1 AND 2048),
+    CONSTRAINT asset_bundle_manifests_entity_id_check CHECK (length(entity_id) BETWEEN 1 AND 128),
+    CONSTRAINT asset_bundle_manifests_body_check CHECK (
+        (body IS NULL AND sha256 IS NULL AND retired_at IS NOT NULL)
+        OR (body IS NOT NULL AND sha256 IS NOT NULL AND retired_at IS NULL
+            AND octet_length(body) BETWEEN 1 AND 4194304 AND length(sha256) = 32)
+    )
+);
+-- The tombstone sweep's scan: tombstones only, oldest first.
+CREATE INDEX asset_bundle_manifests_retired_at_idx ON ops.asset_bundle_manifests (retired_at)
+    WHERE retired_at IS NOT NULL;
+-- Whether a live row lists a shared bundle (`assets @> ARRAY[$1]`).
+CREATE INDEX asset_bundle_manifests_assets_idx ON ops.asset_bundle_manifests USING gin (assets)
+    WHERE retired_at IS NULL;
+-- The live rows without a list: none unless one was written by hand.
+CREATE INDEX asset_bundle_manifests_unlisted_idx ON ops.asset_bundle_manifests (key)
+    WHERE retired_at IS NULL AND assets IS NULL;
+-- The denied tombstones that still list shared bundles, in key order: the
+-- holding sweep's batches.
+CREATE INDEX asset_bundle_manifests_denied_idx ON ops.asset_bundle_manifests (key)
+    WHERE retired_at IS NOT NULL AND assets IS NOT NULL;
+
+-- The bake queue of the imposter publications (`explore::imposters::bake_rows`):
+-- one row per tile of the bake realm that a replica missed. `queued`: any
+-- replica inserted it, claimable from `not_before`. `baking`: the lease
+-- holder claimed it (`FOR UPDATE SKIP LOCKED`) and `not_before` is the
+-- claim's expiry; the baker rests an expired row as a failed bake, and any
+-- replica's hourly sweep queues again one left an hour past its expiry.
+-- `resting`: not baked again before `not_before` (the cooldown, or the
+-- refusal once `failures` reaches the limit); a miss past it queues the row
+-- again with its failures kept, and a kept bake resets them. `claims` is the
+-- row's latest claim, drawn from `ops.imposter_bake_claims` (0: never
+-- claimed), and every write of a bake names the value it drew, so a late one
+-- writes nothing, also on a row deleted and inserted again. `rebake` is the
+-- row's class, set by the replica that queued it from the publication ledger
+-- (`ops.file_publications`, one probe of `file_publications_key_bytes_idx`
+-- per directory the realm reads): true when an archive of the tile is
+-- published under any crc. The claim takes the oldest row that is no rebake,
+-- and a rebake only when none is due. A rebake is queued while fewer than
+-- `BVIMPOSTERS_BAKE_QUEUE_DEPTH` (1 or 2) rows of the realm are queued or
+-- baking, a tile never baked while fewer than that many such rows are no
+-- rebakes, so at most twice the depth is open across the fleet and rebakes
+-- never keep a tile never baked out; both counts read the partial index
+-- under an advisory lock of the realm. A bake takes minutes, so writes are a
+-- few a minute at most. The hourly sweep scans the table: rested rows of the
+-- last hour plus the failed tiles of the last 7 days. Times are UTC. No FK: a
+-- tile is no row of any other table.
+CREATE SEQUENCE ops.imposter_bake_claims AS bigint;
+CREATE TABLE ops.imposter_bakes (
+    realm text NOT NULL,
+    level smallint NOT NULL,
+    x integer NOT NULL,
+    y integer NOT NULL,
+    status text NOT NULL DEFAULT 'queued',
+    failures integer NOT NULL DEFAULT 0,
+    claims bigint NOT NULL DEFAULT 0,
+    not_before timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    queued_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    last_error text,
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    rebake boolean NOT NULL DEFAULT false,
+    CONSTRAINT imposter_bakes_pkey PRIMARY KEY (realm, level, x, y),
+    CONSTRAINT imposter_bakes_status_check CHECK (status IN ('queued', 'baking', 'resting')),
+    CONSTRAINT imposter_bakes_realm_check CHECK (length(realm) BETWEEN 1 AND 63),
+    CONSTRAINT imposter_bakes_level_check CHECK (level BETWEEN 0 AND 5),
+    CONSTRAINT imposter_bakes_failures_check CHECK (failures >= 0)
+);
+-- The open rows, in claim order: the claim and the depth counts.
+CREATE INDEX imposter_bakes_claim_idx ON ops.imposter_bakes (rebake, queued_at, level, x, y)
+    WHERE status IN ('queued', 'baking');
+-- The keys of `ops.file_publications` in byte order, whatever the database's
+-- collation: the bake queue's probe for any archive of a tile (the first key
+-- at or after `realms/<dir>/<level>/<x>,<y>.`), one per missed tile and
+-- directory. One entry per published file.
+CREATE INDEX file_publications_key_bytes_idx ON ops.file_publications (namespace, (key COLLATE "C"));
 -- ==== end section: ops ====
 
 -- Seasonal goal rewards are MANA wei, independent of the paid USD ledger.

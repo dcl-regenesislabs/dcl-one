@@ -1,15 +1,15 @@
 /* The Shop's item panel (Figma info-panel-marketplace): 382 wide on its rarity's glow, the image on
    top, the details under it and the actions pinned to the bottom. --rarity and --rarity-light come
-   from data-rarity. */
+   from data-rarity. It takes the whole height of the row it stands in, 20px short of its foot as the
+   grid's last row is (the design's 838px at 16:9), whatever the canvas's height. */
 .panel {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: none;
-  align-self: flex-start;
+  align-self: stretch;
   width: 382px;
-  height: 838px;
-  max-height: 100%;
+  margin-bottom: 20px;
   overflow: hidden;
   border-radius: var(--r-lg);
   /* The design's fills, top to bottom: the rarity's glow behind the image, its Light glow along the
@@ -135,26 +135,40 @@
 .info > * {
   flex-shrink: 0;
 }
+/* The name beside the prices, its first line level with the credits (both 24px at 1.25, the price 4px in) and the
+   MANA equivalent on the line under them: a long name takes a second line before it is cut. */
 .title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
 .name {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
+  padding-top: 4px;
   font-size: var(--type-24);
   font-weight: var(--fw-semibold);
   line-height: 1.25;
   color: var(--text);
 }
-.name > span {
+/* The category glyph, centred on the name's first line. */
+.nameIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 1.25em;
+}
+.nameText {
+  display: -webkit-box;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 /* The prices, right-aligned 4px apart: the credits, and under them the MANA equivalent (Figma "Price"). */
 .prices {

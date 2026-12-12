@@ -1,4 +1,12 @@
-import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react'
 import helpGirl from '../assets/help/help_girl.webp'
 import { AnimatedBackground } from '../../../components/AnimatedBackground/AnimatedBackground'
 import { Button } from '../../../components/Button/Button'
@@ -23,6 +31,55 @@ type HelpChatBannerProps = {
   | { onAction: () => void; emailAction?: never }
   | { onAction?: () => void; emailAction: EmailAction }
 )
+
+type CopyEmailControlProps = {
+  copy: () => void
+  state: 'idle' | 'copied' | 'failed'
+  copyLabel: string
+  copiedLabel: string
+  failureHint: string
+}
+
+/**
+ * Copy email with its visible result on a line underneath, reserved at the failure hint's height so the banner never
+ * changes size. CopyFeedback announces each result once, so the line stays out of the reading order; a failure stays
+ * until a copy succeeds, since the visitor has to act on it, and describes the button meanwhile. The confirmation
+ * leaves with CopyFeedback's.
+ */
+function CopyEmailControl({
+  copy,
+  state,
+  copyLabel,
+  copiedLabel,
+  failureHint
+}: CopyEmailControlProps) {
+  const hintId = useId()
+  const [shown, setShown] = useState<'copied' | 'failed' | null>(null)
+  useEffect(() => {
+    if (state !== 'idle') setShown(state)
+    else setShown((current) => (current === 'copied' ? null : current))
+  }, [state])
+
+  return (
+    <span className={styles.copyControl}>
+      <Button
+        size="lg"
+        variant="outline"
+        onClick={copy}
+        aria-describedby={shown === 'failed' ? hintId : undefined}
+      >
+        {copyLabel}
+      </Button>
+      <span className={styles.copyHint} data-reserve={failureHint} aria-hidden="true">
+        {shown && (
+          <span id={hintId} className={styles.copyHintText}>
+            {shown === 'copied' ? copiedLabel : failureHint}
+          </span>
+        )}
+      </span>
+    </span>
+  )
+}
 
 /** The banner that stays at the bottom of the help center and opens the support chat. */
 function HelpChatBanner({
@@ -73,19 +130,19 @@ function HelpChatBanner({
             </Button>
             <CopyFeedback
               value={emailAction.address}
+              showTooltip={false}
               copiedLabel={emailAction.copiedLabel}
               successAnnouncement={emailAction.copySuccessAnnouncement}
               errorAnnouncement={emailAction.copyFailureAnnouncement}
             >
               {(copy, state) => (
-                <span className={styles.copyControl}>
-                  <Button size="lg" variant="outline" onClick={copy}>
-                    {emailAction.copyLabel}
-                  </Button>
-                  {state === 'failed' && (
-                    <span aria-hidden="true">{emailAction.copyFailureHint}</span>
-                  )}
-                </span>
+                <CopyEmailControl
+                  copy={copy}
+                  state={state}
+                  copyLabel={emailAction.copyLabel}
+                  copiedLabel={emailAction.copiedLabel}
+                  failureHint={emailAction.copyFailureHint}
+                />
               )}
             </CopyFeedback>
           </div>

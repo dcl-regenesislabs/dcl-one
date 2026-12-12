@@ -1147,6 +1147,106 @@ async fn a_name_the_hash_check_cannot_verify_is_read_and_not_cached() {
     .expect("an unverifiable download did not finish");
 }
 
+async fn read_scene_clip(io: &Arc<IpfsIo>, scene: &str, hash: &str) -> Vec<u8> {
+    let path = IpfsAssetServer::scene_content_hash_path::<Gltf>(scene, hash);
+    let mut reader = io.read(path.path()).await.unwrap();
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn registered_folder_serves_one_cid_across_scene_paths_after_the_disk_cache() {
+    let (io, cache) = cache_fixture("folder-shared");
+    let server = Server::start().await;
+    loopback_realm(&io, &server).await;
+    let hash = crate::content_hash::raw_cid(b"shared clip");
+    for (name, bytes) in [("stale", b"stale".as_slice()), ("export", b"shared clip")] {
+        let folder = cache.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(&hash), bytes).unwrap();
+        io.add_allowed_file_root(folder.canonicalize().unwrap());
+    }
+
+    std::fs::write(cache.join(&hash), b"cache entry").unwrap();
+    assert_eq!(read_scene_clip(&io, "first", &hash).await, b"cache entry");
+    std::fs::remove_file(cache.join(&hash)).unwrap();
+    for scene in ["first", "second"] {
+        tokio::select! {
+            bytes = read_scene_clip(&io, scene, &hash) => assert_eq!(bytes, b"shared clip"),
+            _ = server.0.accept() => panic!("a registered CID went to HTTP"),
+        }
+        assert!(!cache.join(&hash).exists());
+    }
+    // a prefix load takes the first bytes of the folder's file, as it does of a cache hit
+    let path = IpfsAssetServer::scene_content_hash_path::<Gltf>("first", &hash);
+    let prefixed = IpfsPath::new_from_path(path.path())
+        .unwrap()
+        .unwrap()
+        .with_keyvalue(IpfsKey::Prefix, "6".to_owned());
+    let prefixed = PathBuf::from(&prefixed);
+    let mut reader = io.read(&prefixed).await.unwrap();
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, b"shared");
+    assert_eq!(io.request_metrics.attempts.load(Ordering::Relaxed), 0);
+    for name in ["stale", "export"] {
+        let folder = cache.join(name);
+        std::fs::remove_file(folder.join(&hash)).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+    }
+    std::fs::remove_dir(cache).unwrap();
+}
+
+#[tokio::test]
+async fn registered_folder_misses_fall_through_to_the_requesting_scene() {
+    let (io, cache) = cache_fixture("folder-fallback");
+    let folder = cache.join("export");
+    std::fs::create_dir(&folder).unwrap();
+    io.add_allowed_file_root(folder.canonicalize().unwrap());
+    let server = Server::start().await;
+    loopback_realm(&io, &server).await;
+    io.context.write().await.modifiers.insert(
+        SCENE.to_owned(),
+        IpfsModifier {
+            base_url: Some(server.url("scene/")),
+        },
+    );
+
+    let hash = crate::content_hash::raw_cid(b"x");
+    let read_remote = async |name: &str| {
+        let route = format!("scene/{name}");
+        let (bytes, ()) = timeout(LIMIT, async {
+            tokio::join!(read_scene_clip(&io, SCENE, name), server.reply(&route, OK))
+        })
+        .await
+        .expect("the scene's content server should receive the request");
+        assert_eq!(bytes, b"x");
+    };
+    read_remote(&hash).await;
+    std::fs::write(folder.join(&hash), b"wrong bytes").unwrap();
+    read_remote(&hash).await;
+    std::fs::remove_file(folder.join(&hash)).unwrap();
+    for name in ["mutable-file", "b64-preview"] {
+        std::fs::write(folder.join(name), b"belongs to the folder scene").unwrap();
+        read_remote(name).await;
+        std::fs::remove_file(folder.join(name)).unwrap();
+    }
+
+    #[cfg(unix)]
+    {
+        let outside = cache.join("outside");
+        std::fs::write(&outside, b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join(&hash)).unwrap();
+        read_remote(&hash).await;
+        std::fs::remove_file(folder.join(&hash)).unwrap();
+        std::fs::remove_file(outside).unwrap();
+    }
+
+    std::fs::remove_dir(folder).unwrap();
+    std::fs::remove_dir(cache).unwrap();
+}
+
 #[tokio::test]
 async fn a_prefix_reads_only_the_first_bytes_of_a_host_that_sends_the_whole_body() {
     let server = Server::start().await;

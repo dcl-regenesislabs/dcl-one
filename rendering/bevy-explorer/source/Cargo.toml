@@ -26,6 +26,11 @@ name = "avatar_render"
 path = "src/bin/avatar_render.rs"
 required-features = ["avatar_render"]
 
+[[bin]]
+name = "satellite_capture"
+path = "src/bin/satellite_capture.rs"
+required-features = ["satellite_capture"]
+
 # to build wasm lib:
 # - copy ./assets to deploy/web/assets
 # - copy ./crates/dcl_js/src/modules to deploy/web/modules
@@ -63,6 +68,7 @@ headless = ["bevy/configurable_error_handler", "remote"]
 # The avatar renderer's bin and what it needs: media decoding, the scene inspector and the social
 # service client, no HUD.
 avatar_render = ["ffmpeg", "inspect", "social"]
+satellite_capture = []
 # POC: render the react-web HUD via CEF offscreen rendering into an in-engine texture (desktop).
 # The CEF framework loads bundle-relative (Contents/Frameworks) with a dev fallback at
 # ~/.local/share/cef; the render-process helper builds as the sibling binary `decentra-bevy-cef`
@@ -83,11 +89,11 @@ required-features = ["react-hud-cef"]
 [profile.release]
 codegen-units = 1
 
-# Test Suite builds: release settings (no debug assertions or overflow checks), workspace crates at opt-level 1.
+# Test Suite builds: release settings (no debug assertions or overflow checks), workspace crates unoptimized while dependencies keep opt-level 3.
 [profile.ci-test]
 inherits = "release"
 codegen-units = 16
-opt-level = 1
+opt-level = 0
 
 [profile.ci-test.package."*"]
 opt-level = 3
@@ -117,7 +123,10 @@ members = [
   "local-harness/benchmark",
   "local-harness/presence/harness-util",
 ]
-exclude = ["../../../library/vendor/rusty_enet", "vendor/basisu"]
+exclude = [
+  "../../../library/vendor/rusty_enet",
+  "../../../library/vendor/basisu",
+]
 
 [workspace.dependencies]
 analytics = { path = "crates/analytics" }
@@ -164,9 +173,6 @@ livestream_manager = { path = "crates/livestream_manager" }
 media = { path = "crates/media" }
 perf_output = { path = "crates/perf_output" }
 intl_host = { path = "crates/intl_host" }
-# the rewrite of a deployed scene onto the interpreter guest's native core, which is also built
-# as a module of its own for the web
-scene_rewrite = { path = "../scene-runtime/scene_rewrite" }
 pipeline_test = { path = "crates/pipeline_test" }
 scene_host_sandbox = { path = "crates/scene_host_sandbox" }
 test_logging = { path = "crates/test_logging" }
@@ -235,7 +241,9 @@ rusty_enet = { path = "../../../library/vendor/rusty_enet", version = "0.4.0" }
 # Basis Universal transcoder for KTX2 (KHR_texture_basisu) textures: pure Rust, so native and web
 # share it. Vendored with local patches that bound sizes read from untrusted files; provenance
 # and the patches live beside it.
-basisu = { path = "vendor/basisu", version = "=0.1.0" }
+basisu = { path = "../../../library/vendor/basisu", version = "=0.1.0" }
+# Satellite map tile paths and their KTX2 to JPEG conversion, shared with the catalyst node.
+dcl-satellite-tiles = { path = "../../../library/dcl-satellite-tiles" }
 # Zstandard decoding of KTX2 levels; the same version and features the vendored basisu uses.
 ruzstd = { version = "0.9.1", default-features = false }
 # enables naga_oil function overrides on non-`virtual` bevy_pbr functions (e.g.
@@ -474,7 +482,6 @@ wallet = { workspace = true }
 nft = { workspace = true }
 tween = { workspace = true }
 scene_material = { workspace = true }
-world_ui = { workspace = true }
 collectibles = { workspace = true }
 ban_block = { workspace = true }
 social = { workspace = true }
@@ -619,12 +626,12 @@ draco-oxide-core = { git = "https://github.com/decentraland/dcl-one", rev = "ffb
 # patch series there (rendering/bevy-explorer/docs/guidelines/bevy-fork.md). The workspace and the
 # ecosystem crates name these six crates by crates.io version; the other subcrates follow from
 # the same checkout as Bevy's path dependencies.
-bevy = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
-bevy_ecs = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
-bevy_math = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
-bevy_color = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
-bevy_transform = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
-bevy_platform = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
+bevy = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
+bevy_ecs = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
+bevy_math = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
+bevy_color = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
+bevy_transform = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
+bevy_platform = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
 
 ffmpeg-next = { git = "https://github.com/decentraland/dcl-one", rev = "0a8f3cf998262fc4749fb7c86eea93b48f0b8254" }
 parry3d-f64 = { git = "https://github.com/decentraland/dcl-one", rev = "2943100ea8674045ee96e67e3805578aea31fed4" }
@@ -657,7 +664,7 @@ opener = { git = "https://github.com/decentraland/dcl-one", rev = "9fec930b69093
 # by git. These entries point them at the same commits. With Cargo.lock present Cargo does not
 # read those repositories; a resolve without Cargo.lock reads each branch once.
 [patch."https://github.com/robtfm/bevy"]
-bevy = { git = "https://github.com/decentraland/dcl-one", rev = "3268b47984e24df7b545ac1f2fd281acfbc83cc0" }
+bevy = { git = "https://github.com/decentraland/dcl-one", rev = "efbabf28ce75ccf58e62185d4764dcbd6aff0813" }
 
 [patch."https://github.com/robtfm/bevy_ecss"]
 bevy_ecss = { git = "https://github.com/decentraland/dcl-one", rev = "da37b8fbfd7d2561257254f4ae9370ca33a71acb" }

@@ -160,7 +160,7 @@ export function browsePageRows(pages: readonly DestinationPage[], filters: Brows
 
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 
-/** The wallet a place is credited to: the deployer before the LAND or name owner, and only a wallet-shaped value. */
+/** The wallet a place is credited to: its creator before its owner, and only a wallet-shaped value. */
 export function placeCreatorAddress(place: Pick<Destination, "creator_address" | "owner">): string | undefined {
   for (const value of [place.creator_address, place.owner]) {
     const address = value?.trim().toLowerCase();

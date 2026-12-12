@@ -15,6 +15,8 @@ import { ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import { CreatorSaleForm, salePrice } from "@/features/shop/seller/components/CreatorSales";
 import { IssueForm } from "@/features/shop/seller/components/IssueModal";
 import { ImportListingsView } from "@/features/shop/seller/components/ImportListings";
+import { MyStoreView } from "@/features/shop/seller/pages/MyStore";
+import { ShopManaHeldContext } from "@dcl/one-ui/apps/shop/capabilities";
 import type { PublishableItem } from "@shop/market/collections";
 import type { ImportItem } from "@/features/shop/seller/lib/import";
 import type { SalesSummary } from "@shop/market/sales";
@@ -581,6 +583,17 @@ describe("My store", () => {
     expect(screen.queryByText("View your public store")).toBeNull();
   });
 
+  it("a web2 account holding no MANA still links its public store: account pages are anyone's", async () => {
+    onTestFinished(marketplaceOn());
+    await renderAlone(
+      <ShopManaHeldContext.Provider value={false}>
+        <MyStoreView address={BOOK.creator} />
+      </ShopManaHeldContext.Provider>,
+      "web2",
+    );
+    expect(await screen.findByRole("link", { name: "View your public store" })).toBeInTheDocument();
+  });
+
   it("signed out: the gate; a store dashboard narrowed to other addresses sends the visitor to the overview", async () => {
     const view = mountShop({ path: "/shop/my-store", who: "signedOut" });
     expect(await screen.findByTestId("shop-signin-gate")).toHaveTextContent("Sign in to view your store");
@@ -733,5 +746,20 @@ describe("Discounts, issuance and the listing import", () => {
     expect(within(ownedPanel).getByRole("link", { name: "Change price" })).toHaveAttribute("href", `/shop/token/${BOOK.collection}/42/sell`);
     fireEvent.change(screen.getByPlaceholderText("Credits"), { target: { value: "0" } });
     expect(screen.getByRole("button", { name: "List 1 item" })).toBeDisabled();
+  });
+
+  it("a web2 account holding MANA is shown no owned resales to reprice: selling is a web3 wallet's", async () => {
+    const creation: ImportItem = { oldTradeId: "o1", listingType: "primary", contractAddress: BOOK.collection, itemId: "7", tokenId: null, name: "Neon Jacket", thumbnail: "", rarity: "rare", category: "wearable", wearableCategory: null, manaWei: MANA(3), available: 25, network: "MATIC", chainId: 137, suggestedCredits: 15 };
+    const owned: ImportItem = { ...creation, oldTradeId: "o2", listingType: "secondary", itemId: null, tokenId: "42", name: "Resold Visor", suggestedCredits: null };
+    onTestFinished(marketplaceOn());
+    await renderAlone(
+      <ShopManaHeldContext.Provider value={true}>
+        <ImportListingsView creations={[creation]} owned={[owned]} />
+      </ShopManaHeldContext.Provider>,
+      "web2",
+    );
+    expect(screen.getAllByTestId("shop-import-row")).toHaveLength(1);
+    expect(screen.queryByTestId("shop-import-owned")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Change price" })).toBeNull();
   });
 });

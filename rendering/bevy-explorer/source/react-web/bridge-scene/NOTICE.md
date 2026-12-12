@@ -9,10 +9,17 @@ These files are unchanged copies.
 
 | Files | Source in unity-explorer, under `Explorer/Assets/DCL/Audio/Sounds/Explorer Alpha 2024/` |
 |---|---|
+| `backpack_equip.wav` | `Backpack - Item - Equip.wav` |
 | `button_hover.wav`, `button_press.wav` | `Generic - Button - Highlight.wav`, `Generic - Button - Press.wav` |
 | `chat_message_send.wav` | `Widget - Chat - Message - Private - Send.wav` |
+| `chat_swish_out.wav` | `Widget - Chat - Swish - Out.wav` |
 | `context_menu_open.wav` | `Context Menu - Open.wav` |
+| `emotes_highlight.wav` | `Widget - Emotes - Button Highlight.wav` |
 | `emotes_open.wav`, `emotes_close.wav` | `Widget - Emotes - Open.wav`, `Widget - Emotes - Close.wav` |
+| `friend_request.wav` | `Friend Request - Send.wav` |
+| `gift_notification.mp3` | `Gift - Received - Notification.mp3` |
+| `jingle_add_favorite.wav`, `jingle_like.wav` | `Jingle - Add Favorite.wav`, `Jingle - Like.wav` |
+| `map_hover.wav` | `UI - Button Hover 01.wav` |
 | `menu_widget_open.wav`, `menu_widget_close.wav` | `Main Menu - Widget - Open.wav`, `Main Menu - Widget - Close.wav` |
 | `toggle_enable.wav`, `toggle_disable.wav` | `Toggle - Enable.wav`, `Toggle - Disable.wav` |
 | `gift_popup.mp3` | `Gift - Received - Opened.mp3` |

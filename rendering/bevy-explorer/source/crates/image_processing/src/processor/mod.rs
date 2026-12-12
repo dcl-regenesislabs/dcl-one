@@ -117,7 +117,7 @@ fn intake(req: ProcessorRequest, pending: &mut VecDeque<AssetForProcessing>) {
         ProcessorRequest::Asset(req) => pending.push_back(req),
         #[cfg(target_arch = "wasm32")]
         ProcessorRequest::SatelliteTile(ktx2, reply) => {
-            let _ = reply.send(crate::satellite_tile_jpeg(&ktx2));
+            let _ = reply.send(dcl_satellite_tiles::tile_jpeg(&ktx2));
         }
     }
 }

@@ -64,9 +64,33 @@ export interface LobbyWidgetContext {
   viewAll: (target: 'recent' | 'recommended' | 'live' | 'upcoming' | 'communities' | 'gallery') => void
 }
 
-function Header({ title, count, onViewAll, variant }: { title: string; count?: string | null; onViewAll?: () => void; variant: 'live' | 'upcoming' | 'places' | 'friends' }): React.JSX.Element {
+/** The cards a section shows, of the ones its row holds. */
+interface HeaderCards {
+  shown: number
+  row: number
+  narrow: boolean
+}
+
+function Header({
+  title,
+  count,
+  onViewAll,
+  variant,
+  cards
+}: {
+  title: string
+  count?: string | null
+  onViewAll?: () => void
+  variant: 'live' | 'upcoming' | 'places' | 'friends'
+  /** A row short of cards ends the header over its last card, so VIEW ALL stays above one. */
+  cards?: HeaderCards
+}): React.JSX.Element {
+  const short = cards != null && cards.shown > 0 && cards.shown < cards.row
   return (
-    <div className={cx(styles.header, styles[`header_${variant}`])}>
+    <div
+      className={cx(styles.header, styles[`header_${variant}`], short && styles.headerShort, short && cards.narrow && styles.headerNarrow)}
+      style={short ? ({ '--header-cards': cards.shown } as React.CSSProperties) : undefined}
+    >
       <h2 className={cx(styles.title, count != null && styles.titleShrink)}>{title}</h2>
       {count != null && <span className={styles.count}>{count}</span>}
       {onViewAll && (
@@ -241,7 +265,12 @@ function Places({ ctx, widget, kind }: { ctx: LobbyWidgetContext; widget: LobbyW
   ))
   return (
     <>
-      <Header title={kind === 'recent' ? 'Jump Back In' : 'Recommended Places'} variant="places" onViewAll={ctx.editing ? undefined : () => ctx.viewAll(kind)} />
+      <Header
+        title={kind === 'recent' ? 'Jump Back In' : 'Recommended Places'}
+        variant="places"
+        onViewAll={ctx.editing ? undefined : () => ctx.viewAll(kind)}
+        cards={{ shown: cards.length, row: widgetCardCount(widget), narrow }}
+      />
       {kind === 'recent' ? (
         <div className={styles.placesRow}>{cards}</div>
       ) : (
@@ -274,7 +303,12 @@ function Communities({ ctx, widget }: { ctx: LobbyWidgetContext; widget: LobbyWi
   const perPage = widgetCardCount(widget)
   return (
     <>
-      <Header title="My Communities" variant="places" onViewAll={ctx.editing ? undefined : () => ctx.viewAll('communities')} />
+      <Header
+        title="My Communities"
+        variant="places"
+        onViewAll={ctx.editing ? undefined : () => ctx.viewAll('communities')}
+        cards={{ shown: ctx.communities?.length ?? 0, row: perPage, narrow }}
+      />
       {ctx.communities == null ? (
         <Skeleton bones={perPage} kind="card" />
       ) : ctx.communities.length === 0 ? (
@@ -303,7 +337,12 @@ function Gallery({ ctx, widget }: { ctx: LobbyWidgetContext; widget: LobbyWidget
   const perPage = widgetCardCount(widget)
   return (
     <>
-      <Header title="Gallery" variant="places" onViewAll={ctx.editing ? undefined : () => ctx.viewAll('gallery')} />
+      <Header
+        title="Gallery"
+        variant="places"
+        onViewAll={ctx.editing ? undefined : () => ctx.viewAll('gallery')}
+        cards={{ shown: ctx.photos?.length ?? 0, row: perPage, narrow }}
+      />
       {ctx.photos == null ? (
         <Skeleton bones={perPage} kind="photo" />
       ) : ctx.photos.length === 0 ? (

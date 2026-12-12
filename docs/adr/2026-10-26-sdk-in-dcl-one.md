@@ -99,8 +99,8 @@ It installs with pnpm as one workspace with a single lockfile
    to it publishes `@dcl/*` under the `auth-server` dist-tag from `sdk-release.yml`. Still needed:
    `decentraland/js-sdk-toolchain` to stop publishing that tag, and a scheduled merge of `main`
    into the branch.
-3. Build the bridge scene from the SDK here, in place of the pinned snapshot published from
-   `decentraland/js-sdk-toolchain`'s `experimental-bevy`.
+3. Build the bridge scene from a release of the SDK here, in place of the pull request preview
+   it pins.
 4. `make lint-packages` (inherited) checks only the root manifest: its `packages/*/package.json`
    glob does not match `packages/@dcl/*`.
 5. Sites, the template games, the editor scene and the scene CLI templates consume one SDK version.

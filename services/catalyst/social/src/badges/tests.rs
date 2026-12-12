@@ -1888,6 +1888,7 @@ async fn admins_upload_catalog_art_to_the_assets_directory() {
         "catalyst-badges-upload-{}",
         Uuid::new_v4().simple()
     ));
+    std::fs::create_dir_all(&dir).unwrap();
     let Some(state) = state(Settings {
         admin_token: Some("s3cret".into()),
         assets_dir: Some(dir.clone()),
@@ -1957,5 +1958,18 @@ async fn admins_upload_catalog_art_to_the_assets_directory() {
     let no_dir = admin_state().await.unwrap();
     let (status, _, _) = send(app(no_dir), put(path, Some("s3cret"), &png)).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    // a configured directory that is missing (an unmounted volume) is not created
+    let absent = dir.join("absent");
+    let unmounted = Arc::new(State::new(
+        crate::db::scratch::pool(4).await.unwrap(),
+        Settings {
+            admin_token: Some("s3cret".into()),
+            assets_dir: Some(absent.clone()),
+            ..Settings::default()
+        },
+    ));
+    let (status, _, _) = send(app(unmounted), put(path, Some("s3cret"), &png)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!absent.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

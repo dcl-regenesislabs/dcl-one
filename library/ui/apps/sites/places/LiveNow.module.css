@@ -51,6 +51,10 @@
   scrollbar-width: none;
 }
 
+.root[aria-busy='true'] .rail {
+  overflow-x: hidden;
+}
+
 .rail::-webkit-scrollbar {
   display: none;
 }
@@ -66,6 +70,11 @@
   top: 50%;
   z-index: 2;
   transform: translateY(-50%);
+}
+
+/* A disabled arrow still sits over the end card: let the pointer through to it. */
+.arrow[data-disabled] {
+  pointer-events: none;
 }
 
 /* The arrow is the button's only content: as a block it sits in the middle, not on a text baseline. */
@@ -89,8 +98,18 @@
 /* Phones: one card per swipe, snapping, with dots instead of arrows. */
 @media (max-width: 767px) {
   .root {
-    padding: var(--dcl-space-16);
-    border-radius: var(--dcl-radius-xl);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* Hold the pager's space until the real slides can be selected. */
+  .root[aria-busy='true']::after {
+    content: '';
+    display: block;
+    height: 14px;
+    margin-top: var(--dcl-space-16);
   }
 
   .heading {

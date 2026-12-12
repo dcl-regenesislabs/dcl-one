@@ -38,6 +38,7 @@ import {
   type ShopOperation
 } from './shopProtocol'
 import { CREDITS_EVENT, CREDITS_METHODS, CREDITS_PROTOCOL, isCreditsEvent, parseCreditsCapabilities } from './creditsProtocol'
+import { followedByHud } from './scenePurchase'
 import { readBalance, readManaBalance } from './balance'
 import { inWorldCart } from './cartStore'
 import type { CheckoutSnapshot, ReconcileEdit, ReconcileStart } from '@shop/cart/inWorld'
@@ -179,6 +180,15 @@ export const MIN_SHOWN_MANA_WEI = 10n ** 16n
  */
 export function useManaBalance(buyer: string | null): ManaWei | undefined {
   return shownMana(useQuery(purchaseQueries.mana(buyer)).data?.mana)
+}
+
+/**
+ * Whether the header's read named MANA above zero for the buyer (any amount, dust under the shown hundredth too): what a
+ * managed account is shown MANA on (capabilities' `manaWhenHeld`), as the shell's purchase dialog offers it on any MANA.
+ */
+export function useManaHeld(buyer: string | null): boolean {
+  const sent = useQuery(purchaseQueries.mana(buyer)).data?.mana
+  return typeof sent === 'string' && UINT.test(sent) && BigInt(sent) > 0n
 }
 
 /** The buyer's Ethereum MANA as the header takes it: whether it was read at all, and what of it is shown. */
@@ -419,7 +429,8 @@ export function useShopPurchase(onBackpack: () => void, names: ShopNameActions =
         void queryClient.invalidateQueries({ queryKey: ['shop', 'home'] })
       }
       leaveCart(op)
-      if (op.next === 'backpack' && once(`${op.operation}:backpack`)) toBackpack.current()
+      // A purchase a HUD surface opened (the passport's BUY) goes where that surface sends it.
+      if (op.next === 'backpack' && !followedByHud(op.operation) && once(`${op.operation}:backpack`)) toBackpack.current()
     }
     // A reloaded app picks up where the shell is: what its operations came to before is past (a purchase
     // still settling reports to it as it ends), and what its cart's purchases bought while the app wasn't

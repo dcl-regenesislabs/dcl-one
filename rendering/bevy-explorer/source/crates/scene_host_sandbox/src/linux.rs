@@ -110,13 +110,7 @@ pub fn apply(mode: Mode) -> Result<Status> {
         seccomp: apply_seccomp()?,
         no_new_privs: true,
     };
-    if mode == Mode::Require
-        && !(status.seccomp
-            && matches!(
-                status.landlock,
-                Landlock::FullyEnforced | Landlock::PartiallyEnforced
-            ))
-    {
+    if !status.satisfies(mode) {
         bail!("the kernel does not offer the required sandbox: {status:?}");
     }
     Ok(status)
@@ -152,11 +146,20 @@ fn apply_landlock() -> Result<Landlock> {
         .context("landlock: read-write paths")?
         .restrict_self()
         .context("landlock: restrict this process")?;
-    Ok(match status.ruleset {
+    Ok(landlock_enforcement(
+        status.ruleset,
+        ABI::from(status.landlock),
+    ))
+}
+
+fn landlock_enforcement(ruleset: RulesetStatus, abi: ABI) -> Landlock {
+    match ruleset {
+        RulesetStatus::NotEnforced => Landlock::NotEnforced,
+        // ABI 3 introduced AccessFs::Truncate. Required mode needs it on read-only paths.
+        _ if abi < ABI::V3 => Landlock::BelowRequiredAbi,
         RulesetStatus::FullyEnforced => Landlock::FullyEnforced,
         RulesetStatus::PartiallyEnforced => Landlock::PartiallyEnforced,
-        RulesetStatus::NotEnforced => Landlock::NotEnforced,
-    })
+    }
 }
 
 /// Returns false only when the kernel has no seccomp at all.

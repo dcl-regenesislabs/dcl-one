@@ -58,8 +58,10 @@ def resolve(plan, inventory, artifacts):
     keys = {name: (src, kind) for src, kind, name in entries(inventory)}
     if extra := paths.keys() - set(keys.values()):
         raise ValueError(f"unexpected compiled targets: {sorted(extra)}")
-    for name in Path(plan).read_text().splitlines():
-        print(paths[keys[name]])
+    for line in Path(plan).read_text().splitlines():
+        name, *suffix = line.split("\t", 1)
+        resolved = paths[keys[name]]
+        print(f"{resolved}\t{suffix[0]}" if suffix else resolved)
 
 
 if __name__ == "__main__":

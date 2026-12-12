@@ -241,6 +241,12 @@ pub(crate) const PRESENCE_RECOVERY_PASSES: CounterFamily<1> = CounterFamily::new
     Some(Unit::Count),
     &["result"],
 );
+pub(crate) const PRESENCE_REHOMED_ROOMS: CounterFamily<1> = CounterFamily::new(
+    "comms_presence_rehomed_rooms_total",
+    "Listed LiveKit rooms no node answered for that the gatekeeper asked LiveKit to re-home, by result.",
+    Some(Unit::Count),
+    &["result"],
+);
 pub(crate) const WORLD_PRESENCE_DROPPED: CounterFamily<1> = CounterFamily::new(
     "comms_world_presence_dropped_total",
     "World presence updates discarded at a capacity limit.",
@@ -365,6 +371,7 @@ pub const FAMILIES: &[Descriptor] = &[
     ROOM_EVENT_PUBLISH_FAILED.descriptor,
     PRESENCE_REFUSED_ROOMS.descriptor,
     PRESENCE_RECOVERY_PASSES.descriptor,
+    PRESENCE_REHOMED_ROOMS.descriptor,
     WORLD_PRESENCE_DROPPED.descriptor,
     WORLD_PRESENCE_SESSIONS.descriptor,
     WORLD_PRESENCE_WALLETS.descriptor,

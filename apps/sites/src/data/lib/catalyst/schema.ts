@@ -31,7 +31,7 @@ export type Place = {
   like_rate: number | null;
   world: boolean;
   world_name: string | null;
-  /** The wallet that deployed the scene (destinations only). */
+  /** The creator the place is served with (destinations only). */
   creator_address?: string | null;
   /** An event runs here now (destinations with `with_live_events`). */
   live?: boolean;

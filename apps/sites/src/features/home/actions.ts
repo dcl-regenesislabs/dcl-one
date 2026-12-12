@@ -14,16 +14,16 @@ import { homeCopy } from "./locale";
 // beside the counter. The hero keeps each platform in a group of its own (the first one empty without
 // a second installer); Come Hang Out puts the alternatives in one group at the counter's own width.
 
-const storeLinks = (googlePlay: string): Record<"ios" | "android", DownloadAlternative> => ({
+const storeLinks = (googlePlay: string, label: string): Record<"ios" | "android", DownloadAlternative> => ({
   ios: {
     icon: "ios",
-    label: "Download on the App Store",
+    label: `${label} App Store`,
     href: STORES.app_store,
     external: true,
   },
   android: {
     icon: "android",
-    label: "Get it on Google Play",
+    label: `${label} Google Play`,
     href: googlePlay,
     external: true,
   },
@@ -46,7 +46,7 @@ export function homeDownloadActions(
   googlePlay: string = googlePlayHref(),
 ): HomeDownloadActions {
   const { actions, store } = downloadActions(platform, downloads, googlePlay);
-  const STORE_LINKS = storeLinks(googlePlay);
+  const STORE_LINKS = storeLinks(googlePlay, copy.onStore);
   // A desktop (or unidentified) visitor with an installer host gets the installers; phones do not.
   const covered = installers && platform.kind !== "mobile";
   // Only 32-bit Windows has no primary installer; it still shows the Windows icon.
@@ -76,13 +76,13 @@ export function homeDownloadActions(
       alternativeGroups: [[...otherOs, STORE_LINKS.ios, STORE_LINKS.android]],
       fit: true,
     },
-    store,
+    store: { ...store, label: copy.onStore },
     alternateStore:
       platform.kind === "mobile"
         ? undefined
         : {
             badge: "google_play",
-            label: STORE_LINKS.android.label,
+            label: copy.onStore,
             href: googlePlay,
           },
   };

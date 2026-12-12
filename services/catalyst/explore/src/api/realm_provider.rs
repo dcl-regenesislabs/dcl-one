@@ -143,6 +143,25 @@ pub struct StatusResponse {
     pub commit_hash: String,
 }
 
+/// The gateway prefix of this service ([`super::service_routers`]).
+pub const PREFIX: &str = "realm-provider-ea";
+
+/// The paths under the node's public address that name the main realm, each
+/// a realm base (the realm's about document is `<base>/about`, and for the
+/// `/main` ones `<base>` too): the root (the content server's `/about`), the
+/// gateway's `/main` alias of this service, and this service's own `/main`
+/// and `/about` under [`PREFIX`]. The imposter realm table takes them as
+/// the spellings of `main`; a route added or removed in [`routes`] changes
+/// this list.
+pub fn own_about_bases() -> [String; 4] {
+    [
+        String::new(),
+        "/main".to_string(),
+        format!("/{PREFIX}/main"),
+        format!("/{PREFIX}"),
+    ]
+}
+
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/main", get(main_about))

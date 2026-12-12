@@ -7,6 +7,7 @@
 // Google, Apple, Discord and X sign in through Magic, as on decentraland.org, so an account is the same wallet on both
 // sites. Magic's SDK is loaded only when a reader picks one of them, and only in the browser.
 
+import { parseReferrer } from "@/core/lib/referrer";
 import { createIdentityWith } from "@/data/lib/auth/identity";
 import { recordSignIn } from "@/data/lib/auth/signin-kind";
 import { magicClient, markMagicSession } from "@/data/lib/auth/magic-session";
@@ -45,6 +46,7 @@ export async function startMagicSignIn(
   option: ConnectionOption,
   returnTo: string,
   mobile: MobileSignIn | null = null,
+  referrer: string | null = null,
 ): Promise<void> {
   const client = await magicClient(apiKey);
   if (await client.user.isLoggedIn()) await client.user.logout();
@@ -54,21 +56,32 @@ export async function startMagicSignIn(
   const nonce = newNonce();
   // Without session storage the return could not be matched, so it would be refused: say so now, not after the provider.
   sessionStorage.setItem(PENDING_RETURN, nonce);
+  const validReferrer = parseReferrer(referrer);
   await client.oauth2.loginWithRedirect({
     provider: option === "x" ? "twitter" : option,
     redirectURI: `${window.location.origin}/auth/callback`,
-    customData: JSON.stringify({ redirectTo: returnTo, nonce, loginMethod: option, ...(mobile ? mobileCustomData(mobile) : {}) }),
+    customData: JSON.stringify({
+      redirectTo: returnTo,
+      nonce,
+      loginMethod: option,
+      ...(validReferrer ? { referrer: validReferrer } : {}),
+      ...(mobile ? mobileCustomData(mobile) : {}),
+    }),
     // On a phone the provider asks which account, as upstream does: the app's session is for the one the player picks.
     ...(mobile ? { loginHint: "" } : {}),
   });
 }
 
 /** The customData Magic carried through the provider, from the callback's `state` (base64 JSON, then customData). */
-function customData(state: string | null): { redirectTo?: unknown; nonce?: unknown; loginMethod?: unknown } | null {
+function customData(
+  state: string | null,
+): { redirectTo?: unknown; nonce?: unknown; loginMethod?: unknown; referrer?: unknown } | null {
   if (!state) return null;
   try {
     const decoded = JSON.parse(atob(state)) as { customData?: unknown };
-    return typeof decoded.customData === "string" ? (JSON.parse(decoded.customData) as { redirectTo?: unknown }) : null;
+    return typeof decoded.customData === "string"
+      ? (JSON.parse(decoded.customData) as { redirectTo?: unknown })
+      : null;
   } catch {
     return null;
   }
@@ -89,6 +102,12 @@ export function socialMethodFromState(state: string | null): ConnectionOption | 
 export function returnFromState(state: string | null): string | null {
   const redirectTo = customData(state)?.redirectTo;
   return typeof redirectTo === "string" ? redirectTo : null;
+}
+
+/** Valid invite referrer carried through Magic's OAuth state. */
+export function referrerFromState(state: string | null): string | null {
+  const referrer = customData(state)?.referrer;
+  return typeof referrer === "string" ? parseReferrer(referrer) : null;
 }
 
 /** Whether this return answers the sign-in this tab started; either way that sign-in is used up. */

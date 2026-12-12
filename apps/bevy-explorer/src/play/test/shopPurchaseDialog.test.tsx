@@ -2,9 +2,10 @@
 // (shell/shop/overlay): what each step says and offers, and where the keyboard goes.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { ShopPurchaseDialog, type ShopPurchaseStep } from '@dcl/one-ui/apps/shop/ui'
+import { ShopConfirm, ShopPurchaseDialog, type ShopPurchaseStep } from '@dcl/one-ui/apps/shop/ui'
 import { ARM_MS } from '@dcl/one-ui/apps/hud/design'
 import { createShopOverlay } from '../shell/shop/overlay'
+import { createTopUpOverlay } from '../shell/credits/overlay'
 
 const item = { name: 'Golden Armor', creator: 'Aurora', rarity: 'epic', credits: 500 }
 const name = { kind: 'name' as const, name: 'Mojito', creator: '', rarity: '', credits: 94 }
@@ -776,6 +777,58 @@ describe('the purchase dialog over the app', () => {
     expect(app.inert).toBe(false)
   })
 
+  it('closes on a press outside the dialog, as Escape does, and not on one inside it', async () => {
+    const ui = createShopOverlay(vi.fn())
+    const onClose = vi.fn()
+    await act(async () => ui.show({ step: 'insufficient', items: [item], balance: 0, need: 20 }, { onClose, onBuyCredits: vi.fn() }))
+    fireEvent.pointerDown(screen.getByRole('dialog'))
+    fireEvent.click(screen.getByRole('dialog'))
+    expect(onClose).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog')
+    const stage = dialog.parentElement as HTMLElement
+    // A drag between the dialog and the page, either way, clicks their common parent (the stage), but isn't outside
+    fireEvent.pointerDown(dialog)
+    fireEvent.pointerUp(stage)
+    fireEvent.click(stage)
+    fireEvent.pointerDown(stage)
+    fireEvent.pointerUp(dialog)
+    fireEvent.click(stage)
+    // A press the browser cancelled, neither
+    fireEvent.pointerDown(stage)
+    fireEvent.pointerCancel(stage)
+    fireEvent.click(stage)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.pointerDown(stage)
+    fireEvent.pointerUp(stage)
+    fireEvent.click(stage)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a press outside from closing a purchase that is processing', async () => {
+    const ui = createShopOverlay(vi.fn())
+    const onClose = vi.fn()
+    await act(async () => ui.show({ step: 'processing', balance: 20 }, { onClose }))
+    fireEvent.pointerDown(screen.getByRole('dialog').parentElement as HTMLElement)
+    fireEvent.pointerUp(screen.getByRole('dialog').parentElement as HTMLElement)
+    fireEvent.click(screen.getByRole('dialog').parentElement as HTMLElement)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps a press outside from closing Buy Credits while its payment is being created, which Escape still closes', async () => {
+    const ui = createTopUpOverlay(vi.fn())
+    const onClose = vi.fn()
+    await act(async () => ui.show({ step: 'creating', pack: { id: 'pack_5', usd: 5.99, credits: 40, artUrl: 'https://img.test/pack5.webp' } }, { onClose }))
+    const overlay = document.querySelector<HTMLElement>('[tabindex="-1"]')!
+    for (const layer of overlay.children) {
+      fireEvent.pointerDown(layer)
+      fireEvent.pointerUp(layer)
+      fireEvent.click(layer)
+    }
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(overlay, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('keeps Escape from closing a purchase that is processing', async () => {
     const ui = createShopOverlay(vi.fn())
     const onClose = vi.fn()
@@ -854,5 +907,38 @@ describe('the purchase dialog over the app', () => {
     expect(document.activeElement).toBe(cancel)
     fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(buy)
+  })
+})
+
+describe('the Shop confirm (Explorer modal)', () => {
+  afterEach(cleanup)
+
+  it('puts two choices in the CTA row, the last primary, and answers with the one pressed', () => {
+    const onChoose = vi.fn()
+    render(<ShopConfirm title="You will be redirected to the web Shop" choices={[{ id: 'cancel', label: 'CANCEL' }, { id: 'confirm', label: 'CONTINUE' }]} onChoose={onChoose}>Continuing will open the link in your browser.</ShopConfirm>)
+    const dialog = screen.getByRole('dialog', { name: 'You will be redirected to the web Shop' })
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['CANCEL', 'CONTINUE'])
+    expect(within(dialog).getByRole('button', { name: 'CONTINUE' })).toHaveAttribute('data-variant', 'primary')
+    expect(within(dialog).getByRole('button', { name: 'CANCEL' })).toHaveAttribute('data-variant', 'dark')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'CONTINUE' }))
+    expect(onChoose).toHaveBeenCalledWith('confirm')
+  })
+
+  it('stands three choices in a column, the primary on top and the first one last, so each label fits its button', () => {
+    const onChoose = vi.fn()
+    render(
+      <ShopConfirm
+        title="You will be redirected to the web Shop"
+        choices={[{ id: 'cancel', label: 'CANCEL' }, { id: 'check', label: 'CHECK EARLIER REQUEST' }, { id: 'confirm', label: 'CONTINUE' }]}
+        onChoose={onChoose}
+      />
+    )
+    const buttons = within(screen.getByRole('dialog')).getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['CONTINUE', 'CHECK EARLIER REQUEST', 'CANCEL'])
+    // the column holds them all, inside the CTA row's one cell
+    expect(new Set(buttons.map((b) => b.parentElement)).size).toBe(1)
+    expect(buttons[0]!.parentElement!.className).toMatch(/column/)
+    fireEvent.click(buttons[1]!)
+    expect(onChoose).toHaveBeenCalledWith('check')
   })
 })

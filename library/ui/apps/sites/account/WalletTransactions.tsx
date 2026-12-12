@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { Button } from '../../../components/Button/Button'
+import { ManaAmount } from '../../../components/ManaAmount/ManaAmount'
 import { Skeleton } from '../../../components/Skeleton/Skeleton'
 import { GeneralDownArrow, GeneralDownload, GeneralUpload } from '../../../foundations/icons'
 import { linkHref, secureRel } from '../../../link.helpers'
@@ -33,7 +34,7 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle:
 
 function TransferRow({
   transfer,
-  display: { Mana, accent }
+  display: { network, accent }
 }: {
   transfer: WalletTransferRow
   display: WalletNetworkDisplay
@@ -89,13 +90,12 @@ function TransferRow({
         </span>
       )}
       <span className={styles.confirmed}>Confirmed</span>
-      <span className={styles.amount}>
-        <Mana size={16} className={styles.mana} data-accent={accent} aria-hidden="true" />
-        <span>
-          {transfer.amount}
-          <span className={styles.unit}> MANA</span>
-        </span>
-      </span>
+      <ManaAmount
+        className={styles.amount}
+        amount={transfer.amount}
+        network={network}
+        iconClassName={accent ? styles.manaAccent : undefined}
+      />
     </li>
   )
 }

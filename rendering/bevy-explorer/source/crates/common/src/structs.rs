@@ -1059,7 +1059,21 @@ pub const SETTINGS_GENERATION: u32 = 7;
 
 /// bump to run one-time migrations of saved input binding tables
 /// (see [`AppConfig::migrate_inputs`])
-pub const INPUTS_GENERATION: u32 = 3;
+pub const INPUTS_GENERATION: u32 = 4;
+
+/// each quick emote with its numpad key and its top-row digit
+const QUICK_EMOTE_KEYS: [(SystemAction, KeyCode, KeyCode); 10] = [
+    (SystemAction::QuickEmote0, KeyCode::Numpad0, KeyCode::Digit0),
+    (SystemAction::QuickEmote1, KeyCode::Numpad1, KeyCode::Digit1),
+    (SystemAction::QuickEmote2, KeyCode::Numpad2, KeyCode::Digit2),
+    (SystemAction::QuickEmote3, KeyCode::Numpad3, KeyCode::Digit3),
+    (SystemAction::QuickEmote4, KeyCode::Numpad4, KeyCode::Digit4),
+    (SystemAction::QuickEmote5, KeyCode::Numpad5, KeyCode::Digit5),
+    (SystemAction::QuickEmote6, KeyCode::Numpad6, KeyCode::Digit6),
+    (SystemAction::QuickEmote7, KeyCode::Numpad7, KeyCode::Digit7),
+    (SystemAction::QuickEmote8, KeyCode::Numpad8, KeyCode::Digit8),
+    (SystemAction::QuickEmote9, KeyCode::Numpad9, KeyCode::Digit9),
+];
 
 /// bump when the terms of use change, so every install accepts them again
 pub const TERMS_VERSION: u32 = 1;
@@ -1565,7 +1579,7 @@ impl AppConfig {
     /// (generation 1: RollLeft/RollRight KeyT/KeyG freed for ChatPanel/Gallery, quick emotes
     /// moved off the Action 3-6 digits onto the numpad; generation 2: the microphone moved
     /// from KeyV to KeyT and ChatPanel lost KeyT; generation 3: Gallery moved from KeyG to
-    /// KeyK), and add
+    /// KeyK; generation 4: quick emotes also take their top-row digit), and add
     /// defaults for any actions the saved table doesn't mention
     pub fn migrate_inputs(&mut self) {
         if self.inputs_generation < 1 {
@@ -1664,6 +1678,34 @@ impl AppConfig {
                 for (action, bindings) in self.inputs.0.iter_mut() {
                     if *action == gallery && *bindings == [g] {
                         *bindings = vec![k];
+                    }
+                }
+            }
+        }
+        if self.inputs_generation < 4 {
+            let defaults = InputMapSerialized::default().0;
+            for (emote, numpad, digit) in QUICK_EMOTE_KEYS {
+                let emote = Action::System(emote);
+                let numpad = InputIdentifier::Key(numpad);
+                let digit = InputIdentifier::Key(digit);
+                // a quick emote still on its numpad default takes the digit too, unless an
+                // action that does not share the digit by default holds it; otherwise one
+                // press would fire both. The scene actions on the digits 1 to 4 share them:
+                // a quick emote plays only while the emotes wheel is open, and scenes get
+                // neither edge of a key pressed while it is
+                let digit_taken = self.inputs.0.iter().any(|(action, bindings)| {
+                    *action != emote
+                        && bindings.contains(&digit)
+                        && !defaults.iter().any(|(default_action, default_bindings)| {
+                            default_action == action && default_bindings.contains(&digit)
+                        })
+                });
+                if digit_taken {
+                    continue;
+                }
+                for (action, bindings) in self.inputs.0.iter_mut() {
+                    if *action == emote && *bindings == [numpad] {
+                        bindings.push(digit);
                     }
                 }
             }
@@ -2033,11 +2075,6 @@ pub struct StageLight;
 /// alone.
 #[derive(Component)]
 pub struct ShadowlessLight;
-
-/// The camera that shows the lobby stage, drawn with no post-processing: the bloom setting
-/// leaves it alone.
-#[derive(Component)]
-pub struct StageCamera;
 
 /// The sun's cascades for a quality and a shadow distance, `None` when it casts no shadows. Low's
 /// one cascade stops at `SUN_LOW_MAX_DISTANCE`.
@@ -2670,6 +2707,10 @@ pub struct EngineMovementControl {
 }
 
 impl EngineMovementControl {
+    /// The [`Self::suppress_avatar_physics`] entry a reload hold ([`Landing::Stay`]) keeps until
+    /// the player lands, so nothing moves the avatar from where it is held.
+    pub const RELOAD_HOLD: &'static str = "reload_hold";
+
     /// Whether anything holds `suppress_avatar_physics`: the engine is moving the avatar itself.
     pub fn avatar_physics_suppressed(&self) -> bool {
         !self.suppress_avatar_physics.is_empty()
@@ -2780,10 +2821,46 @@ pub struct PlayerParcelChanged {
 /// than `scene_runner`) so lower-level crates like `comms` can read it; `scene_runner` re-exports it.
 #[derive(Component, Default, Debug)]
 pub struct OutOfWorld {
-    /// The name of the spawn point of the destination scene to be placed on, compared in
-    /// lowercase. Without one, or when the scene has none of that name, the scene's default spawn
-    /// points are used.
-    pub spawn_point: Option<String>,
+    pub landing: Landing,
+}
+
+impl OutOfWorld {
+    /// A landing on the destination scene's spawn point of this name.
+    pub fn at_spawn_point(spawn_point: Option<String>) -> Self {
+        Self {
+            landing: Landing::SpawnPoint(spawn_point),
+        }
+    }
+
+    /// The name of the spawn point this landing looks for.
+    pub fn spawn_point(&self) -> Option<&String> {
+        match &self.landing {
+            Landing::SpawnPoint(name) => name.as_ref(),
+            Landing::Stay(_) => None,
+        }
+    }
+
+    /// Whether the loading screen covers the wait: an arrival does, a hold in place does not.
+    pub fn shows_loading_screen(&self) -> bool {
+        !matches!(self.landing, Landing::Stay(_))
+    }
+}
+
+/// Where the player is placed once their scene can hold them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Landing {
+    /// On a spawn point of the destination scene: the one of this name, compared in lowercase.
+    /// Without one, or when the scene has none of that name, the scene's default spawn points.
+    SpawnPoint(Option<String>),
+    /// Where a reload of the parcel scene under the player holds them: where they stood when it
+    /// started, or where a move during the hold took them.
+    Stay(Vec3),
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        Self::SpawnPoint(None)
+    }
 }
 
 /// How many times the player has come into the world (its `OutOfWorld` removed). Every realm
@@ -2945,7 +3022,39 @@ pub enum Rolloff {
     /// An avatar's movement sounds: full volume within 1 m, `1 / d` beyond it to 32 m, then a
     /// smooth fade to silence at 50 m.
     InverseDistance,
+    /// A nearby player's voice: full volume within 3 m, half at 8 m, 3% at 14 m, silent from
+    /// 16 m, along a cubic curve through those points (see [`NEARBY_VOICE_CURVE`]).
+    NearbyVoice,
 }
+
+/// One point of [`NEARBY_VOICE_CURVE`]: a distance in metres, the gain there, and the slope (gain
+/// per metre) arriving at it and leaving it.
+struct CurvePoint {
+    distance: f32,
+    gain: f32,
+    slope_in: f32,
+    slope_out: f32,
+}
+
+const fn point(distance: f32, gain: f32, slope_in: f32, slope_out: f32) -> CurvePoint {
+    CurvePoint {
+        distance,
+        gain,
+        slope_in,
+        slope_out,
+    }
+}
+
+/// The gain of a nearby voice by distance. Between two points the gain is the cubic Hermite
+/// curve through their gains, leaving the first at its `slope_out` and arriving at the second at
+/// its `slope_in`; past the last point it stays at the last gain, which is zero.
+const NEARBY_VOICE_CURVE: [CurvePoint; 5] = [
+    point(0.0, 1.0, 0.0, 0.0),
+    point(3.0, 1.0, 0.0, 0.0),
+    point(8.0, 0.5, -0.15, -0.15),
+    point(14.0, 0.03, -0.04, -0.02),
+    point(16.0, 0.0, -0.01, 0.0),
+];
 
 impl Rolloff {
     /// Metres within which [`Rolloff::InverseDistance`] plays at full volume.
@@ -2961,7 +3070,33 @@ impl Rolloff {
             Rolloff::InverseDistance if distance >= Self::MAX_DISTANCE => 0.0,
             Rolloff::InverseDistance if distance > Self::FADE_DISTANCE => Self::fade(distance),
             Rolloff::InverseDistance => Self::MIN_DISTANCE / distance.max(Self::MIN_DISTANCE),
+            Rolloff::NearbyVoice => Self::nearby_voice(distance),
         }
+    }
+
+    fn nearby_voice(distance: f32) -> f32 {
+        let last = &NEARBY_VOICE_CURVE[NEARBY_VOICE_CURVE.len() - 1];
+        // a distance that is not a number is silent, not loud
+        if distance.is_nan() || distance >= last.distance {
+            return last.gain;
+        }
+        let distance = distance.max(0.0);
+        for pair in NEARBY_VOICE_CURVE.windows(2) {
+            let (from, to) = (&pair[0], &pair[1]);
+            if distance <= to.distance {
+                let span = to.distance - from.distance;
+                let s = (distance - from.distance) / span;
+                let gain = Self::hermite(
+                    from.gain,
+                    span * from.slope_out,
+                    to.gain,
+                    span * to.slope_in,
+                    s,
+                );
+                return gain.clamp(0.0, 1.0);
+            }
+        }
+        last.gain
     }
 
     /// The fade from `1 / d` to silence: a cubic Hermite from `1 / 32` at 32 m to 0 at 50 m, its
@@ -2976,10 +3111,23 @@ impl Rolloff {
         let span = Self::MAX_DISTANCE - Self::FADE_DISTANCE;
         let tangent_scale = span / Self::MAX_DISTANCE;
         let s = (distance - Self::FADE_DISTANCE) / span;
+        Self::hermite(
+            Self::MIN_DISTANCE / Self::FADE_DISTANCE,
+            tangent_scale * START_SLOPE,
+            0.0,
+            tangent_scale * END_SLOPE,
+            s,
+        )
+    }
+
+    /// The cubic Hermite curve at `s`, 0 to 1 along it, from `start` leaving at `start_tangent` to
+    /// `end` arriving at `end_tangent`; the tangents are per unit of `s`.
+    fn hermite(start: f32, start_tangent: f32, end: f32, end_tangent: f32, s: f32) -> f32 {
         let (s2, s3) = (s * s, s * s * s);
-        (2. * s3 - 3. * s2 + 1.) * (Self::MIN_DISTANCE / Self::FADE_DISTANCE)
-            + (s3 - 2. * s2 + s) * tangent_scale * START_SLOPE
-            + (s3 - s2) * tangent_scale * END_SLOPE
+        (2. * s3 - 3. * s2 + 1.) * start
+            + (s3 - 2. * s2 + s) * start_tangent
+            + (-2. * s3 + 3. * s2) * end
+            + (s3 - s2) * end_tangent
     }
 }
 
@@ -3284,7 +3432,10 @@ pub struct DebugInfo {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub enum GlobalCrdtStateUpdate {
-    Crdt(Vec<u8>, dcl_component::Localizer),
+    Crdt(
+        #[serde(with = "crate::rpc::binary_bytes")] Vec<u8>,
+        dcl_component::Localizer,
+    ),
     Time(TimeOfDay),
     /// Vertical FOV of the active camera, in radians. Pushed when the value
     /// changes (camera zoom etc.).
@@ -3407,6 +3558,15 @@ impl ServerConfiguration {
         self.scenes_urn
             .as_ref()
             .is_some_and(|urns| !urns.is_empty())
+    }
+
+    /// The parcels of a project being developed (see [`CurrentRealm::is_local`]).
+    pub fn local_parcels(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.local_scene_parcels
+            .iter()
+            .flatten()
+            .filter_map(|parcel| IVec2Arg::from_str(parcel).ok())
+            .map(|IVec2Arg(parcel)| parcel)
     }
 }
 
@@ -3600,6 +3760,38 @@ mod tests {
                 (gain - expected).abs() < 1e-5,
                 "{distance} m: {gain}, expected {expected}"
             );
+        }
+    }
+
+    /// A nearby voice holds full volume to 3 m, is half at 8 m, 3% at 14 m and silent from 16 m,
+    /// falling smoothly between those points and never rising with distance.
+    #[test]
+    fn a_nearby_voice_fades_to_silence_at_16_m() {
+        for (distance, expected) in [
+            (0.0, 1.0),
+            (3.0, 1.0),
+            (8.0, 0.5),
+            (14.0, 0.03),
+            (16.0, 0.0),
+            (30.0, 0.0),
+            (f32::INFINITY, 0.0),
+            (f32::NAN, 0.0),
+            (-1.0, 1.0),
+        ] {
+            let gain = Rolloff::NearbyVoice.gain(distance);
+            assert!(
+                (gain - expected).abs() < 1e-6,
+                "{distance} m: {gain}, expected {expected}"
+            );
+        }
+        let mut previous = 1.0;
+        for step in 0..=1700 {
+            let gain = Rolloff::NearbyVoice.gain(step as f32 * 0.01);
+            assert!(
+                (0.0..=1.0).contains(&gain) && gain <= previous + 1e-6,
+                "step {step}: {gain}"
+            );
+            previous = gain;
         }
     }
 
@@ -4642,10 +4834,14 @@ mod tests {
         );
         // the legacy ShowProfile row is stripped, not merged back
         assert_eq!(get(&config, SystemAction::ShowProfile), None);
-        // quick emotes: old digit default remapped to the numpad, a rebind preserved
+        // quick emotes: old digit default remapped to the numpad, which then takes the digit
+        // beside it (generation 4); a rebind preserved
         assert_eq!(
             get(&config, SystemAction::QuickEmote3),
-            Some(vec![InputIdentifier::Key(KeyCode::Numpad3)])
+            Some(vec![
+                InputIdentifier::Key(KeyCode::Numpad3),
+                InputIdentifier::Key(KeyCode::Digit3)
+            ])
         );
         assert_eq!(
             get(&config, SystemAction::QuickEmote4),
@@ -4771,6 +4967,92 @@ mod tests {
         config.inputs_generation = INPUTS_GENERATION;
         config.migrate_inputs();
         assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![v]);
+    }
+
+    #[test]
+    fn migrate_inputs_gives_quick_emotes_their_digit() {
+        let key = InputIdentifier::Key;
+        let scene_on =
+            |action: CommonInputAction, code: KeyCode| (Action::Scene(action), vec![key(code)]);
+
+        // on the numpad default: the digit joins it, for a digit a scene action shares by
+        // default (1 to 4) and for a free one alike
+        let mut config = input_table(
+            3,
+            &[
+                (SystemAction::QuickEmote3, Some(KeyCode::Numpad3)),
+                (SystemAction::QuickEmote7, Some(KeyCode::Numpad7)),
+            ],
+        );
+        config
+            .inputs
+            .0
+            .push(scene_on(CommonInputAction::IaAction5, KeyCode::Digit3));
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote3),
+            vec![key(KeyCode::Numpad3), key(KeyCode::Digit3)]
+        );
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote7),
+            vec![key(KeyCode::Numpad7), key(KeyCode::Digit7)]
+        );
+        assert_eq!(config.inputs_generation, INPUTS_GENERATION);
+
+        // a rebound or unbound quick emote keeps what the player chose
+        let mut config = input_table(
+            3,
+            &[
+                (SystemAction::QuickEmote3, Some(KeyCode::KeyX)),
+                (SystemAction::QuickEmote7, None),
+            ],
+        );
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote3),
+            vec![key(KeyCode::KeyX)]
+        );
+        assert_eq!(bindings_of(&config, SystemAction::QuickEmote7), vec![]);
+
+        // a digit the player gave another action stays that action's alone: a system action,
+        // or a scene action other than the one that shares the digit by default
+        let mut config = input_table(
+            3,
+            &[
+                (SystemAction::QuickEmote7, Some(KeyCode::Numpad7)),
+                (SystemAction::Map, Some(KeyCode::Digit7)),
+                (SystemAction::QuickEmote2, Some(KeyCode::Numpad2)),
+            ],
+        );
+        config
+            .inputs
+            .0
+            .push(scene_on(CommonInputAction::IaPrimary, KeyCode::Digit2));
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote7),
+            vec![key(KeyCode::Numpad7)]
+        );
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote2),
+            vec![key(KeyCode::Numpad2)]
+        );
+
+        // a table already at this generation is left alone: a player may take the digit off
+        let mut config = input_table(4, &[(SystemAction::QuickEmote3, Some(KeyCode::Numpad3))]);
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote3),
+            vec![key(KeyCode::Numpad3)]
+        );
+
+        // a table with no quick emote rows takes the defaults, both keys
+        let mut config = input_table(3, &[(SystemAction::Map, Some(KeyCode::KeyM))]);
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::QuickEmote1),
+            vec![key(KeyCode::Numpad1), key(KeyCode::Digit1)]
+        );
     }
 
     #[test]

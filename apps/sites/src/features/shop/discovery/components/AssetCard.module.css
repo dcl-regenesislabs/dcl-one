@@ -103,7 +103,7 @@
    wraps it whole under them. */
 .price[data-variant="sale"] {
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: var(--dcl-space-4);
 }
 /* The design's shop/credits-coin, 16px. */
 .coin {
@@ -113,19 +113,21 @@
   height: 16px;
   object-fit: contain;
 }
+/* The design system's price (size=md, show-original): the coin, the price in body/md-strong and the price it was
+   in 12px regular, text/secondary, struck through, 4px apart. */
 .pricenow {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dcl-space-4);
   color: #fcfcfc;
-  font-weight: 700;
+  font-weight: 600;
 }
 .pricewas {
   display: inline-flex;
   align-items: center;
-  color: #a09ba8;
+  color: var(--dcl-text-secondary);
   text-decoration: line-through;
-  font-weight: 600;
+  font-weight: 400;
   font-size: 12px;
 }
 [data-rarity] :global(.shop-price)[data-kind="sold-out"] { color: rgba(255, 255, 255, 0.7); font-weight: 600; }

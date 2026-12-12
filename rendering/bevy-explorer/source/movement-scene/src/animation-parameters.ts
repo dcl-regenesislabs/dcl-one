@@ -32,7 +32,7 @@ export const SLIDE_FADE = 1 / SLIDE_BLEND_RATE;
 // below SLIDE_OUT. A contact with the face that comes and goes each tick moves the blend by 0.12 a tick at 60 fps,
 // across SLIDE_LEADS (character-animator.ts) and back: between the two the clip stays, so such a contact keeps one clip
 // instead of a new cross-fade each tick.
-const SLIDE_IN = 0.6;
+export const SLIDE_IN = 0.6;
 const SLIDE_OUT = 0.4;
 // Horizontal speed (m/s) above which a move the engine makes itself jogs, and above which it runs.
 export const ENGINE_JOG_SPEED = 4;
@@ -87,6 +87,12 @@ export class AnimationParameters {
   private prevJumpStartHeight: number | undefined = undefined;
   // The locomotion clip of the last tick.
   private prevLocomotion: string | undefined = undefined;
+  // The gait phase the last stop left off at, moved on while Idle plays; the next start from Idle opens after the next
+  // point where the feet pass (nextFeetPass). Before the first stop, 0.
+  private stoppedPhase = 0;
+  // Whether the avatar moved under its keys last tick, and whether the current stop started on Walk.
+  private prevMoving = false;
+  private stopFromWalk = false;
   // Slide blend: 0 the fall, 1 the slide.
   slideBlend = 0;
   // The fall loop the current fall state started on, and the clip it played last tick.
@@ -129,12 +135,35 @@ export class AnimationParameters {
       IsGliding: gliderOpen(m.glideProp),
     };
     const moving = gait !== 'idle' && horizontalSpeed > 0;
-    const { src, speed } = locomotionClip(this.moveBlend, moving, gait, horizontalSpeed);
+    // A stop starts on Walk when Walk played on the tick before the move ended and the move ended with its input; moving
+    // again ends it. A move cut to zero with input held (a wall, a steep slope ahead) is left to the blend.
+    if (moving) this.stopFromWalk = false;
+    else if (this.prevMoving && gait === 'idle') this.stopFromWalk = this.prevLocomotion === LOCOMOTION.walk;
+    this.prevMoving = moving;
+    const { src, speed } = locomotionClip(this.moveBlend, moving, gait, horizontalSpeed, this.stopFromWalk);
     const locomotion: LocomotionClip = {
-      src, speed, playbackTime: gaitClipSeek(src, this.prevLocomotion, played, stepTime), transitionSeconds: settings.transLocomotion,
+      src, speed, playbackTime: this.locomotionSeek(src, played, stepTime, dt),
+      transitionSeconds: this.stopFromWalk && src === LOCOMOTION.idle ? settings.transWalkStop : settings.transLocomotion,
     };
     this.prevLocomotion = src;
     return { params, jumpingOrFalling: !isGrounded, newJump, locomotion, gait };
+  }
+
+  // Where this tick's locomotion clip starts. A gait clip that gives way to Idle records its gait phase, and the next
+  // gait clip to follow Idle opens past the first point after it where the feet pass; between gaits, gaitClipSeek. While
+  // Idle plays, the recorded phase moves on at Idle's rate, as the tree's shared normalized time does with Idle leading.
+  private locomotionSeek(src: string, played: PlayedClip | undefined, stepTime: number, dt: number): number | undefined {
+    const prev = this.prevLocomotion;
+    if (prev !== undefined && GAIT_CLIPS.includes(prev) && src === LOCOMOTION.idle) {
+      const phase = playedPhase(prev, played, stepTime);
+      if (phase !== undefined) this.stoppedPhase = toGaitPhase(prev, phase);
+    } else if (prev === LOCOMOTION.idle && src === LOCOMOTION.idle) {
+      this.stoppedPhase = (this.stoppedPhase + dt / CHARACTER_ANIMATOR.clips[LOCOMOTION.idle].length) % 1;
+    }
+    if (prev === LOCOMOTION.idle && GAIT_CLIPS.includes(src)) {
+      return fromGaitPhase(src, nextFeetPass(this.stoppedPhase) + START_PAST_FEET_PASS);
+    }
+    return gaitClipSeek(src, prev, played, stepTime);
   }
 
   // The clip a fall state (Down, Long Fall) plays on this tick, after the animator's update with these parameters;
@@ -195,10 +224,14 @@ function gaitClipSpeed(gait: Gait): number {
 // An avatar `moving` under its keys plays at least the walk: below a blend of 0.5 (a slow walk, the first ticks of a
 // start) the dominant child is Idle, which would stand the avatar still while it moves. The jump tiers start at the
 // walk, so the floor keeps the ground and the jump states on one pick.
-export function locomotionClip(moveBlend: number, moving: boolean, gait: Gait, horizontalSpeed: number): { src: string; speed: number } {
+export function locomotionClip(
+  moveBlend: number, moving: boolean, gait: Gait, horizontalSpeed: number, stopFromWalk = false,
+): { src: string; speed: number } {
   const p = { MovementBlend: moveBlend };
   let { clip } = dominant(MOVEMENT_TREE, p);
   if (moving && clip === LOCOMOTION.idle) clip = LOCOMOTION.walk;
+  // A stop that starts on Walk goes to Idle at once (settings.transWalkStop), not at a blend of 0.5.
+  if (stopFromWalk && clip === LOCOMOTION.walk) clip = LOCOMOTION.idle;
   const treeRate = CHARACTER_ANIMATOR.clips[clip].length / treeLength(MOVEMENT_TREE, p, CHARACTER_ANIMATOR);
   const raised = gait === 'idle' ? 1 : Math.max(1, horizontalSpeed / gaitClipSpeed(gait));
   return { src: clip, speed: treeRate * raised };
@@ -206,23 +239,46 @@ export function locomotionClip(moveBlend: number, moving: boolean, gait: Gait, h
 
 const GAIT_CLIPS: string[] = [LOCOMOTION.walk, LOCOMOTION.jog, LOCOMOTION.run];
 
-// Where a gait's clip (walk, jog, run) starts when it takes over from another gait's: at the normalized time the engine
-// plays the clip it replaces, this frame's step included, as the tree's children share their normalized time. The three
-// clips put each foot down at nearly the same normalized time (the right at 0.03 to 0.10, the left at 0.53 to 0.60), so
-// no clip has an offset. The engine's report counts only while it is of the replaced clip: a report of another clip
-// (the landing the Movement state started from) has another clip's time. Undefined for a switch from or to Idle, which
-// starts the clip at its first frame; the tick the Movement state starts takes its transition's start (index.ts).
+// Where a gait's clip (walk, jog, run) starts when it takes over from another gait's: at the gait phase the engine plays
+// the clip it replaces at, this frame's step included, as the tree's children share their normalized time; Run's
+// offset (GAIT_PHASE_OFFSET) lines its feet up with the others'. The engine's report counts only while it is of the
+// replaced clip: a report of another clip (the landing the Movement state started from) has another clip's time.
+// Undefined for a switch from or to Idle (a start from Idle takes up the last stop's phase, locomotionSeek); the tick
+// the Movement state starts takes its transition's start (index.ts).
 function gaitClipSeek(src: string, prev: string | undefined, played: PlayedClip | undefined, stepTime: number): number | undefined {
   if (src === prev || !GAIT_CLIPS.includes(src) || prev === undefined || !GAIT_CLIPS.includes(prev)) return undefined;
-  return sharedPhaseSeek(src, prev, played, stepTime);
+  const phase = playedPhase(prev, played, stepTime);
+  return phase === undefined ? undefined : fromGaitPhase(src, toGaitPhase(prev, phase));
 }
+
+// Where each gait clip puts its feet down against Walk and Jog, in normalized time: Run's land 0.07 to 0.09 of a
+// cycle earlier (foot contact and furthest reach measured from the clips).
+const GAIT_PHASE_OFFSET: Record<string, number> = { [LOCOMOTION.run]: -0.08 };
+const wrap01 = (x: number) => ((x % 1) + 1) % 1;
+// Where Walk's feet pass each other, in the gait phase: the right foot planted, then the left (measured from the clip).
+// A start from Idle opens its stride from there, on the foot after the one the last stop left planted.
+const FEET_PASS = [0.286, 0.784];
+const nextFeetPass = (phase: number) => FEET_PASS.find((p) => p >= phase) ?? FEET_PASS[0];
+// How far past that point (in the gait phase) a start from Idle opens: half way to the widest stance, which Walk
+// reaches at 0.5 and 1.0, so the stride is under way.
+const START_PAST_FEET_PASS = 0.107;
+// A gait clip's normalized time as the shared gait phase (Walk's), and back.
+const toGaitPhase = (clip: string, phase: number) => wrap01(phase - (GAIT_PHASE_OFFSET[clip] ?? 0));
+const fromGaitPhase = (clip: string, phase: number) =>
+  wrap01(phase + (GAIT_PHASE_OFFSET[clip] ?? 0)) * CHARACTER_ANIMATOR.clips[clip].length;
 
 // Where `src` starts when it takes over from `prev`, a clip of the same tree: at the normalized time the engine plays
 // `prev`, this frame's step included. Undefined unless the engine's last report is of `prev`.
 function sharedPhaseSeek(src: string, prev: string, played: PlayedClip | undefined, stepTime: number): number | undefined {
+  const phase = playedPhase(prev, played, stepTime);
+  return phase === undefined ? undefined : phase * CHARACTER_ANIMATOR.clips[src].length;
+}
+
+// The normalized time the engine plays `prev` at, this frame's step included. Undefined unless the engine's last report
+// is of `prev`.
+function playedPhase(prev: string, played: PlayedClip | undefined, stepTime: number): number | undefined {
   if (played === undefined || played.src !== prev || !(played.duration > 0)) return undefined;
-  const phase = ((played.playbackTime + stepTime * played.speed) / played.duration) % 1;
-  return phase * CHARACTER_ANIMATOR.clips[src].length;
+  return ((played.playbackTime + stepTime * played.speed) / played.duration) % 1;
 }
 
 // A jump starts when the model counts one more jump since the ground, or launches one it has not counted yet. An air

@@ -53,6 +53,15 @@
   --avatar-ring: rgba(255, 255, 255, 0.7); /* = HUD --rail-me-ring */
 }
 
+/* The count, the dot and the corner picture sit over the rings above, which are generated last and would
+   otherwise cover what reaches the circle's edge. This rule stays after `.root > *`: the two have the same
+   specificity, so the later one sets the layer. */
+.badge,
+.indicator,
+.cornerArt {
+  z-index: 3;
+}
+
 /* The count: 16px with its 2px shadow ring, 5px in from the circle's top and right. A caller's container may
    set --rail-badge-top and --rail-badge-right for a button drawn otherwise.
    a11y exception countbadge-contrast (docs/ui-standards.md): snow on ruby is 3.6:1. */
@@ -60,7 +69,6 @@
   position: absolute;
   top: var(--rail-badge-top, 5px);
   right: var(--rail-badge-right, 5px);
-  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -87,7 +95,6 @@
   position: absolute;
   top: 3px;
   right: 0;
-  z-index: 2;
   width: 7.3px;
   height: 7.3px;
   border-radius: var(--dcl-radius-full);
@@ -99,7 +106,6 @@
   position: absolute;
   top: -3px;
   right: -3px;
-  z-index: 2;
   width: 14px;
   height: 14px;
   pointer-events: none;

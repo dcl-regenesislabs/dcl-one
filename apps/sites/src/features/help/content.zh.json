@@ -1,0 +1,139 @@
+{
+  "title": "帮助中心",
+  "description": "浏览常见问题和支持动态，或使用下方的联系方式获取帮助。",
+  "tabs": {
+    "faq": "常见问题",
+    "creatorFund": "创作者基金",
+    "supportUpdates": "支持更新"
+  },
+  "faq": {
+    "title": "常见问题",
+    "paragraph": "没有找到你的问题？",
+    "ctaLink": "查看完整的常见问题列表",
+    "items": [
+      {
+        "question": "如何进入 Decentraland？",
+        "answer": "前往 decentraland.org/download 下载并安装应用。使用 Google、Discord 等社交账号，或 MetaMask、Coinbase 等数字钱包登录。完成验证后，打开应用并选择“Jump Into Decentraland”。接下来可以装扮虚拟形象、探索社区建造的世界，或参加活动结交朋友。"
+      },
+      {
+        "question": "使用 Decentraland 需要加密货币或数字钱包吗？",
+        "answer": "Decentraland 可以免费使用，无需事先持有加密货币或数字钱包。除了加密货币，Marketplace 也支持信用卡和借记卡付款。如果使用 Google 或 Discord 等社交账号登录，系统会自动为你的账号创建数字钱包。"
+      },
+      {
+        "question": "运行 Decentraland 需要什么硬件？",
+        "answer": "Windows 的最低配置为 64 位 Windows 10、第七代 Intel i5 或 AMD Ryzen 5、Nvidia RTX 20 系列或 AMD Radeon RX 5000 系列显卡、6 GB 显存、16 GB 内存和 8 GB 存储空间。Mac 需要 macOS 11 Big Sur 或更高版本、Apple M1 芯片、16 GB 内存和 8 GB 存储空间。Android 和 iOS 用户也可以从 Google Play 或 App Store 下载移动版。完整配置见 docs.decentraland.org/faqs/decentraland-101。"
+      },
+      {
+        "question": "如何在 Decentraland 中探索和移动？",
+        "answer": "Genesis City 是由社区地块组成的开放世界，每块地都有自己的坐标。你还可以传送到其他称为 Worlds 的较小型 3D 空间。在 Genesis City 中，用方向键或 WASD 移动，从地图选择目的地，或在聊天框中输入 /goto x,y 前往指定坐标。要进入某个 World，请输入 /goto WorldName，并将 WorldName 替换为该世界的名称。"
+      },
+      {
+        "question": "如何在 Marketplace 获取 Wearables、Emotes、LAND 和 NAME？",
+        "answer": "前往 decentraland.org/marketplace 浏览社区制作的数百款 Wearables 和 Emotes，装扮你的虚拟形象。你也可以购买或租用 Genesis City 的 LAND，或领取一个专属 NAME 和随附的 World。可以用银行卡或多种加密货币付款。所购物品的所有权会记录在区块链上，随时可以转售。"
+      },
+      {
+        "question": "如何认识其他玩家？",
+        "answer": "前往 decentraland.org/events 寻找正在举行或即将开始的活动，参加活动并和大家聊聊天。社区欢迎新成员，每周还有专门面向新人的导览和聚会，例如 ABC DCL - Adventures of Decentraland。"
+      },
+      {
+        "question": "在哪里可以了解世界内的活动？",
+        "answer": "社区成员都可以在官方活动页面 decentraland.org/events 发布活动。你可以经常查看该页面，在 X 等社交平台关注 Decentraland，或前往 decentraland.beehiiv.com 订阅每周通讯，了解最新活动。"
+      },
+      {
+        "question": "如何在世界内拍照？",
+        "answer": "按 C 键打开相机，屏幕右下角会显示操作说明。图库最多可保存 1,000 张照片，你可以通过链接分享照片，也可以将其下载到电脑。开启“Set as Public”即可在 Decentraland 个人资料中展示喜欢的照片。"
+      },
+      {
+        "question": "如何参与 Decentraland 治理？",
+        "answer": "DAO 是社区治理的核心。在 decentraland.org/governance 的论坛可以了解当前议题、查看社区意见并发表评论。更多信息请访问 decentraland.org/dao。"
+      }
+    ]
+  },
+  "creatorFund": {
+    "title": "创作者基金",
+    "paragraph": "关于创作者基金测试赛季的常见问题解答。",
+    "contactPrompt": "如有疑问或需要支持，请发送邮件至",
+    "items": [
+      {
+        "id": "join",
+        "question": "如何加入？",
+        "answer": "11 月 11 日起可在 Creator Hub 中选择加入。你必须年满 18 岁，并拥有部署你的体验的 LAND、NAME 或 World。请使用所有者钱包签署计划条款；一次加入即涵盖该钱包拥有的所有符合条件的 LAND、NAME 和 World。"
+      },
+      {
+        "id": "rewards",
+        "question": "奖励如何决定？",
+        "answer": "每个周期的分配额将根据活跃游玩时长、玩家留存和 Decentraland 新玩家数量，在符合条件的体验之间分配。Creator Hub 的指标仅供参考：最终奖励在审核和进一步筛选后计算，因此所用数据可能与你的仪表盘不同。"
+      },
+      {
+        "id": "worlds",
+        "question": "Worlds 也计入吗？",
+        "answer": "是的。Genesis City 中的场景和 Worlds 均计入。"
+      },
+      {
+        "id": "wallet",
+        "question": "可以使用自定义收款钱包吗？",
+        "answer": "可以。奖励将发放到你在 Creator Hub 中设置的收款钱包，可以是你控制的任何钱包或交易所账户。如果在周期结束 7 天后仍未设置，该笔奖励发放将作废。"
+      },
+      {
+        "id": "transfer",
+        "question": "如果我在周期内转让 LAND、NAME 或 World 会怎样？",
+        "answer": "如果你在周期内转让，该周期的活动不计入任何人。新所有者从下一个周期开始计入。转让前已结束周期的奖励，仍会发放到各周期登记的收款钱包。如果你要转移到自己控制的另一个钱包，请在转让前告知我们，我们可能会将其视为参与的延续。"
+      },
+      {
+        "id": "runs",
+        "question": "创作者基金由谁运营？",
+        "answer": "创作者基金由 DCL Regenesis Labs Foundation 与 Decentraland Foundation 共同创立并出资，由 Decentraland Foundation 负责运营。"
+      },
+      {
+        "id": "after",
+        "question": "测试赛季之后会怎样？",
+        "answer": "第 1 赛季计划于 2027 年 1 月至 3 月进行。日期及更新将于 12 月 28 日确认。"
+      },
+      {
+        "id": "grant",
+        "question": "这是资助吗？",
+        "answer": "不是。资助用于支持项目上线之前的阶段。创作者基金奖励的是已在 Decentraland 上线并持续增长的体验。"
+      }
+    ]
+  },
+  "supportUpdates": {
+    "title": "支持更新",
+    "items": [
+      {
+        "question": "创作者注意：Backface Culling 更新",
+        "answer": "Backface Culling 现已在引擎中默认对所有模型材质启用。\n\n原因：显著的性能优化。\n方式：由于这是引擎级别的优化，它也会影响已经发布的材质。\n\n行动要点：\n我们建议你按照文档中的故障排除部分检查你的场景。\n\n一些值得优先检查的场景：\n- 旗帜、窗帘、由平面制成的墙壁：如果一面墙由具有单面材质的平面制成，则无法从另一侧看到。\n- 由具有单面材质的平面制成的草地/树叶：与上述情况相同。\n- 用作房间的立方体和其他形状的内部：如果立方体材质朝外，则无法从内部看到。"
+      },
+      {
+        "question": "Visual Studio 扩展 - 停止支持",
+        "answer": "随着重心转向 Creator Hub，Visual Studio 扩展已不再获得支持。\n\n该扩展已从 VS Marketplace 移除。"
+      },
+      {
+        "question": "Player.logs - 如何获取",
+        "answer": "以下是如何查找和生成 Player.log 文件的指南。这些文件在排查报告的问题时很有帮助。\n\n在 Decentraland 桌面应用中打开聊天并输入：/logs\n\n或者：\n\n对于 Windows：\n导航到：C:\\Users\\{YourUserName}\\AppData\\LocalLow\\Decentraland\\Explorer\n找到名为 Player.log 的文件\n\n对于 Mac：\n打开 Finder 并按 Cmd + Shift + G 打开\"前往文件夹\"对话框。\n输入路径：/Users/UserName/Library/Logs/Decentraland/Explorer/\n找到名为 Player.log 的文件\n\nPlayer.log 文件显示当前/活跃会话的问题。\nPlayer-prev.log 文件显示上一个会话的问题。\n\nLauncher 日志 (output.log)：\nWindows：C:\\Users\\username\\AppData\\Roaming\\DecentralandLauncherLight\nMac：/Users/UserName/Library/Logs/DecentralandLauncherLight"
+      }
+    ]
+  },
+  "status": {
+    "title": "系统状态",
+    "details": "查看详情",
+    "ok": "全部正常运行",
+    "down": "服务停止",
+    "slow": "遇到问题",
+    "serviceStates": {
+      "ok": "在线",
+      "down": "不可用"
+    }
+  },
+  "chat": {
+    "title": "需要帮助吗？",
+    "subtitle": "我们的支持团队会为你答疑解惑。",
+    "button": "立即咨询",
+    "contactPrompt": "你也可以发邮件联系支持团队：",
+    "emailButton": "给支持团队发邮件",
+    "copyEmailButton": "复制邮箱地址",
+    "emailCopied": "已复制",
+    "copyEmailSuccess": "已复制支持团队的邮箱地址。",
+    "copyEmailFailure": "无法复制支持团队的邮箱地址。",
+    "copyEmailRetryHint": "复制失败，请重试"
+  }
+}

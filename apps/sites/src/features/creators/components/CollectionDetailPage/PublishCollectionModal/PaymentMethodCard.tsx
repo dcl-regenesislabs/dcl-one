@@ -18,7 +18,8 @@ type Props = {
   /** Extra line under the price (e.g. the MANA-per-credit rate). */
   note?: string
   hasEnough: boolean
-  getMoreUrl: string
+  /** Where to get more; without it (nor `onGetMore`) the card offers no way to get more. */
+  getMoreUrl?: string
   /** Buys the currency without leaving the wizard; the external link is the fallback when absent. */
   onGetMore?: () => void
   selected: boolean
@@ -91,7 +92,7 @@ export function PaymentMethodCard({
         </span>
         {note && <span className={styles.rate}>{note}</span>}
       </span>
-      {!hasEnough && (
+      {!hasEnough && (onGetMore || getMoreUrl) && (
         <Button
           {...(onGetMore ? { type: 'button' as const } : { as: 'a' as const, href: getMoreUrl })}
           variant="gradient"
@@ -101,7 +102,7 @@ export function PaymentMethodCard({
           onClick={(event: React.MouseEvent) => {
             event.preventDefault()
             if (onGetMore) onGetMore()
-            else openExternal(getMoreUrl)
+            else if (getMoreUrl) openExternal(getMoreUrl)
           }}
         >
           <CurrencyAmount currency={method}>

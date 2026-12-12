@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import "../test-setup";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import LandMap from "./LandMap";
@@ -683,5 +685,66 @@ describe("LandMap layers and parcel callbacks", () => {
     unmount();
     renderMap({ paintLayers: beyond, overscan: 1 });
     expect(rects.filter((r) => r.color === "#aa0000")).toHaveLength(1);
+  });
+});
+
+describe("LandMap satellite", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const serve = (status: number, body: unknown) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  // a client of its own for each map, so no test reads another's manifest
+  const fresh = (ui: ReactElement) => render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+  const photos = (container: HTMLElement) => [...container.querySelectorAll(".shop-landmap__stage img")].map((img) => img.getAttribute("src") ?? "").filter((src) => src.includes("/satellite-maps/"));
+
+  it("lays the node's satellite tiles over the atlas once the manifest arrives", async () => {
+    stubBrowser();
+    const fetchMock = serve(200, { sections: { "3,3": "2026-11-12-notch", "4,4": "2026-11-12-notch" } });
+    const { container } = fresh(<LandMap tiles={null} satellite initialZoom={10} center={{ x: 0, y: 0 }} />);
+    await vi.waitFor(() => expect(photos(container).length).toBeGreaterThan(0));
+    expect(fetchMock).toHaveBeenCalledWith("/satellite-maps/manifest.json", expect.anything());
+    expect(photos(container).every((src) => /^\/satellite-maps\/sections\/[34]%2C[34]\/2026-11-12-notch\/\d\/\d+%2C\d+\.jpg$/.test(src))).toBe(true);
+    // the atlas stays under the photos, for the parcels they do not cover
+    expect(container.querySelector('.shop-landmap__stage img[src*="/v1/map.png"]')).not.toBeNull();
+  });
+
+  it("keeps the photos it has when a later manifest read fails", async () => {
+    stubBrowser();
+    const fetchMock = serve(200, { sections: { "3,3": "2026-11-12-notch", "4,4": "2026-11-12-notch" } });
+    const client = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <LandMap tiles={null} satellite initialZoom={10} center={{ x: 0, y: 0 }} />
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() => expect(photos(container).length).toBeGreaterThan(0));
+    const before = photos(container);
+    fetchMock.mockImplementation(async () => new Response("satellite map manifest upstream failed", { status: 502 }));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["satellite-maps"] });
+    });
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(photos(container)).toEqual(before);
+  });
+
+  it("shows the atlas alone where the node serves no satellite tiles, and asks nothing without `satellite`", async () => {
+    stubBrowser();
+    const fetchMock = serve(404, "satellite map tiles off on this node");
+    const { container, unmount } = fresh(<LandMap tiles={null} satellite initialZoom={10} />);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await act(async () => {});
+    expect(photos(container)).toEqual([]);
+    unmount();
+    fetchMock.mockClear();
+    const plain = fresh(<LandMap tiles={null} initialZoom={10} />);
+    await act(async () => {});
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(photos(plain.container)).toEqual([]);
   });
 });

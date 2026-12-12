@@ -3,6 +3,7 @@ use crate::scene::Project;
 use crate::ux::{TrySteps, UserError};
 use anyhow::{Result, anyhow};
 use rolldown::Bundler;
+use rolldown::plugin::Plugin;
 use rolldown_common::{
     BundlerOptions, BundlerTransformOptions, ChecksOptions, CodeSplittingMode, CommentsOptions,
     Either, InputItem, IsExternal, OutputFormat, Platform, RawMinifyOptions, ResolveOptions,
@@ -10,19 +11,36 @@ use rolldown_common::{
 };
 use rolldown_utils::indexmap::FxIndexMap;
 use rolldown_utils::pattern_filter::StringOrRegex;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Bundle to `opts.outfile`; the files the bundler loaded come back.
 pub async fn run(project: &Project, opts: &EsbuildOptions) -> Result<Vec<PathBuf>> {
-    let mut bundler = Bundler::new(bundler_options(project, opts)?).map_err(|e| {
-        anyhow::Error::from(
-            UserError::new(
-                "the rolldown backend failed to initialize",
-                TrySteps::one("re-run with --verbose for the backend report"),
+    let plugins = if opts.entrypoint.file_name() == Some(std::ffi::OsStr::new("entrypoint.ts"))
+        && opts
+            .entrypoint
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == ".dcl-one")
+    {
+        let boundary = ScriptBoundaryPlugin::new(opts.entrypoint.clone(), project.root.clone());
+        if boundary.has_script_imports() {
+            vec![ScriptBoundaryPlugin::new_shared(boundary)]
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let mut bundler =
+        Bundler::with_plugins(bundler_options(project, opts)?, plugins).map_err(|e| {
+            anyhow::Error::from(
+                UserError::new(
+                    "the rolldown backend failed to initialize",
+                    TrySteps::one("re-run with --verbose for the backend report"),
+                )
+                .why(format!("{e:?}")),
             )
-            .why(format!("{e:?}")),
-        )
-    })?;
+        })?;
     let output = bundler.write().await.map_err(|e| {
         anyhow::Error::from(
             UserError::new(
@@ -71,6 +89,12 @@ fn bundler_options(project: &Project, opts: &EsbuildOptions) -> Result<BundlerOp
         cwd: Some(project.root.clone()),
         file: Some(opts.outfile.display().to_string()),
         code_splitting: Some(CodeSplittingMode::Bool(false)),
+        // External specifiers (`~sdk/*`, `@dcl/*`, `~system/*`) only exist in the split
+        // loader's `require` shim, never as native ESM modules on disk. With `false`, the
+        // bundler writes each `import()` of one argument as a promise of `require()`: an
+        // external specifier, and also a computed `import(expr)`, whose value the loader's
+        // `require` then gets at run time. An `import()` with a second argument is not changed.
+        dynamic_import_in_cjs: Some(false),
         format: Some(OutputFormat::Cjs),
         platform: Some(Platform::Browser),
         external: Some(externals(&opts.externals)?),
@@ -158,6 +182,8 @@ fn defines(production: bool) -> FxIndexMap<String, String> {
     .collect()
 }
 
+dcl_scene_authoring::define_script_boundary_plugin!(struct ScriptBoundaryPlugin);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +220,94 @@ mod tests {
         t.write("src/index.ts", "export const scene = 'second'\n");
         run(&project, &opts).await.unwrap();
         assert!(bundle().contains("second"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn script_boundary_plugin_blocks_escaping_script_imports() {
+        let outside = crate::scene::Tmp::new("rolldown-boundary-outside");
+        outside.write(
+            "secret.ts",
+            "export const leaked = 'OUTSIDE_SECRET'
+",
+        );
+
+        let t = crate::scene::Tmp::new("rolldown-boundary-scene");
+        t.write("tsconfig.json", "{}");
+        t.write(
+            "src/index.ts",
+            "export function main() {}
+",
+        );
+        std::fs::create_dir_all(t.0.join("src")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("secret.ts"), t.0.join("src/escape.ts")).unwrap();
+        let entry_path = t.0.join("src/index.ts");
+        let escape_path = t.0.join("src/escape.ts");
+        t.write(
+            ".dcl-one/entrypoint.ts",
+            format!(
+                "import * as entrypoint from {}\nimport * as script_0 from {}\nexport {{ entrypoint, script_0 }}\n",
+                serde_json::to_string(&entry_path.display().to_string()).unwrap(),
+                serde_json::to_string(&escape_path.display().to_string()).unwrap(),
+            ),
+        );
+        let project = Project {
+            root: t.0.clone(),
+            scene_json: serde_json::json!({}),
+        };
+        let opts = EsbuildOptions {
+            production: true,
+            entrypoint: t.0.join(".dcl-one/entrypoint.ts"),
+            outfile: t.0.join("bin/scene.js"),
+            tsconfig: t.0.join("tsconfig.json"),
+            aliases: Vec::new(),
+            externals: Vec::new(),
+        };
+        let err = run(&project, &opts).await.unwrap_err();
+        let debug = format!("{:?}", err.downcast_ref::<UserError>().expect("UserError"));
+        assert!(
+            debug.contains("resolved outside the scene directory"),
+            "unexpected error: {debug}"
+        );
+        assert!(!opts.outfile.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn script_boundary_plugin_allows_symlinked_user_entry_index_ts() {
+        let outside = crate::scene::Tmp::new("rolldown-boundary-entry-outside");
+        outside.write(
+            "shared-entry.ts",
+            "export function main() { console.log('MONOREPO_ENTRY') }\n",
+        );
+
+        let t = crate::scene::Tmp::new("rolldown-boundary-entry-scene");
+        t.write("tsconfig.json", "{}");
+        std::fs::create_dir_all(t.0.join("src")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("shared-entry.ts"), t.0.join("src/index.ts"))
+            .unwrap();
+        let entry_path = t.0.join("src/index.ts");
+        t.write(
+            ".dcl-one/entrypoint.ts",
+            format!(
+                "import * as entrypoint from {}\nexport {{ entrypoint }}\n",
+                serde_json::to_string(&entry_path.display().to_string()).unwrap(),
+            ),
+        );
+        let project = Project {
+            root: t.0.clone(),
+            scene_json: serde_json::json!({}),
+        };
+        let opts = EsbuildOptions {
+            production: true,
+            entrypoint: t.0.join(".dcl-one/entrypoint.ts"),
+            outfile: t.0.join("bin/scene.js"),
+            tsconfig: t.0.join("tsconfig.json"),
+            aliases: Vec::new(),
+            externals: Vec::new(),
+        };
+        run(&project, &opts).await.unwrap();
+        let bundle = std::fs::read_to_string(&opts.outfile).unwrap();
+        assert!(bundle.contains("MONOREPO_ENTRY"), "{bundle}");
     }
 }

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-04
+- Amended by: [Satellite map tiles and the Basis Universal transcoder are shared from `library/`](2026-12-08-shared-satellite-tiles.md) (where it lives)
 
 ## Context
 
@@ -21,11 +22,11 @@ the engine. The upstream repository has no private vulnerability reporting.
 
 ## Decision
 
-Vendor the published crate at `rendering/bevy-explorer/source/vendor/basisu/`. The Explorer is
-its only consumer, so it lives in the Explorer's tree rather than `library/`. It keeps its
-package identity and is listed in the workspace's `exclude`, so the Explorer's Clippy and Rustfmt
-gates don't apply to third-party code. `[workspace.dependencies]` points at the path, and
-`Cargo.lock` records it as a path package.
+Vendor the published crate at `library/vendor/basisu/`. The Explorer's `image_processing` and
+`library/dcl-satellite-tiles`, which the Explorer and the catalyst node both link, use it. It keeps
+its package identity and is listed in both workspaces' `exclude`, so neither workspace's Clippy and
+Rustfmt gates apply to third-party code. The Explorer's `[workspace.dependencies]` and the tiles
+crate point at the path, and each `Cargo.lock` records it as a path package.
 
 Import the exact crates.io package `basisu` 0.1.0, whose `.crate` SHA256 is
 `36056503b9996959defdfcf058811637fdf68a2e35a48ee8e39c89a787fe9cdc` (the checksum `Cargo.lock`
@@ -71,7 +72,7 @@ fallback stays within what the PNG path accepts.
 
 ## Verification
 
-`python3 rendering/bevy-explorer/source/vendor/basisu/verify.py` checks every shipped byte against
+`python3 library/vendor/basisu/verify.py` checks every shipped byte against
 the manifests, the license digest and the patch hashes, and replays the patches in reverse to the
 pristine package bytes, offline. Omitted files must be absent; they are checked only against the
 published package, not in the offline replay. The Explorer CI's Integration guards job runs it on every

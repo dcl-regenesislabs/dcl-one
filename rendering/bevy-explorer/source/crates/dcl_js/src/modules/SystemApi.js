@@ -178,9 +178,10 @@ module.exports.getNativeInput = async function() {
     return await Deno.core.ops.op_native_input()
 }
 
-// get current key bindings
+// get current key bindings, and the engine's default ones
 // -> {
-//   bindings: (string, string[])[]
+//   bindings: (string, string[])[],
+//   defaults: (string, string[])[]
 // }
 module.exports.getInputBindings = async function() {
     return await Deno.core.ops.op_get_bindings()

@@ -270,15 +270,12 @@ impl AvatarRenderer {
         }
         args.extend(self.cfg.extra_args.iter().cloned());
 
-        let mut cmd = Command::new(&bin);
+        let mut cmd = renderer_command(&bin);
         cmd.args(&args)
             .current_dir(self.cfg.work_root.as_deref().map_or(workdir, Path::new))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
+            .stderr(Stdio::piped());
         if let Some(display) = &self.cfg.display {
             cmd.env("DISPLAY", display);
         }
@@ -413,6 +410,47 @@ fn peer_base_of(content_base: &str) -> String {
         .to_string()
 }
 
+/// The command that starts the renderer: killed when its future is dropped,
+/// in a process group of its own (see `kill_process_group`), and with no core
+/// dumps, since a crashed renderer's core can fill the worker's disk.
+fn renderer_command(bin: &Path) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+        disable_core_dumps(&mut cmd);
+    }
+    cmd
+}
+
+/// Sets the child's core size limit, soft and hard, to 0 before it starts
+/// the renderer, so neither the renderer nor anything it spawns can raise it.
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "pre_exec hook that sets the child's core limit")]
+fn disable_core_dumps(cmd: &mut Command) {
+    // SAFETY: the hook runs in the forked child before exec, where only
+    // async-signal-safe calls are allowed. It calls setrlimit, with a limit
+    // on its own stack. setrlimit is not on POSIX's async-signal-safe list,
+    // but on glibc, musl and Darwin it is a plain syscall wrapper that takes
+    // no locks and allocates nothing. The hook allocates nothing either (an
+    // OS error carries only its code) and touches no state shared with the
+    // parent.
+    unsafe {
+        cmd.pre_exec(|| {
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::setrlimit(libc::RLIMIT_CORE, &none) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+}
+
 /// SIGKILLs the whole group `spawn()` put the child in. Runs after kill_on_drop
 /// has already SIGKILLed the group leader, so this is what actually reaches
 /// what it spawned (godot's X server, the engine's scene sidecar). Best-effort: the group is simply gone when a
@@ -496,6 +534,22 @@ fn tail_of(stderr: &[u8], stdout: &[u8]) -> String {
     let src = if stderr.is_empty() { stdout } else { stderr };
     let start = src.len().saturating_sub(2048);
     String::from_utf8_lossy(&src[start..]).trim().to_string()
+}
+
+#[cfg(all(test, unix))]
+mod render_command_tests {
+    // On a host whose hard core limit is already 0 (common on Linux CI), this
+    // test passes even without `disable_core_dumps`.
+    #[tokio::test]
+    async fn the_renderer_runs_with_no_core_dumps() {
+        let output = super::renderer_command(std::path::Path::new("sh"))
+            .args(["-c", "ulimit -S -c; ulimit -H -c"])
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "0\n0\n");
+    }
 }
 
 #[cfg(test)]

@@ -59,6 +59,10 @@ pub struct ReactHudCefPlugin {
     /// the page skips its post-login places picker for it (parity with ?realm= on web); the native
     /// driver knows the engine is already there, so it keeps the realm rather than re-switching.
     pub server: Option<String>,
+    /// The engine is NOT on `server`: its rule does not trust that realm
+    /// (`DecentralandAppConfig::realm_awaits_consent`), so it holds the world on the home realm.
+    /// Injected as realmHeld=1: the page's launch gate asks about the realm, then travels there.
+    pub realm_held: bool,
     /// An explicit --position, injected as ?position= alongside the realm for consistency with the
     /// web page URL. The page's native path doesn't read it: the engine already spawned there.
     pub position: Option<String>,
@@ -76,6 +80,7 @@ pub struct ReactHudCefPlugin {
 #[derive(Resource)]
 struct ReactHudOptions {
     server: Option<String>,
+    realm_held: bool,
     position: Option<String>,
     guest: bool,
     debug_panel: bool,
@@ -86,6 +91,7 @@ impl Plugin for ReactHudCefPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ReactHudOptions {
             server: self.server.clone(),
+            realm_held: self.realm_held,
             position: self.position.clone(),
             guest: self.guest,
             debug_panel: self.debug_panel,
@@ -255,6 +261,10 @@ fn spawn_hud(
         url.push_str(if url.contains('?') { "&" } else { "?" });
         url.push_str("realm=");
         url.push_str(&urlencoding::encode(server));
+    }
+    if options.realm_held {
+        url.push_str(if url.contains('?') { "&" } else { "?" });
+        url.push_str("realmHeld=1");
     }
     if let Some(position) = &options.position {
         url.push_str(if url.contains('?') { "&" } else { "?" });
@@ -711,6 +721,12 @@ fn on_page_envelope(
                     state.prefs.insert(key.to_owned(), value.to_owned());
                     write_prefs(&state.prefs);
                 }
+            }
+            // The HUD's Exit (library/ui/apps/hud features/gate/exitApplication.ts), on the
+            // launch gate as anywhere else: the gate is up before the page has a session, so
+            // the request comes straight from the page and through no scene.
+            Some("quit") => {
+                sys.write(SystemApi::Quit);
             }
             // The page names no path: only the folder the download handler saves to is opened.
             Some("openDownloads") => {

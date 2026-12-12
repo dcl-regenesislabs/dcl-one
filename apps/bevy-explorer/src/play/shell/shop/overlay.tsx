@@ -1,5 +1,6 @@
 // The purchase dialog over the app, in the shell's dialog (../dialogOverlay): ShopPurchaseDialog, with the buyer's
-// confirmation taken there, where the wallet is, not in the app. Escape cancels unless the purchase is processing.
+// confirmation taken there, where the wallet is, not in the app. Escape cancels unless the purchase is processing; a press
+// outside closes Insufficient Funds, the one step with nothing under way.
 
 import emotesIcon from '@hud/assets/backpack/icon-emotes.webp'
 import { CategoryIcon } from '@hud/features/backpack/categoryIcons'
@@ -27,7 +28,13 @@ export function createShopOverlay(restoreFocus: () => void): ShellShopUi {
     show(view, handlers, how) {
       host.show(
         (quiet) => (
-          <ShellDialog step={view.step} view={view} quiet={quiet} onEscape={view.step === 'processing' ? undefined : handlers.onClose}>
+          <ShellDialog
+            step={view.step}
+            view={view}
+            quiet={quiet}
+            onEscape={view.step === 'processing' ? undefined : handlers.onClose}
+            onOutside={view.step === 'insufficient' ? handlers.onClose : undefined}
+          >
             <ShopPurchaseDialog view={toStep(view)} {...handlers} txUrl={hash => explorerTxUrl(CHAIN.ETHEREUM, hash)} />
           </ShellDialog>
         ),

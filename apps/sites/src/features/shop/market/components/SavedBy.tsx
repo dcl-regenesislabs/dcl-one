@@ -35,7 +35,8 @@ export default function SavedBy(props: Props) {
 
 function SavedByDialog({ itemKey, name, onClose, returnFocusRef }: Props) {
   // An account's page is the Marketplace's (market/access.tsx): without it the names are not links.
-  const marketplace = useMarketplace();
+  // An account's public page is for anyone (market/access-rule.ts `everyone`).
+  const marketplace = useMarketplace("everyone");
   const q = useInfiniteQuery({
     queryKey: ["saved-by", itemKey],
     queryFn: ({ pageParam }) => fetchWhoPicked(shopClient(), itemKey, { first: SAVED_BY_PAGE, skip: pageParam }),

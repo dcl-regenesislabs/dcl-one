@@ -8,6 +8,7 @@
 - [Frontend testing standards](frontend-testing.md)
 - [Database contract](../DATABASE.md)
 - [Images](../infra/containers/README.md)
+- [Worker services](../services/catalyst/docs/worker-services.md)
 - [Comms ownership and agent workflow](../services/catalyst/docs/comms/README.md)
 - [Explorer guidelines](../rendering/bevy-explorer/docs/guidelines/README.md)
 
@@ -25,6 +26,7 @@
 - [Pulse ENet interop evidence](adr/2026-11-23-pulse-enet-csharp-interop-evidence.md) (evidence)
 - [Explorer tests through the console](adr/2026-10-29-explorer-tests-through-the-console.md)
 - [Vendored Basis Universal transcoder](adr/2026-11-04-vendored-basisu.md)
+- [Satellite map tiles shared from library/](adr/2026-12-08-shared-satellite-tiles.md)
 - [Opt-in UASTC texture upload](adr/2026-11-06-opt-in-uastc-texture-upload.md)
 - [Event posters for native players](adr/2026-11-24-event-poster-raster-delivery.md)
 - [Shared UI library](adr/2026-10-30-shared-ui-library.md)
@@ -37,6 +39,7 @@
 - [Explorer patched sources published by CI](adr/2026-11-17-explorer-patched-sources-published-by-ci.md)
 - [Community chat message router](adr/2026-11-18-community-chat-message-router.md)
 - [World presence counts as online](adr/2026-11-21-world-presence-counts-as-online.md)
+- [Pulse is the online authority (proposed)](adr/2026-12-10-pulse-is-the-online-authority.md)
 - [Multiplayer runs one pod per scene](adr/2026-11-28-multiplayer-pod-per-scene.md)
 - [Scene insights server (proposed)](adr/2026-11-29-scene-insights-server.md)
 - [Explorer avatar spring bones (proposed)](adr/2026-11-16-explorer-avatar-spring-bones.md)

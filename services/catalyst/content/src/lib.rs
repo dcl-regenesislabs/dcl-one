@@ -135,7 +135,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use bytes::Bytes;
@@ -680,6 +680,9 @@ pub struct ContentState {
     /// a range. Clients choose the ranges, so they are kept apart from [`Self::sniffed`].
     pub(crate) sniffed_ranges:
         parking_lot::Mutex<hashlink::LruCache<(String, u64, u64), &'static str>>,
+    /// The pins of the blob routes: the paths this process handed to the gateway
+    /// ([`get_content::hand_off`]) and the bodies it is streaming ([`get_content::blob_body`]).
+    pub handoff_pins: crate::storage::gc::handoff::HandoffPins,
 }
 
 /// See [`ContentState::attach_parcel_grid`].
@@ -768,6 +771,7 @@ impl ContentState {
             worlds_sniffed: parking_lot::Mutex::new(hashlink::LruCache::new(SNIFFED_ENTRIES)),
             sniffed: parking_lot::Mutex::new(hashlink::LruCache::new(SNIFFED_ENTRIES)),
             sniffed_ranges: parking_lot::Mutex::new(hashlink::LruCache::new(SNIFFED_RANGES)),
+            handoff_pins: Default::default(),
         }
     }
 
@@ -874,8 +878,40 @@ async fn empty_scenes() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({ "scenes": [], "total": 0 }))
 }
 
-async fn not_found() -> Response {
-    not_found_response()
+/// The Sites build's self-contained error document, supplied by the integrated node.
+#[derive(Clone)]
+pub struct SiteNotFoundDocument(pub Bytes);
+
+async fn not_found(
+    document: Option<axum::Extension<SiteNotFoundDocument>>,
+    request: axum::extract::Request,
+) -> Response {
+    let Some(axum::Extension(document)) = document else {
+        return not_found_response();
+    };
+    let headers = request.headers();
+    let navigation = matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) && headers
+        .get("x-dcl-site-error-document")
+        .is_some_and(|v| v == "1")
+        && headers
+            .get("sec-fetch-mode")
+            .is_some_and(|v| v == "navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|v| v == "document");
+    let mut response = if navigation {
+        (StatusCode::NOT_FOUND, axum::response::Html(document.0)).into_response()
+    } else {
+        not_found_response()
+    };
+    response.headers_mut().append(
+        axum::http::header::VARY,
+        HeaderValue::from_static("X-Dcl-Site-Error-Document, Sec-Fetch-Mode, Sec-Fetch-Dest"),
+    );
+    response
 }
 
 /// The router's answer for a path it does not serve.

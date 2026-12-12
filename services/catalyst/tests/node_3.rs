@@ -21,6 +21,8 @@ mod ops_live;
 mod schema_upgrade_from_closure_base;
 #[path = "snapshot_generation.rs"]
 mod snapshot_generation;
+#[path = "storage_two_processes.rs"]
+mod storage_two_processes;
 #[path = "sync_flush_overwrites.rs"]
 mod sync_flush_overwrites;
 #[path = "sync_frontier_monotonic.rs"]

@@ -1,0 +1,75 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  /* Figma's `button-split`: the two parts touch, share the outer corners and take the split button's own fills.
+     These rules sit in Button's layer, so each is scoped by the split button's own `data-size` to out-rank Button's
+     variant and size rules without reading Button's markup. */
+  .root {
+    --split-radius: var(--dcl-radius-lg);
+    --split-icon: 24px;
+    --split-fill: var(--dcl-action-primary);
+    --split-hover: var(--dcl-action-primary-hover);
+    --split-pressed: var(--dcl-action-primary-pressed);
+    display: inline-flex;
+    align-items: stretch;
+    vertical-align: middle;
+  }
+  .root[data-size='lg'],
+  .root[data-size='md'] {
+    --split-radius: var(--dcl-radius-md);
+    --split-icon: 20px;
+  }
+  .root[data-size='sm'] {
+    --split-radius: var(--dcl-radius-sm);
+    --split-icon: 16px;
+  }
+  .root[data-variant='secondary'] {
+    --split-fill: var(--dcl-neutrals-onix-dark-1);
+    --split-hover: var(--dcl-neutrals-onix);
+    --split-pressed: var(--dcl-neutrals-charcoal);
+  }
+  .menuBox {
+    display: flex;
+  }
+  /* Hover and pressed fill the part under the pointer only. */
+  .root[data-size] :is(.main, .menu) {
+    --button-background: var(--split-fill);
+    --button-hover: var(--split-hover);
+    --button-pressed: var(--split-pressed);
+    --button-color: var(--dcl-neutrals-white);
+    --button-icon-size: var(--split-icon);
+    transition: background-color 150ms ease;
+  }
+  .root[data-size] .main {
+    border-radius: var(--split-radius) 0 0 var(--split-radius);
+  }
+  /* Square at every height, with Figma's divider: a 1px stroke inside its left edge. */
+  .root[data-size] .menu {
+    width: var(--button-height);
+    min-width: var(--button-height);
+    padding-inline: 0;
+    border-radius: 0 var(--split-radius) var(--split-radius) 0;
+    border-inline-start-color: var(--dcl-transparencies-white-20);
+  }
+  .root[data-size] .menu[data-open] {
+    --button-background: var(--split-pressed);
+    --button-hover: var(--split-pressed);
+  }
+  .chevron {
+    display: block;
+    flex-shrink: 0;
+    width: var(--split-icon);
+    height: var(--split-icon);
+    color: var(--dcl-neutrals-snow);
+    transition: transform 150ms ease;
+  }
+  .menu[data-open] .chevron {
+    transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .root[data-size] :is(.main, .menu),
+    .chevron {
+      transition: none;
+    }
+  }
+}

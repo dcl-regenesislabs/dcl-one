@@ -39,6 +39,7 @@ export function SearchBar({
         type="text"
         aria-label="Search"
         placeholder="Search"
+        data-ui-sound="typing"
         maxLength={MAX_LENGTH}
         value={input.text}
         readOnly={!input.interactable}

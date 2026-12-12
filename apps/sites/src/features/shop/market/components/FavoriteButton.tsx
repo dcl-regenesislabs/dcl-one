@@ -1,13 +1,12 @@
-// from: shop@2d3bf62:app/src/pages/ItemDetail.tsx (S.Fav / S.FavCount: the title-row heart and the mobile
-//       preview heart), app/src/pages/ItemDetail.styles.ts (Fav, FavCount);
+// from: shop@2d3bf62:app/src/pages/ItemDetail.tsx (S.Fav / S.FavCount: the title-row heart);
 //       marketplace@784c4af4:webapp/src/components/FavoritesCounter/FavoritesCounter.tsx (the heart toggles; the count,
-//       once above zero, opens who saved the item). The pill keeps the Shop's look, holding the two as separate buttons.
+//       once above zero, opens who saved the item). Drawn as Figma's favorite-counter, dark md, on every width.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { pdpText } from "@shop/detail/lib/copy";
-import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
+import { FavoriteCounter, useShopQuery } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
@@ -19,12 +18,10 @@ export default function FavoriteButton({
   contractAddress,
   itemId,
   name,
-  placement = "title",
 }: {
   contractAddress: string;
   itemId: string;
   name: string;
-  placement?: "title" | "preview";
 }) {
   const { account } = useShopWallet();
   const favorites = useFavorites();
@@ -62,39 +59,37 @@ export default function FavoriteButton({
 
   const error = failed || !!favorites.error;
   const syncing = favorites.status === "loading" || favorites.account !== (account?.toLowerCase() ?? null);
+  const savedCount = count !== undefined ? pdpText("itemDetail.savedCount", { count }) : undefined;
+  const heartAction = saved ? pdpText("itemDetail.unfavorite", { name }) : pdpText("itemDetail.favorite", { name });
+  // A count with no action of its own (zero saves) is plain text the pill hides from assistive technology: the heart
+  // names it. A count above zero is its own button, named on its own.
+  const heartLabel = count === 0 ? `${heartAction}. ${savedCount}` : heartAction;
   return (
-    <span className="shop-fav-wrap" data-placement={placement}>
-      <span className="shop-fav" data-on={saved || undefined} data-count={count !== undefined ? count : undefined} data-failed={error || undefined} data-busy={busy || syncing || undefined}>
-        <button
-          type="button"
-          className="shop-fav__heart"
-          aria-pressed={saved}
-          aria-label={saved ? pdpText("itemDetail.unfavorite", { name }) : pdpText("itemDetail.favorite", { name })}
-          disabled={busy || syncing}
-          onClick={() => void toggle()}
-        >
-          <Icon name={saved ? "heart-solid" : "heart"} size={18} />
-          {count === 0 ? (
-            <span className="shop-fav__count" title={pdpText("itemDetail.savedCount", { count })} data-testid={placement === "title" ? "fav-count" : "fav-count-preview"}>
-              0
-            </span>
-          ) : null}
-        </button>
-        {count !== undefined && count > 0 ? (
-          <button
-            type="button"
-            ref={countRef}
-            className="shop-fav__count"
-            title={pdpText("itemDetail.savedCount", { count })}
-            aria-label={`${pdpText("itemDetail.savedCount", { count })}. ${pdpText("savedBy.open", { name })}`}
-            aria-haspopup="dialog"
-            data-testid={placement === "title" ? "fav-count" : "fav-count-preview"}
-            onClick={() => setShowSavedBy(true)}
-          >
-            {count.toLocaleString("en-US")}
-          </button>
-        ) : null}
-      </span>
+    <span className="shop-fav-wrap" data-failed={error || undefined}>
+      <FavoriteCounter
+        className="shop-fav__pill"
+        theme="dark"
+        size="md"
+        selected={saved}
+        busy={busy || syncing}
+        aria-label={heartLabel}
+        onToggle={() => void toggle()}
+        count={
+          count === undefined
+            ? undefined
+            : count > 0
+              ? {
+                  text: count.toLocaleString("en-US"),
+                  title: savedCount,
+                  "aria-label": `${savedCount}. ${pdpText("savedBy.open", { name })}`,
+                  "aria-haspopup": "dialog",
+                  onClick: () => setShowSavedBy(true),
+                  ref: countRef,
+                  "data-testid": "fav-count",
+                }
+              : { text: "0", title: savedCount, "data-testid": "fav-count" }
+        }
+      />
       {error ? (
         <span className="shop-fav__error" role="alert">
           {pdpText("itemDetail.favoriteFailed")}{" "}

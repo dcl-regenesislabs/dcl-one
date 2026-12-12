@@ -123,6 +123,15 @@
   background: var(--dcl-transparencies-white-10);
 }
 
+.option.entry {
+  padding: 0;
+}
+
+.option.entry:hover,
+.option.entry[aria-selected='true'] {
+  background: none;
+}
+
 .more {
   border-top: 1px solid var(--dcl-border-default);
   text-align: center;

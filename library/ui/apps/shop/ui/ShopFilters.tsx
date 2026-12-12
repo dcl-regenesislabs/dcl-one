@@ -5,7 +5,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { PRICE_SLIDER_MAX, PRICE_SLIDER_STEPS, priceToSliderPos, sliderPosToPrice } from '@shop/discovery/lib/price-slider'
 import { formatCreditsFull } from '@shop/checkout/lib/currency'
-import { CreditMark } from '@shop-host'
 import styles from './ShopFilters.module.css'
 
 /** In the order the design lists them. */
@@ -35,6 +34,7 @@ export function ShopFilters({
   onClose,
   showDeals,
   showSmart,
+  showStatus = true,
   className
 }: {
   filters: ShopFilterValues
@@ -44,6 +44,8 @@ export function ShopFilters({
   showDeals: boolean
   /** Smart wearables only: emotes have none. */
   showSmart: boolean
+  /** Off where the status is fixed: a campaign's scope lists what is on sale. */
+  showStatus?: boolean
   className?: string
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -79,15 +81,17 @@ export function ShopFilters({
           ))}
         </div>
       </section>
-      <section className={styles.section} role="radiogroup" aria-label="Status">
-        <span className={styles.label}>Status</span>
-        {STATUSES.map((s) => (
-          <button key={s.id} type="button" role="radio" aria-checked={filters.status === s.id} className={styles.choice} onClick={() => onChange({ status: s.id })}>
-            <span className={styles.radio} aria-hidden="true" />
-            {s.label}
-          </button>
-        ))}
-      </section>
+      {showStatus && (
+        <section className={styles.section} role="radiogroup" aria-label="Status">
+          <span className={styles.label}>Status</span>
+          {STATUSES.map((s) => (
+            <button key={s.id} type="button" role="radio" aria-checked={filters.status === s.id} className={styles.choice} onClick={() => onChange({ status: s.id })}>
+              <span className={styles.radio} aria-hidden="true" />
+              {s.label}
+            </button>
+          ))}
+        </section>
+      )}
       {(showDeals || showSmart) && (
         <section className={styles.section}>
           <span className={styles.label}>Show only</span>
@@ -162,13 +166,26 @@ function PriceRange({ min, max, onChange }: { min: number | null; max: number | 
       </div>
       <div className={styles.ends}>
         <span>
-          <CreditMark size={12} />1
+          <CreditGlyph />1
         </span>
         <span>
-          <CreditMark size={12} />
+          <CreditGlyph />
           {formatCreditsFull(PRICE_SLIDER_MAX)}
         </span>
       </div>
     </div>
+  )
+}
+
+/** The credit mark drawn in one ink, as the design puts it at the slider's ends: the octagon's outline and the C. */
+function CreditGlyph(): React.JSX.Element {
+  return (
+    <svg className={styles.glyph} viewBox="0 0 13.05 13.78" width={13} height={14} aria-hidden="true">
+      <path d="M3.96 0.6H9.09L12.45 3.98V9.68L9.09 13.18H3.96L0.6 9.68V3.98Z" fill="none" stroke="currentColor" strokeWidth={1.2} />
+      <path
+        d="M5.26 3.46a3.82 3.82 0 0 1 3.9.55L8.11 5.23a2.04 2.04 0 1 0-.01 3.11l1.04 1.23a3.65 3.65 0 1 1-3.88-6.11Z"
+        fill="currentColor"
+      />
+    </svg>
   )
 }

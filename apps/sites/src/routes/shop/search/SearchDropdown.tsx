@@ -1,7 +1,8 @@
 // from: shop@94584a5c:app/src/components/SearchDropdown/SearchDropdown.tsx (behaviour);
-//       shop@3a322cf9:app/src/components/SearchDropdown/SearchDropdown.tsx + .styles.ts (the panel: popular searches
-//       as chips, recent rows with their removals beside the listbox, 40px thumbs, "By {creator}" sublines, the
-//       collection mosaic, bold matches, the pinned See all)
+//       shop@3a322cf9:app/src/components/SearchDropdown/SearchDropdown.tsx (popular searches as chips, recent rows
+//       with their removals beside the listbox, "By {creator}" sublines, bold matches, See all under the list).
+// The look is Figma's searchbar-semi-transparent (product=web): items and collections are results-asset-entry rows,
+// a collection drawn with the image and rarity of its first item.
 // The Shop's search box as an ARIA combobox: recent and popular searches while empty; while typing,
 // a category/rarity facet when the whole query names one, then items, collections and creators from
 // one /v3/catalog/suggest request (debounced, the stale one aborted) and "See all (N)". Enter with no
@@ -10,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
-import { ShopSearch, ShopCategoryGlyph, GeneralSearch, ShopCollectionMosaic, useShopQuery, type ShopSearchRow } from "@dcl/one-ui";
+import { ShopSearch, ShopCategoryGlyph, GeneralSearch, ResultsAssetEntry, useShopQuery, type RarityTagRarity, type ShopSearchRow } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { EMPTY_SUGGESTIONS, fetchSuggestions, type Opts, type Suggestions } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
@@ -23,7 +24,7 @@ import { facetId, facetsFor, facetUrl, type Facet } from "@shop/discovery/lib/se
 import { searchHistoryMode } from "@shop/discovery/lib/searchHistory";
 import { NO_ACTIVE_ROW, searchKeyAction, suggestionRowId } from "./suggestionNavigation";
 import { shortAddress } from "@shop/model/address";
-import { rarityColor, rarityLabel } from "@shop/discovery/lib/rarity";
+import { RARITIES, rarityColor, rarityLabel } from "@shop/discovery/lib/rarity";
 import { collectionPreviewQuery } from "@shop/discovery/lib/collectionPreview";
 import { subCategoryLabel } from "@shop/discovery/lib/categories";
 import type { ShopClient } from "@shop/api/shop";
@@ -32,6 +33,11 @@ import "./search.css";
 import { sitesShopClient } from "@/data/lib/auth/shop-client";
 
 const DEBOUNCE_MS = 200;
+
+/** The rarity a result row draws its thumbnail on; a value outside the catalogue's rarities draws none. */
+function entryRarity(rarity: string | null | undefined): RarityTagRarity | undefined {
+  return rarity && RARITIES.includes(rarity) ? (rarity as RarityTagRarity) : undefined;
+}
 
 function Highlighted({ text, query }: { text: string; query: string }) {
   return <>{highlightMatches(text, query).map((seg, i) => (seg.match ? <mark key={i}>{seg.text}</mark> : <span key={i}>{seg.text}</span>))}</>;
@@ -67,15 +73,20 @@ function FacetThumb({ facet }: { facet: Facet }) {
   );
 }
 
-function CollectionThumb({ contractAddress, readOptions, className, fallback }: {
+/** A collection row: the image and rarity of its first item, shown once the preview arrives (the image icon until then). */
+function CollectionEntry({ contractAddress, readOptions, name, query, creator }: {
   contractAddress: string;
   readOptions: (signal: AbortSignal) => Opts;
-  className: string;
-  fallback: ReactNode;
+  name: string;
+  query: string;
+  creator?: string;
 }) {
   const { key, read, staleMs } = collectionPreviewQuery(contractAddress, readOptions);
   const { data } = useShopQuery(key, read, { staleMs });
-  return data?.items.length ? <ShopCollectionMosaic items={data.items} className={className} /> : fallback;
+  const first = data?.items[0];
+  return (
+    <ResultsAssetEntry product="semiTransparent" name={name} match={highlightMatches(name, query)} creator={creator} image={first?.thumbnail} rarity={entryRarity(first?.rarity)} />
+  );
 }
 
 export default function SearchDropdown({ debounceMs = DEBOUNCE_MS, client = sitesShopClient() }: { debounceMs?: number; client?: ShopClient }) {
@@ -153,7 +164,7 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS, client = site
         id: suggestionRowId("facet", facetId(f)),
         kind: "facet",
         section: "facets",
-        label: facetLabel(f),
+        label: <Highlighted text={facetLabel(f)} query={query} />,
         title: facetLabel(f),
         sub: facetPath(f) || undefined,
         thumb: <FacetThumb facet={f} />,
@@ -166,10 +177,17 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS, client = site
         id: suggestionRowId("item", item.id),
         kind: "item",
         section: "items",
-        label: <Highlighted text={item.name} query={query} />,
-        title: item.name,
-        sub: byCreator(item.creator, item.creatorName),
-        thumb: <span className="shop-search__thumb">{item.thumbnail ? <img src={item.thumbnail} alt="" /> : null}</span>,
+        label: item.name,
+        entry: (
+          <ResultsAssetEntry
+            product="semiTransparent"
+            name={item.name}
+            match={highlightMatches(item.name, query)}
+            creator={byCreator(item.creator, item.creatorName)}
+            image={item.thumbnail}
+            rarity={entryRarity(item.rarity)}
+          />
+        ),
         activate: () => path && go(path),
       });
     }
@@ -178,21 +196,8 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS, client = site
         id: suggestionRowId("collection", col.contractAddress),
         kind: "collection",
         section: "collections",
-        label: <Highlighted text={col.name} query={query} />,
-        title: col.name,
-        sub: byCreator(col.creator, col.creatorName),
-        thumb: (
-          <CollectionThumb
-            readOptions={readOptions}
-            contractAddress={col.contractAddress}
-            className="shop-search__coll"
-            fallback={
-              <IconThumb>
-                <GeneralSearch aria-hidden size={18} />
-              </IconThumb>
-            }
-          />
-        ),
+        label: col.name,
+        entry: <CollectionEntry readOptions={readOptions} contractAddress={col.contractAddress} name={col.name} query={query} creator={byCreator(col.creator, col.creatorName)} />,
         activate: () => go(`${SHOP_BASE}/collection/${col.contractAddress}`),
       });
     }

@@ -972,7 +972,7 @@ fn locate_foreign_streams(
             };
 
             let (volume, panning) =
-                pan.volume_and_panning(emitter_transform.translation(), render_layers);
+                pan.voice_volume_and_panning(emitter_transform.translation(), render_layers);
             let volume = if mic_state.scene_blocked() || mutes.is_muted(player.address) {
                 0.0
             } else {

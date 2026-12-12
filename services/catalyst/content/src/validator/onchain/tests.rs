@@ -961,7 +961,6 @@ async fn a_block_read_is_asked_again_after_an_error_or_an_empty_answer() {
 
 #[tokio::test]
 async fn a_block_the_rpc_never_answers_is_undecided_after_three_reads() {
-    let chain = fake_chain::serve(|_, _| Reply::Yes(true)).await;
     type Fault = fn(&fake_chain::FakeChain, usize);
     let faults: [(&str, Fault, &str); 2] = [
         (
@@ -976,7 +975,10 @@ async fn a_block_the_rpc_never_answers_is_undecided_after_three_reads() {
         ),
     ];
     for (what, fault, needle) in faults {
-        chain.clear();
+        // A chain of its own for each fault. The LAND check below reads two blocks at once and
+        // returns at the first failure, so a read of the other block can still reach the chain
+        // after the check returned. On a shared chain that read would count in the next fault.
+        let chain = fake_chain::serve(|_, _| Reply::Yes(true)).await;
         fault(&chain, usize::MAX);
         let recorder = crate::series::test_support::recorder();
         let metrics = dcl_metrics::set_default_local_recorder(&recorder);
@@ -1006,7 +1008,6 @@ async fn a_block_the_rpc_never_answers_is_undecided_after_three_reads() {
             matches!(err, ValidatorError::BlockchainQuery(_)),
             "{what}: {err}"
         );
-        fault(&chain, 0);
     }
 }
 

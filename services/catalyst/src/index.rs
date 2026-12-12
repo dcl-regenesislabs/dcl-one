@@ -37,7 +37,7 @@ pub async fn run(mut config: Config) -> anyhow::Result<()> {
     let http = http::Outbound::new(http::HttpClientCfg::serve(
         config.content.connections_max_idle,
     ))?;
-    let jobs = jobs_from_config(&config, &pool)?;
+    let jobs = jobs_from_config(&config, &pool, config.node.fleet_jobs_enabled)?;
     let settings = market_settings(&config, &content::own_hosts(&config))?;
     settings.check_writer_pair()?;
     settings
@@ -92,6 +92,7 @@ fn registry() -> anyhow::Result<dcl_metrics::Registry> {
         crate::jobs::FAMILIES,
         crate::chain_index::portal::FAMILIES,
         crate::chain_index::graph::FAMILIES,
+        crate::shop::market::CHAIN_WALK_METRICS,
         crate::shop::market::SALES_REPAIR_METRICS,
         crate::shop::market::TRADE_LISTING_METRICS,
         crate::shop::market::land_listing::FAMILIES,

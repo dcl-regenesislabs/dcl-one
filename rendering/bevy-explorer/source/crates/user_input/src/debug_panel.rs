@@ -10,6 +10,7 @@ use console::{
     reply::refusal, AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand,
 };
 use dcl_component::proto_components::common::Vector3;
+use input_manager::WalkToggle;
 use scene_runner::renderer_context::RendererSceneContext;
 use serde_json::json;
 
@@ -92,6 +93,7 @@ impl Plugin for InputDebugPanelPlugin {
                     ("External velocity (X / Y / Z)", "external"),
                     ("On the ground", "grounded"),
                     ("Height over the ground (m)", "groundHeight"),
+                    ("Walk toggled on", "walkToggled"),
                 ],
                 inputs: &[],
                 actions: &[],
@@ -271,8 +273,8 @@ fn camera_state(
     );
 }
 
-/// Read the active SDK movement settings, the last movement step and the player's height over the
-/// ground.
+/// Read the active SDK movement settings, the last movement step, the player's height over the
+/// ground and whether a tap of the walk key toggled walking on.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/movement_state")]
 struct MovementState;
@@ -282,6 +284,7 @@ fn movement_state(
     active: Query<&ActivePlayerComponent<AvatarLocomotionSettings>, With<PrimaryUser>>,
     player: Query<(&ActivePlayerComponent<AvatarMovement>, &AvatarDynamicState), With<PrimaryUser>>,
     step: Res<LastMovementStep>,
+    walk: Res<WalkToggle>,
 ) {
     let Some(Ok(_)) = cmd.take() else { return };
     let ground_height = player
@@ -313,6 +316,7 @@ fn movement_state(
         "external":step.external_velocity.map(vector),
         "grounded":ground_height.map(landed),
         "groundHeight":ground_height,
+        "walkToggled":walk.toggled(),
         "unavailable":{
             "grounded":"No player movement state.",
             "groundHeight":"No player movement state.",
@@ -339,6 +343,7 @@ mod tests {
         app.add_event::<ConsoleCommandEntered>()
             .add_event::<PrintConsoleLine>()
             .init_resource::<LastMovementStep>()
+            .init_resource::<WalkToggle>()
             .add_systems(Update, movement_state);
         app.world_mut().spawn((
             PrimaryUser::default(),
@@ -357,6 +362,47 @@ mod tests {
         assert_eq!(report["requested"], json!([0.0, 0.0, 0.0]));
         assert_eq!(report["actual"], json!([0.0, 0.0, 0.0]));
         assert!(report["external"].is_null());
+    }
+
+    #[test]
+    fn the_movement_state_tells_whether_a_tap_toggled_walking_on() {
+        use bevy::input::ButtonInput;
+        use common::inputs::InputMap;
+        use input_manager::{update_walk_toggle, CumulativeAxisData, InputPriorities};
+
+        let mut app = App::new();
+        app.add_event::<ConsoleCommandEntered>()
+            .add_event::<PrintConsoleLine>()
+            .init_resource::<LastMovementStep>()
+            .init_resource::<WalkToggle>()
+            .init_resource::<InputMap>()
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<CumulativeAxisData>()
+            .init_resource::<InputPriorities>()
+            .add_systems(Update, (update_walk_toggle, movement_state).chain());
+        let walk_toggled = |app: &mut App| {
+            let (tx, rx) = mpsc::channel();
+            app.world_mut().send_event(ConsoleCommandEntered {
+                command_name: "/movement_state".into(),
+                args: vec![],
+                responder: Some(Arc::new(move |result| tx.send(result).unwrap())),
+            });
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .clear();
+            let reply = rx.try_recv().unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&reply).unwrap()["walkToggled"].clone()
+        };
+        assert_eq!(walk_toggled(&mut app), json!(false));
+        // a tap of the walk key (left Ctrl by default)
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ControlLeft);
+        keys.release(KeyCode::ControlLeft);
+        assert_eq!(walk_toggled(&mut app), json!(true));
+        assert_eq!(walk_toggled(&mut app), json!(true), "until the next tap");
     }
 
     /// Sends `/camera_mode <level>` and returns its reply.
@@ -478,6 +524,7 @@ mod tests {
             app.add_event::<ConsoleCommandEntered>()
                 .add_event::<PrintConsoleLine>()
                 .init_resource::<LastMovementStep>()
+                .init_resource::<WalkToggle>()
                 .add_systems(Update, movement_state);
             app.world_mut().spawn((
                 PrimaryUser::default(),
@@ -518,6 +565,7 @@ mod tests {
             .add_event::<PrintConsoleLine>()
             .init_resource::<AvatarMovementInfo>()
             .init_resource::<LastMovementStep>()
+            .init_resource::<WalkToggle>()
             .init_resource::<CentralCollisions>()
             .init_resource::<PenetrationBounds>()
             .init_resource::<ScenePointers>()

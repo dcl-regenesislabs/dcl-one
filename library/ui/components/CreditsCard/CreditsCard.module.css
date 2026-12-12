@@ -1,0 +1,263 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    --credits-art: 120px;
+    --credits-card-padding: 12px;
+    --credits-card-width: 176px;
+    --credits-card-height: 281px;
+    --credits-amount-size: 24px;
+    --credits-icon-size: 20px;
+    --credits-unit-size: 12px;
+    --credits-button-height: 40px;
+    --credits-card-fill: var(--dcl-neutrals-onix);
+    --credits-card-border: var(--dcl-gradient-light-rainbow);
+    /* How much wider the border is than the default 1px; the badge sits against the
+       padding box, so it moves back by this much to stay put. */
+    --credits-border-extra: 0px;
+    position: relative;
+    isolation: isolate;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-rows: 1fr auto;
+    gap: 8px;
+    inline-size: min(100%, var(--credits-card-width));
+    min-block-size: var(--credits-card-height);
+    padding: var(--credits-card-padding);
+    border: 1px solid transparent;
+    border-radius: var(--dcl-radius-lg);
+    color: var(--dcl-text-primary);
+    background:
+      linear-gradient(var(--credits-card-fill), var(--credits-card-fill)) padding-box,
+      var(--credits-card-border) border-box;
+    text-align: center;
+  }
+
+  .root[data-platform='explorer'] {
+    --credits-card-border: transparent;
+  }
+
+  .root[data-size='lg'] {
+    --credits-art: 240px;
+    --credits-card-padding: 16px;
+    --credits-card-width: 352px;
+    --credits-card-height: 454px;
+    --credits-amount-size: 32px;
+    --credits-icon-size: 28px;
+    --credits-unit-size: 20px;
+    --credits-button-height: 48px;
+  }
+
+  @media (hover: hover) {
+    .root:hover:has(.input:not(:checked, :disabled)) {
+      --credits-card-fill: color-mix(
+        in srgb,
+        var(--dcl-neutrals-onix),
+        var(--dcl-neutrals-white) 16%
+      );
+    }
+  }
+
+  .root:has(.input:checked) {
+    --credits-card-fill: var(--dcl-brand-purple);
+    --credits-card-border: linear-gradient(var(--dcl-brand-orange), var(--dcl-brand-ruby));
+    --credits-border-extra: 3px;
+    border-width: calc(1px + var(--credits-border-extra));
+    padding: calc(var(--credits-card-padding) - var(--credits-border-extra));
+  }
+
+  .root:has(.input:focus-visible) {
+    outline: 2px solid var(--dcl-text-primary);
+    outline-offset: 2px;
+  }
+
+  .selection {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    padding-block-start: 5px;
+    cursor: pointer;
+  }
+
+  .selection::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .recommended {
+    position: absolute;
+    inset-block-start: calc(-1 * var(--credits-border-extra));
+    inset-inline-start: 50%;
+    translate: -50% -50%;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .input {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+
+  .input:disabled + .selection {
+    cursor: not-allowed;
+  }
+
+  .art {
+    inline-size: min(100%, var(--credits-art));
+    align-self: center;
+  }
+
+  .art img {
+    display: block;
+    inline-size: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+  }
+
+  .credits {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+  }
+
+  .amount {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--credits-amount-size);
+    font-weight: 600;
+    line-height: 1.15;
+  }
+
+  .amount svg {
+    inline-size: var(--credits-icon-size);
+    block-size: var(--credits-icon-size);
+    flex: none;
+  }
+
+  .unit {
+    font-size: var(--credits-unit-size);
+    text-transform: uppercase;
+  }
+
+  .price {
+    align-self: end;
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .offer {
+    position: relative;
+    display: grid;
+    place-items: center;
+  }
+
+  .actionButton {
+    inline-size: 100%;
+    min-block-size: var(--credits-button-height);
+    border-radius: var(--dcl-radius-md);
+    padding-inline: 12px;
+  }
+
+  .actionButton:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .root[data-viewport='mobile'] {
+    --credits-art: 64px;
+    --credits-card-padding: 8px;
+    --credits-card-width: 358px;
+    --credits-card-height: 101px;
+    container: credits-mobile / inline-size;
+    grid-template: 1fr / minmax(0, 1fr) auto;
+  }
+
+  .root[data-viewport='mobile'] .selection {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+    align-items: center;
+    justify-items: start;
+    padding-block-start: 0;
+  }
+
+  .root[data-viewport='mobile'] .art {
+    grid-area: 1 / 1 / span 2;
+    inline-size: var(--credits-art);
+  }
+
+  .root[data-viewport='mobile'] .credits {
+    justify-items: start;
+  }
+
+  .root[data-viewport='mobile'] .recommended {
+    inset-inline-start: calc(12px - var(--credits-border-extra));
+    translate: 0 -50%;
+    height: 24px;
+    border-radius: var(--dcl-radius-xs);
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    .root[data-viewport='responsive'] {
+      --credits-art: 64px;
+      --credits-card-padding: 8px;
+      --credits-card-width: 358px;
+      --credits-card-height: 101px;
+      container: credits-mobile / inline-size;
+      grid-template: 1fr / minmax(0, 1fr) auto;
+    }
+
+    .root[data-viewport='responsive'] .selection {
+      grid-template-columns: auto minmax(0, 1fr);
+      align-content: center;
+      align-items: center;
+      justify-items: start;
+      padding-block-start: 0;
+    }
+
+    .root[data-viewport='responsive'] .art {
+      grid-area: 1 / 1 / span 2;
+      inline-size: var(--credits-art);
+    }
+
+    .root[data-viewport='responsive'] .credits {
+      justify-items: start;
+    }
+
+    .root[data-viewport='responsive'] .recommended {
+      inset-inline-start: calc(12px - var(--credits-border-extra));
+      translate: 0 -50%;
+      height: 24px;
+      border-radius: var(--dcl-radius-xs);
+    }
+  }
+
+  @container credits-mobile (max-width: 300px) {
+    .selection,
+    .offer {
+      grid-column: 1 / -1;
+    }
+
+    .offer {
+      grid-row: 2;
+      justify-items: end;
+    }
+
+    .actionButton {
+      inline-size: auto;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .root:has(.input:checked) {
+      border-color: Highlight;
+    }
+
+    .root:has(.input:focus-visible) {
+      outline-color: Highlight;
+    }
+  }
+}

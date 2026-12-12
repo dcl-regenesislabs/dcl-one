@@ -63,6 +63,11 @@ pub struct LaunchOptions {
     #[arg(long, value_name = "true|false", help_heading = SETTINGS)]
     pub log_fps: Option<bool>,
 
+    /// Compute task-pool threads (on web, the workers the page spawns for it); absent = from the
+    /// core count. The server a web page runs has no compute workers and ignores it
+    #[arg(long, value_name = "n", help_heading = SETTINGS)]
+    pub compute_threads: Option<usize>,
+
     /// `;`-separated portable/startup scene sources; absent = the movement scene the host ships
     /// (`bundledPortables`: the web pages and the desktop client), else `movecontroller.dcl.eth`
     /// (DEFAULT_PORTABLES: the headless binaries, the npm engine, a build without the export)
@@ -144,11 +149,6 @@ pub struct ClientOptions {
     #[arg(long, value_name = "bytes", help_heading = SETTINGS)]
     pub gpu_bytes_per_frame: Option<usize>,
 
-    /// Compute task-pool threads (on web, the workers the page spawns for it); absent = from the
-    /// core count
-    #[arg(long, value_name = "n", help_heading = SETTINGS)]
-    pub compute_threads: Option<usize>,
-
     /// Base url of the imposter store; absent = the default store. The realm-keyed path under
     /// it is the same as the default store's
     #[arg(long, value_name = "url", help_heading = SERVICES)]
@@ -207,6 +207,10 @@ pub struct ClientOptions {
     /// warehouse joins this session to the web visit it came from
     #[arg(long, value_name = "uuid", help_heading = HOST)]
     pub campaign_anon_user_id: Option<String>,
+
+    /// Inviter wallet (`0x` + 40 hex digits; anything else is ignored) from the launcher or web URL
+    #[arg(long, value_name = "0x…", help_heading = HOST)]
+    pub referrer: Option<String>,
 
     /// Override the remote feature flags, a comma list: `name` forces a flag on, `name:variant`
     /// on with that variant, `-name` off; `-*` ignores the service entirely (nothing is fetched
@@ -296,6 +300,7 @@ impl EngineRunOptions {
             &mut self.client.bevy_variants,
             &mut self.client.session_id,
             &mut self.client.campaign_anon_user_id,
+            &mut self.client.referrer,
             &mut self.client.ff,
         ] {
             if value.as_deref() == Some("") {

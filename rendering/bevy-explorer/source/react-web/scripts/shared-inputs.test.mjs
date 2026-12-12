@@ -6,7 +6,29 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it as nodeIt } from 'node:test'
+
+const shardSpec = process.env.SHARED_INPUTS_SHARD
+let shardPart = 0
+let shardTotal = 1
+if (shardSpec) {
+  const match = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(shardSpec)
+  if (!match) throw Error('Invalid SHARED_INPUTS_SHARD: ' + shardSpec)
+  shardPart = Number(match[1]) - 1
+  shardTotal = Number(match[2])
+  if (shardPart >= shardTotal) throw Error('Invalid SHARED_INPUTS_SHARD: ' + shardSpec)
+}
+let testIndex = 0
+const it =
+  shardTotal === 1
+    ? nodeIt
+    : Object.assign(
+        (name, ...rest) => {
+          const index = testIndex++
+          if (index % shardTotal === shardPart) return nodeIt(name, ...rest)
+        },
+        { only: nodeIt.only, skip: nodeIt.skip, todo: nodeIt.todo }
+      )
 import {
   BINDINGS,
   composedSpecifiers,

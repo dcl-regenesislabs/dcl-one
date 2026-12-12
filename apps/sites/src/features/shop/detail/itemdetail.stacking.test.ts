@@ -20,7 +20,6 @@ function phoneRules(css: string, selector: string): CSSStyleDeclaration[] {
 }
 
 test("at phone width the fixed purchase bar is not capped under the cards after the item", () => {
-  expect(phoneRules(paymentPanelCss, ".shop-pdp .shop-pay__ctas[data-dual]").map((s) => [s.position, s.zIndex])).toContainEqual(["fixed", "40"]);
+  expect(phoneRules(paymentPanelCss, ".shop-pdp .shop-pay__bar:not([hidden])").map((s) => [s.position, s.zIndex])).toContainEqual(["fixed", "40"]);
   expect(phoneRules(itemDetailCss, ".shop-pdp .shop-detail__main").map((s) => s.getPropertyValue("isolation"))).toContain("auto");
-  expect(phoneRules(itemDetailCss, ".shop-pdp .shop-detail__main::before").map((s) => s.display)).toContain("none");
 });

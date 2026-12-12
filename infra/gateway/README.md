@@ -2,6 +2,8 @@
 
 Nginx public entry for APIs and Sites (routing source).
 
+On the apex, a top-level browser navigation to an unclaimed page receives the Sites illustration at `/errors/404.html` with HTTP 404. The gateway offers this representation to Catalyst on its catch-all only (`GET` or `HEAD`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`). Catalyst selects it from the unmatched-route handler. A registered API resource keeps its response, including its own 404. Service hosts, API namespaces, file requests and fetches keep their original representations. The gateway reserves the configured node routes and literal aliases automatically. Add any other bare Catalyst namespace to `APEX_API_ROOTS`. The integrated API image carries the self-contained document from the same Sites build. Catalyst serves the bytes directly on an eligible route miss. Updating either image first, restoring an earlier version, or running a standalone node without the file preserves a native 404.
+
 The exact `/places/place?position=...` and `/places/world?name=...` endpoints, including their trailing-slash forms, stay backend social cards; `/places/place/<position>`, `/places/world/<name>` and their `.data` requests go to Sites, and the JSON catalogue stays under `/places/api`.
 
 The exact `/events/assets/event-default.webp` path serves Catalyst's bundled event image. Event uploads and mirrored posters use the node's `PUBLIC_URL` plus the `/events-assets-099ac00` mount. The bundled image uses the `/events` mount; `EVENTS_BASE_URL` remains the legacy website origin used by sitemaps, world-event default posters and Slack links. Notification page links use the independent `EVENTS_SITE_URL` Sites origin (default `https://decentraland.org`).
@@ -90,8 +92,17 @@ docker run --rm --network dcl-one --read-only --cap-drop ALL --security-opt no-n
 | `GATEWAY_TRUSTED_SYNC_PEER_IPS` | empty | Sync peers exempt from the `read` and `content` request limits; list the API's `TRUSTED_SYNC_PEER_IPS` |
 | `GATEWAY_STORAGE_TRUSTED_CIDRS` | empty | Client networks (such as scene-host egress) with a higher, bounded storage budget |
 | `GATEWAY_RESOLVERS` | resolv.conf | DNS servers |
-| `GATEWAY_STORAGE_ROOT` | empty | Content mount; API sets `STORAGE_X_ACCEL_BASE=/__protected_storage` |
+| `GATEWAY_STORAGE_ROOT` | empty | Legacy root: serves its `contents` child after an API redirect |
+| `GATEWAY_CONTENT_DIR` | `<GATEWAY_STORAGE_ROOT>/contents` when set | Content tree mounted read-only; API sets `STORAGE_X_ACCEL_BASE=/__protected_storage` |
 | `GATEWAY_MODE` | empty | Empty renders the full gateway; `scene-storage` renders only [scene storage](#scene-storage-mode). Any other value fails at startup |
+
+`GATEWAY_CONTENT_DIR` selects the content tree directly, for example
+`/shared/content`. It takes precedence over `GATEWAY_STORAGE_ROOT`, whose
+existing `<root>/contents` layout remains the default. Mount the content tree
+read-only and keep `STORAGE_X_ACCEL_BASE=/__protected_storage` on the API.
+The application authorizes delivery before redirecting to that internal
+location; the gateway does not probe other trees. Do not mount private item
+files or report evidence beneath the content tree.
 
 - Publish only port 8080; keep APIs and Sites private; terminate TLS before it.
 - Operator paths (`/admin`, `/server`, `/metabase`, telemetry admin, and an `admin` segment directly under an API mount or its `/v1` or `/api`, such as `/rpc/admin` or `/shop-api/v1/admin`, and the worlds `/worlds-content-server/gc` and `/reprocess-ab`) are gated on the normalized path; an allowed network does not authenticate.
@@ -159,3 +170,9 @@ docker run --rm --network dcl-one --read-only --cap-drop ALL --security-opt no-n
   --tmpfs /tmp:rw,nosuid,size=256m -p 8081:8081 -e GATEWAY_MODE=scene-storage \
   quay.io/decentraland/dcl-one-gateway:main
 ```
+
+## Access log
+
+Both servers log each request to stdout in nginx's `combined` format followed by `$request_time` and
+`$upstream_response_time` (seconds; `-` when no upstream was asked, a comma-separated list after a retry).
+The scene storage server logs the connection's address and `-` for the referrer and the user agent.

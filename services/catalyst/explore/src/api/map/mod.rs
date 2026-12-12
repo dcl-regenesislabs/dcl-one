@@ -320,6 +320,8 @@ pub struct Grid {
     pub estates_owned: HashMap<String, Vec<(i32, i32)>>,
     /// estate id -> coords of every parcel carrying it (the fallback selection).
     pub estates_all: HashMap<String, Vec<(i32, i32)>>,
+    /// estate id -> non-empty description from its newest data document.
+    pub estate_descriptions: HashMap<String, String>,
     /// `(min_x, max_x, min_y, max_y)` over every tile; `None` for an empty grid.
     pub bounds: Option<(i32, i32, i32, i32)>,
     /// The unfiltered `/v1/tiles` and `/v2/tiles` bodies, gzipped once here;
@@ -332,6 +334,8 @@ struct TilesDocument {
     #[serde(default)]
     ok: bool,
     data: HashMap<String, Tile>,
+    #[serde(rename = "estateDescriptions", default)]
+    estate_descriptions: HashMap<String, String>,
 }
 
 impl Grid {
@@ -352,6 +356,7 @@ impl Grid {
             .unwrap_or_else(|| Sha256::digest(body).into());
         Ok(Self::from_parts(
             doc.data,
+            doc.estate_descriptions,
             last_updated_at,
             fetched_at,
             digest,
@@ -363,14 +368,34 @@ impl Grid {
         last_updated_at: i64,
         fetched_at: NaiveDateTime,
     ) -> Self {
-        let digest = Sha256::digest(build::canonical_body(&tiles)).into();
-        Self::from_parts(tiles, last_updated_at, fetched_at, digest)
+        Self::from_tiles_with_estates(tiles, HashMap::new(), last_updated_at, fetched_at)
+    }
+
+    pub fn from_tiles_with_estates(
+        tiles: HashMap<String, Tile>,
+        estate_descriptions: HashMap<String, String>,
+        last_updated_at: i64,
+        fetched_at: NaiveDateTime,
+    ) -> Self {
+        let digest = Sha256::digest(build::canonical_body_with_estates(
+            &tiles,
+            &estate_descriptions,
+        ))
+        .into();
+        Self::from_parts(
+            tiles,
+            estate_descriptions,
+            last_updated_at,
+            fetched_at,
+            digest,
+        )
     }
 
     /// Walks and serializes every tile: the build and the load call it off
     /// the async workers.
     fn from_parts(
         tiles: HashMap<String, Tile>,
+        estate_descriptions: HashMap<String, String>,
         last_updated_at: i64,
         fetched_at: NaiveDateTime,
         digest: [u8; 32],
@@ -427,6 +452,7 @@ impl Grid {
             overlay_version,
             estates_owned,
             estates_all,
+            estate_descriptions,
             bounds,
             default_tiles,
         }
@@ -1208,26 +1234,32 @@ pub async fn run_pass(state: &Shared, ctx: &JobContext) -> anyhow::Result<()> {
         anyhow::ensure!(!ctx.is_cancelled(), "cancelled before the grid build");
         *state.map.waiting.lock() = None;
         let now_ms = now.timestamp_millis();
-        let (tiles, body, digest) = tokio::task::spawn_blocking(move || {
+        let (tiles, estate_descriptions, body, digest) = tokio::task::spawn_blocking(move || {
             let tiles = build::compose(&land_registry, &estate_registry, &land_rows, &listings, now_ms);
-            let body = build::canonical_body(&tiles);
+            let estate_descriptions = build::estate_descriptions(&land_rows);
+            let body = build::canonical_body_with_estates(&tiles, &estate_descriptions);
             let digest: [u8; 32] = Sha256::digest(&body).into();
-            (tiles, body, digest)
+            (tiles, estate_descriptions, body, digest)
         })
         .await
         .context("grid build task")?;
-        publish(state, ctx, expected, tiles, body, digest, now).await
+        publish(state, ctx, expected, tiles, estate_descriptions, body, digest, now).await
     })
     .await
 }
 
 /// Stores and serves a built grid against `expected`, the revision its input
 /// snapshot saw ([`run_pass`]).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "carries built grid inputs to publish"
+)]
 async fn publish(
     state: &Shared,
     ctx: &JobContext,
     expected: Option<Revision>,
     tiles: HashMap<String, Tile>,
+    estate_descriptions: HashMap<String, String>,
     body: Vec<u8>,
     digest: [u8; 32],
     now: chrono::DateTime<chrono::Utc>,
@@ -1333,10 +1365,11 @@ async fn publish(
     };
     // Indexing the grid and hashing its versions walks every tile: off the
     // async workers, as the load path does.
-    let grid =
-        tokio::task::spawn_blocking(move || Grid::from_parts(tiles, stamp, built_at, digest))
-            .await
-            .context("indexing the built grid")?;
+    let grid = tokio::task::spawn_blocking(move || {
+        Grid::from_parts(tiles, estate_descriptions, stamp, built_at, digest)
+    })
+    .await
+    .context("indexing the built grid")?;
     state.map.install_newer(grid);
     if state.map.last_updated_at() == stamp {
         state

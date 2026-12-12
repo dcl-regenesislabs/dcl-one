@@ -457,7 +457,7 @@ jobs:
           nix-store --add-root .cache/nix-roots/input -r $(nix flake archive --json | jq -r '.inputs | .. | .path? // empty') > /dev/null
       - name: Check configuration and PostgreSQL lifecycle
         timeout-minutes: 20
-        run: nix develop --command python3 -m unittest discover -s tooling/tests -v
+        run: nix develop --command python3 tooling/run-unittest-parallel.py -s tooling/tests -p 'test_*.py' -v
 
   web:
     name: Web tests and contracts (${{ matrix.app }})

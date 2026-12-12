@@ -103,14 +103,7 @@ impl SyncSettings {
                  readiness itself, and the override would forge it while bootstrapping"
             );
         }
-        let own_urls: Vec<String> = [
-            config.node.public_url.clone(),
-            config.node.content_url.clone(),
-            Some(format!("http://{}", config.node.bind_addr())),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let own_urls = own_urls(config);
         let peers = parse_sync_sources(&config.content.sync_source, &own_urls)?;
         let dao = dao_source(config, own_urls)?;
         let entity_types = parse_entity_types(&config.content.sync_entity_types)?;
@@ -184,21 +177,34 @@ impl SyncSettings {
     }
 }
 
+/// This node's URLs (`PUBLIC_URL`, `CONTENT_URL`, the bind address), which
+/// no peer list may name.
+pub fn own_urls(config: &Config) -> Vec<String> {
+    [
+        config.node.public_url.clone(),
+        config.node.content_url.clone(),
+        Some(format!("http://{}", config.node.bind_addr())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// `SYNC_FROM_DAO` resolved: `None` when off, or when there is no registry
 /// to read (no `ETH_RPC_URL`, an `ETH_NETWORK` without one), which leaves
 /// `SYNC_SOURCE` as the only list.
-fn dao_source(config: &Config, own_urls: Vec<String>) -> anyhow::Result<Option<DaoSource>> {
+pub fn dao_source(config: &Config, own_urls: Vec<String>) -> anyhow::Result<Option<DaoSource>> {
     if !config.content.sync_from_dao {
         return Ok(None);
     }
     let Some(rpc_url) = config.content.eth_rpc_url()? else {
-        tracing::warn!("SYNC_FROM_DAO=true without ETH_RPC_URL: syncing from SYNC_SOURCE only");
+        tracing::warn!("SYNC_FROM_DAO=true without ETH_RPC_URL: SYNC_SOURCE is the only peer list");
         return Ok(None);
     };
     let Some(registry) = dao::registry_address(&config.node.eth_network) else {
         tracing::warn!(
             eth_network = %config.node.eth_network,
-            "SYNC_FROM_DAO=true on a network with no catalyst registry: syncing from SYNC_SOURCE only"
+            "SYNC_FROM_DAO=true on a network with no catalyst registry: SYNC_SOURCE is the only peer list"
         );
         return Ok(None);
     };

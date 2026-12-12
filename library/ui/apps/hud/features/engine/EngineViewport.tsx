@@ -46,15 +46,18 @@ export function EngineViewport({
       else report(region, rect, window.devicePixelRatio)
     }
     push()
-    // The rect moves for two independent reasons, and each needs its own signal:
+    // The rect moves for three independent reasons, and each needs its own signal:
     //  • layout — a panel resizing around this element, or the page scrolling;
+    //  • the window's size, for an element anchored to its foot (the Shop's avatar window): a
+    //    taller window moves it down without resizing it, so ResizeObserver never fires;
     //  • the HUD's `--ui-scale`, which is a CSS TRANSFORM. A transform changes no border box,
-    //    so ResizeObserver never fires for it. Subscribing to the scale (rather than to `resize`,
-    //    which fires before the scale is applied) is what keeps the reported rect from going
-    //    stale, which used to leave the engine drawing the minimap and the avatar preview at
-    //    their pre-resize size and offset.
+    //    so ResizeObserver never fires for it. Subscribing to the scale (`resize` fires before
+    //    the scale is applied) is what keeps the reported rect from going stale, which used to
+    //    leave the engine drawing the minimap and the avatar preview at their pre-resize size
+    //    and offset.
     const ro = new ResizeObserver(push)
     ro.observe(el)
+    window.addEventListener('resize', push)
     const unsubscribe = subscribeHudScale(push)
     // Only a scroll of something holding this element moves it: a list scrolling beside it does not.
     const onScroll = (e: Event): void => {
@@ -64,6 +67,7 @@ export function EngineViewport({
     window.addEventListener('scroll', onScroll, true)
     return () => {
       ro.disconnect()
+      window.removeEventListener('resize', push)
       unsubscribe()
       window.removeEventListener('scroll', onScroll, true)
       report(region, null)

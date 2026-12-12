@@ -1,6 +1,6 @@
 //! `GET /v1/rarities` and `GET /v1/rarities/:name`: the rarities the node's
 //! Polygon chain's rarities-with-oracle contract holds ([`crate::network`],
-//! over `BUILDER_POLYGON_RPC_URL`), as builder-server answers them.
+//! over `RPC_ENDPOINT_POLYGON`), as builder-server answers them.
 //! `raritiesCount()` and `rarities(i)` give each `name`, `maxSupply` and USD
 //! `price` (`id` is the name), and `getRarityByName` the same rarity priced
 //! in MANA. An RPC that answers another chain can't tell.

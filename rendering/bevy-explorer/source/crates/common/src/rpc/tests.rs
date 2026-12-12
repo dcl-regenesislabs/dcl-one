@@ -351,6 +351,76 @@ fn grant_credits_answer_crosses_messagepack_bridge() {
     }
 }
 
+// a file crosses the msgpack IPC as one binary value, and stays a list of numbers in a
+// human-readable format (msgpack told to be human-readable stands for serde_wasm_bindgen here)
+#[test]
+fn read_file_content_is_binary_on_the_ipc_and_a_number_list_when_human_readable() {
+    let response = ReadFileResponse {
+        content: vec![0, 127, 128, 255],
+        hash: "h".into(),
+    };
+    let bytes = rmp_encode(&response).unwrap();
+    // fixarray of 2, then bin8 of length 4 and the bytes verbatim
+    assert_eq!(&bytes[..7], &[0x92, 0xc4, 4, 0, 127, 128, 255]);
+    let decoded: ReadFileResponse = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(decoded.content, response.content);
+    assert_eq!(decoded.hash, "h");
+
+    let mut readable = Vec::new();
+    response
+        .serialize(&mut rmp_serde::Serializer::new(&mut readable).with_human_readable())
+        .unwrap();
+    // fixarray of 2, then a fixarray of the 4 numbers (0xcc: a u8 from 0x80 up)
+    assert_eq!(&readable[..8], &[0x92, 0x94, 0, 127, 0xcc, 128, 0xcc, 255]);
+    let mut deserializer = rmp_serde::Deserializer::from_read_ref(&readable).with_human_readable();
+    let from_readable = ReadFileResponse::deserialize(&mut deserializer).unwrap();
+    assert_eq!(from_readable.content, response.content);
+}
+
+// what a scene sends to and receives from peers crosses the IPC as one binary value
+#[test]
+fn comms_payloads_are_binary_on_the_ipc() {
+    let data = vec![0, 127, 128, 255];
+    let binary = [&[0xc4, 4][..], &data].concat();
+    for call in [
+        RpcCall::SendMessageBus {
+            data: data.clone(),
+            recipient: None,
+        },
+        RpcCall::PublishSceneTopic { data: data.clone() },
+    ] {
+        let bytes = rmp_encode(&call).unwrap();
+        assert!(bytes.windows(binary.len()).any(|w| w == binary));
+        match rmp_serde::from_slice(&bytes).unwrap() {
+            RpcCall::SendMessageBus { data: decoded, .. }
+            | RpcCall::PublishSceneTopic { data: decoded } => assert_eq!(decoded, data),
+            _ => panic!("wrong RPC variant"),
+        }
+    }
+
+    let message = PeerMessage::new("0x1", data.clone());
+    let bytes = rmp_encode(&message).unwrap();
+    assert!(bytes.windows(binary.len()).any(|w| w == binary));
+    assert_eq!(
+        rmp_serde::from_slice::<PeerMessage>(&bytes).unwrap(),
+        message
+    );
+}
+
+// what the engine and the scene host exchange is a reply already encoded, inside a frame: the
+// frame carries it as one binary value, whatever bytes it holds
+#[test]
+fn an_ipc_frame_carries_its_data_as_one_binary_value() {
+    let data = vec![0, 127, 128, 255];
+    let frame = rmp_encode(&(7u64, IpcMessage::Data(data.clone()))).unwrap();
+    // bin8 of length 4, then the bytes verbatim
+    let binary = [&[0xc4, 4][..], &data].concat();
+    assert!(frame.windows(binary.len()).any(|w| w == binary));
+    let (id, message): (u64, IpcMessage) = rmp_serde::from_slice(&frame).unwrap();
+    assert_eq!(id, 7);
+    assert!(matches!(message, IpcMessage::Data(decoded) if decoded == data));
+}
+
 // the storage answer and the signed fetch reply cross the bridge as the engine sent them
 #[test]
 fn scene_storage_and_signed_fetch_cross_messagepack_bridge() {

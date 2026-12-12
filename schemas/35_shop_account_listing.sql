@@ -606,6 +606,16 @@ DECLARE
     keys text[] := '{}';
     whos text[] := '{}';
 BEGIN
+    -- The rows read only these four columns of token_right
+    -- (account_listing_identities): an update that leaves them as they were
+    -- changes no row, so it captures nothing, and a backfill of another column
+    -- never overflows.
+    IF TG_OP = 'UPDATE' THEN
+        IF (NEW.token_address, NEW.token_id, NEW.owner, NEW.updated_block)
+           IS NOT DISTINCT FROM (OLD.token_address, OLD.token_id, OLD.owner, OLD.updated_block) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
     IF shop.account_listing_overflowed('ethereum') THEN RETURN NULL; END IF;
     IF TG_OP <> 'INSERT' THEN old_key := shop.account_listing_key('ethereum', OLD.token_address, OLD.token_id); END IF;
     IF TG_OP <> 'DELETE' THEN new_key := shop.account_listing_key('ethereum', NEW.token_address, NEW.token_id); END IF;

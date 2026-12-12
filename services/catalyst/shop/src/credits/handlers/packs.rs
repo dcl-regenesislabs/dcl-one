@@ -138,6 +138,7 @@ pub async fn create_intent(
     let sku = validate_sku(&sku)?;
     let path = format!("/packs/{}/intent", sku);
     let signer = signer_from(&state, &headers, "post", &path, &original).await?;
+    super::require_card(&state)?;
     let auth_ts = headers
         .get(AUTH_TIMESTAMP_HEADER)
         .and_then(|v| v.to_str().ok())

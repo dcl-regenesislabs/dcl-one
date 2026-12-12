@@ -8,8 +8,13 @@
 //   - a dropdown's field and options press with no highlight, and a slider sounds as it moves.
 // A control says otherwise with `data-ui-sound`: "soft" for the softer press, "press" for a press
 // with no highlight (the buttons of a dense grid or of every chat line), "tab" for a button that
-// selects a page, "menu" for one that opens a menu. `data-ui-sound="off"` silences a control and
-// everything under it. A disabled control, `aria-disabled` included, is silent.
+// selects a page, "menu" for one that opens a menu, "equip" or "unequip" for one that puts an item on or takes it
+// off, "map" for the map's own highlight and click (a marker), "hover" for a highlight alone,
+// where the feature sounds the press itself (a zoom button, which sounds only when the map
+// zooms). `data-ui-sound="off"` silences a control and everything under it. A disabled control,
+// `aria-disabled` included, is silent. Only "close" and "dismiss" are read from a name: a name may
+// be a player's or a creator's text (an item's card is named after the item).
+// A text field marked `data-ui-sound="typing"` (the search fields) sounds as its text changes.
 import type { UiSound } from '@explorer-core/engine/protocol'
 
 const SOUND_ATTR = 'data-ui-sound'
@@ -60,6 +65,14 @@ export function clickSound(target: EventTarget | null): UiSound | null {
       return selected(control) ? null : 'tabSelect'
     case 'menu':
       return control.getAttribute('aria-expanded') === 'true' ? 'buttonPress' : 'contextMenuOpen'
+    case 'equip':
+      return 'backpackEquip'
+    case 'unequip':
+      return 'backpackUnequip'
+    case 'map':
+      return 'mapClick'
+    case 'hover':
+      return null
   }
   // a checkbox already holds the state its click gives it; a toggle row still announces the old one
   if (isCheckbox(control)) return control.checked ? 'toggleOn' : 'toggleOff'
@@ -78,13 +91,14 @@ export function hoverSound(target: EventTarget | null, from: EventTarget | null)
   if (isCheckbox(control) || control.getAttribute('role') === 'option' || control.getAttribute('aria-haspopup') === 'listbox') return null
   // moving between a control's own children is not coming onto it again
   if (from instanceof Node && control.contains(from)) return null
-  return 'buttonHover'
+  return control.getAttribute(SOUND_ATTR) === 'map' ? 'mapHover' : 'buttonHover'
 }
 
-/** The sound of the value at `target` changing: a slider moving. */
+/** The sound of the value at `target` changing: a slider moving, a search field's text. */
 export function changeSound(target: EventTarget | null): UiSound | null {
-  if (!(target instanceof HTMLInputElement) || target.type !== 'range') return null
-  return target.disabled || target.closest(SILENCED) != null ? null : 'sliderStep'
+  if (!(target instanceof HTMLInputElement) || target.disabled || target.closest(SILENCED) != null) return null
+  if (target.type === 'range') return 'sliderStep'
+  return target.getAttribute(SOUND_ATTR) === 'typing' ? 'searchInput' : null
 }
 
 export function uiSoundHandlers(play: (sound: UiSound) => void): {

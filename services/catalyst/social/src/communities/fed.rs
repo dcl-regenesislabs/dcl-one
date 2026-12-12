@@ -44,7 +44,7 @@ pub use feeds::{ChangesQuery, changes, changes_view, snapshot, snapshot_view};
 #[path = "fed_content.rs"]
 mod content;
 #[cfg(test)]
-use content::collect;
+use content::{collect, collect_within};
 pub use content::{gc_content, get_content, put_content, spawn_job};
 use content::{lock_uploads, upload_lock_err, uploaded_body};
 
@@ -3333,7 +3333,19 @@ mod tests {
             .await
             .unwrap();
         }
-        collect(&state).await.unwrap();
+        // An in-flight store writer holds the collector off, and the body stays.
+        let mut writer = pool.begin().await.unwrap();
+        crate::storage::gc::lock_store_shared(&mut writer)
+            .await
+            .unwrap();
+        let report = collect_within(&state, Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert_eq!(report["deferred"], true, "{report}");
+        assert_eq!(report["removed"], 0, "{report}");
+        writer.rollback().await.unwrap();
+        let report = collect(&state).await.unwrap();
+        assert_eq!(report["deferred"], false, "{report}");
         let left: i64 = sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM social.community_contents WHERE content_hash = $1) \
                   + (SELECT count(*) FROM social.community_content_uploads WHERE content_hash = $1)",

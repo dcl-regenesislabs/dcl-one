@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn time_spent_closes_per_chunk_and_on_realm_change() {
         let mut spent = TimeSpent::default();
-        let mut common = SegmentEventCommonExplorerFields::new("s".into(), "1".into(), None);
+        let mut common = SegmentEventCommonExplorerFields::new("s".into(), "1".into(), None, "dev");
         assert!(spent.tick(true, &common, 5.0).is_none());
         common.realm = "https://peer.decentraland.org/".into();
         common.realm_name = Some("main".into());

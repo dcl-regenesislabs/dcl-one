@@ -1343,7 +1343,9 @@ mod tests {
             format!("2-{}", uuid::Uuid::new_v4().simple()),
             "operator-files".to_string(),
         ] {
-            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::create_dir_all(root.join(&name)).unwrap();
+            // Each has an unlocked owner file; only the spool-named ones are a dead process's.
+            std::fs::write(root.join(name).join(".owner"), b"").unwrap();
         }
         let recorder = crate::series::test_support::recorder();
         let _metrics = dcl_metrics::set_default_local_recorder(&recorder);

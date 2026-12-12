@@ -101,6 +101,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
   return (
     <SitesLayout
       active="play"
+      shadeOnScroll
       overlayNav
       headerSurface="overlay"
       footerCopy={sitesFooterCopy[locale]}
@@ -158,7 +159,6 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             title: copy.rituals[ritual.id],
             href: homeEventHref(ritual.eventId),
             image: ritual.image,
-            mobileImage: ritual.mobileImage,
           }))}
         />
         <ComeHangOut

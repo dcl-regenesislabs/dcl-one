@@ -39,7 +39,7 @@ WITH refreshed AS (
   RETURNING k.id, pg_temp.builder_collection_curation_fingerprint(k) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
 SELECT 'collection_curation', id::text, fingerprint FROM refreshed
-ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint;
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;
 
 WITH inserted AS (
   INSERT INTO builder.collection_curations AS k

@@ -14,7 +14,6 @@
   --dcl-navbar-start-gap: var(--dcl-space-12);
   --dcl-navbar-end-gap: var(--dcl-space-24);
   --dcl-navbar-control-padding: 0;
-  --dcl-navbar-balances-display: flex;
   --dcl-navbar-avatar-size: 44px;
   --dcl-navbar-avatar-border: 2px solid rgba(255, 255, 255, 0.5);
   --dcl-navbar-avatar-background: var(--dcl-rarities-mythic);
@@ -41,27 +40,22 @@
   backdrop-filter: saturate(1.8) blur(20px);
   pointer-events: none;
 }
-/* Under a section sub nav (the Shop's, Create's) the bar keeps its light scrim at every width so the violet field shows
-   through, and deepens once the page scrolls, as decentraland.org's Shop and Create bars do. */
+/* The top bar over a page or section backdrop keeps its light scrim at rest and deepens once the page scrolls. */
+.root[data-shade-on-scroll],
 :global([data-site-layout]:has([data-section-subnav])) .root {
   --sites-top-bar-bg: var(--dcl-bg-navbar);
 }
+.root[data-shade-on-scroll][data-scrolled],
 :global(body[data-page-scrolled] [data-site-layout]:has([data-section-subnav])) .root {
   --sites-top-bar-bg: rgba(22, 21, 24, 0.8);
 }
+.root[data-shade-on-scroll]::before,
 :global([data-site-layout]:has([data-section-subnav])) .root::before {
   transition: background 0.25s ease;
 }
 .root[data-transparent]::before {
   background: var(--dcl-transparencies-black-20);
   box-shadow: none;
-}
-/* The landing page signed out, the reference's minimal nav: the logo, the wordmark and Sign in, no sections or menu. */
-.root[data-bare] {
-  --dcl-navbar-menu-button-display: none;
-}
-.wordmark {
-  display: none;
 }
 .menuIcon {
   color: var(--dcl-neutrals-white);
@@ -75,32 +69,40 @@
     --dcl-navbar-start-gap: var(--dcl-space-48);
     --dcl-navbar-avatar-size: 52px;
   }
-  .root[data-bare] {
-    --dcl-navbar-start-gap: var(--dcl-space-16);
-  }
-  .wordmark {
-    display: block;
-    width: 160px;
-    height: 20px;
-  }
-  /* On the landing page the desktop nav floats transparent over the hero, signed out or in. */
-  .root[data-landing]::before {
-    background: transparent;
-    box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
 }
 
 /* The header balances: Credits | Ethereum MANA, Polygon MANA. The NavBar's balance rule splits the Credits from
-   the two MANA balances, which sit together. */
+   the two MANA balances, which sit together. The bar shows them from the NavBar's tablet width up; on a phone they
+   do not fit beside the bell, the avatar and the menu, and the menu drawer lists them. */
 .balances,
 .mana {
   display: flex;
   align-items: center;
   gap: var(--dcl-space-16);
 }
+.balances:empty {
+  display: none;
+}
 .balances > * + * {
   padding-left: var(--dcl-space-16);
   border-left: 1px solid var(--dcl-border-strong);
+}
+/* Below the NavBar's 768px the balances show only in the menu drawer, where they wrap onto a second line rather than
+   push the drawer sideways on the narrowest phones. The bar never wraps them. */
+@media (max-width: 767px) {
+  .balances,
+  .mana {
+    flex-wrap: wrap;
+    row-gap: var(--dcl-space-8);
+  }
+}
+
+.portraitViewer {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.portraitViewer[data-ready] {
+  visibility: visible;
 }

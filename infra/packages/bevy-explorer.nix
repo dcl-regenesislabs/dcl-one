@@ -28,6 +28,9 @@ let
     (root + /library/explorer-core/features/shop/commerceWire.json)
     (root + /library/protocol/proto)
     (root + /library/vendor/rusty_enet)
+    (root + /library/vendor/basisu)
+    # a path crate of the workspace outside it: satellite map tiles, shared with the catalyst node
+    (root + /library/dcl-satellite-tiles)
     (root + "/${explorerDir}/vendor")
     # a path crate of the workspace outside it: the rewrite of a deployed scene (dcl_wasmtime)
     (root + "/${explorerDir}/scene-runtime/scene_rewrite")
@@ -48,7 +51,7 @@ let
   # a derivation.
   inTree = lib.genAttrs [
     "library/vendor/rusty_enet"
-    "${workspaceDir}/vendor/basisu"
+    "library/vendor/basisu"
     "${explorerDir}/vendor/rpc-rust"
     "${explorerDir}/vendor/bevy_dui"
   ] tree;

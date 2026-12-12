@@ -499,6 +499,68 @@ async fn the_nft_owner_items_index_reaches_an_existing_database_with_long_wearab
     db.close().await;
 }
 
+/// A database from before the place catalogue's source and local-upstream
+/// indexes: the migration builds both concurrently, with no step, and a
+/// second migration finds nothing to do.
+#[tokio::test]
+async fn the_place_source_indexes_reach_an_existing_database_concurrently() {
+    let Some(db) = Database::with_schema("").await else {
+        return;
+    };
+    let pool = &db.pool;
+    catalyst_db::apply_schema(pool).await.unwrap();
+    sqlx::raw_sql(
+        "DROP INDEX explore.place_source_fetched_idx; DROP INDEX explore.place_local_upstream_idx; \
+         INSERT INTO explore.place (id, base_position, raw, origin) VALUES \
+           ('derived-0-0', '0,0', '{\"source\": \"content\"}', 'local'), \
+           ('left-upstream', '1,1', '{\"local\": true}', 'upstream');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let changes = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert!(changes.steps.is_empty(), "{:?}", changes.steps);
+    let mut built = changes.built_concurrently.clone();
+    built.sort_by_key(|o| format!("{o:?}"));
+    assert_eq!(
+        built,
+        [
+            schema_migrate::Object::Index("explore.place_local_upstream_idx".into()),
+            schema_migrate::Object::Index("explore.place_source_fetched_idx".into()),
+        ]
+    );
+    let valid: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid IN \
+           (to_regclass('explore.place_source_fetched_idx'), to_regclass('explore.place_local_upstream_idx'))",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(valid, 2);
+    let partial: bool = sqlx::query_scalar(
+        "SELECT indpred IS NOT NULL FROM pg_index \
+         WHERE indexrelid = 'explore.place_source_fetched_idx'::regclass",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(
+        !partial,
+        "place_source_fetched_idx must not be partial: the planner uses an expression's \
+         statistics only from a non-partial index, and without them a node that derives \
+         most scenes reads the derive's primary-key lookups through a partial one"
+    );
+    assert!(
+        schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.close().await;
+}
+
 #[tokio::test]
 async fn pending_builder_terms_acceptance_survives_claim_upgrade_and_replay() {
     let Some(db) = Database::with_schema("").await else {
@@ -814,6 +876,7 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0111_shop_escrow_name_write_ahead",
             "0112_shop_escrow_reclaim_retry",
             "0113_world_admission_redemption",
+            "0114_explore_place_removal_deployer",
             "0115_job_projection_revisions",
             "0116_rate_limit_buckets_unlogged",
             "0117_land_authz_token_rank",
@@ -823,11 +886,18 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0121_shop_land_listing_map_mana",
             "0122_shop_nft_autovacuum",
             "0123_shop_land_listing_geography",
+            "0124_player_report_evidence_namespace",
             "0125_shop_land_listing_minted_at",
             "0126_credits_card_admission",
             "0127_credits_card_evidence",
             "0128_shop_account_listing_legacy_price",
             "0129_content_deleter_queue_any_status",
+            "0130_shop_campaign_content",
+            "0131_onboarding_checkpoints_retired",
+            "0132_land_authz_token_right_time",
+            "0133_blob_handoff_pins_expiry_index",
+            "0134_shop_account_listing_token_right_guard",
+            "0135_shop_land_data_time",
         ])
         .collect();
     let done = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)

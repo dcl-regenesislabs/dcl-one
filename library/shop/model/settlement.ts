@@ -4,7 +4,7 @@
 
 import type { EvmAddress } from "./address";
 import { assetKey, type AssetId, type AssetKind, type ContractRef, type NameLabel } from "./asset";
-import type { ChainId } from "./chain";
+import { nativeGasRequired, type ChainId } from "./chain";
 import type { PaymentMethod, Quote, Reason, WalletGuidance } from "./payment";
 
 export type { MissingFact, PaymentMethod, Quote, Reason, WalletGuidance } from "./payment";
@@ -41,6 +41,27 @@ export const SIGNED_OUT: Session = { kind: "signedOut" };
 
 export function hasWallet(session: Session): boolean {
   return session.kind === "web3";
+}
+
+/**
+ * `Session::pays_mana_on`: whether this session may pay MANA settling on `chainId`. A web3 wallet anywhere; a web2
+ * (managed) account only where the payment is relayed (Polygon, no native gas), since its in-app signer signs EIP-712 data
+ * and holds no gas. For a MANA-only line the route must also be one the relay takes (`present`'s `relayed`). The rule's
+ * half: whether a buyer is OFFERED it is `offersMana`.
+ */
+export function paysManaOn(session: Session, chainId: ChainId): boolean {
+  if (session.kind === "web3") return true;
+  return session.kind === "web2" && !nativeGasRequired(chainId);
+}
+
+/**
+ * Whether this buyer is shown MANA (the MANA equivalent, a MANA payment, Credits and MANA together): a web3 wallet, or
+ * a web2 account that holds MANA (`manaBalance`, on the chain it would pay on, above zero). A web2 account without MANA,
+ * or whose balance isn't known yet, sees Credits only, as before.
+ */
+export function offersMana(session: Session, manaBalance: bigint | null | undefined): boolean {
+  if (session.kind === "web3") return true;
+  return session.kind === "web2" && manaBalance != null && manaBalance > 0n;
 }
 
 export function sessionAccount(session: Session): EvmAddress | null {

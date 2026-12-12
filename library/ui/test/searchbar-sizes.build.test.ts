@@ -159,6 +159,85 @@ describe("when the semi-transparent SearchBar takes Figma's sizes", () => {
   })
 })
 
+describe('when the HUD light SearchBar takes focus', () => {
+  const field = `document.querySelector('[aria-label="Search hud light"]')`
+  const look = () =>
+    evaluate<string>(`(() => {
+      const style = getComputedStyle(${field}.closest('[data-variant="light"]'))
+      // A style of none still reports Chrome's medium width.
+      return style.outlineStyle === 'none'
+        ? 'none'
+        : [style.outlineStyle, style.outlineWidth, style.outlineOffset].join(' ')
+    })()`)
+  const focused = () => evaluate<boolean>(`document.activeElement === ${field}`)
+  const blur = () => evaluate(`document.activeElement?.blur()`)
+  async function click(selector: string) {
+    const at = await evaluate<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    for (const type of ['mousePressed', 'mouseReleased'] as const)
+      await session.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+  }
+  async function tab(shift = false) {
+    for (const type of ['rawKeyDown', 'keyUp'] as const)
+      await session.send('Input.dispatchKeyEvent', {
+        type,
+        key: 'Tab',
+        code: 'Tab',
+        windowsVirtualKeyCode: 9,
+        modifiers: shift ? 8 : 0
+      })
+  }
+
+  it('should draw no ring when a click focuses the field', async () => {
+    await blur()
+    await click('[aria-label="Search hud light"]')
+    expect(await focused()).toBe(true)
+    expect(await look()).toBe('none')
+  })
+
+  it('should draw the 2px ring when Tab focuses the field', async () => {
+    await blur()
+    await evaluate(
+      `[...document.querySelectorAll('button')].find(b => b.textContent === 'Before hud light').focus()`
+    )
+    await tab()
+    expect(await focused()).toBe(true)
+    expect(await look()).toBe('solid 2px 2px')
+  })
+
+  it('should draw the ring when Tab brings focus back after a click', async () => {
+    await blur()
+    await click('[aria-label="Search hud light"]')
+    expect(await look()).toBe('none')
+    await tab()
+    expect(await focused()).toBe(false)
+    await tab(true)
+    expect(await focused()).toBe(true)
+    expect(await look()).toBe('solid 2px 2px')
+  })
+
+  it('should keep an edge, and an outline on a clicked focus, in forced colours, where its fill is dropped', async () => {
+    await session.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'forced-colors', value: 'active' }]
+    })
+    try {
+      await blur()
+      expect(await look()).toBe('solid 1px -1px')
+      await click('[aria-label="Search hud light"]')
+      expect(await look()).toBe('solid 2px 0px')
+      await tab(true)
+      await tab()
+      expect(await focused()).toBe(true)
+      expect(await look()).toBe('solid 2px 0px')
+    } finally {
+      await blur()
+      await session.send('Emulation.setEmulatedMedia', { features: [] })
+    }
+  })
+})
+
 describe('when a responsive semi-transparent SearchBar is drawn at a desktop and at a phone width', () => {
   it.each([
     [1440, { height: 42, icon: 24 }],

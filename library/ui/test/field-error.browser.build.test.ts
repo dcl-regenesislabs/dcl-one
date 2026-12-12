@@ -14,7 +14,7 @@ type ErrorLine = {
 }
 
 // The icon's size and the height of one message line on each surface.
-const surfaces = { web: { icon: 16, line: 21 }, explorer: { icon: 15, line: 17 } }
+const surfaces = { web: { icon: 16, line: 21 }, explorer: { icon: 16, line: 20 } }
 
 async function at(width: number) {
   const errorStart = b.session.runtimeErrors.length

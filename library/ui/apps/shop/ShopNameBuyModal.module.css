@@ -1,124 +1,299 @@
-.card:is(dialog, [role='dialog']) {
-  --ink-6: var(--dcl-text-secondary-on-brand);
-  box-sizing: border-box;
-  min-width: 0;
-  background: var(--dcl-brand-purple);
-}
-
-.option,
-.packs label {
-  display: grid;
-  gap: var(--dcl-space-4) var(--dcl-space-8);
-  align-content: start;
-  align-items: baseline;
-  padding: var(--dcl-space-12);
-  border: 1px solid var(--dcl-transparencies-white-40);
-  border-radius: var(--dcl-radius-md);
-  background: var(--dcl-bg-surface-brand);
-  cursor: pointer;
-}
-
-.option {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-
-.option small {
-  grid-column: 2 / -1;
-  color: var(--dcl-text-secondary-on-brand);
-  font-size: var(--dcl-font-size-body-xs);
-}
-
-.option small[data-tone='warn'],
-.shortfall {
-  color: var(--dcl-feedback-warning);
-}
-
-.option:has(:checked),
-.packs label:has(:checked) {
-  border-color: var(--dcl-text-on-action);
-}
-
-.option input,
-.packs input {
-  appearance: none;
-  align-self: start;
-  box-sizing: border-box;
-  width: var(--dcl-space-16);
-  height: var(--dcl-space-16);
-  margin: 2px 0 0;
-  border: 2px solid var(--dcl-text-secondary-on-brand);
-  border-radius: 50%;
-  cursor: pointer;
-}
-
-.option input:checked,
-.packs input:checked {
-  border-color: var(--dcl-text-on-action);
-  background: radial-gradient(circle, var(--dcl-text-on-action) 0 45%, transparent 50%);
-}
-
-.option input:focus-visible,
-.packs input:focus-visible {
-  outline: none;
-}
-
-.option:has(:focus-visible),
-.packs label:has(:focus-visible) {
-  outline: 2px solid var(--dcl-text-on-action);
-  outline-offset: 2px;
-}
-
-@media (forced-colors: active) {
-  .option input,
-  .packs input {
-    appearance: auto;
+@layer dcl.reset, dcl.foundations, dcl.components;
+/* The NAME purchase dialog (NameBuyModal) on the shop purchase modal (Modal layout="purchase"), as Figma's
+   shop-purchase-modal type=name draws its steps: the content is a column 24px apart. Confirm holds the cart-item, the
+   "Confirm NAME" box (Transparencies/Black 20, radius/md, 16px of padding, 12px apart: body/md-strong, then body/md in
+   text/secondary-on-brand, then the field) and the payment rows 8px apart, which a phone (below 600px) moves above
+   the box. Completing centres the 48px logo over the heading/4 line and the progress bar (24px of padding, 32 under).
+   Purchase complete centres the 150px NAME card over the centred body/md line. Buy Credits and Credits added, the
+   packs step's two frames, are at the end. */
+@layer dcl.components {
+  .balance {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    color: var(--dcl-text-secondary-on-brand);
   }
-}
 
-.topUp {
-  display: grid;
-  gap: var(--dcl-space-12);
-  min-width: 0;
-  padding: var(--dcl-space-12);
-  border-radius: var(--dcl-radius-md);
-  background: var(--dcl-bg-surface-brand);
-}
+  .titleFocus:focus {
+    outline: none;
+  }
 
-.packs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--dcl-space-8);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
+  .steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-24);
+    min-width: 0;
+  }
 
-.packs legend {
-  padding: 0;
-  margin-bottom: var(--dcl-space-8);
-  font-weight: 600;
-}
+  .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-24);
+    min-width: 0;
+    margin: 0;
+  }
 
-.packs label {
-  grid-template-columns: auto minmax(0, 1fr);
-  font-size: var(--dcl-font-size-body-sm);
-  overflow-wrap: anywhere;
-}
+  .noPrice {
+    composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
+  }
 
-.packs label > span,
-.packs em {
-  grid-column: 2;
-}
+  .confirmBox {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-12);
+    padding: var(--dcl-space-16);
+    border-radius: var(--dcl-radius-md);
+    background: var(--dcl-transparencies-black-20);
+  }
 
-.packs em {
-  color: var(--dcl-feedback-success-subtle);
-  font-size: var(--dcl-font-size-body-xs);
-  font-style: normal;
-}
+  .confirmTitle {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+  }
 
-@media (max-width: 359px) {
+  .confirmText {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    overflow-wrap: anywhere;
+  }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-8);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-8);
+  }
+
+  /* A phone draws the rows above the confirmation; the DOM keeps the desktop order, which a reader follows. */
+  @media (max-width: 599.95px) {
+    .rows {
+      order: 1;
+    }
+
+    .confirmBox {
+      order: 2;
+    }
+
+    .notes {
+      order: 3;
+    }
+  }
+
+  .completing {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-24);
+    align-items: center;
+    padding: var(--dcl-space-24) var(--dcl-space-24) var(--dcl-space-32);
+  }
+
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-8);
+    align-items: stretch;
+    align-self: stretch;
+  }
+
+  .statusLine {
+    composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    text-align: center;
+  }
+
+  .statusLine:focus {
+    outline: none;
+  }
+
+  /* The bare 10px bar: no room for a value label, which this step doesn't show. */
+  .progress > .bar {
+    align-self: stretch;
+    min-height: 0;
+  }
+
+  .note {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    text-align: center;
+  }
+
+  .done {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-24);
+    align-items: center;
+  }
+
+  /* The item-card at 150px, with its Shadow layer (the shop card's, at the 60% the success frame draws) peeking 7px
+     under it. */
+  .doneArt {
+    position: relative;
+    width: 150px;
+    height: 150px;
+  }
+
+  .doneArt::before {
+    position: absolute;
+    right: var(--dcl-space-4);
+    bottom: -7px;
+    left: var(--dcl-space-4);
+    height: 21px;
+    background: url('../../assets/thumb-shadow.svg') center / 100% 100% no-repeat;
+    content: '';
+    opacity: 0.6;
+  }
+
+  .doneText {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    text-align: center;
+  }
+
+  /* The transaction opens in a new tab: the mark after the text says so, and the hidden hint reads it out. The mark is
+     centred on the text's line, so the link keeps its height. */
+  .txLink {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    color: var(--dcl-text-primary);
+  }
+
+  .txLinkMark {
+    flex: none;
+  }
+
+  .txLinkHint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* The success actions: on a desktop the Modal's row lays them out; a phone stacks them at full width with ASSIGN TO
+     AVATAR on top, as drawn, while Tab and reading keep MY ITEMS first. */
+  .doneActions {
+    display: contents;
+  }
+
+  @media (max-width: 599.95px) {
+    .doneActions {
+      display: flex;
+      flex-direction: column-reverse;
+      gap: var(--dcl-space-12);
+    }
+  }
+
+  /* Buy Credits (4680:84689; phone 4697:104942): the warning alert with Learn more at the end of its text, the
+     credits-packs two to a row space/12 apart (on a phone too), and the Total row: body/md-strong "Total" against the
+     price md and "$X USD" in body/md text/secondary-on-brand, space/8 apart. The step's parts are space/32 apart. */
+  .packsStep {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-32);
+    min-width: 0;
+  }
+
+  .learnMore {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .packs {
-    grid-template-columns: minmax(0, 1fr);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--dcl-space-12);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .total {
+    display: flex;
+    gap: var(--dcl-space-8);
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+  }
+
+  .totalLabel {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+  }
+
+  .totalAmount {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--dcl-space-8);
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .totalUsd {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary-on-brand);
+    white-space: nowrap;
+  }
+
+  /* Credits added (4680:85971; phone 4697:105446): the 120px Credits item-card, with the Shadow layer the purchase's
+     card has, over the centred body/md line, space/16 apart. */
+  .added {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-16);
+    align-items: center;
+  }
+
+  .addedArt {
+    position: relative;
+    width: 120px;
+    height: 120px;
+  }
+
+  .addedArt::before {
+    position: absolute;
+    right: 5px;
+    bottom: -7px;
+    left: 5px;
+    height: 21px;
+    background: url('../../assets/thumb-shadow.svg') center / 100% 100% no-repeat;
+    content: '';
+    opacity: 0.6;
+  }
+
+  /* DONE at the content's full width, as drawn: the Modal centres a lone action at 240px, and this wrapper, with no box
+     of its own, leaves the button as the row's one cell, which spans it. */
+  .addedAction {
+    display: contents;
   }
 }

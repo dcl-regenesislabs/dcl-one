@@ -327,7 +327,20 @@ impl Parser<'_> {
 
     fn string(&mut self) -> Result<String> {
         self.i += 1;
-        let mut out = String::new();
+        let run_start = self.i;
+        while self.i < self.b.len() {
+            let c = self.b[self.i];
+            if c == b'"' {
+                let s = self.s[run_start..self.i].to_owned();
+                self.i += 1;
+                return Ok(s);
+            }
+            if c == b'\\' || c < 0x20 {
+                break;
+            }
+            self.i += 1;
+        }
+        let mut out = String::from(&self.s[run_start..self.i]);
         loop {
             let Some(c) = self.peek() else {
                 bail!("unterminated string");
@@ -358,9 +371,15 @@ impl Parser<'_> {
                 }
                 0x00..=0x1f => bail!("raw control character in string at byte {}", self.i),
                 _ => {
-                    let ch = self.s[self.i..].chars().next().expect("valid utf8");
-                    out.push(ch);
-                    self.i += ch.len_utf8();
+                    let start = self.i;
+                    while self.i < self.b.len() {
+                        let b = self.b[self.i];
+                        if b == b'"' || b == b'\\' || b < 0x20 {
+                            break;
+                        }
+                        self.i += 1;
+                    }
+                    out.push_str(&self.s[start..self.i]);
                 }
             }
         }
@@ -408,7 +427,7 @@ impl Parser<'_> {
 
 pub fn stringify(v: &JsValue) -> Result<String> {
     let mut out = String::new();
-    write_with(v, &mut out, &format_number)?;
+    write_with(v, &mut out, &write_number)?;
     Ok(out)
 }
 
@@ -417,12 +436,12 @@ pub fn stringify(v: &JsValue) -> Result<String> {
 pub(crate) fn write_with(
     v: &JsValue,
     out: &mut String,
-    num: &dyn Fn(f64) -> Result<String>,
+    num: &dyn Fn(f64, &mut String) -> Result<()>,
 ) -> Result<()> {
     match v {
         JsValue::Null => out.push_str("null"),
         JsValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        JsValue::Number(n) => out.push_str(&num(*n)?),
+        JsValue::Number(n) => num(*n, out)?,
         JsValue::String(s) => write_string(s, out),
         JsValue::Array(items) => {
             out.push('[');
@@ -436,13 +455,31 @@ pub(crate) fn write_with(
         }
         JsValue::Object(entries) => {
             out.push('{');
-            for (idx, (k, val)) in ordered_entries(entries).into_iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
+            let mut has_indexed = false;
+            for (k, _) in entries {
+                if array_index(k).is_some() {
+                    has_indexed = true;
+                    break;
                 }
-                write_string(k, out);
-                out.push(':');
-                write_with(val, out, num)?;
+            }
+            if !has_indexed {
+                for (idx, (k, val)) in entries.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    write_string(k, out);
+                    out.push(':');
+                    write_with(val, out, num)?;
+                }
+            } else {
+                for (idx, (k, val)) in ordered_entries(entries).into_iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    write_string(k, out);
+                    out.push(':');
+                    write_with(val, out, num)?;
+                }
             }
             out.push('}');
         }
@@ -453,14 +490,21 @@ pub(crate) fn write_with(
 /// The canonical array index a key spells, if any (`"0"`..`"4294967294"`,
 /// no leading zero, no sign).
 pub(crate) fn array_index(k: &str) -> Option<u32> {
-    if k.is_empty() || k.len() > 10 || !k.bytes().all(|b| b.is_ascii_digit()) {
+    let bytes = k.as_bytes();
+    if bytes.is_empty() || bytes.len() > 10 {
         return None;
     }
-    if k.len() > 1 && k.starts_with('0') {
+    if bytes.len() > 1 && bytes[0] == b'0' {
         return None;
     }
-    let n: u64 = k.parse().ok()?;
-    u32::try_from(n).ok().filter(|&n| n != u32::MAX)
+    let mut acc: u64 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + u64::from(b - b'0');
+    }
+    u32::try_from(acc).ok().filter(|&n| n != u32::MAX)
 }
 
 /// `for...in` order: array indices ascending, then the rest in insertion order.
@@ -477,12 +521,14 @@ pub(crate) fn ordered_entries<T>(entries: &[(String, T)]) -> Vec<&(String, T)> {
     indexed.into_iter().map(|(_, e)| e).chain(rest).collect()
 }
 
-fn format_number(v: f64) -> Result<String> {
+fn write_number(v: f64, out: &mut String) -> Result<()> {
     if !v.is_finite() {
-        return Ok("null".to_string());
+        out.push_str("null");
+        return Ok(());
     }
     if v == 0.0 {
-        return Ok("0".to_string());
+        out.push('0');
+        return Ok(());
     }
     let a = v.abs();
     if !(1e-6..1e21).contains(&a) {
@@ -490,26 +536,38 @@ fn format_number(v: f64) -> Result<String> {
             "number {v:e} requires ECMAScript exponent formatting (unsupported for entity parity)"
         );
     }
-    Ok(format!("{v}"))
+    use std::fmt::Write as _;
+    let _ = write!(out, "{v}");
+    Ok(())
 }
 
 pub(crate) fn write_string(s: &str, out: &mut String) {
     out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                use std::fmt::Write;
-                write!(out, "\\u{:04x}", c as u32).expect("write to string");
+    let bytes = s.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'"' || b == b'\\' || b < 0x20 {
+            if i > start {
+                out.push_str(&s[start..i]);
             }
-            c => out.push(c),
+            match b {
+                b'"' => out.push_str("\\\""),
+                b'\\' => out.push_str("\\\\"),
+                0x08 => out.push_str("\\b"),
+                0x0c => out.push_str("\\f"),
+                b'\n' => out.push_str("\\n"),
+                b'\r' => out.push_str("\\r"),
+                b'\t' => out.push_str("\\t"),
+                _ => {
+                    use std::fmt::Write as _;
+                    let _ = write!(out, "\\u{:04x}", b);
+                }
+            }
+            start = i + 1;
         }
+    }
+    if start < bytes.len() {
+        out.push_str(&s[start..]);
     }
     out.push('"');
 }

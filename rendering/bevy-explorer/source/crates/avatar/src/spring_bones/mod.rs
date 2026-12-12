@@ -4,14 +4,20 @@
 //! chains are found when it is built and kept on it as [`SpringChains`], so a rebuilt avatar
 //! starts with fresh ones and a removed avatar takes its own with it.
 
+use std::sync::Arc;
+
 use bevy::{
     ecs::system::ParamSet,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    transform::helper::TransformHelper,
+    transform::{helper::TransformHelper, TransformSystem},
 };
-use collectibles::spring_bones::{SpringBoneModel, SpringBoneParams};
+use collectibles::{
+    spring_bones::{SpringBoneModel, SpringBoneParams},
+    wearables::WearableUrn,
+};
 use common::{
+    anim_last_system,
     sets::PostUpdateSets,
     structs::{AppConfig, PlayerTeleported, PrimaryCamera, PrimaryUser},
 };
@@ -36,6 +42,15 @@ impl Plugin for SpringBonesPlugin {
             .init_resource::<SpringStepper>()
             // comms registers it in the Explorer; an app without comms still runs the system
             .add_event::<PlayerTeleported>()
+            // the swing is solved from the bones this frame's animation posed, and written before
+            // the transforms propagate. The Explorer's set chain (scene_runner's
+            // `TransformAndParentPlugin`) says the same; an app without it still gets the order
+            .configure_sets(
+                PostUpdate,
+                PostUpdateSets::SpringBones
+                    .after(anim_last_system!())
+                    .before(TransformSystem::TransformPropagate),
+            )
             .add_systems(
                 PostUpdate,
                 simulate_spring_bones.in_set(PostUpdateSets::SpringBones),
@@ -56,6 +71,8 @@ pub struct SpringChain {
     pub anchor: Entity,
     /// from the anchor outwards, each the child of the one before it
     pub joints: Vec<SpringJoint>,
+    /// the wearable the chain's bones belong to, shared by its chains
+    pub source: Arc<ChainSource>,
 }
 
 #[derive(Debug)]
@@ -64,11 +81,50 @@ pub struct SpringJoint {
     pub params: SpringBoneParams,
     /// the bone's local rotation as the wearable was authored, which it returns to
     pub rest_rotation: Quat,
+    /// the bone's place in its wearable's skin ([`ChainSource`])
+    pub skin_ix: usize,
+}
+
+/// The wearable a build's chains came from: its urn, and the joints of its skins (each one's name
+/// and its parent's place) that the chains' parameters were resolved along.
+#[derive(Debug, Default)]
+pub struct ChainSource {
+    pub wearable: Option<WearableUrn>,
+    skin: Vec<(String, Option<usize>)>,
+}
+
+impl ChainSource {
+    /// A wearable's skin as each joint's name and its parent's place in the list.
+    pub fn new(wearable: Option<WearableUrn>, skin: Vec<(String, Option<usize>)>) -> Self {
+        Self { wearable, skin }
+    }
+
+    /// The parameters `params` give the joint at `skin_ix`, resolved as a wearable's declared ones
+    /// are when it is built: the bone's own entry, else that of the nearest joint above it that
+    /// has one, else the default.
+    pub fn params(&self, skin_ix: usize, params: Option<&SpringBoneModel>) -> SpringBoneParams {
+        chains::resolve_along(
+            self.skin.len(),
+            |ix| {
+                self.skin
+                    .get(ix)
+                    .map(|(name, parent)| (name.as_str(), *parent))
+            },
+            skin_ix,
+            params,
+        )
+    }
 }
 
 /// The fixed steps of this frame, shared by every chain.
 #[derive(Resource, Default)]
 pub struct SpringStepper(Stepper);
+
+/// On the camera that ranks avatars in an app whose camera is not a [`PrimaryCamera`]: the avatar
+/// preview's, which takes none of the Explorer's camera and highlight behaviour. A
+/// `PrimaryCamera`, where there is one, ranks them instead.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct SpringBonesCamera;
 
 /// On an avatar whose chains are being simulated. Removed, with the bones back at rest, when the
 /// avatar is no longer among the simulated ones.
@@ -269,6 +325,7 @@ fn simulate_spring_bones(
     >,
     owners: Query<(&GlobalTransform, Has<PrimaryUser>)>,
     camera: Query<&GlobalTransform, With<PrimaryCamera>>,
+    ranking_camera: Query<&GlobalTransform, (With<SpringBonesCamera>, Without<PrimaryCamera>)>,
     // poses are read for every avatar before any rotation is written
     mut transforms: ParamSet<(
         (TransformHelper, Query<(&Transform, &ChildOf)>),
@@ -278,7 +335,10 @@ fn simulate_spring_bones(
     mut writes: Local<Vec<(Entity, Quat)>>,
 ) {
     let teleported = teleports.read().count() > 0;
-    let camera = camera.single().ok();
+    let camera = camera
+        .single()
+        .ok()
+        .or_else(|| ranking_camera.single().ok());
 
     ranked.clear();
     if config.graphics.spring_bones {
@@ -413,8 +473,10 @@ fn simulate_spring_bones(
 /// The chains of one wearable, from the joints of its skins as loaded, each joint once.
 /// `body_bone` gives the body's bone for a wearable joint that names one, and `rest_rotation` a
 /// joint's local rotation as authored. A chain off a bone the body lacks is left out, with the
-/// chains that branch from it.
+/// chains that branch from it. The chains carry `wearable` and the skin they were resolved along
+/// ([`ChainSource`]).
 pub fn wearable_chains(
+    wearable: Option<WearableUrn>,
     joints: &[Entity],
     nodes: &Query<(&Name, &ChildOf)>,
     body_bone: impl Fn(Entity) -> Option<Entity>,
@@ -443,10 +505,22 @@ pub fn wearable_chains(
         })
         .collect();
 
+    let planned = plan_chains(&skin, params);
+    let source = Arc::new(ChainSource {
+        wearable,
+        skin: if planned.is_empty() {
+            Vec::new()
+        } else {
+            skin.iter()
+                .map(|joint| (joint.name.to_owned(), joint.parent))
+                .collect()
+        },
+    });
+
     // the joints of the chains kept so far, which a later chain may branch from
     let mut kept = HashSet::new();
     let mut chains = Vec::new();
-    for chain in plan_chains(&skin, params) {
+    for chain in planned {
         let anchor = if skin[chain.anchor].avatar_bone {
             body_bone(joints[chain.anchor])
         } else {
@@ -473,8 +547,10 @@ pub fn wearable_chains(
                     entity: joints[ix],
                     params,
                     rest_rotation: rest_rotation(joints[ix]).unwrap_or(Quat::IDENTITY),
+                    skin_ix: ix,
                 })
                 .collect(),
+            source: source.clone(),
         });
     }
     chains
@@ -495,19 +571,86 @@ mod tests {
     #[derive(Resource, Default)]
     struct Planned(Vec<SpringChain>);
 
+    /// the wearable and the declared parameters `plan` builds with, when the test sets them
+    #[derive(Resource, Default)]
+    struct Declared(Option<WearableUrn>, Option<SpringBoneModel>);
+
     fn plan(
         skin: Res<Skin>,
+        declared: Option<Res<Declared>>,
         nodes: Query<(&Name, &ChildOf)>,
         transforms: Query<&Transform>,
         mut planned: ResMut<Planned>,
     ) {
+        let declared = declared.as_deref();
         planned.0 = wearable_chains(
+            declared.and_then(|declared| declared.0.clone()),
             &skin.joints,
             &nodes,
             |joint| (joint == skin.wearable_head).then_some(skin.body_head),
             |joint| transforms.get(joint).map(|t| t.rotation).ok(),
-            None,
+            declared.and_then(|declared| declared.1.as_ref()),
         );
+    }
+
+    #[test]
+    fn chains_carry_their_wearable_and_resolve_other_params_as_the_build_does() {
+        let mut world = World::new();
+        let body_head = world.spawn(Name::new("Avatar_Head")).id();
+        let armature = world.spawn(Name::new("Armature")).id();
+        let wearable_head = world
+            .spawn((Name::new("Avatar_Head"), ChildOf(armature)))
+            .id();
+        let hair_01 = world
+            .spawn((Name::new("Hair_01"), ChildOf(wearable_head)))
+            .id();
+        let hair_02 = world.spawn((Name::new("Hair_02"), ChildOf(hair_01))).id();
+        world.insert_resource(Skin {
+            joints: vec![wearable_head, hair_01, hair_02],
+            body_head,
+            wearable_head,
+        });
+        world.init_resource::<Planned>();
+        let urn = WearableUrn::new("urn:decentraland:off-chain:base-avatars:preview-hair").unwrap();
+        let stiff = |stiffness| SpringBoneParams {
+            stiffness,
+            ..default()
+        };
+        let model = |entries: &[(&str, f32)]| -> SpringBoneModel {
+            entries
+                .iter()
+                .map(|(name, stiffness)| (name.to_string(), stiff(*stiffness)))
+                .collect()
+        };
+        // a head entry for the first bone, the second bone's own
+        let other = model(&[("Avatar_Head", 2.0), ("Hair_02", 3.0)]);
+
+        world.insert_resource(Declared(
+            Some(urn.clone()),
+            Some(model(&[("Hair_01", 1.0)])),
+        ));
+        world.run_system_once(plan).unwrap();
+        let declared = std::mem::take(&mut world.resource_mut::<Planned>().0);
+        world.insert_resource(Declared(None, Some(other.clone())));
+        world.run_system_once(plan).unwrap();
+        let built_with_other = &world.resource::<Planned>().0;
+
+        assert_eq!(declared[0].source.wearable.as_ref(), Some(&urn));
+        assert_eq!(declared[0].joints[0].params, stiff(1.0));
+        // the declared chain's source gives what a build with the other params gives
+        let resolved: Vec<_> = declared[0]
+            .joints
+            .iter()
+            .map(|joint| declared[0].source.params(joint.skin_ix, Some(&other)))
+            .collect();
+        let built: Vec<_> = built_with_other[0]
+            .joints
+            .iter()
+            .map(|j| j.params)
+            .collect();
+        assert_eq!(resolved, built);
+        assert_eq!(resolved, [stiff(2.0), stiff(3.0)]);
+        assert_eq!(declared[0].source.params(0, None), chains::DEFAULT_PARAMS);
     }
 
     #[test]
@@ -612,6 +755,64 @@ mod tests {
         assert!(world.resource::<Planned>().0.is_empty());
     }
 
+    mod ordering {
+        use bevy::ecs::schedule::{NodeId, ScheduleGraph};
+
+        use super::*;
+
+        /// the node of the set whose debug name `matches` accepts
+        fn set_node(graph: &ScheduleGraph, matches: impl Fn(&str) -> bool) -> Option<NodeId> {
+            graph
+                .system_sets()
+                .find(|(_, set, _)| matches(&format!("{set:?}")))
+                .map(|(id, _, _)| id)
+        }
+
+        /// whether `app`'s PostUpdate runs the spring-bone set after the last animation system
+        /// and before the transforms propagate, once its schedule is built
+        fn spring_bones_ordered(app: &mut App) -> (bool, bool) {
+            let world = app.world_mut();
+            let mut schedule = world
+                .resource_mut::<Schedules>()
+                .remove(PostUpdate)
+                .unwrap();
+            // a cycle or a conflicting order fails here
+            schedule.initialize(world).unwrap();
+            let graph = schedule.graph();
+            let spring = set_node(graph, |name| name == "SpringBones").unwrap();
+            let edge = |from: Option<NodeId>, to: Option<NodeId>| {
+                from.zip(to)
+                    .is_some_and(|(from, to)| graph.dependency().graph().contains_edge(from, to))
+            };
+            let animation = set_node(graph, |name| name.contains("expire_completed_transitions"));
+            let propagate = set_node(graph, |name| name == "TransformPropagate");
+            (edge(animation, Some(spring)), edge(Some(spring), propagate))
+        }
+
+        #[test]
+        fn the_plugin_orders_the_set_after_the_animation_and_before_propagation() {
+            // an app with the avatar renderer and none of the scene runner
+            let mut app = App::new();
+            app.add_plugins(SpringBonesPlugin);
+            assert_eq!(spring_bones_ordered(&mut app), (true, true));
+        }
+
+        // the scene runner comes with the Explorer's part of the crate
+        #[cfg(feature = "explorer")]
+        #[test]
+        fn the_scene_runners_ordering_of_the_same_set_builds_with_it() {
+            let mut app = App::new();
+            app.init_resource::<scene_runner::SceneLoopSchedule>()
+                .init_resource::<scene_runner::update_world::CrdtExtractors>()
+                .add_plugins((
+                    SpringBonesPlugin,
+                    scene_runner::update_world::transform_and_parent::TransformAndParentPlugin,
+                ));
+            // no cycle, and the same two constraints
+            assert_eq!(spring_bones_ordered(&mut app), (true, true));
+        }
+    }
+
     mod simulation {
         use super::*;
         use std::time::Duration;
@@ -662,12 +863,14 @@ mod tests {
                 entity,
                 params: chains::DEFAULT_PARAMS,
                 rest_rotation: Quat::IDENTITY,
+                skin_ix: 0,
             };
             world
                 .entity_mut(model)
                 .insert(SpringChains(vec![SpringChain {
                     anchor,
                     joints: vec![joint(first), joint(second)],
+                    source: default(),
                 }]));
             (model, [first, second])
         }
@@ -749,7 +952,9 @@ mod tests {
                         entity: fork,
                         params: chains::DEFAULT_PARAMS,
                         rest_rotation: Quat::IDENTITY,
+                        skin_ix: 0,
                     }],
+                    source: default(),
                 });
 
             swing_avatar(&mut app, &avatar, from);
@@ -795,6 +1000,33 @@ mod tests {
                 ));
 
             app.update();
+        }
+
+        #[test]
+        fn without_a_primary_camera_the_marked_camera_ranks_avatars() {
+            let rank = |marked: bool| {
+                let mut app = App::new();
+                let mut config = AppConfig::default();
+                config.graphics.spring_bones = true;
+                app.insert_resource(config)
+                    .init_resource::<Time>()
+                    .init_resource::<SpringStepper>()
+                    .add_event::<PlayerTeleported>()
+                    .add_systems(Update, simulate_spring_bones);
+                // at the origin, looking down -z, and no `PrimaryCamera`
+                let camera = app.world_mut().spawn(GlobalTransform::IDENTITY).id();
+                if marked {
+                    app.world_mut().entity_mut(camera).insert(SpringBonesCamera);
+                }
+                let ahead = spawn_avatar(&mut app, Vec3::NEG_Z * 2.0);
+                let behind = spawn_avatar(&mut app, Vec3::Z * 2.0);
+                tick(&mut app, FRAME);
+                (simulated(&app, &ahead), simulated(&app, &behind))
+            };
+
+            assert_eq!(rank(true), (true, false));
+            // no camera to rank by: nothing is simulated
+            assert_eq!(rank(false), (false, false));
         }
 
         #[test]

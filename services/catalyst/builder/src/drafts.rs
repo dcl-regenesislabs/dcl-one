@@ -312,6 +312,43 @@ impl ItemsComponent {
     pub async fn open_file(&self, read: &FileRead) -> Result<Option<OpenedContent>, ApiError> {
         self.blobs.open(read.hash()).await.map_err(ApiError::from)
     }
+
+    /// The body of the file `opened` by [`open_file`](Self::open_file): `range`, or the whole
+    /// file after `consumed`. Read whole when small, else streamed under a pin of the
+    /// item-files tree that lives as long as the body, so the collector on another process
+    /// does not cut it. `None` when the file is gone; 503 when no pin could be taken.
+    pub async fn file_body(
+        &self,
+        read: &FileRead,
+        opened: OpenedContent,
+        consumed: bytes::Bytes,
+        range: Option<(u64, u64)>,
+    ) -> Result<Option<axum::body::Body>, ApiError> {
+        use crate::storage::gc::{GcError, handoff::Served};
+
+        let served = self
+            .pins
+            .body(
+                &self.pool,
+                &self.blobs,
+                read.hash(),
+                opened,
+                consumed,
+                range,
+            )
+            .await;
+        match served {
+            Ok(Served::Body(body)) => Ok(Some(body)),
+            Ok(Served::Gone) => Ok(None),
+            Err(GcError::Store(error)) => Err(error.into()),
+            Err(error) => {
+                tracing::warn!(hash = read.hash(), %error, "no stream pin; the file is not served");
+                Err(ApiError::service_unavailable(
+                    "the file cannot be served right now; retry",
+                ))
+            }
+        }
+    }
 }
 
 #[cfg(test)]

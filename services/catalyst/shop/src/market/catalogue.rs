@@ -853,9 +853,20 @@ pub async fn preflight(
     needs: &[Mirror],
     scope: Option<Network>,
 ) -> Result<CatalogueRead, Response> {
-    open(state, purpose, needs, scope, Access::ReadOnly)
+    preflight_checked(state, purpose, needs, scope)
         .await
         .map_err(Refusal::into_response)
+}
+
+/// [`preflight`] with the gate's [`Refusal`] itself, for a caller with no
+/// response to send that tells a refused source from a read that failed.
+pub(crate) async fn preflight_checked(
+    state: &MarketplaceState,
+    purpose: Purpose,
+    needs: &[Mirror],
+    scope: Option<Network>,
+) -> Result<CatalogueRead, Refusal> {
+    open(state, purpose, needs, scope, Access::ReadOnly).await
 }
 
 /// The catalogue refuses a profile read ([`profile_preflight`]).

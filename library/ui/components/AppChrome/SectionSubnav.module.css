@@ -11,13 +11,32 @@
   background: var(--section-field);
 }
 
+/* The wash and its blur sit on a layer behind the bar's content, not on the bar: an element with a backdrop-filter is
+   a backdrop root, so a menu inside the bar (the Shop's search suggestions) could blur only the bar, and the page under
+   the menu would show through sharp. The layer reaches under the bottom border, as the bar's own background did, and
+   draws the border itself: it paints over the bar's own, which keeps the bar's height and stays transparent. */
 .wash {
+  isolation: isolate;
+  border-bottom: 1px solid transparent;
+}
+/* The layer's box. Without specificity, so a caller's own position (the Shop's relative, Create's sticky) wins whatever
+   order the sheets load in. */
+:where(.wash) {
+  position: relative;
+}
+.wash::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -1px;
+  z-index: -1;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.3);
   background: var(--dcl-transparencies-black-20);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+  pointer-events: none;
   transition: background 0.25s ease;
 }
-.wash[data-scrolled] {
+.wash[data-scrolled]::before {
   background: var(--dcl-transparencies-black-60);
 }

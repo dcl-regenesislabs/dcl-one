@@ -190,8 +190,10 @@ fn constants_current(row: &sqlx::postgres::PgRow) -> bool {
 }
 
 /// An on-sale page the projection serves that the exact reader answered:
-/// counted by reason and page (`account`, an owner's; `listed`, every
-/// seller's) in `catalyst_account_listing_exact_reads_total`, logged at debug
+/// counted by reason and page in `catalyst_account_listing_exact_reads_total`
+/// (`account`, an owner's page; `listed`, every seller's; `catalog`, a v1
+/// catalogue page fetch that read the legacy book: once per fetch, not per
+/// request, and a page the cache answers counts nothing), logged at debug
 /// only, since every such page takes it while the rows are not served.
 pub(super) struct Fallback(pub &'static str, pub &'static str, pub Instant);
 impl Drop for Fallback {
@@ -612,18 +614,37 @@ fn page_sql(wide: bool) -> String {
 /// - it selects `kind`, which no covering index holds;
 /// - it filters on the row's own columns only, below `OFFSET 0`, and the
 ///   offer probe applies above it. Costed inside the scan, the probe made a
-///   bitmap scan of the whole page index look cheaper.
+///   bitmap scan of the whole page index look cheaper. The joined shape's
+///   signers join above it too: joined below it, on the plan test's rows, a
+///   custom plan at 10,000 signers merged on the seller, reading the table
+///   by its seller index at `random_page_cost` 1.1.
 ///
 /// `every_sellers_page_reads_the_table_by_one_sequential_scan` asserts the
 /// plan and catches the first reason (a covering index, `kind_code` for
 /// `kind`). Its rows don't make the planner cost the probe into an index
 /// scan, so the `OFFSET 0` fence rests on the dev measurement in METRICS.md,
 /// "On-sale page of every seller".
-fn listed_page_sql(wide: bool, cap: i64) -> String {
+///
+/// A row's own signer bumps ([`ListedShape`]): `joined` false looks its
+/// seller up in each network's callers (`array_position`, rows times
+/// signers); `joined` true left-joins the fenced rows to
+/// `unnest(callers, bits)` per network instead, a hash join (or, in a
+/// custom plan with many signers, a merge join) that reads each list once,
+/// and the same `CASE` on `chain_id` reads the joined bits of the row's
+/// network, for the witness and the probe, both above the fence. A row
+/// joins at most one element of each list: a network's callers are strictly
+/// increasing ([`listed_statement`] checks).
+/// `every_sellers_joined_page_hashes_each_networks_signers` asserts that no
+/// list is joined by a nested loop, under both plan cache modes.
+fn listed_page_sql(wide: bool, cap: i64, joined: bool) -> String {
     let bumped = |net: &str| {
-        format!(
-            "sc.b_{net} | coalesce((sc.s_{net}_bits)[array_position(sc.s_{net}_callers, q.seller)], 0::smallint)"
-        )
+        if joined {
+            format!("sc.b_{net} | coalesce(j{net}.bits, 0::smallint)")
+        } else {
+            format!(
+                "sc.b_{net} | coalesce((sc.s_{net}_bits)[array_position(sc.s_{net}_callers, q.seller)], 0::smallint)"
+            )
+        }
     };
     let bumped = format!(
         "(CASE q.chain_id WHEN 1 THEN {} ELSE {} END)",
@@ -631,6 +652,28 @@ fn listed_page_sql(wide: bool, cap: i64) -> String {
         bumped("matic")
     );
     let direct = decision("$1", "$2", "$3", wide, &bumped);
+    // Below the fence, the lookup decides the witness on the row; the joined
+    // shape passes up what the witness reads and decides it above, on the
+    // joined bits. Each list joins every row, at most one element each (its
+    // callers are unique), and the CASE above reads the row's own network's,
+    // as the lookup does: a network condition in the joins would change
+    // nothing.
+    let (below, above, joins) = if joined {
+        (
+            "q.v3_max_effective, q.v3_max_verdict, q.v3_max_excl, q.v3_venue_mask, q.v3_any_mirrored".to_owned(),
+            direct.witness.clone(),
+            "
+                 LEFT JOIN unnest(sc.s_eth_callers, sc.s_eth_bits) AS jeth(caller, bits) ON jeth.caller = q.seller
+                 LEFT JOIN unnest(sc.s_matic_callers, sc.s_matic_bits) AS jmatic(caller, bits)
+                   ON jmatic.caller = q.seller",
+        )
+    } else {
+        (
+            format!("{} AS witness", direct.witness),
+            "q.witness".to_owned(),
+            "",
+        )
+    };
     let missing = if wide {
         " AND NOT (q.kind_code = 0 AND q.item_key = ANY (sc.missing))"
     } else {
@@ -645,9 +688,9 @@ fn listed_page_sql(wide: bool, cap: i64) -> String {
             "WITH listed AS MATERIALIZED (
                SELECT q.chain_id, q.contract_key, q.token_id, q.kind_code, q.kind, q.minted FROM (
                  SELECT q.seller, q.chain_id, q.contract_key, q.token_id, q.kind_code, q.kind, q.minted,
-                        {legacy} AS legacy_ok, {v3_base} AS v3_base, {witness} AS witness
-                 FROM shop.account_listing_token q WHERE {rows} AND ({legacy} OR {v3_base}) OFFSET 0) q
-               WHERE q.legacy_ok OR (q.v3_base AND (q.witness OR {probe}))),
+                        {legacy} AS legacy_ok, {v3_base} AS v3_base, {below}
+                 FROM shop.account_listing_token q WHERE {rows} AND ({legacy} OR {v3_base}) OFFSET 0) q{joins}
+               WHERE q.legacy_ok OR (q.v3_base AND ({above} OR {probe}))),
              page AS (
                SELECT * FROM listed q
                ORDER BY q.minted DESC NULLS LAST, q.contract_key, q.token_id, q.chain_id, q.kind_code
@@ -664,7 +707,6 @@ fn listed_page_sql(wide: bool, cap: i64) -> String {
              ORDER BY p.minted DESC NULLS LAST, p.contract_key, p.token_id, p.chain_id, p.kind_code",
             legacy = direct.legacy,
             v3_base = direct.v3_base,
-            witness = direct.witness,
             probe = direct.probe,
             limit = cap + 1,
         ),
@@ -766,17 +808,79 @@ fn page_of(rows: &[sqlx::postgres::PgRow], cap: i64) -> (Vec<Key>, i64) {
 }
 
 /// The most signers with an index bump past their network's trade cursor
-/// that the every-seller page reads. Each row looks its seller up in that
-/// list, at a cost of rows times signers (about 2.7 ms a signer on 75,000
-/// rows): past the cap, the page is the exact reader's. The dev database's
+/// that the every-seller page looks up row by row ([`ListedShape::Lookup`]):
+/// rows times signers, about 2.7 ms a signer on 75,000 rows. Up to here the
+/// common case, none, keeps that statement and its plan. The dev database's
 /// trade history holds no signer bump on either network.
-pub(super) const LISTED_SIGNER_CAP: usize = 16;
+pub(super) const LISTED_SIGNER_LOOKUP: usize = 16;
+
+/// The most such signers the every-seller page joins ([`ListedShape::Joined`]):
+/// 155 to 296 ms of execution measured on the dev database from 17 to 10,000
+/// per network, custom or generic plan. Past it, the page is the exact
+/// reader's: the joined shape is unmeasured beyond.
+pub(super) const LISTED_SIGNER_CAP: usize = 10_000;
+
+/// How the every-seller page reads each row's own signer bumps, from the
+/// larger network's count of bumped signers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListedShape {
+    /// Up to [`LISTED_SIGNER_LOOKUP`]: each row looks its seller up.
+    Lookup,
+    /// Up to [`LISTED_SIGNER_CAP`]: the rows are joined to the signers.
+    Joined,
+    /// Past it: no page statement; the exact reader answers.
+    Exact,
+}
+
+/// The shape for `eth` and `matic` bumped signers: the larger decides, so
+/// one network past the lookup's limit joins both.
+pub(super) fn listed_shape(eth: usize, matic: usize) -> ListedShape {
+    match eth.max(matic) {
+        n if n <= LISTED_SIGNER_LOOKUP => ListedShape::Lookup,
+        n if n <= LISTED_SIGNER_CAP => ListedShape::Joined,
+        _ => ListedShape::Exact,
+    }
+}
+
+/// Whether `callers` is strictly increasing in `bytea` order (Rust's byte
+/// slice order: the common prefix bytewise, then the shorter first), which
+/// the joined shape needs: no element twice, so no row joined twice. The
+/// scalars group each network's bumps by caller and sort them, so it holds
+/// unless that statement changes.
+pub(super) fn strictly_increasing(callers: &[Vec<u8>]) -> bool {
+    callers.windows(2).all(|w| w[0] < w[1])
+}
+
+/// The every-seller page statement for these lists of bumped signers:
+/// `Some(joined)` ([`listed_page_sql`]), or `None` for the exact reader,
+/// past [`LISTED_SIGNER_CAP`] or when a list the join would read isn't
+/// [`strictly_increasing`] (logged once per process: the scalars changed;
+/// the `signers` reason counts every request).
+pub(super) fn listed_statement(eth: &[Vec<u8>], matic: &[Vec<u8>]) -> Option<bool> {
+    static UNORDERED_LOGGED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    match listed_shape(eth.len(), matic.len()) {
+        ListedShape::Lookup => Some(false),
+        ListedShape::Joined if strictly_increasing(eth) && strictly_increasing(matic) => Some(true),
+        ListedShape::Joined => {
+            if !UNORDERED_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(
+                    eth = eth.len(),
+                    matic = matic.len(),
+                    "account listing: a network's bumped signers aren't strictly increasing; every seller's page is the exact reader's"
+                );
+            }
+            None
+        }
+        ListedShape::Exact => None,
+    }
+}
 
 /// The window `first`/`skip` of every seller's on-sale page at `instant`,
 /// and its total capped at `cap` (the route's is 100,000): the keys
 /// [`page_keys`] gives for one seller, over all of them. Two statements on
 /// the caller's snapshot: the scalars, then the page. `None`, with no page
-/// statement, past [`LISTED_SIGNER_CAP`] on either network.
+/// statement, where [`listed_statement`] says so.
 pub(super) async fn listed_page_keys(
     conn: &mut PgConnection,
     sources: super::nft_reads::Sources,
@@ -784,6 +888,41 @@ pub(super) async fn listed_page_keys(
     instant: DateTime<Utc>,
     since: Option<NaiveDateTime>,
     cap: i64,
+) -> sqlx::Result<Option<(Vec<Key>, i64)>> {
+    listed_page_keys_in(conn, sources, (first, skip), instant, since, cap, None).await
+}
+
+/// [`listed_page_keys`] with the page statement's shape given, whatever the
+/// signers' count: the parity tests compare both shapes on one snapshot.
+#[cfg(test)]
+pub(super) async fn listed_page_keys_shaped(
+    conn: &mut PgConnection,
+    sources: super::nft_reads::Sources,
+    window: (i64, i64),
+    instant: DateTime<Utc>,
+    since: Option<NaiveDateTime>,
+    joined: bool,
+) -> sqlx::Result<(Vec<Key>, i64)> {
+    let page = listed_page_keys_in(
+        conn,
+        sources,
+        window,
+        instant,
+        since,
+        TOTAL_CAP,
+        Some(joined),
+    );
+    Ok(page.await?.expect("a shape given has a page"))
+}
+
+async fn listed_page_keys_in(
+    conn: &mut PgConnection,
+    sources: super::nft_reads::Sources,
+    (first, skip): (i64, i64),
+    instant: DateTime<Utc>,
+    since: Option<NaiveDateTime>,
+    cap: i64,
+    shaped: Option<bool>,
 ) -> sqlx::Result<Option<(Vec<Key>, i64)>> {
     let now = page_clock(instant);
     let sc = sqlx::query(sqlx::AssertSqlSafe(scalars_sql(
@@ -795,18 +934,15 @@ pub(super) async fn listed_page_keys(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
-    let signers = ["s_eth_callers", "s_matic_callers"]
-        .map(|name| sc.get::<Vec<Vec<u8>>, _>(name).len())
-        .into_iter()
-        .max()
-        .unwrap_or_default();
-    if signers > LISTED_SIGNER_CAP {
+    let [eth, matic] =
+        ["s_eth_callers", "s_matic_callers"].map(|name| sc.get::<Vec<Vec<u8>>, _>(name));
+    let Some(joined) = shaped.or_else(|| listed_statement(&eth, &matic)) else {
         return Ok(None);
-    }
+    };
     let flagged: Vec<String> = sc.get("flagged");
     let missing: Vec<String> = sc.get("missing");
     let wide = !flagged.is_empty() || !missing.is_empty();
-    let page = sqlx::query(sqlx::AssertSqlSafe(listed_page_sql(wide, cap)))
+    let page = sqlx::query(sqlx::AssertSqlSafe(listed_page_sql(wide, cap, joined)))
         .bind(instant.timestamp_millis())
         .bind(now)
         .bind(since)

@@ -5,22 +5,40 @@
 // when its host gives the `avatar` slot, see PassportAvatar; else the catalyst full-body snapshot,
 // falling back to the face), then badges + about-me + fields + links.
 
-import { Button, DclLogo, EmptyState, EquippedItemCard, MaskIcon, ScrollThumb, Spinner, Tooltip, type EquippedItemCardProps } from '@dcl/one-ui'
+import {
+  Button,
+  CloseButton,
+  CopyFeedback,
+  DclLogo,
+  EmptyState,
+  FriendCTA,
+  GeneralExternalLink,
+  GeneralLink,
+  MaskIcon,
+  ProgressBar,
+  ScrollThumb,
+  ShopCard,
+  ShopCardPrice,
+  Spinner,
+  Tooltip,
+  type FriendCTALabels
+} from '@dcl/one-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Avatar, BlockUserIcon, Check, Close, ColorPicker, ContextMenu, Copy, FriendshipIcon, Icon, Kebab, Message, Pencil, ReportFlag, Search, Tabs, showConfirm, type ContextMenuItem, type TabItem, NameSeal } from '../../design'
+import { Avatar, BlockUserIcon, Check, Chip, ColorPicker, ContextMenu, ControlButton, Copy, Icon, Kebab, Message, Pencil, ReportFlag, Search, Tabs, VerifiedBadge, showConfirm, type ContextMenuItem, type TabItem, NameSeal } from '../../design'
 import giftIcon from '../../assets/gifting/gift.png'
 import jumpInIcon from '../../assets/friends/jump-in.png'
 import callIcon from '../../assets/voice/call.png'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { track } from '@explorer-core/lib/analytics'
-import { fetchCreations, marketplaceUrl, type CreationItem, type Creations } from '@explorer-core/features/shop/shopApi'
+import { fetchCatalogItemsByUrn, fetchCreations, inWorldShopItem, marketplaceUrl, type CreationItem, type Creations } from '@explorer-core/features/shop/shopApi'
 import { nativeProfileImage } from '@hud-host'
 import { useRetriedPicture } from '../../design/Avatar'
 import { CategoryIcon } from '../backpack/categoryIcons'
 import { catalystThumbUrl, shortWallet, splitName, userColor } from '@explorer-core/lib/identity'
 import type { Badge, Emote, PassportBackground, Profile, ProfileEdit, Wearable } from '@explorer-core/engine/protocol'
-import { PROFILE_FIELDS } from '@explorer-core/features/profile/profileFields'
-import { ProfileEditForm } from './ProfileEditForm'
+import { PROFILE_FIELDS, fieldText } from '@explorer-core/features/profile/profileFields'
+import { ProfileInfoEditor, ProfileLinksEditor } from './ProfileEditForm'
+import { FIELD_ICONS } from './profileFieldIcons'
 import type { Relationship } from '../chat/ProfileCardPresentation'
 import { MutualFriends } from '../friends/MutualFriends'
 import type { MutualFriend } from '../session/useEngineSession'
@@ -41,76 +59,96 @@ export type PassportAvatarSlot = {
 }
 type Tab = PassportTab
 const PASSPORT_TABS: TabItem<Tab>[] = (['overview', 'badges', 'photos', 'creations'] as const).map((t) => ({ id: t, label: t.toUpperCase() }))
-// A single selected-but-disabled tab: the same bar, holding the same height, with nothing to switch to.
-const EDIT_TAB: TabItem<'edit'>[] = [{ id: 'edit', label: 'EDIT PROFILE', disabled: true }]
 // unity-explorer's name colour presets (UI/ColorPicker/NameColors.asset), in its order.
 const NAME_COLOR_PRESETS = [
   '#a140ff', '#d740ff', '#ff40ad', '#ff4046', '#ff9840', '#ffbd40',
   '#ffe340', '#b1ff40', '#40ff45', '#40eaff', '#4092ff', '#4740ff'
 ] as const
 
+type EditSection = 'info' | 'links'
+const NO_SECTION: Record<EditSection, boolean> = { info: false, links: false }
+
+/** Asks before unsaved edits to a section are thrown away: true when the player picks Discard. */
+const confirmDiscard = (): Promise<boolean> =>
+  showConfirm({
+    title: 'Discard changes?',
+    body: 'Your edits to this profile will be lost.',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing'
+  })
+
 const COPIED_MS = 1600
+/** Nine 86px badges are what one row of the card holds; the row never wraps, since the Badges tab lists them all. */
+const OVERVIEW_BADGES = 9
 
+// The friendship button's words, in the capitals the passport reads them in.
+const FRIEND_LABELS: Partial<FriendCTALabels> = {
+  add: 'ADD FRIEND',
+  sent: 'REQUEST SENT',
+  cancel: 'CANCEL REQUEST',
+  friend: 'FRIEND',
+  unfriend: 'REMOVE FRIEND',
+  blocked: 'BLOCKED',
+  unblock: 'UNBLOCK'
+}
+const ACCEPT_LABELS: Partial<FriendCTALabels> = { ...FRIEND_LABELS, add: 'ACCEPT FRIEND' }
+
+// The shared copy control says the result to assistive technology; the notice beside the button is the passport's.
 function CopyButton({ value, label, copied }: { value: string; label: string; copied: string }): React.JSX.Element {
-  const [shown, setShown] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
-  const copy = (): void => {
-    void navigator.clipboard
-      ?.writeText(value)
-      .then(() => {
-        setShown(true)
-        clearTimeout(timer.current)
-        timer.current = setTimeout(() => setShown(false), COPIED_MS)
-      })
-      .catch(() => {})
-  }
   return (
-    <span className={styles.copyWrap}>
-      <button type="button" className={styles.copy} title={`Copy ${label}`} onClick={copy}>
-        <Copy size={16} strokeWidth={1.7} />
-      </button>
-      <span role="status" className={styles.copied} data-shown={shown || undefined}>
-        {shown && (
-          <>
-            <Check size={18} />
-            {copied}
-          </>
-        )}
-      </span>
-    </span>
+    <CopyFeedback value={value} showTooltip={false} durationMs={COPIED_MS} copiedLabel={copied}>
+      {(copy, state) => (
+        <>
+          <button type="button" className={styles.copy} title={`Copy ${label}`} onClick={copy}>
+            <Copy size={17} strokeWidth={1.7} />
+          </button>
+          {state === 'copied' && (
+            <span className={styles.copied} aria-hidden="true">
+              <Check size={16} />
+              {copied}
+            </span>
+          )}
+        </>
+      )}
+    </CopyFeedback>
   )
 }
 
-// The outlined seal with a tick on the NAME buttons.
-function Verified(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-label="verified">
-      <defs>
-        <linearGradient id="ppv" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ff2d55" />
-          <stop offset="1" stopColor="#c640cd" />
-        </linearGradient>
-      </defs>
-      <path d="M8 1l1.7 1.2 2.1-.2 1 1.8 1.9.9-.5 2 .9 1.9-1.6 1.4.1 2.1-2 .6-1.1 1.8-2-.7-2 .7-1.1-1.8-2-.6.1-2.1L1.6 8.6l.9-1.9-.5-2 1.9-.9 1-1.8 2.1.2z" fill="url(#ppv)" />
-      <path d="M5.5 8l1.7 1.7L10.8 6" stroke="#fff" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-const badgeLabel = (badge: Badge): string => (badge.tier != null ? `${badge.name} · ${badge.tier}` : badge.name)
+// A badge's name with the tier reached: "Traveler Bronze" on its card, "Traveler · Bronze" in a tip.
+const badgeName = (badge: Badge, separator: string): string => (badge.tier != null ? `${badge.name}${separator}${badge.tier}` : badge.name)
 // unity-explorer's badge date: month and year ("Oct. 2026").
 const monthYear = (ms: number): string => `${new Date(ms).toLocaleDateString('en-US', { month: 'short' })}. ${new Date(ms).getFullYear()}`
 
-// The badge categories, in display order: the filter pills and the grid's headings.
-// The engine's Badge has no category yet; a source that sends one (the mock does) gets the grouped
-// grid, any other the plain one.
+// The badge categories, in the badges service's order: the filter pills and the grid's headings.
 const BADGE_CATEGORIES = ['Explorer', 'Collector', 'Creator', 'Socializer', 'Builder']
-function groupBadges(badges: Badge[]): { category: string; badges: Badge[] }[] {
-  const of = (b: Badge): string | undefined => (b as Badge & { category?: string }).category
-  if (!badges.some((b) => of(b) != null)) return []
-  const names = [...BADGE_CATEGORIES, ...new Set(badges.map((b) => of(b) ?? 'Other').filter((c) => !BADGE_CATEGORIES.includes(c)))]
-  return names.map((category) => ({ category, badges: badges.filter((b) => (of(b) ?? 'Other') === category) })).filter((g) => g.badges.length > 0)
+/** The heading of the badges that came with no category, among ones that did. */
+const OTHER_BADGES = 'Other'
+type BadgeGroup = { category: string; badges: Badge[] }
+/** The category a badge came with, as the known one of that name whatever its case; a blank one is none. */
+function badgeCategoryOf(badge: Badge): string | undefined {
+  const name = badge.category?.trim()
+  if (!name) return undefined
+  return BADGE_CATEGORIES.find((known) => known.toLowerCase() === name.toLowerCase()) ?? name
+}
+// The badges by category, each keeping the list's order: the known categories first, then any the HUD
+// does not know (one group whatever the case of its name, named as first written), then the badges
+// with none. A source that sends no category at all gets no groups, and the plain grid.
+function groupBadges(badges: Badge[]): BadgeGroup[] {
+  if (!badges.some((b) => badgeCategoryOf(b) != null)) return []
+  const groups = new Map<string, BadgeGroup>(BADGE_CATEGORIES.map((category) => [category.toLowerCase(), { category, badges: [] }]))
+  const other: BadgeGroup = { category: OTHER_BADGES, badges: [] }
+  for (const badge of badges) {
+    const category = badgeCategoryOf(badge)
+    const key = category?.toLowerCase()
+    if (category == null || key == null || key === OTHER_BADGES.toLowerCase()) {
+      other.badges.push(badge)
+      continue
+    }
+    const group = groups.get(key) ?? { category, badges: [] }
+    groups.set(key, group)
+    group.badges.push(badge)
+  }
+  return [...groups.values(), other].filter((g) => g.badges.length > 0)
 }
 
 // The badge picture in a circle: the 56px tile by default, `className` for the other sizes.
@@ -125,38 +163,52 @@ function BadgeIcon({ image, alt, className = '' }: { image?: string; alt: string
 // The Overview's compact row: icon only, name on hover.
 function BadgeTile({ badge }: { badge: Badge }): React.JSX.Element {
   return (
-    <Tooltip appearance="hud" label={badgeLabel(badge)} side="top">
-      <BadgeIcon image={badge.image} alt={badge.name} />
+    <Tooltip appearance="hud" label={badgeName(badge, ' · ')} side="top">
+      <BadgeIcon image={badge.image} alt={badge.name} className={styles.badgeLg} />
     </Tooltip>
   )
 }
 
-function BadgeProgress({ done, target, bare = false }: { done: number; target: number; bare?: boolean }): React.JSX.Element {
-  const pct = target > 0 ? Math.min(100, Math.round((done * 100) / target)) : 0
+// Steps toward the next tier or toward a multi-step badge: the card's bar alone, the detail's with its count.
+// A badge can come with a target of 0: there is nothing to count toward, so no bar is drawn (the shared bar
+// would read a max of 0 as its default 100).
+function BadgeProgress({ done, target, bare = false }: { done: number; target: number; bare?: boolean }): React.JSX.Element | null {
+  if (target <= 0) return null
   return (
-    <div className={styles.badgeProgress}>
-      <div className={styles.badgeBar} role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={target}>
-        <div className={styles.badgeBarFill} style={{ width: `${pct}%` }} />
-      </div>
-      {!bare && (
-        <span className={styles.badgeBarValue}>
-          {done}/{target}
-        </span>
-      )}
-    </div>
+    <ProgressBar
+      className={bare ? styles.badgeBarCard : styles.badgeBarDetail}
+      aria-label="Progress"
+      aria-valuetext={`${done} of ${target}`}
+      value={done}
+      max={target}
+      valueLabel={bare ? undefined : `${done}/${target}`}
+    />
   )
 }
+
+/** Your own tiered badge with every tier reached. */
+const topTierReached = (badge: Badge, isSelf: boolean): boolean => isSelf && badge.tiers != null && badge.tiers.length > 0 && badge.tiers.every((t) => t.unlockedAt != null)
 
 // The Badges tab's grid card, after unity-explorer's: icon, name, then the unlock month — or,
 // on your own passport, how far you are from the next tier (or from a multi-step badge).
 function BadgeCard({ badge, isSelf, selected, onSelect }: { badge: Badge; isSelf: boolean; selected: boolean; onSelect: (id: string) => void }): React.JSX.Element {
+  const steps = isSelf && badge.progress != null && badge.progress.target > 0 ? badge.progress : null
   const foot =
-    isSelf && badge.progress != null ? (
+    steps != null ? (
       <>
-        <BadgeProgress {...badge.progress} bare />
+        {badge.tiers != null && steps.done > 0 && <span className={styles.badgeNextTier}>NEXT TIER</span>}
+        <BadgeProgress {...steps} bare />
       </>
     ) : badge.unlockedAt != null ? (
-      <time dateTime={new Date(badge.unlockedAt).toISOString()}>{monthYear(badge.unlockedAt)}</time>
+      <>
+        {topTierReached(badge, isSelf) && (
+          <span className={styles.badgeAchieved}>
+            <Check size={8} strokeWidth={3} />
+            ACHIEVED
+          </span>
+        )}
+        <time dateTime={new Date(badge.unlockedAt).toISOString()}>{monthYear(badge.unlockedAt)}</time>
+      </>
     ) : (
       '—'
     )
@@ -168,7 +220,7 @@ function BadgeCard({ badge, isSelf, selected, onSelect }: { badge: Badge; isSelf
       onClick={() => onSelect(badge.id)}
     >
       <BadgeIcon image={badge.image} alt={badge.name} />
-      <div className={styles.badgeName}>{badge.name}</div>
+      <div className={styles.badgeName}>{badgeName(badge, ' ')}</div>
       <div className={styles.badgeFoot}>{foot}</div>
     </button>
   )
@@ -209,11 +261,19 @@ function BadgeDetail({ badge, tierId, isSelf, onSelectTier }: { badge: Badge; ti
           ))}
         </div>
       )}
+      {topTierReached(badge, isSelf) && (
+        <div className={styles.badgeTopTier}>
+          <Check size={14} strokeWidth={3} />
+          TOP TIER ACHIEVED
+        </div>
+      )}
       {isSelf && badge.progress != null && (
         <div className={styles.badgeNext}>
           {nextTier != null && (
             <>
-              <div className={styles.badgeLabel}>NEXT TIER: {nextTier.name}</div>
+              <div className={styles.badgeNextLabel}>
+                NEXT TIER: <span>{nextTier.name}</span>
+              </div>
               <div className={styles.badgeNextDesc}>{nextTier.description}</div>
             </>
           )}
@@ -230,23 +290,104 @@ function defaultTier(badge: Badge): string | undefined {
   return (reached != null && reached.length > 0 ? reached[reached.length - 1] : badge.tiers?.[0])?.id
 }
 
-// Read-only equipped-item tiles, 6 per row like unity-explorer's passport. No equip affordance
-// (this is someone else's passport, or a view-only summary of your own) — instead the SHOP button
-// deep-links to the item's shop page. The link is resolved by the bridge (it needs the item's
-// on-chain contract + item id); items with no listing — base wearables and emotes — simply show no
-// button.
-type EquippedTile = EquippedItemCardProps & { key: string }
+// Read-only item tiles, 6 per row, drawn with the Shop's card in its tile look (ShopCard). No equip
+// affordance (this is someone else's passport, or a view-only summary of your own). A card whose item has
+// a listing lifts on hover or focus and shows, under it, BUY with its Credits price and a link to its page
+// while it is on primary sale (the card then wears the ON SALE ribbon), else VIEW. Where this host has an
+// in-world Shop that lists the item, picking the card and VIEW open the item there (in Wearables or Emotes),
+// and BUY opens its purchase right over the passport where the host can buy there, else opens it in the Shop
+// too; elsewhere BUY and VIEW are its page. The page link is resolved by the bridge (it needs the item's
+// on-chain contract + item id); items with no listing, base wearables and emotes, have no action and do not
+// lift, and an equipped one of them still plays on the avatar when picked.
+type EquippedTile = {
+  key: string
+  name?: string
+  thumbnail?: string
+  rarity?: string
+  categoryIcon: React.ReactNode
+  /** On primary sale: BUY and the ribbon. */
+  onSale?: boolean
+  /** Its Credits price while on sale. */
+  credits?: number
+  /** Where it is sold: its page, the in-world Shop on it where the host offers that, and its purchase over the
+   *  passport where the host can buy there. */
+  shop?: { url: string; open?: () => void; buy?: (input: 'pointer' | 'keyboard') => void }
+  /** What picking the card does (an equipped emote's plays it on the avatar), and its name. */
+  pick?: { run: () => void; label: string }
+}
 
-const wearableTile = (w: Wearable): EquippedTile => ({
+/** Which of the Shop's catalogues an item is in. */
+type ItemKind = 'wearable' | 'emote'
+/** Opens an item (its urn) in the in-world Shop: its panel beside Wearables or Emotes, tried on. */
+type ShopItemOpener = (urn: string, kind: ItemKind) => void
+/** Opens an item's purchase (its urn) over the passport; `input` is how BUY was pressed. */
+type ShopItemBuyer = (urn: string, kind: ItemKind, input: 'pointer' | 'keyboard') => void
+
+/** What the passport's Shop actions reach: the in-world Shop, and the purchase over the passport. Either may be absent. */
+type ShopActions = { open?: ShopItemOpener; buy?: ShopItemBuyer }
+
+// Where a tile's item is sold: the in-world Shop on the item where the host offers it and lists the item (a
+// Polygon collection item), its purchase over the passport where the host can buy there too, and the item's
+// page. Only where the item has a listing to point at.
+const shopAction = (urn: string, kind: ItemKind, url: string | undefined, actions: ShopActions): EquippedTile['shop'] => {
+  if (url == null) return undefined
+  const { open, buy } = actions
+  if (open == null || !inWorldShopItem(urn)) return { url }
+  return { url, open: () => open(urn, kind), ...(buy != null ? { buy: (input: 'pointer' | 'keyboard') => buy(urn, kind, input) } : {}) }
+}
+
+/** How a button was pressed: a pointer click counts its clicks; Enter or Space on a focused button counts none. */
+const pressedWith = (e: { detail: number }): 'pointer' | 'keyboard' => (e.detail === 0 ? 'keyboard' : 'pointer')
+
+/** An item's primary sale as the catalogue lists it. */
+type ItemSale = { credits?: number }
+
+/** A tile's sale fields: on sale, and the price when it has one in Credits. */
+const saleOf = (item: Pick<CreationItem, 'isOnSale' | 'priceCredits'>): ItemSale | undefined =>
+  item.isOnSale ? { credits: (item.priceCredits ?? 0) > 0 ? item.priceCredits : undefined } : undefined
+
+const NO_SALES: ReadonlyMap<string, ItemSale> = new Map()
+
+/** Which of these items (lower-case urns) are on primary sale, from one catalogue request per set. Empty while
+ *  it loads and when it fails, so a card stays VIEW; a failure that is not this hook's own abort is logged. */
+function useItemSales(urns: string[]): ReadonlyMap<string, ItemSale> {
+  const key = urns.join(',')
+  const [read, setRead] = useState<{ key: string; sales: ReadonlyMap<string, ItemSale> }>()
+  useEffect(() => {
+    if (key === '') return
+    const ctl = new AbortController()
+    fetchCatalogItemsByUrn(key.split(','), ctl.signal).then(
+      (rows) => {
+        // A reply that lands after the set changed belongs to the old request.
+        if (ctl.signal.aborted) return
+        const sales = new Map<string, ItemSale>()
+        for (const row of rows) {
+          const sale = saleOf(row)
+          if (sale != null) sales.set(row.urn.toLowerCase(), sale)
+        }
+        setRead({ key, sales })
+      },
+      (e: unknown) => {
+        if (!ctl.signal.aborted) console.warn('[passport] sale state of the equipped items not read', e)
+      }
+    )
+    return () => ctl.abort()
+  }, [key])
+  return read?.key === key ? read.sales : NO_SALES
+}
+
+const wearableTile = (w: Wearable, actions: ShopActions, sale?: ItemSale): EquippedTile => ({
   key: w.urn,
   thumbnail: w.thumbnail ?? catalystThumbUrl(w.urn),
   name: w.name,
   rarity: w.rarity,
-  shopUrl: w.shopUrl,
+  shop: shopAction(w.urn, 'wearable', w.shopUrl, actions),
+  onSale: sale != null,
+  credits: sale?.credits,
   categoryIcon: <CategoryIcon category={w.category} size={15} />
 })
 
-const emoteTile = (e: Emote, onPlay?: (urn: string) => void): EquippedTile => {
+const emoteTile = (e: Emote, onPlay: ((urn: string) => void) | undefined, actions: ShopActions, sale?: ItemSale): EquippedTile => {
   const tile = {
     // Keyed by slot too: the same emote can sit in more than one wheel slot (the equipped set is
     // deduped, the wheel isn't), and a duplicate key drops the second tile.
@@ -254,41 +395,91 @@ const emoteTile = (e: Emote, onPlay?: (urn: string) => void): EquippedTile => {
     thumbnail: e.thumbnail ?? catalystThumbUrl(e.urn),
     name: e.name,
     rarity: e.rarity,
-    shopUrl: e.shopUrl,
+    shop: shopAction(e.urn, 'emote', e.shopUrl, actions),
+    onSale: sale != null,
+    credits: sale?.credits,
     categoryIcon: <Icon name="emotes" size={15} />
   }
-  return onPlay != null ? { ...tile, onAction: () => onPlay(e.urn), actionLabel: `Play ${e.name}` } : tile
+  return onPlay != null ? { ...tile, pick: { run: () => onPlay(e.urn), label: `Play ${e.name}` } } : tile
+}
+
+/** A tile's actions: BUY and the link to its page while it is on sale, else VIEW. BUY buys over the passport where
+ *  the host can, else opens the item in the Shop like VIEW. Where the host has no in-world Shop for the item, BUY is a
+ *  link to that page too: the pair stays, so a card on sale reads the same on every host. */
+function TileActions({ tile, shop }: { tile: EquippedTile; shop: NonNullable<EquippedTile['shop']> }): React.JSX.Element {
+  const onSale = tile.onSale === true
+  const label = onSale ? 'Buy' : 'View'
+  const variant = onSale ? 'primary' : 'secondary'
+  const { buy, open } = shop
+  return (
+    <>
+      {onSale && buy != null ? (
+        <Button appearance="hud" variant={variant} size="card" onClick={(e) => buy(pressedWith(e))}>
+          {label}
+        </Button>
+      ) : open != null ? (
+        <Button appearance="hud" variant={variant} size="card" onClick={open}>
+          {label}
+        </Button>
+      ) : (
+        <Button appearance="hud" variant={variant} size="card" href={shop.url} target="_blank" rel="noopener">
+          {label}
+          {!onSale && <GeneralExternalLink size={20} aria-hidden="true" />}
+        </Button>
+      )}
+      {onSale && (
+        <Button appearance="hud" variant="secondary" size="cardIcon" href={shop.url} target="_blank" rel="noopener" aria-label={`Open ${tile.name ?? 'the item'} on the web`}>
+          <GeneralExternalLink size={20} aria-hidden="true" />
+        </Button>
+      )}
+    </>
+  )
 }
 
 function EquippedRow({ tiles }: { tiles: EquippedTile[] }): React.JSX.Element {
   return (
     <div className={styles.equippedRow}>
-      {tiles.map(({ key, ...tile }) => <EquippedItemCard key={key} {...tile} />)}
+      {tiles.map((t) => (
+        <ShopCard
+          key={t.key}
+          variant="tile"
+          name={t.name ?? ''}
+          image={t.thumbnail}
+          rarity={t.rarity ?? 'base'}
+          categoryIcon={t.categoryIcon}
+          ribbon={t.shop != null && t.onSale === true ? 'On sale' : undefined}
+          price={t.shop != null && t.onSale === true && t.credits != null ? <ShopCardPrice kind="credits" coin amount={String(t.credits)} /> : undefined}
+          onSelect={t.shop?.open ?? t.pick?.run}
+          selectLabel={t.shop?.open != null ? `Open ${t.name ?? 'the item'} in the Shop` : t.pick?.label}
+          headingLevel={3}
+          actions={t.shop == null ? undefined : <TileActions tile={t} shop={t.shop} />}
+        />
+      ))}
     </div>
   )
 }
 
-// The Creations tab's tiles, after unity-explorer's CreationsDetailsPassportModuleController: an item
-// on primary sale offers Buy with its Credits price, any other item View. Both open the item's shop
-// page, as unity-explorer does whenever it can't buy in-world. The button stays on the card, as in
-// unity-explorer, so a hovered card doesn't cover the row below.
-const creationTile = (item: CreationItem, emote: boolean): EquippedTile => ({
-  key: item.urn || item.id,
-  thumbnail: item.thumbnail,
-  name: item.name,
-  rarity: item.rarity,
-  shopUrl: item.url ? marketplaceUrl(item) : undefined,
-  shopLabel: item.isOnSale ? 'Buy' : 'View',
-  pinShop: true,
-  price: item.isOnSale && (item.priceCredits ?? 0) > 0 ? `${item.priceCredits} Credits` : undefined,
-  categoryIcon: emote ? <Icon name="emotes" size={15} /> : <CategoryIcon category={item.data?.wearable?.category ?? item.category} size={15} />
-})
+// The Creations tab's tiles: an item on primary sale offers BUY with its Credits price, any other item
+// VIEW. Both open the item in the in-world Shop where the host has one, else its shop page.
+const creationTile = (item: CreationItem, emote: boolean, actions: ShopActions): EquippedTile => {
+  const sale = saleOf(item)
+  return {
+    key: item.urn || item.id,
+    thumbnail: item.thumbnail,
+    name: item.name,
+    rarity: item.rarity,
+    shop: shopAction(item.urn, emote ? 'emote' : 'wearable', item.url ? marketplaceUrl(item) : undefined, actions),
+    onSale: sale != null,
+    credits: sale?.credits,
+    categoryIcon: emote ? <Icon name="emotes" size={15} /> : <CategoryIcon category={item.data?.wearable?.category ?? item.category} size={15} />
+  }
+}
 
 type CreationsLoad = { status: 'loading' } | { status: 'ready'; creations: Creations } | { status: 'error' }
 
 /** The Creations tab. Mounted only while the tab is open, so each visit loads afresh, like
  *  unity-explorer's passport. */
-function CreationsSection({ address }: { address: string }): React.JSX.Element {
+function CreationsSection({ address, actions }: { address: string; actions: ShopActions }): React.JSX.Element {
   const [load, setLoad] = useState<CreationsLoad>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -308,10 +499,8 @@ function CreationsSection({ address }: { address: string }): React.JSX.Element {
 
   if (load.status === 'loading') {
     return (
-      <section className={`${styles.card} ${styles.cardFill}`}>
-        <div className={styles.emptyState}>
-          <Spinner variant="thin" size={34} />
-        </div>
+      <section className={`${styles.card} ${styles.cardLight} ${styles.cardFill}`}>
+        <Spinner variant="thin" size={34} />
       </section>
     )
   }
@@ -331,28 +520,31 @@ function CreationsSection({ address }: { address: string }): React.JSX.Element {
   const { wearables, emotes } = load.creations
   if (wearables.length === 0 && emotes.length === 0) {
     return (
-      <section className={`${styles.card} ${styles.cardFill}`}>
-        <div className={styles.emptyState}>
-          <span className={styles.emptyIcon}>
-            <Search size={34} />
-          </span>
-          <p className={styles.emptyText}>There are no creations to show yet</p>
-        </div>
+      <section className={`${styles.card} ${styles.cardLight} ${styles.cardFill}`}>
+        <EmptyState
+          size="lg"
+          icon={
+            <span className={styles.emptyIcon}>
+              <Search size={34} />
+            </span>
+          }
+          title="There are no creations to show yet"
+        />
       </section>
     )
   }
   return (
-    <section className={styles.card}>
+    <section className={`${styles.card} ${styles.cardLight} ${styles.cardGrow} ${styles.creationsCard}`}>
       {wearables.length > 0 && (
         <>
-          <h2 className={styles.cardTitle}>Wearables</h2>
-          <EquippedRow tiles={wearables.map((w) => creationTile(w, false))} />
+          <h2 className={`${styles.cardTitle} ${styles.creationsTitle}`}>Wearables:</h2>
+          <EquippedRow tiles={wearables.map((w) => creationTile(w, false, actions))} />
         </>
       )}
       {emotes.length > 0 && (
         <>
-          <h2 className={styles.cardTitle}>Emotes</h2>
-          <EquippedRow tiles={emotes.map((e) => creationTile(e, true))} />
+          <h2 className={`${styles.cardTitle} ${styles.creationsTitle}`}>Emotes:</h2>
+          <EquippedRow tiles={emotes.map((e) => creationTile(e, true, actions))} />
         </>
       )}
     </section>
@@ -398,7 +590,9 @@ export function ProfilePassport({
   initialTab = 'overview',
   avatar,
   avatarPending = false,
-  onPlayEmote
+  onPlayEmote,
+  onShopItem,
+  onBuyItem
 }: {
   profile: Profile
   /** Relationship of the local user to this profile — drives the header friendship button. */
@@ -443,7 +637,14 @@ export function ProfilePassport({
   avatarPending?: boolean
   /** Makes the equipped emotes' tiles buttons that play them. */
   onPlayEmote?: (urn: string) => void
+  /** Opens an item in the in-world Shop (its panel beside Wearables or Emotes, tried on): picking a tile and its VIEW
+   *  do it instead of linking to the item's page. Absent where the host has no in-world Shop. */
+  onShopItem?: ShopItemOpener
+  /** Opens an item's purchase over the passport: a tile's BUY does it, where the in-world Shop lists the item. Absent
+   *  where the host can't buy there, and BUY opens the item in the Shop instead. */
+  onBuyItem?: ShopItemBuyer
 }): React.JSX.Element {
+  const shopActions: ShopActions = { open: onShopItem, buy: onBuyItem }
   const [tab, setTab] = useState<Tab>(initialTab)
   const badgesReported = useRef(false)
   useEffect(() => {
@@ -455,16 +656,35 @@ export function ProfilePassport({
     track('badge_ui_click', { badge_id: badge, own_passport: isSelf })
   }
   // The Badges tab's selection: a badge id and, for tiered badges, a tier id. Both fall back —
-  // to the first badge, and to the badge's latest reached tier — so the panel is never empty.
+  // to the first card on screen, and to the badge's latest reached tier — so the panel is never empty.
   const [picked, setPicked] = useState<{ badge?: string; tier?: string }>({})
   const badges = profile.badges ?? []
   const unlockedBadges = badges.filter((b) => !b.locked)
+  // The Overview's row is the latest ones; the list itself comes in the service's order.
+  const latestBadges = [...unlockedBadges].sort((a, b) => (b.unlockedAt ?? 0) - (a.unlockedAt ?? 0)).slice(0, OVERVIEW_BADGES)
   const badgeGroups = groupBadges(badges)
-  const [badgeCategory, setBadgeCategory] = useState('All')
-  const shownCategory = badgeGroups.some((g) => g.category === badgeCategory) ? badgeCategory : 'All'
-  const selectedBadge = badges.find((b) => b.id === picked.badge) ?? badges[0]
+  // The category shown alone; none is the All filter, every category under its heading.
+  const [badgeCategory, setBadgeCategory] = useState<string | null>(null)
+  // One category needs no filter, and a category the profile no longer has falls back to all of them.
+  const shownCategory = badgeGroups.length > 1 && badgeGroups.some((g) => g.category === badgeCategory) ? badgeCategory : null
+  const shownGroups = badgeGroups.filter((g) => shownCategory == null || g.category === shownCategory)
+  const shownBadges = badgeGroups.length > 0 ? shownGroups.flatMap((g) => g.badges) : badges
+  const selectedBadge = shownBadges.find((b) => b.id === picked.badge) ?? shownBadges[0]
+  // A filter starts on its first card, whatever was picked before.
+  const filterBadges = (category: string | null): void => {
+    if (category === shownCategory) return
+    setBadgeCategory(category)
+    setPicked({})
+  }
   const selectedTier = selectedBadge?.tiers?.some((t) => t.id === picked.tier) ? picked.tier : selectedBadge != null ? defaultTier(selectedBadge) : undefined
-  const [editMode, setEditMode] = useState(false)
+  // Each section of the Overview card is edited on its own, in place.
+  const [editOpen, setEditOpen] = useState<Record<EditSection, boolean>>(NO_SECTION)
+  const [editDirty, setEditDirty] = useState<Record<EditSection, boolean>>(NO_SECTION)
+  // The save state is the session's, shared with the header's name editor, so a section tracks its own:
+  // `inFlight` is the section whose save is on its way, and it alone closes when that save lands;
+  // `failedSection` is the one whose last save was refused, and it alone shows the error.
+  const inFlight = useRef<EditSection | null>(null)
+  const [failedSection, setFailedSection] = useState<EditSection | null>(null)
   const [liveAvatar, setLiveAvatar] = useState(false)
   const [avatarReady, setAvatarReady] = useState(false)
   // It waves the first time this passport shows it, not when it comes back from the Badges tab.
@@ -477,6 +697,8 @@ export function ProfilePassport({
   // Someone you blocked stays "blocked" even if they blocked you too: UNBLOCK is still yours to use.
   const theyBlockedYou = blockedBy && relationship !== 'blocked'
   const canTalk = !isSelf && relationship !== 'blocked' && !blockedBy
+  const friendStatus = relationship === 'friend' ? 'friend' : relationship === 'requested' ? 'sent' : relationship === 'blocked' ? 'blocked' : 'add'
+  const friendAction = { friend: onUnfriend, sent: onCancelRequest, blocked: onUnblock, add: relationship === 'incoming' ? onAcceptRequest : onAddFriend }[friendStatus]
   const [menuOpen, setMenuOpen] = useState(false)
   const { base, tag } = splitName(profile.name)
   const claimed = profile.hasClaimedName
@@ -523,34 +745,58 @@ export function ProfilePassport({
       off()
     }
   }, [menuOpen])
-  // SAVE sits in the header rather than at the end of the form: the form is taller than the panel,
-  // so a footer button is below the fold and easy to miss entirely.
-  const saveRef = useRef<(() => void) | null>(null)
-  const [editStatus, setEditStatus] = useState({ dirty: false, canSave: false })
-  const onStatusChange = useCallback(
-    (s: { dirty: boolean; canSave: boolean }) =>
-      setEditStatus((prev) => (prev.dirty === s.dirty && prev.canSave === s.canSave ? prev : s)),
-    []
-  )
-  // Only edit mode has unsaved state; leaving it (save, cancel) clears the guard.
-  const unsaved = editMode && editStatus.dirty
-
-  // Leaving edit mode without saving. Asks the same question the popup layer asks when you close
-  // the whole passport with work in progress — this is the same loss, by a shorter route.
-  const cancelEdit = async (): Promise<void> => {
-    if (
-      unsaved &&
-      !(await showConfirm({
-        title: 'Discard changes?',
-        body: 'Your edits to this profile will be lost.',
-        confirmLabel: 'Discard',
-        cancelLabel: 'Keep editing'
-      }))
-    ) {
-      return
-    }
+  const onInfoDirty = useCallback((dirty: boolean) => setEditDirty((d) => (d.info === dirty ? d : { ...d, info: dirty })), [])
+  const onLinksDirty = useCallback((dirty: boolean) => setEditDirty((d) => (d.links === dirty ? d : { ...d, links: dirty })), [])
+  const unsaved = editDirty.info || editDirty.links
+  // While a save is on its way with an editor open, the other tabs wait for its answer: leaving would
+  // ask to discard edits already sent, and a refusal would have no editor left to say so in.
+  const savingInEditor = editing?.saving === true && (editOpen.info || editOpen.links)
+  const tabs = savingInEditor ? PASSPORT_TABS.map((t) => ({ ...t, disabled: t.id !== tab })) : PASSPORT_TABS
+  // A section's pencil leaves while it is open, so a section that closes hands the keyboard back to it.
+  const pencils = useRef<Record<EditSection, HTMLButtonElement | null>>({ info: null, links: null })
+  const refocus = useRef<EditSection | null>(null)
+  // A refused save's message goes with its section: the next time it opens, it opens clean.
+  const forgetFailure = (section: EditSection): void => {
+    if (failedSection !== section) return
     editing?.dismissError()
-    setEditMode(false)
+    setFailedSection(null)
+  }
+  const closeSection = (section: EditSection): void => {
+    refocus.current = section
+    forgetFailure(section)
+    setEditOpen((o) => ({ ...o, [section]: false }))
+    setEditDirty((d) => ({ ...d, [section]: false }))
+  }
+  useEffect(() => {
+    const section = refocus.current
+    if (section == null || editOpen[section]) return
+    refocus.current = null
+    pencils.current[section]?.focus()
+  }, [editOpen])
+  // Leaving a section without saving. Asks the same question the popup layer asks when you close
+  // the whole passport with work in progress — this is the same loss, by a shorter route.
+  const cancelEdit = async (section: EditSection): Promise<void> => {
+    if (editDirty[section] && !(await confirmDiscard())) return
+    closeSection(section)
+  }
+  const saveSection = (section: EditSection, edit: ProfileEdit): void => {
+    inFlight.current = section
+    setFailedSection(null)
+    editing?.save(edit)
+  }
+  // The editors live in the Overview, so another tab closes them: unsaved edits are asked about first.
+  const changeTab = async (next: PassportTab): Promise<void> => {
+    if (savingInEditor) return
+    if (next !== 'overview' && (editOpen.info || editOpen.links)) {
+      if (unsaved && !(await confirmDiscard())) return
+      // The sections close with whatever they held: a save still on its way has nothing left to close,
+      // and a refused one's message goes with it.
+      inFlight.current = null
+      if (failedSection != null) forgetFailure(failedSection)
+      setEditOpen(NO_SECTION)
+      setEditDirty(NO_SECTION)
+    }
+    setTab(next)
   }
   const dirtyCb = useRef(onDirtyChange)
   dirtyCb.current = onDirtyChange
@@ -558,14 +804,23 @@ export function ProfilePassport({
     dirtyCb.current?.(unsaved)
     return () => dirtyCb.current?.(false)
   }, [unsaved])
-  // Leave edit mode only once a save has actually landed: a rejected deploy comes back as an error
-  // on `editing`, and closing the form on click would throw away both the error and the user's
-  // unsaved text.
+  // A section closes only once its own save has landed: a rejected deploy comes back as an error on
+  // `editing`, and closing on click would throw away both the error and the unsaved text. A save some
+  // other control started (the header's name editor) closes nothing here, and its refusal is not a
+  // section's to show.
   const wasSaving = useRef(false)
   useEffect(() => {
     if (editing == null) return
-    if (wasSaving.current && !editing.saving && editing.error == null) setEditMode(false)
+    const started = !wasSaving.current && editing.saving
+    const ended = wasSaving.current && !editing.saving
     wasSaving.current = editing.saving
+    if (started && inFlight.current == null) setFailedSection(null)
+    if (!ended) return
+    const section = inFlight.current
+    inFlight.current = null
+    if (section == null) return
+    if (editing.error == null) closeSection(section)
+    else setFailedSection(section)
   }, [editing])
   // (Escape is handled centrally by the popup stack — see popups.tsx.)
   const fields = PROFILE_FIELDS.filter(({ key }) => profile.info?.[key])
@@ -579,14 +834,13 @@ export function ProfilePassport({
   const hasEmotes = (profile.equippedEmotes?.length ?? 0) > 0
   const hasEquipped = hasWearables || hasEmotes
   const hasOverview = hasBadges || hasAbout || hasEquipped
-  const startEdit = (): void => {
-    setTab('overview')
-    setEditMode(true)
-  }
+  // The equipped items that have a listing: the catalogue says which of them are on sale.
+  const listedUrns = [...wearables, ...(profile.equippedEmotes ?? [])].filter((item) => item.shopUrl != null).map((item) => item.urn.toLowerCase())
+  const sales = useItemSales([...new Set(listedUrns)].sort())
 
-  const showsBadge = tab === 'badges' && !editMode && selectedBadge != null
+  const showsBadge = tab === 'badges' && selectedBadge != null
   // the live avatar is hidden on the Badges tab, badge picked or not
-  const showsAvatar = !showsBadge && !(avatar != null && tab === 'badges' && !editMode)
+  const showsAvatar = !showsBadge && !(avatar != null && tab === 'badges')
   // The full-body snapshot, or the 2D picture while there is none or it fails to load; a failed snapshot is
   // retried as the Avatar retries a picture.
   const body = nativeProfileImage(profile.bodyImage) || undefined
@@ -624,7 +878,7 @@ export function ProfilePassport({
             <div className={styles.nameRow}>
               <span className={styles.name} style={{ '--name-color': nameColor } as React.CSSProperties}>{base}</span>
               {!claimed && tag && <span className={styles.tag}>{tag}</span>}
-              {claimed && <Verified />}
+              {claimed && <VerifiedBadge size={16} />}
               {profile.official === true && (
                 <span className={styles.official}>
                   <DclLogo size={16} />
@@ -633,9 +887,9 @@ export function ProfilePassport({
               )}
               <CopyButton value={claimed ? base : profile.name} label="name" copied="Name copied!" />
               {canEdit && (
-                <button type="button" className={styles.squareBtn} aria-label="Edit name" onClick={editing.editName}>
-                  <Pencil size={20} />
-                </button>
+                <ControlButton className={styles.squareBtn} aria-label="Edit name" aria-pressed={undefined} onClick={editing.editName}>
+                  <Pencil size={22} />
+                </ControlButton>
               )}
               {/* CLAIM NAME shows beside an unclaimed name; it opens the name
                   editor, which is where a claimed name is picked. */}
@@ -659,76 +913,41 @@ export function ProfilePassport({
           </div>
           <div className={styles.headActions}>
             {/* Tips open below: the panel clips at its top edge, which a tip above these buttons would cross. */}
-            {!isSelf &&
-              !theyBlockedYou &&
-              (relationship === 'friend' ? (
-                <button type="button" className={`${styles.headBtn} ${styles.friendBtn} ${styles.headBtnSwap}`} data-state="friend" onClick={() => onUnfriend?.(profile.address)}>
-                  <span className={styles.idle}>
-                    <FriendshipIcon kind="friend" />
-                    FRIEND
-                  </span>
-                  <span className={styles.hover}>
-                    <FriendshipIcon kind="remove" />
-                    REMOVE FRIEND
-                  </span>
-                </button>
-              ) : relationship === 'requested' ? (
-                <button type="button" className={`${styles.headBtn} ${styles.friendBtn} ${styles.headBtnSwap}`} data-state="requested" onClick={() => onCancelRequest?.(profile.address)}>
-                  <span className={styles.idle}>
-                    <FriendshipIcon kind="pending" />
-                    REQUEST SENT
-                  </span>
-                  <span className={styles.hover}>
-                    <FriendshipIcon kind="remove" />
-                    CANCEL REQUEST
-                  </span>
-                </button>
-              ) : relationship === 'incoming' ? (
-                <button type="button" className={`${styles.headBtn} ${styles.friendBtn}`} data-state="offer" onClick={() => onAcceptRequest?.(profile.address)}>
-                  <FriendshipIcon kind="add" />
-                  ACCEPT FRIEND
-                </button>
-              ) : relationship === 'blocked' ? (
-                <button type="button" className={`${styles.headBtn} ${styles.friendBtn} ${styles.headBtnSwap}`} data-state="blocked" onClick={() => onUnblock?.(profile.address)}>
-                  <span className={styles.idle}>
-                    <FriendshipIcon kind="blocked" />
-                    BLOCKED
-                  </span>
-                  <span className={styles.hover}>UNBLOCK</span>
-                </button>
-              ) : (
-                <button type="button" className={`${styles.headBtn} ${styles.friendBtn}`} data-state="offer" onClick={() => onAddFriend?.(profile.address)}>
-                  <FriendshipIcon kind="add" />
-                  ADD FRIEND
-                </button>
-              ))}
+            {!isSelf && !theyBlockedYou && (
+              <FriendCTA
+                fixedWidth
+                status={friendStatus}
+                labels={relationship === 'incoming' ? ACCEPT_LABELS : FRIEND_LABELS}
+                onClick={() => friendAction?.(profile.address)}
+              />
+            )}
             {canTalk && onMessage != null && (
               <Tooltip appearance="hud" label="Chat" side="bottom">
-                <button type="button" className={`${styles.headBtn} ${styles.headIconBtn}`} aria-label="Chat" onClick={() => onMessage(profile.address)}>
+                <ControlButton className={styles.headIconBtn} aria-label="Chat" aria-pressed={undefined} onClick={() => onMessage(profile.address)}>
                   <Message size={24} lines />
-                </button>
+                </ControlButton>
               </Tooltip>
             )}
             {canTalk && onCall != null && (
               <Tooltip appearance="hud" label="Call" side="bottom">
-                <button type="button" className={`${styles.headBtn} ${styles.headIconBtn}`} aria-label="Call" onClick={() => onCall(profile.address)}>
+                <ControlButton className={styles.headIconBtn} aria-label="Call" aria-pressed={undefined} onClick={() => onCall(profile.address)}>
                   <MaskIcon src={callIcon} size={24} />
-                </button>
+                </ControlButton>
               </Tooltip>
             )}
             {!isSelf && onJump != null && (
               <Tooltip appearance="hud" label="Jump To Location" side="bottom">
-                <button type="button" className={`${styles.headBtn} ${styles.headIconBtn}`} aria-label="Jump to Location" onClick={() => onJump(profile.address)}>
+                <ControlButton className={styles.headIconBtn} aria-label="Jump to Location" aria-pressed={undefined} onClick={() => onJump(profile.address)}>
                   <img src={jumpInIcon} alt="" width={24} height={24} />
-                </button>
+                </ControlButton>
               </Tooltip>
             )}
             {options.length > 0 && (
               <div ref={menuRef} className={styles.menuWrap}>
                 <Tooltip appearance="hud" label="Menu" side="bottom" disabled={menuOpen}>
-                  <button type="button" className={`${styles.headBtn} ${styles.headIconBtn}`} aria-label="More options" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+                  <ControlButton className={styles.headIconBtn} aria-label="More options" aria-haspopup="menu" aria-expanded={menuOpen} aria-pressed={undefined} onClick={() => setMenuOpen((o) => !o)}>
                     <Kebab size={24} r={2.2} vertical />
-                  </button>
+                  </ControlButton>
                 </Tooltip>
                 {menuOpen && (
                   <div className={styles.menu}>
@@ -737,115 +956,118 @@ export function ProfilePassport({
                 )}
               </div>
             )}
-            {canEdit && editMode && (
-              <Button appearance="hud" variant="primary" disabled={!editStatus.canSave} onClick={() => saveRef.current?.()}>
-                {editing.saving ? 'SAVING…' : 'SAVE'}
-              </Button>
-            )}
-            {canEdit && editMode ? (
-              <Button appearance="hud" variant="secondary" onClick={() => void cancelEdit()} disabled={editing.saving}>
-                CANCEL
-              </Button>
-            ) : (
-              <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
-                <Close size={22} strokeWidth={3.2} />
-              </button>
-            )}
+            <CloseButton variant="filled" className={styles.close} onClick={onClose} />
           </div>
         </header>
 
-        {/* --- tabs (edit mode is overview-scoped, so they stand down while it's open) --- */}
-        {!editMode && (
-          <Tabs variant="underline" className={styles.tabs} items={PASSPORT_TABS} value={tab} onChange={setTab} aria-label="Passport sections" />
-        )}
-        {/* Edit mode has no tabs to offer, but it keeps the bar: dropping it shifts the avatar and
-            everything below it up by its height, so clicking EDIT PROFILE jumped the whole panel. */}
-        {editMode && (
-          <Tabs variant="underline" className={styles.tabs} items={EDIT_TAB} value="edit" onChange={() => {}} aria-label="Passport sections" />
-        )}
+        <Tabs variant="underline" className={styles.tabs} items={tabs} value={tab} onChange={(next) => void changeTab(next)} aria-label="Passport sections" />
 
           {/* --- right: tab content --- */}
           <div className={styles.scrollWrap}>
           <div ref={scroller} className={styles.content}>
-            {/* Edit mode replaces the About card (name, bio, fields and links are exactly what it
-                covers) and leaves the equipped/badges sections below it — those are the Backpack's
-                to change, not the passport's. */}
-            {editMode && editing != null && (
-              <ProfileEditForm
-                profile={profile}
-                saving={editing.saving}
-                error={editing.error}
-                onSave={editing.save}
-                onStatusChange={onStatusChange}
-                saveRef={saveRef}
-                onDismissError={editing.dismissError}
-              />
-            )}
-            {tab === 'overview' && !hasOverview && !editMode && !canEdit && (
-              <div className={styles.empty}>This profile has no details to show yet.</div>
+            {tab === 'overview' && !hasOverview && !canEdit && (
+              <EmptyState variant="inline" title="This profile has no details to show yet." />
             )}
             {tab === 'overview' && (hasOverview || canEdit) && (
               <>
                 {/* Rendered for your own passport even when empty: the pencil in its corner is how
                     profile editing is reached, so an untouched profile still has a way in. */}
-                {(hasAbout || canEdit) && !editMode && (
+                {(hasAbout || canEdit) && (
                 <section className={styles.card}>
                   <div className={styles.cardHead}>
                     <h2 className={styles.cardTitle}>About Me</h2>
-                    {canEdit && (
-                      <button type="button" className={`${styles.squareBtn} ${styles.cardEdit}`} aria-label="Edit profile" onClick={startEdit}>
-                        <Pencil size={20} />
-                      </button>
+                    {canEdit && !editOpen.info && (
+                      <ControlButton className={`${styles.squareBtn} ${styles.cardEdit}`} aria-label="Edit profile" aria-pressed={undefined} ref={(el: HTMLButtonElement | null) => { pencils.current.info = el }} onClick={() => setEditOpen((o) => ({ ...o, info: true }))}>
+                        <Pencil size={22} />
+                      </ControlButton>
                     )}
                   </div>
-                  <p className={styles.about}>{profile.description || (canEdit ? 'No intro.' : '')}</p>
-                  {fields.length > 0 && (
-                    <div className={styles.fields}>
-                      {fields.map(({ key, label }) => (
-                        <div key={key} className={styles.field}>
-                          <span className={styles.fieldLabel}>{label}</span>
-                          <span className={styles.fieldValue}>{profile.info?.[key]}</span>
+                  {canEdit && editOpen.info ? (
+                    <ProfileInfoEditor
+                      profile={profile}
+                      saving={editing.saving}
+                      error={failedSection === 'info' ? editing.error : null}
+                      onSave={(edit) => saveSection('info', edit)}
+                      onDone={() => closeSection('info')}
+                      onCancel={() => void cancelEdit('info')}
+                      onDismissError={() => forgetFailure('info')}
+                      onDirtyChange={onInfoDirty}
+                    />
+                  ) : (
+                    <>
+                      <p className={profile.description ? styles.about : `${styles.about} ${styles.aboutNone}`}>{profile.description || (canEdit ? 'No intro.' : '')}</p>
+                      {fields.length > 0 && (
+                        <div className={styles.infoGrid}>
+                          {fields.map((field) => {
+                            const FieldIcon = FIELD_ICONS[field.key]
+                            return (
+                              <div key={field.key} className={styles.field}>
+                                <span className={styles.fieldLabel}>
+                                  <FieldIcon size={20} aria-hidden="true" />
+                                  {field.label}
+                                </span>
+                                <span className={styles.fieldValue}>{fieldText(field, profile.info?.[field.key] ?? '')}</span>
+                              </div>
+                            )
+                          })}
                         </div>
-                      ))}
-                    </div>
+                      )}
+                    </>
                   )}
                   {((profile.links?.length ?? 0) > 0 || canEdit) && (
                     <>
                       <div className={styles.cardHead}>
                         <h2 className={styles.cardTitle}>Links</h2>
-                        {canEdit && (
-                          <button type="button" className={`${styles.squareBtn} ${styles.cardEdit}`} aria-label="Edit links" onClick={startEdit}>
-                            <Pencil size={20} />
-                          </button>
+                        {canEdit && !editOpen.links && (
+                          <ControlButton className={`${styles.squareBtn} ${styles.cardEdit}`} aria-label="Edit links" aria-pressed={undefined} ref={(el: HTMLButtonElement | null) => { pencils.current.links = el }} onClick={() => setEditOpen((o) => ({ ...o, links: true }))}>
+                            <Pencil size={22} />
+                          </ControlButton>
                         )}
                       </div>
-                      {profile.links != null && profile.links.length > 0 ? (
+                      {canEdit && editOpen.links ? (
+                        <ProfileLinksEditor
+                          profile={profile}
+                          saving={editing.saving}
+                          error={failedSection === 'links' ? editing.error : null}
+                          onSave={(edit) => saveSection('links', edit)}
+                          onDone={() => closeSection('links')}
+                          onCancel={() => void cancelEdit('links')}
+                          onDismissError={() => forgetFailure('links')}
+                          onDirtyChange={onLinksDirty}
+                        />
+                      ) : profile.links != null && profile.links.length > 0 ? (
                         <div className={styles.links}>
                           {profile.links.map((l) => (
                             <a key={l.url} className={styles.link} href={l.url} target="_blank" rel="noreferrer">
+                              <GeneralLink size={22} className={styles.linkIcon} aria-hidden="true" />
                               {l.title}
                             </a>
                           ))}
                         </div>
                       ) : (
-                        <p className={styles.about}>No links.</p>
+                        <p className={`${styles.about} ${styles.aboutNone}`}>No links.</p>
                       )}
                     </>
                   )}
                 </section>
                 )}
                 {hasEquipped && (
-                  <section className={styles.card}>
+                  <section className={`${styles.card} ${styles.equippedCard}`}>
                     {/* One grid, wearables then emotes. */}
                     <h2 className={styles.cardTitle}>Equipped Items</h2>
-                    <EquippedRow tiles={[...wearables.map(wearableTile), ...(profile.equippedEmotes ?? []).map((e) => emoteTile(e, avatarReady && showsAvatar ? onPlayEmote : undefined))]} />
+                    <EquippedRow
+                      tiles={[
+                        ...wearables.map((w) => wearableTile(w, shopActions, sales.get(w.urn.toLowerCase()))),
+                        ...(profile.equippedEmotes ?? []).map((e) => emoteTile(e, avatarReady && showsAvatar ? onPlayEmote : undefined, shopActions, sales.get(e.urn.toLowerCase())))
+                      ]}
+                    />
                   </section>
                 )}
                 {hasBadges && (
-                  <section className={styles.card}>
+                  <section className={`${styles.card} ${styles.cardLight}`}>
                     <h2 className={styles.cardTitle}>Badges</h2>
                     <div className={styles.badgeRow}>
-                      {unlockedBadges.map((b) => <BadgeTile key={b.id} badge={b} />)}
+                      {latestBadges.map((b) => <BadgeTile key={b.id} badge={b} />)}
                     </div>
                   </section>
                 )}
@@ -853,28 +1075,29 @@ export function ProfilePassport({
             )}
 
             {tab === 'badges' && (
-              <section className={styles.card}>
+              <section className={`${styles.card} ${styles.cardLight} ${badges.length > 0 ? styles.cardGrow : styles.cardFill}`}>
                 {badgeGroups.length > 0 ? (
                   <>
-                    <div className={styles.badgePills} role="group" aria-label="Badge categories">
-                      {['All', ...BADGE_CATEGORIES].map((c) => (
-                        <button key={c} type="button" aria-pressed={c === shownCategory} className={styles.badgePill} onClick={() => setBadgeCategory(c)}>
-                          {c}
-                        </button>
-                      ))}
-                    </div>
-                    {badgeGroups
-                      .filter((g) => shownCategory === 'All' || g.category === shownCategory)
-                      .map((g) => (
-                        <div key={g.category} className={styles.badgeGroup}>
-                          <h3 className={styles.badgeGroupTitle}>{g.category}</h3>
-                          <div className={styles.badgeGrid}>
-                            {g.badges.map((b) => (
-                              <BadgeCard key={b.id} badge={b} isSelf={isSelf} selected={b.id === selectedBadge?.id} onSelect={selectBadge} />
-                            ))}
-                          </div>
+                    {/* A pill for each category the profile has badges in; one category alone needs none. */}
+                    {badgeGroups.length > 1 && (
+                      <div className={styles.badgePills} role="group" aria-label="Badge categories">
+                        <Chip variant="dark" labelStyle="plain" label="All" selected={shownCategory == null} onClick={() => filterBadges(null)} />
+                        {badgeGroups.map((g) => (
+                          <Chip key={g.category} variant="dark" labelStyle="plain" label={g.category} selected={g.category === shownCategory} onClick={() => filterBadges(g.category)} />
+                        ))}
+                      </div>
+                    )}
+                    {shownGroups.map((g) => (
+                      <div key={g.category} className={styles.badgeGroup}>
+                        {/* The headings tell the categories apart: one category on its own has none. */}
+                        {shownCategory == null && <h3 className={styles.badgeGroupTitle}>{g.category}</h3>}
+                        <div className={styles.badgeGrid}>
+                          {g.badges.map((b) => (
+                            <BadgeCard key={b.id} badge={b} isSelf={isSelf} selected={b.id === selectedBadge?.id} onSelect={selectBadge} />
+                          ))}
                         </div>
-                      ))}
+                      </div>
+                    ))}
                   </>
                 ) : badges.length > 0 ? (
                   <div className={styles.badgeGrid}>
@@ -883,7 +1106,7 @@ export function ProfilePassport({
                     ))}
                   </div>
                 ) : (
-                  <div className={styles.empty}>No badges yet.</div>
+                  <p className={styles.badgesNone}>No badges achieved.</p>
                 )}
               </section>
             )}
@@ -895,14 +1118,17 @@ export function ProfilePassport({
                 isSelf={isSelf}
                 actions={photoActions}
                 empty={
-                  <section className={`${styles.card} ${styles.cardFill}`}>
-                    <div className={styles.emptyState}>
-                      <span className={styles.emptyIcon}>
-                        <Icon name="gallery" size={34} />
-                      </span>
-                      <p className={styles.emptyTitle}>No photos here yet!</p>
-                      {isSelf && <p className={styles.emptySub}>✨ Set your photos as public to make them visible in your Profile &amp; Communities ✨</p>}
-                    </div>
+                  <section className={`${styles.card} ${styles.cardLight} ${styles.cardFill}`}>
+                    <EmptyState
+                      size="lg"
+                      icon={
+                        <span className={`${styles.emptyIcon} ${styles.emptyIconLg}`}>
+                          <Icon name="gallery" size={44} />
+                        </span>
+                      }
+                      title="No photos here yet!"
+                      subtitle={isSelf ? '✨ Set your photos as public to make them visible in your Profile & Communities ✨' : undefined}
+                    />
                   </section>
                 }
               />
@@ -910,7 +1136,7 @@ export function ProfilePassport({
 
             {/* Keyed on the lowercased address: the passport opens with the address it was given, then
                 switches to the stored profile's lowercase one, which is the same creator. */}
-            {tab === 'creations' && <CreationsSection key={profile.address.toLowerCase()} address={profile.address.toLowerCase()} />}
+            {tab === 'creations' && <CreationsSection key={profile.address.toLowerCase()} address={profile.address.toLowerCase()} actions={shopActions} />}
           </div>
           <ScrollThumb target={scroller} className={styles.thumb} />
           </div>

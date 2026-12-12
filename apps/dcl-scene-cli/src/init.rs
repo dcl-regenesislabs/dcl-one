@@ -637,11 +637,14 @@ fn extraction_stopped(root: &Path) -> bool {
 /// Where an extraction records the archive it wrote: the SHA-256 of
 /// `node_modules.zip`, which another archive changes and the pin does not.
 /// The record is empty while the extraction runs.
-const ARCHIVE_MARKER: &str = "node_modules/.dcl-one-archive";
+pub(crate) const ARCHIVE_MARKER: &str = "node_modules/.dcl-one-archive";
 
-fn vendored_archive_sha256() -> String {
-    use sha2::Digest as _;
-    crate::sdk_cache::hex(sha2::Sha256::digest(VENDORED_NODE_MODULES))
+pub(crate) fn vendored_archive_sha256() -> &'static str {
+    static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIGEST.get_or_init(|| {
+        use sha2::Digest as _;
+        crate::sdk_cache::hex(sha2::Sha256::digest(VENDORED_NODE_MODULES))
+    })
 }
 
 /// Writes the archive's packages in place of any that are there and keeps
@@ -715,7 +718,9 @@ fn refresh_vendored_node_modules(root: &Path) -> Result<Refresh> {
     }
     let installed = installed_version(root, "@dcl/sdk");
     let same_sdk = installed == Some(vendored_sdk_version());
-    if same_sdk && std::fs::read_to_string(&marker).ok() == Some(vendored_archive_sha256()) {
+    if same_sdk
+        && std::fs::read_to_string(&marker).ok().as_deref() == Some(vendored_archive_sha256())
+    {
         return Ok(Refresh::Current);
     }
     let packages = extract_vendored_archive(root, open_vendored_archive()?)?;
@@ -2012,9 +2017,9 @@ mod tests {
             "a run with nothing to install removes it"
         );
         assert!(own.exists());
-        for record in ["another archive".to_string(), vendored_archive_sha256()] {
+        for record in ["another archive", vendored_archive_sha256()] {
             leave_staging();
-            std::fs::write(&marker, &record).unwrap();
+            std::fs::write(&marker, record).unwrap();
             std::fs::remove_dir_all(t.0.join("node_modules/@dcl/ecs")).unwrap();
             let made = install_missing_node_modules(&t.0, false).unwrap();
             assert_eq!(made.installed, ["@dcl/ecs"]);

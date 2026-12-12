@@ -81,6 +81,54 @@ describe("the /events loader", () => {
     });
   });
 
+  describe("when the URL names a date range", () => {
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2099-06-01T12:00:00Z"));
+      result = await load("/events?from=2099-06-03&to=2099-06-04");
+      vi.useRealTimers();
+    });
+
+    it("should read the calendar up to two days past the range, without a lower bound", () => {
+      expect(vi.mocked(fetchEvents)).toHaveBeenCalledWith(
+        { list: "active", to: "2099-06-06T00:00:00.000Z", recurrent: false, limit: 500, offset: 0 },
+        expect.anything(),
+      );
+    });
+
+    it("should hand the page the dated calendar read the page asks for", () => {
+      expect(keys(result.data)).toContain(JSON.stringify(eventsPageKeys.calendar("2099-06-06T00:00:00.000Z")));
+      expect(keys(result.data)).not.toContain(JSON.stringify(eventsPageKeys.calendar()));
+    });
+  });
+
+  describe("when the URL's date range is invalid", () => {
+    it("should read the undated calendar", async () => {
+      result = await load("/events?from=2099-02-30&to=nope");
+      expect(keys(result.data)).toContain(JSON.stringify(eventsPageKeys.calendar()));
+    });
+  });
+
+  describe("when a dated calendar read fails on a later page", () => {
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2099-06-01T12:00:00Z"));
+      vi.mocked(fetchEvents).mockImplementation(async (params) => {
+        if (params?.list !== "active") return { data: [eventRecord()], total: 1 };
+        if (params.offset) throw new CatalystError("down", "/events/v1/events", 502);
+        const limit = params.limit ?? 0;
+        return { data: Array.from({ length: limit }, (_, i) => eventRecord({ id: `e${i}` })), total: limit, received: limit };
+      });
+      result = await load("/events?from=2099-06-03&to=2099-06-04");
+      vi.useRealTimers();
+    });
+
+    it("should answer 503 rather than a partial calendar", () => {
+      expect(result.status).toBe(503);
+      expect(keys(result.data)).not.toContain(JSON.stringify(eventsPageKeys.calendar("2099-06-06T00:00:00.000Z")));
+    });
+  });
+
   describe("when the calendar's upstream fails", () => {
     beforeEach(async () => {
       vi.mocked(fetchEvents).mockImplementation(async (params) => {

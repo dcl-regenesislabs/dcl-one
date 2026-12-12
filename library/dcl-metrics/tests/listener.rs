@@ -1,5 +1,6 @@
-//! The listener of a process that serves no other HTTP: `/health`, `/metrics`
-//! and the routes the process gives it, over a real socket.
+//! The listener of a process that serves no other HTTP: `/metrics` and the
+//! routes the process gives it, its own `/health` among them, over a real
+//! socket.
 #![allow(clippy::unwrap_used, reason = "test support")]
 #![cfg(unix)]
 
@@ -36,7 +37,7 @@ async fn the_listener_answers_health_metrics_and_the_routes_it_is_given() {
         .unwrap()
         .port();
     let routes = Router::new().route(
-        "/health/ready",
+        "/health",
         get(|| async {
             PROBES.handle([]).increment(1);
             (StatusCode::SERVICE_UNAVAILABLE, "starting")
@@ -51,9 +52,9 @@ async fn the_listener_answers_health_metrics_and_the_routes_it_is_given() {
         )
         .unwrap();
 
-    assert_eq!(ask(port, "/health").await, (StatusCode::OK, "OK".into()));
+    // The process's own `/health` answers in place of a constant one.
     assert_eq!(
-        ask(port, "/health/ready").await,
+        ask(port, "/health").await,
         (StatusCode::SERVICE_UNAVAILABLE, "starting".into())
     );
     let (status, body) = ask(port, "/metrics").await;

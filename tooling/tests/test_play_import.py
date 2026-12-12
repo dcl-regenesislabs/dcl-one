@@ -530,6 +530,45 @@ class PlayImportTests(unittest.TestCase):
         self.write(crate, 'pub fn layout_sliced() {}\n')
         self.assertNotEqual(key, contract.engine_inputs(self.root))
 
+    def test_the_library_path_crates_are_engine_and_artifact_inputs_in_git_and_in_the_nix_contract(self):
+        # The engine, the web build included, compiles basisu and the satellite map tiles from library/.
+        crates = ['library/vendor/basisu/src/lib.rs', 'library/dcl-satellite-tiles/src/lib.rs']
+        for crate in crates:
+            self.write(crate, 'pub fn tile() {}\n')
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'user.name=CI', '-c', 'user.email=ci@example.invalid', '-c', 'commit.gpgsign=false',
+                                            *args], cwd=self.root, text=True).strip()
+        git('init', '-q')
+        git('config', 'maintenance.auto', 'false')
+        git('config', 'gc.auto', '0')
+        git('add', '.')
+        git('commit', '-qm', 'fixture')
+        engine, artifact = contract.engine_inputs(self.root), contract.inputs(self.root)
+        self.assertEqual(engine, contract.engine_inputs(self.root, git('rev-parse', 'HEAD')))
+        self.assertEqual(artifact, contract.inputs(self.root, git('rev-parse', 'HEAD')))
+        filtered = self.root / 'nix-contract'
+        for name in git('ls-files').splitlines():
+            target = filtered / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.root / name, target)
+        self.assertEqual(engine, contract.engine_inputs(filtered))
+        self.assertEqual(artifact, contract.inputs(filtered))
+        for crate in crates:
+            with self.subTest(crate=crate):
+                self.assertIn(crate, contract.input_files(self.root, engine_only=True))
+                for tree in (self.root, filtered):
+                    (tree / crate).write_text('pub fn tile_changed() {}\n')
+                git('commit', '-qam', f'change {crate}')
+                head = git('rev-parse', 'HEAD')
+                for changed in (contract.engine_inputs(self.root, head), contract.engine_inputs(filtered)):
+                    self.assertNotEqual(engine, changed)
+                for changed in (contract.inputs(self.root, head), contract.inputs(filtered)):
+                    self.assertNotEqual(artifact, changed)
+                for tree in (self.root, filtered):
+                    (tree / crate).write_text('pub fn tile() {}\n')
+                git('commit', '-qam', f'restore {crate}')
+                self.assertEqual(engine, contract.engine_inputs(filtered))
+
     def test_an_in_tree_crate_edit_invalidates_the_artifact(self):
         # bevy_dui and rpc-rust are compiled from tracked bytes. No .git here: the walk Nix's
         # filtered contract takes.
@@ -662,7 +701,12 @@ class PlayImportTests(unittest.TestCase):
                    json.dumps({'/docs/media/fixture.png': {'bytes': 7}}))
         responses = {f'http://sites:5212/play/{name}': (self.build / name).read_bytes()
                      for name in (*meta['files'], contract.MANIFEST)}
+        error_page = b'<!doctype html><title>Page not found</title>'
+        missing = 'http://api:5210/image-smoke-missing-page'
+        document = {'status': 404, 'headers': {'content-type': 'text/html; charset=utf-8'},
+                    'sha256': contract.digest(error_page)}
         responses.update({
+            'http://sites:5212/errors/404.html': error_page,
             'http://sites:5212/avatar-preview/': (self.build / 'avatar-preview/index.html').read_bytes(),
             f'http://sites:5212/assets/avatar-preview/{module}': (self.build / 'avatar-preview/assets' / module).read_bytes(),
             'http://api:5210/health': b'{}',
@@ -689,6 +733,9 @@ class PlayImportTests(unittest.TestCase):
                                                  'Env': ['CAST_BOT_BIN=/nix/store/fixture-cast-bot/bin/cast-bot']}}])
             elif args[0] == 'run' and '--entrypoint' in args:
                 requested.append(args[args.index('--entrypoint') + 1])
+            elif args[0] == 'exec' and args[2] == 'node' and args[-1] == missing:
+                requested.append(missing)
+                stdout = json.dumps(document)
             elif args[0] == 'exec' and args[2] == 'node':
                 url, mode = args[-2:]
                 requested.append(url)
@@ -716,6 +763,14 @@ class PlayImportTests(unittest.TestCase):
                     patch('sys.stdout', output):
                 smoke.main()
             return output
+        for override, message in [
+            ({'status': 200}, 'retain HTTP 404'),
+            ({'headers': {'content-type': 'text/plain'}}, 'HTML error document'),
+            ({'headers': {'content-type': 'text/html', 'x-accel-redirect': '/elsewhere'}}, 'ordinary HTTP response'),
+            ({'sha256': contract.digest(b'different')}, 'identical error documents'),
+        ]:
+            with self.subTest(override=override), patch.dict(document, override), self.assertRaisesRegex(AssertionError, message):
+                run()
         # The gallery must answer, keep its noindex page and serve its assets and HUD canvas.
         gallery = {url: responses[url] for url in responses if '/ui-gallery/' in url}
         for url, broken, message in (
@@ -748,7 +803,7 @@ class PlayImportTests(unittest.TestCase):
         headers.clear()
         requested.clear()
         output = run()
-        for url in gallery:
+        for url in [*gallery, missing, 'http://sites:5212/errors/404.html']:
             self.assertIn(url, requested)
         self.assertIn('/nix/store/fixture-cast-bot/bin/cast-bot', requested)
         self.assertIn('http://sites:5212/play/bridge/about', requested)
@@ -1991,6 +2046,11 @@ class HudSharedSourcesTests(unittest.TestCase):
         # A composed stylesheet is an input of the stylesheet that composes it.
         composed = {(edge['from'], edge['to']) for edge in manifest['edges'] if edge['kind'].endswith(':composes')}
         self.assertIn(('library/ui/components/JumpInCTA/JumpInCTA.module.css',
+                       'library/ui/components/CtaButton/CtaButton.module.css'), composed)
+        self.assertIn(('library/ui/components/ButtonDownload/ButtonDownload.module.css',
+                       'library/ui/components/ButtonFrame/ButtonFrame.module.css'), composed)
+        # And so is what that stylesheet composes in turn.
+        self.assertIn(('library/ui/components/CtaButton/CtaButton.module.css',
                        'library/ui/foundations/typography/text-styles.module.css'), composed)
         self.assertFalse(any(p.startswith('library/ui/figma/') for p in paths))
 

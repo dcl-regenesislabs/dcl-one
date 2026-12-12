@@ -343,10 +343,15 @@ describe('loadAll', () => {
       return new Promise((resolve) => held.push(resolve))
     })
     const { result, rerender } = await mount(fetchPage)
-    const all = result.current.loadAll()
+    let all!: ReturnType<typeof result.current.loadAll>
+    act(() => {
+      all = result.current.loadAll()
+    })
     await waitFor(() => expect(held).toHaveLength(1))
     rerender({ listKey: 'own:2' })
-    await expect(all).resolves.toBe('reset')
+    await act(async () => {
+      await expect(all).resolves.toBe('reset')
+    })
   })
 
   it('settles a waiting loadAll as reset when the list unmounts, instead of leaving it pending', async () => {
@@ -357,7 +362,10 @@ describe('loadAll', () => {
       return new Promise((resolve) => held.push(resolve))
     })
     const { result, unmount } = await mount(fetchPage)
-    const all = result.current.loadAll()
+    let all!: ReturnType<typeof result.current.loadAll>
+    act(() => {
+      all = result.current.loadAll()
+    })
     await waitFor(() => expect(held).toHaveLength(1))
     unmount()
     await expect(all).resolves.toBe('reset')
@@ -377,14 +385,80 @@ describe('loadAll', () => {
     }))
     const { result } = await mount(fetchPage)
     const removed = removeMany(result, ['p0', 'p1', 'p2'])
-    const all = result.current.loadAll()
+    let all!: ReturnType<typeof result.current.loadAll>
+    act(() => {
+      all = result.current.loadAll()
+    })
     await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2))
     await act(async () => {})
     expect(fetchPage).toHaveBeenCalledTimes(2)
     stale = false
     act(() => result.current.settleRemoved(removed, new Set()))
-    const done = await all
+    let done!: Awaited<typeof all>
+    await act(async () => {
+      done = await all
+    })
     expect(done).toMatchObject({ ids: expect.any(Array) })
     expect((done as { ids: string[] }).ids).toHaveLength(147)
+  })
+
+  it('resolves failed after one more ask when a full page brings only photos already gone, with no batch open', async () => {
+    // The service still lists a settled batch's photos at the front: the same page comes back on every ask.
+    const answer = service(reelOf(230))
+    // Past the asks expected, hold the page: a loop then waits instead of starving the timer.
+    const fetchPage = vi.fn((offset: number, limit: number) => (fetchPage.mock.calls.length > 2 ? new Promise<ReelPage>(() => {}) : answer(offset, limit)))
+    const { result } = await mount(fetchPage)
+    const removed = removeMany(result, reelOf(100).map((p) => p.id))
+    act(() => result.current.settleRemoved(removed, new Set()))
+    let all!: Awaited<ReturnType<typeof result.current.loadAll>> | 'pending'
+    await act(async () => {
+      all = await Promise.race([result.current.loadAll(), new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 200))])
+    })
+    expect(all).toBe('failed')
+    expect(fetchPage.mock.calls.map(([offset]) => offset)).toEqual([0, 0])
+    expect(result.current.error).toBe(false)
+  })
+
+  it('resolves failed when a full page repeats only photos already held', async () => {
+    const reel = reelOf(230)
+    const fetchPage = vi.fn((_offset: number, limit: number): Promise<ReelPage> =>
+      fetchPage.mock.calls.length > 2 ? new Promise(() => {}) : Promise.resolve({ ok: true, photos: reel.slice(0, limit), total: 230, max: 500 })
+    )
+    const { result } = await mount(fetchPage)
+    let all!: Awaited<ReturnType<typeof result.current.loadAll>> | 'pending'
+    await act(async () => {
+      all = await Promise.race([result.current.loadAll(), new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 200))])
+    })
+    expect(all).toBe('failed')
+    expect(fetchPage).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves the ids held when the next page comes back empty', async () => {
+    const reel = reelOf(100)
+    // The reel claims more than it serves: past the first page there is nothing.
+    const fetchPage = vi.fn(async (offset: number, limit: number): Promise<ReelPage> => ({ ok: true, photos: reel.slice(offset, offset + limit), total: 120, max: 500 }))
+    const { result } = await mount(fetchPage)
+    let all!: Awaited<ReturnType<typeof result.current.loadAll>>
+    await act(async () => {
+      all = await result.current.loadAll()
+    })
+    expect(all).toEqual({ ids: ids(reel) })
+    expect(fetchPage.mock.calls.map(([offset]) => offset)).toEqual([0, 100])
+  })
+
+  it('a stale page does not end a later loadAll that makes progress', async () => {
+    const reel = reelOf(230)
+    let repeat = true
+    const fetchPage = vi.fn(async (offset: number, limit: number): Promise<ReelPage> => ({ ok: true, photos: repeat ? reel.slice(0, limit) : reel.slice(offset, offset + limit), total: 230, max: 500 }))
+    const { result } = await mount(fetchPage)
+    await act(async () => {
+      expect(await result.current.loadAll()).toBe('failed')
+    })
+    repeat = false
+    let all!: Awaited<ReturnType<typeof result.current.loadAll>>
+    await act(async () => {
+      all = await result.current.loadAll()
+    })
+    expect(all).toEqual({ ids: ids(reel) })
   })
 })

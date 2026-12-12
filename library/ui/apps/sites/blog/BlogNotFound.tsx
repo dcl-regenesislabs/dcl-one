@@ -1,4 +1,4 @@
-import { GeneralLeftArrow } from '../../../foundations/icons/general'
+import { TextArrow } from '../../../components/TextArrow/TextArrow'
 import { BlogLink } from './BlogRouting'
 import { BlogShell } from './BlogShell'
 import { BLOG_HOME } from './blogModel'
@@ -21,10 +21,13 @@ function BlogMessage({ title, text, back }: { title: string; text: string; back:
         <h1 className={styles.title}>{title}</h1>
         <p className={styles.text}>{text}</p>
         {back ? (
-          <BlogLink className={styles.link} href={BLOG_HOME}>
-            <GeneralLeftArrow size={20} aria-hidden="true" />
-            Back to the Blog
-          </BlogLink>
+          <TextArrow
+            as={BlogLink}
+            href={BLOG_HOME}
+            label="Back to the Blog"
+            arrow="start"
+            viewport="responsive"
+          />
         ) : null}
       </div>
     </BlogShell>

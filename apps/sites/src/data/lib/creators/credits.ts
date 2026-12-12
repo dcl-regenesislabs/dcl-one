@@ -1,4 +1,5 @@
 import { cardLimitMessage, newAccountCardLimit, type NewAccountCardLimit } from "@shop/model/card-limits"
+import { CARD_CLOSED, cardRefusal, decodeCardPurchases, type CardPurchases } from '@shop/credits/credits'
 // Client of the node's credits (shop credits, USD-denominated: 1 credit = 10 US cents), which answers
 // the paths credits-server served under `/credits`. Requests are ADR-44 signed through the lib/auth chokepoint.
 import { catalystUrl } from '../catalyst/bases'
@@ -8,6 +9,8 @@ import { isDecentralandHost } from './config/env'
 export type CreditsBalance = {
   credits: number
   balanceCents: number
+  /** The node's card switch for this creator (`dapps-shop-credits-card`): Credits are offered for sale only while `open`. */
+  cardPurchases: CardPurchases
 }
 
 /** The CreditsManager `ExternalCall` struct, as the server co-signs it. */
@@ -62,15 +65,17 @@ const baseUrl = creditsUrl
 async function parseError(response: Response, fallback: string): Promise<CreditsServerError> {
   const body = (await response.json().catch(() => null)) as { error?: string } | null
   const limits = newAccountCardLimit(body)
-  return new CreditsServerError(limits ? cardLimitMessage(limits) : body?.error ?? `${fallback} (${response.status})`, response.status, limits)
+  const refused = cardRefusal(body)
+  const message = limits ? cardLimitMessage(limits) : refused ? CARD_CLOSED[refused] : body?.error ?? `${fallback} (${response.status})`
+  return new CreditsServerError(message, response.status, limits)
 }
 
 /** The creator's shop-credit balance: GET /users/{address}/credits (the `usd` block). */
 export async function fetchCreditsBalance(address: string): Promise<CreditsBalance> {
   const response = await signedFetch(address, baseUrl(), `/users/${address}/credits`)
   if (!response.ok) throw await parseError(response, 'credits request failed')
-  const data = (await response.json()) as { usd?: { balanceCents: number; credits: number } }
-  return { credits: data.usd?.credits ?? 0, balanceCents: data.usd?.balanceCents ?? 0 }
+  const data = (await response.json()) as { usd?: { balanceCents: number; credits: number }; cardPurchases?: unknown }
+  return { credits: data.usd?.credits ?? 0, balanceCents: data.usd?.balanceCents ?? 0, cardPurchases: decodeCardPurchases(data.cardPurchases) }
 }
 
 export type CreditsCheckout = {

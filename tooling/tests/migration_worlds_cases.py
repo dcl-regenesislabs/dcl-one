@@ -23,6 +23,36 @@ class WorldsMigrationCases:
     def permission_stage(self):
         return 'CREATE TEMP TABLE stage AS ' + self.migration_sql('worlds-content-server', 'world_permission', 'extract') + ';\n'
 
+    def test_world_permission_import_keeps_the_grants_of_a_preserved_world(self):
+        import os
+        from unittest.mock import patch
+        from tooling.tests import migration_harness as harness
+
+        db = self.permission_fixture()
+        self.sql(db, """
+            INSERT INTO worlds.worlds(name) VALUES ('other.eth');
+            INSERT INTO public.world_permissions VALUES
+                (2, 'other.eth', 'deployment', '0x' || repeat('b',40), '2026-01-01', '2026-01-01');
+        """)
+        load = self.migration_sql('worlds-content-server', 'world_permission', 'load')
+        self.sql(db, self.permission_stage() + load)
+        self.sql(db, """
+            DELETE FROM public.world_permissions WHERE id = 1;
+            UPDATE public.world_permissions SET updated_at = '2026-02-01' WHERE id = 2;
+        """)
+        preserved = self.tmp / 'preserved-worlds.json'
+        preserved.write_text('["Scope.ETH"]')
+        with patch.dict(os.environ, {'WORLDS_CONTENT_SERVER_DATABASE_URL': self.url(db),
+                                     'TARGET_DATABASE_URL': self.url(db)}):
+            code, report = self.migrate('run', 'worlds-content-server', '--step', 'world_permission',
+                                        '--worlds-preserve-target-names', str(preserved),
+                                        sources_dir=harness.migrate.SOURCES)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(self.sql(db, """SELECT world_name, updated_at::date
+            FROM worlds.world_permissions ORDER BY world_name;""").strip(),
+                         'other.eth\t2026-02-01\nscope.eth\t2026-01-01')
+        self.assertEqual(self.sql(db, "SELECT count(*) FROM dcl_migration.world_permission_loaded;").strip(), '2')
+
     def test_world_permissions_preserve_complete_integer_range_and_empty_scope(self):
         db = self.permission_fixture()
         self.sql(db, "INSERT INTO public.world_permission_parcels VALUES (1, '2147483647,-2147483648'), (1, ' +1000000000, 0 ');")

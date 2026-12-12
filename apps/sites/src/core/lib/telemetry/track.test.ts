@@ -178,6 +178,7 @@ describe("track (fetch mocked)", () => {
     expect(withoutSensitiveParams("/a?%74oken=t&utm_medium=m")).toBe("/a?utm_medium=m");
     expect(withoutSensitiveParams("/a?signature&key=")).toBe("/a");
     expect(withoutSensitiveParams("/auth/callback?authResult=%7B%7D&next=%2Fshop")).toBe("/auth/callback?next=%2Fshop");
+    expect(withoutSensitiveParams("/download?referrer=0xabcdef0123456789abcdef0123456789abcdef01&utm_source=x")).toBe("/download?utm_source=x");
     expect(withoutSensitiveParams("/auth/callback?magic_credential=m&state=s")).toBe("/auth/callback?state=s");
     expect(withoutSensitiveParams("/a?token=x&")).toBe("/a");
     expect(withoutSensitiveParams("/a?token=x&&y=1")).toBe("/a?y=1");
@@ -655,6 +656,8 @@ describe("page, identify, gates and the telemetry client (fetch mocked)", () => 
   it("redacts credential paths in any case and with a trailing slash, and the wallet in a confirmation link's query", () => {
     expect(withoutSensitivePath("/CAST/S/live-key/")).toBe("/cast/s/:key/");
     expect(withoutSensitivePath("/Account/Confirm-Email/CODE-1/")).toBe("/account/Confirm-Email/:code/");
+    expect(withoutSensitivePath("/Invite/0xabcdef0123456789abcdef0123456789abcdef01")).toBe("/invite/:referrer");
+    expect(withoutSensitivePath("/invite")).toBe("/invite");
     const referrer = "https://sites.example/account/confirm-email/CODE-2?address=0xabc&utm_source=mail";
     const clean = withoutSensitiveParams(referrer);
     expect(clean).toBe("https://sites.example/account/confirm-email/:code?utm_source=mail");

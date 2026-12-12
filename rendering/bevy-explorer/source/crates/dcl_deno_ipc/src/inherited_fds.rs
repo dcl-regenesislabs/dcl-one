@@ -1,11 +1,27 @@
 use std::io;
 use tokio::process::Command;
 
+/// Call from the dedicated IPC thread and keep it alive to serve the host.
+/// Linux sends SIGKILL to the host when its spawning thread exits.
 pub(super) fn restrict(command: &mut Command) {
-    // SAFETY: The hook uses only raw syscalls, open, close and fcntl, and
-    // stack storage. It never acquires a lock, allocates, or runs a destructor
-    // that does so in the child between fork and exec.
-    unsafe { command.pre_exec(mark_close_on_exec) };
+    let engine_pid = std::process::id();
+    // SAFETY: The hook uses only system calls and stack storage. It never
+    // acquires a lock, allocates, or runs a destructor that does so between
+    // fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            let signal = libc::SIGKILL as libc::c_ulong;
+            let unused: libc::c_ulong = 0;
+            if libc::prctl(libc::PR_SET_PDEATHSIG, signal, unused, unused, unused) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // The engine may have died before the signal was registered.
+            if libc::getppid() as u32 != engine_pid {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            mark_close_on_exec()
+        });
+    }
 }
 
 fn mark_close_on_exec() -> io::Result<()> {
@@ -102,7 +118,33 @@ fn next_descriptor(entries: &[u8]) -> Option<(libc::c_int, &[u8])> {
 
 #[cfg(test)]
 mod tests {
-    use super::next_descriptor;
+    use super::{next_descriptor, restrict};
+    use std::{os::unix::process::ExitStatusExt, process::Stdio, time::Duration};
+
+    #[tokio::test]
+    async fn sidecar_dies_when_its_spawning_thread_exits() {
+        let runtime = tokio::runtime::Handle::current();
+        let mut child = std::thread::spawn(move || {
+            let _context = runtime.enter();
+            let mut command = tokio::process::Command::new("/bin/sh");
+            command
+                .args(["-c", "read -r line"])
+                .stdin(Stdio::piped())
+                .kill_on_drop(true);
+            restrict(&mut command);
+            command.spawn().expect("spawn test sidecar")
+        })
+        .join()
+        .expect("join test sidecar's spawning thread");
+        // Keep the shell blocked in read even while wait() is pending.
+        let _stdin = child.stdin.take().expect("keep the test sidecar's stdin");
+
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .expect("the sidecar should exit with its spawning thread")
+            .expect("reap test sidecar");
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
 
     #[test]
     fn parses_descriptors_above_u16_range() {

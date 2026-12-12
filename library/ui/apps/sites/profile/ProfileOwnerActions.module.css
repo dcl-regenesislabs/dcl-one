@@ -21,43 +21,6 @@
   list-style: none;
 }
 
-.friend {
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-16);
-  padding: var(--dcl-space-8);
-  border-radius: var(--dcl-radius-md);
-  color: var(--dcl-text-primary);
-  text-decoration: none;
-}
-
-.friend:is(:hover, :focus-visible) {
-  background: var(--dcl-bg-hover);
-}
-
-.friend:focus-visible {
-  outline: 2px solid var(--dcl-text-primary);
-  outline-offset: -2px;
-}
-
-.friendInfo {
-  display: grid;
-  gap: var(--dcl-space-4);
-  min-width: 0;
-}
-
-.friendName,
-.friendAddress {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.friendAddress {
-  color: var(--dcl-text-secondary);
-  font-size: var(--dcl-font-size-body-xs);
-}
-
 .empty {
   flex: none;
   padding-block: var(--dcl-space-16);

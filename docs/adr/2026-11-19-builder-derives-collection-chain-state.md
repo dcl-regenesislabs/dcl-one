@@ -83,7 +83,7 @@ The node already holds a copy of the Polygon collections subgraph. The shop's
   signer as creator, so it can't inherit another wallet's collection.
 - **A live check where the copy may lag.** An address-changing save, a
   delete and a publish need to know of a deployment the copy hasn't seen
-  yet. They ask the Polygon RPC (`BUILDER_POLYGON_RPC_URL`) at the stored
+  yet. They ask the Polygon RPC (`RPC_ENDPOINT_POLYGON`) at the stored
   address: `eth_getCode` and the collection's `itemsCount()`, both at the
   finalized block. The address commits to the factory, the salt and the
   `initialize` calldata, so code there is this collection with its creator
@@ -108,7 +108,7 @@ The node already holds a copy of the Polygon collections subgraph. The shop's
   subgraph's own lag. An edit that changes its name or calldata would give
   the row another computed address, so the row would no longer map to the
   deployed contract: the live check refuses it, and so does the lock while it
-  holds. A node without `BUILDER_POLYGON_RPC_URL` has only the lock. An
+  holds. A node without `RPC_ENDPOINT_POLYGON` has only the lock. An
   approval or a role change shows after the same delay.
 - **Saves need a fresh copy; an owner's own read doesn't.** Every standard
   draft holds a computed contract address, and anyone holding its salt and

@@ -6,7 +6,7 @@ import { useAutosaveAlwaysOn } from './useAutosaveAlwaysOn';
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
-  renderer: 'bevy',
+  rendererId: 'bevy' as string | undefined,
   autosaveEnabled: undefined as boolean | undefined,
 }));
 
@@ -16,7 +16,9 @@ vi.mock('../redux/hooks', () => ({
     selector({ app: { preferences: { autosaveEnabled: mocks.autosaveEnabled } } }),
 }));
 
-vi.mock('../lib/renderer/controller', () => ({ getSelectedRenderer: () => mocks.renderer }));
+vi.mock('./sdk/useSdk', () => ({
+  useSdk: () => (mocks.rendererId ? { currentRendererId: mocks.rendererId } : undefined),
+}));
 
 describe('useAutosaveAlwaysOn', () => {
   beforeEach(() => {
@@ -27,7 +29,7 @@ describe('useAutosaveAlwaysOn', () => {
 
   describe('when autosave was turned off and the renderer is Bevy', () => {
     beforeEach(() => {
-      mocks.renderer = 'bevy';
+      mocks.rendererId = 'bevy';
       mocks.autosaveEnabled = false;
       renderHook(() => useAutosaveAlwaysOn());
     });
@@ -39,9 +41,36 @@ describe('useAutosaveAlwaysOn', () => {
     });
   });
 
+  describe('when autosave was turned off and the preferences load before the SDK context', () => {
+    let rerender: () => void;
+
+    beforeEach(() => {
+      mocks.rendererId = undefined;
+      mocks.autosaveEnabled = false;
+      ({ rerender } = renderHook(() => useAutosaveAlwaysOn()));
+    });
+
+    it('should wait for the renderer', () => {
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+    });
+
+    describe('and the SDK context then mounts Bevy', () => {
+      beforeEach(() => {
+        mocks.rendererId = 'bevy';
+        rerender();
+      });
+
+      it('should turn autosave back on', () => {
+        expect(mocks.dispatch).toHaveBeenCalledWith(
+          setInspectorPreferences({ autosaveEnabled: true }),
+        );
+      });
+    });
+  });
+
   describe('when autosave was turned off and the renderer is Babylon', () => {
     beforeEach(() => {
-      mocks.renderer = 'babylon';
+      mocks.rendererId = 'babylon';
       mocks.autosaveEnabled = false;
       renderHook(() => useAutosaveAlwaysOn());
     });
@@ -53,7 +82,7 @@ describe('useAutosaveAlwaysOn', () => {
 
   describe.each([true, undefined])('when autosave is %s under Bevy', autosaveEnabled => {
     beforeEach(() => {
-      mocks.renderer = 'bevy';
+      mocks.rendererId = 'bevy';
       mocks.autosaveEnabled = autosaveEnabled;
       renderHook(() => useAutosaveAlwaysOn());
     });

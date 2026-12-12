@@ -1,9 +1,10 @@
 import { forwardRef, useState, type ReactNode, type SVGProps } from 'react'
 import { Button } from '../../../components/Button/Button'
 import { Dropdown } from '../../../components/Dropdown/Dropdown'
+import type { PlaceCardData, PlaceCardHandlers } from './cards/types'
 import { Modal } from '../../../components/Modal/Modal'
-import { SearchBar } from '../../../components/SearchBar/SearchBar'
-import { GeneralClose, GeneralSearch } from '../../../foundations/icons'
+import { PlacesSearch } from './PlacesSearch'
+import { GeneralClose } from '../../../foundations/icons'
 import styles from './ExploreBand.module.css'
 
 type ExploreSection = 'all' | 'favourites' | 'my'
@@ -21,11 +22,15 @@ type ExploreBandLabels = {
   removeFilter: (category: string) => string
 }
 
-type ExploreBandProps = {
+export type ExploreBandProps = {
   section: ExploreSection
   onSection: (section: ExploreSection) => void
   search: string
   onSearch: (value: string) => void
+  suggestions?: {
+    places: readonly PlaceCardData[]
+    onOpen: NonNullable<PlaceCardHandlers['onOpen']>
+  }
   category: string
   categories: readonly CategoryOption[]
   onCategory: (value: string) => void
@@ -171,6 +176,7 @@ const ExploreBand = forwardRef<HTMLDivElement, ExploreBandProps>(function Explor
     onSection,
     search,
     onSearch,
+    suggestions,
     category,
     categories,
     onCategory,
@@ -207,19 +213,11 @@ const ExploreBand = forwardRef<HTMLDivElement, ExploreBandProps>(function Explor
           </div>
           {filtering ? (
             <div className={styles.controls}>
-              <SearchBar
-                appearance="semiTransparent"
-                viewport="responsive"
-                className={styles.search}
-                role="searchbox"
-                label={labels.search}
-                placeholder={labels.searchPlaceholder}
-                clearLabel={labels.clearSearch}
-                value={search}
-                onValueChange={onSearch}
-                onClear={() => onSearch('')}
-                clearOnEscape
-                leading={<GeneralSearch />}
+              <PlacesSearch
+                search={search}
+                onSearch={onSearch}
+                labels={labels}
+                suggestions={suggestions}
               />
               <CategorySelect
                 className={styles.desktopOnly}
@@ -282,4 +280,4 @@ const ExploreBand = forwardRef<HTMLDivElement, ExploreBandProps>(function Explor
 })
 
 export { ExploreBand }
-export type { CategoryOption, ExploreBandLabels, ExploreBandProps, ExploreSection }
+export type { CategoryOption, ExploreBandLabels, ExploreSection }

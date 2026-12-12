@@ -19,8 +19,10 @@
 //! who found nothing stored and waits for the picture. It never starts a
 //! renderer itself.
 //! The proxy of an upstream profile-images service sits behind
-//! `PROFILE_IMAGES_ORIGIN_URL` ([`origin`]). Both keep what they produce in
-//! the ONE blob store ([`cache`], `social.profile_images`). A profile entity
+//! `PROFILE_IMAGES_ORIGIN_URL` ([`origin`]). With it set, the worker draws
+//! only the profiles no sync source holds ([`peers`]): the rest are the
+//! origin's, and have no picture here while it has none. Both keep what they
+//! produce in the ONE blob store ([`cache`], `social.profile_images`). A profile entity
 //! this node holds no deployment of is filled through the content
 //! read-through (`READ_THROUGH_ENABLED`) when the origin has no image, so the
 //! renderer finds its avatar and an id the sources name as another type
@@ -43,6 +45,7 @@ pub mod cache;
 pub mod images;
 pub mod jobs;
 pub mod origin;
+pub mod peers;
 pub mod produce;
 pub mod render;
 pub mod resolver;

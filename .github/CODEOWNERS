@@ -25,6 +25,7 @@
 # social
 /services/catalyst/social/ @decentraland/apis
 /.github/workflows/profile-images-benchmark.yml @decentraland/apis
+/.github/workflows/profile-images-images.yml @decentraland/apis
 /tooling/social-*.cjs @decentraland/apis
 /tooling/social-captures.json @decentraland/apis
 /tooling/tests/social-*.test.cjs @decentraland/apis
@@ -57,6 +58,9 @@
 /library/protocol/ @decentraland/client @decentraland/apis
 /.github/workflows/protocol.yml @decentraland/client @decentraland/apis
 /.github/workflows/protocol-release.yml @decentraland/client @decentraland/apis
+
+# satellite-tiles
+/library/dcl-satellite-tiles/ @decentraland/client @decentraland/apis
 
 # sdk
 # UNASSIGNED /library/js-sdk-toolchain/
@@ -154,7 +158,7 @@
 /rendering/bevy-explorer/source/.cargo/config.toml @robtfm
 /rendering/bevy-explorer/source/local-harness/benchmark/ @robtfm
 /rendering/bevy-explorer/source/local-harness/presence/harness-util/ @robtfm
-/rendering/bevy-explorer/source/vendor/ @robtfm
+/library/vendor/basisu/ @robtfm
 /rendering/bevy-explorer/vendor/ @robtfm
 /rendering/bevy-explorer/patches/ @robtfm
 

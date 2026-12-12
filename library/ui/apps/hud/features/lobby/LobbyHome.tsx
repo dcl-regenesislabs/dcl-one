@@ -58,6 +58,7 @@ import { LobbyPicture, type ConnectedFriend } from './LobbyCards'
 import { CustomizeModal, DropMarker, EditorGrids, WidgetHandle, WidgetPreview, useLayoutEditor } from './LobbyEditor'
 import { openExploreSection, type ExploreSection } from './ExploreSectionModal'
 import { LobbyProfileMenu } from './LobbyProfileMenu'
+import { inviteLink } from '../sidebar/inviteLink'
 import { LobbyWidget, widgetShown, type LobbyWidgetContext } from './LobbyWidgets'
 import { cellRect, type Rect } from './grid'
 import { offlineTitle, refreshWhere, useFriendLocations, useLanding, usePlaces } from './useLobbyData'
@@ -707,9 +708,9 @@ export function LobbyHome({
         <LobbyProfileMenu
           name={profile?.name ?? ''}
           address={profile?.address ?? null}
-          picture={profile?.picture ?? null}
           verified={profile?.hasClaimedName === true}
           nameColor={nameColor}
+          inviteLink={inviteLink(profile ?? null)}
           withClose={onClose != null}
           onClose={() => setMenuOpen(false)}
           onProfile={() => {
@@ -717,6 +718,14 @@ export function LobbyHome({
             moveOn()
             openPassport(profile.address)
           }}
+          onBadges={
+            profile == null
+              ? null
+              : () => {
+                  moveOn()
+                  openPassport(profile.address, 'badges')
+                }
+          }
           onSettings={() => openSection('settings')}
           onReportBug={() => window.open(bugReportUrl(), '_blank', 'noopener')}
           // in world the engine keeps its account while a realm is loaded

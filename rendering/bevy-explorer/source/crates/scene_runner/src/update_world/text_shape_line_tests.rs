@@ -256,6 +256,26 @@ fn every_size_shares_one_raster() {
 }
 
 #[test]
+fn glyphs_kept_apart_leave_the_familys_atlas() {
+    let mut harness = LayoutHarness::new();
+    let mut text = harness.shape_sized(&[("ab", 20.0), ("cd", 20.0), ("e", 20.0)]);
+    let keys = text
+        .glyphs
+        .iter()
+        .map(|glyph| glyph.key)
+        .collect::<Vec<_>>();
+
+    text.keep_apart(|span| span == 1);
+
+    let keys_of =
+        |glyphs: &[LaidOutGlyph]| glyphs.iter().map(|glyph| glyph.key).collect::<Vec<_>>();
+    assert_eq!(keys_of(&text.apart), keys[2..4]);
+    assert_eq!(keys_of(&text.glyphs), [keys[0], keys[1], keys[4]]);
+    let family = AtlasGlyphUse::new(AtlasKey::Builtin(FontName::Mono), [&text]);
+    assert_eq!(family.glyphs, keys_of(&text.glyphs));
+}
+
+#[test]
 fn a_huge_size_lays_out() {
     let mut harness = LayoutHarness::new();
     let text = harness.shape_sized(&[("a", 1e30)]);

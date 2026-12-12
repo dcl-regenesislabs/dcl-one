@@ -421,6 +421,7 @@ pub(crate) async fn prepare(conn: &mut PgConnection, fresh: bool) -> sqlx::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_logs::capture;
 
     #[test]
     fn the_bound_is_the_time_left_capped_and_floored() {
@@ -509,41 +510,6 @@ mod tests {
         assert_eq!(name, "read /test/fresh");
     }
 
-    #[derive(Clone, Default)]
-    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// The warn lines this thread logs while the guard lives. A second
-    /// dispatcher stays registered beside the capture: while only one is,
-    /// tracing decides whether a line is wanted from the default of the
-    /// thread that reaches it first and keeps that answer for every thread,
-    /// so a test without a capture that reached a line first would switch it
-    /// off here.
-    fn capture() -> (
-        Captured,
-        (tracing::subscriber::DefaultGuard, tracing::Dispatch),
-    ) {
-        let logs = Captured::default();
-        let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::WARN)
-            .finish();
-        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-        (logs, (tracing::subscriber::set_default(subscriber), second))
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn a_statement_past_the_bound_is_cancelled_and_its_request_counted_once() {
         let Some(pool) = crate::scratch::pool(1).await else {
@@ -602,7 +568,7 @@ mod tests {
             ],
             "{rendered}"
         );
-        let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        let text = logs.text();
         let warnings: Vec<_> = text
             .lines()
             .filter(|l| l.contains("read statement cancelled"))
@@ -775,7 +741,7 @@ mod tests {
             ],
             "{rendered}"
         );
-        let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        let text = logs.text();
         let warnings: Vec<_> = text
             .lines()
             .filter(|l| l.contains("read statement cancelled"))

@@ -43,8 +43,9 @@
 //! writes are prepared here and signed and submitted by the client, the
 //! receipt verified over the Polygon RPC; a slot cheque is verified only;
 //! the node never holds a signing key. The signed-fetch window is the shared
-//! verifier's 60 seconds, and `BUILDER_POLYGON_RPC_URL` must be https to a
-//! public host, so a plaintext verifier can't be fed a fake receipt.
+//! verifier's 60 seconds, and the builder uses `RPC_ENDPOINT_POLYGON` only
+//! when it is https to a public host, so a plaintext verifier can't be fed a
+//! fake receipt.
 //!
 //! Mount: `serve` merges [`root_router`] at the root (the
 //! `builder-api.` host's paths) and nests [`router`] under `/builder-api`
@@ -173,10 +174,10 @@ pub struct RawSettings {
     pub public_url: Option<String>,
     /// `CREATE_WRITES_ENABLED` (false).
     pub writes_enabled: bool,
-    /// `BUILDER_POLYGON_RPC_URL`: the Polygon JSON-RPC that verifies
+    /// `RPC_ENDPOINT_POLYGON`: the Polygon JSON-RPC that verifies
     /// publication receipts and reads the rarities and their prices
-    /// ([`rarities`]); unset refuses begin/claim/verify and the rarities
-    /// routes with 503.
+    /// ([`rarities`]), kept only when https to a public host; unset or
+    /// dropped refuses begin/claim/verify and the rarities routes with 503.
     pub polygon_rpc_url: Option<String>,
     /// `BUILDER_ADMIN_ADDRESSES`: comma-separated admin wallets.
     pub admin_addresses: String,
@@ -348,18 +349,16 @@ impl Settings {
                 format!("ETH_NETWORK={name} has no builder contracts (mainnet|sepolia)")
             })?,
         };
-        let polygon_rpc_url = non_empty(&raw.polygon_rpc_url);
-        if let Some(url) = &polygon_rpc_url {
-            let parsed = url::Url::parse(url)
-                .map_err(|e| anyhow::anyhow!("BUILDER_POLYGON_RPC_URL is not a valid URL: {e}"))?;
-            if parsed.scheme() != "https" || !dcl_http::is_safe_http_url(url) {
-                bail!(
-                    "BUILDER_POLYGON_RPC_URL is {}:// to {}; publication receipts must be verified over a trusted TLS (https://) endpoint",
-                    parsed.scheme(),
-                    parsed.host_str().unwrap_or("?")
+        let polygon_rpc_url = non_empty(&raw.polygon_rpc_url).filter(|url| {
+            let trusted = url::Url::parse(url)
+                .is_ok_and(|u| u.scheme() == "https" && dcl_http::is_safe_http_url(url));
+            if !trusted {
+                tracing::warn!(
+                    "RPC_ENDPOINT_POLYGON is not https to a public host; the builder's publication, rarities and contract checks answer 503"
                 );
             }
-        }
+            trusted
+        });
         let newsletter = all_or_none([
             ("NEWSLETTER_SERVICE_URL", &raw.newsletter_service_url),
             ("NEWSLETTER_PUBLICATION_ID", &raw.newsletter_publication_id),
@@ -906,23 +905,22 @@ mod router_tests {
                 "{named}: {err}"
             );
         }
-        let err = Settings::parse(RawSettings {
-            polygon_rpc_url: Some("http://rpc.example/v3/SECRET".into()),
-            ..RawSettings::default()
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(
-            err.contains("http:// to rpc.example") && !err.contains("SECRET"),
-            "{err}"
+        assert_eq!(
+            s.polygon_rpc_url.as_deref(),
+            Some("https://polygon-rpc.com")
         );
-        assert!(
-            Settings::parse(RawSettings {
-                polygon_rpc_url: Some("https://127.0.0.1/".into()),
+        for untrusted in [
+            "http://rpc.example/v3/SECRET",
+            "https://127.0.0.1/",
+            "not a url",
+        ] {
+            let s = Settings::parse(RawSettings {
+                polygon_rpc_url: Some(untrusted.into()),
                 ..RawSettings::default()
             })
-            .is_err()
-        );
+            .unwrap();
+            assert_eq!(s.polygon_rpc_url, None, "{untrusted}");
+        }
     }
 
     #[test]

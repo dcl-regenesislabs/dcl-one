@@ -72,11 +72,11 @@ Importing the ledger copies rows. It does not run what a row describes:
 - The guard looks at the source once. It does not stop the source's writers.
   A ledger row the source writes after the import reaches Catalyst only if the
   step runs again.
-- Outfit thumbnail bytes are not in the import. Each thumbnail must already be
-  in the blob store and recorded in `dcl_migration.blob_inventory` before
-  `run shop-server`, and `migrate.py blobs` has no `shop-server` copy, so an
-  external copy fills those records. A missing or wrongly sized thumbnail
-  stops its batch.
+- Outfit thumbnail bytes are copied separately from the SQL rows. Run
+  `migrate.py blobs shop-server` to copy and verify the source database's
+  pictures in the blob store and record them in `dcl_migration.blob_inventory`
+  before importing the outfit steps. Keep storage GC off until the thumbnail
+  rows are loaded. A missing or wrongly sized thumbnail stops its SQL batch.
 
 Example: the source holds 1,200 `settled` intents, 3 `aborted` and 1
 `swapped`. `run shop-server --step treasury_ledger --step treasury_pending_refill`
@@ -123,10 +123,12 @@ reconcile those unsent transitions before stopping it. Do not clear an imported
 notified marker to force a send: that can duplicate an email already delivered.
 
 Likewise, importing an outfit's thumbnail row does not copy its image bytes.
-For this source there is no built-in `migrate.py blobs shop-server` copier; the
-external copy must put the bytes in the node's blob store and record their
-inventory before the row import. A successful ledger import proves neither an
-email handover nor an image transfer. These are separate cutover checks, as
+Run `migrate.py blobs shop-server` before the outfit steps to copy and verify
+those bytes from the source database and record their inventory. Keep storage
+GC off until the thumbnail rows are loaded, then run
+`migrate.py blobs shop-server --verify` to check the stored pictures without a
+source connection. A successful ledger import proves neither an email handover
+nor an image transfer. These are separate cutover checks, as
 `tooling/migration/sources/shop-server/MAPPING.md` describes.
 
 ### Readiness evidence

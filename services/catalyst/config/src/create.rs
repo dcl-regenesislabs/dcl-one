@@ -10,14 +10,6 @@ pub struct CreateConfig {
     #[arg(long, env = "CREATE_WRITES_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub create_writes_enabled: bool,
 
-    /// Polygon JSON-RPC (https to a public host) that verifies publication
-    /// receipts, reads the rarities' MANA prices and tells whether a
-    /// collection's stored address holds its contract; unset, publication
-    /// begin/claim/verify, the rarities routes and every write that needs
-    /// to know answer 503.
-    #[arg(long, env = "BUILDER_POLYGON_RPC_URL", hide_env_values = true)]
-    pub builder_polygon_rpc_url: Option<String>,
-
     /// Comma-separated wallets that may use the builder's curation console
     /// (`/v1/collections/curation`); they hold no role on any other builder route.
     #[arg(long, env = "BUILDER_ADMIN_ADDRESSES", default_value = "")]
@@ -219,7 +211,6 @@ mod tests {
         let cli = parse(&["x", "--database-url", "postgres:///catalyst"]).unwrap();
         let c = cli;
         assert!(!c.create.create_writes_enabled, "creator writes are opt-in");
-        assert!(c.create.builder_polygon_rpc_url.is_none());
         assert_eq!(c.create.builder_admin_addresses, "");
         assert!(c.create.catalyrst_builder_admin_token.is_none());
         assert!(

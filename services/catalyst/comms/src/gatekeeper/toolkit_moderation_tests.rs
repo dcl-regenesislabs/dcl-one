@@ -2138,3 +2138,189 @@ async fn world_lobby_successful_churn_keeps_no_address_history() {
     assert_eq!(media.lock().metadata[room]["sceneAdmins"], json!([]));
     server.abort();
 }
+
+#[tokio::test]
+async fn scene_screens_answer_what_an_admin_set_to_a_client_that_starts_later() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        eprintln!("GUARDED scene screens through the router: CATALYST_TEST_DATABASE_URL unset");
+        return;
+    };
+    let mut state = comms_state(pool.clone(), Settings::for_tests());
+    state.scenes = Arc::new(ToolkitScenes);
+    state.policy = Arc::new(ActorPolicy {
+        pool: Some(pool.clone()),
+        unavailable: false,
+        protected: BTreeSet::new(),
+    });
+    let app = super::super::router(Arc::new(state));
+    let scene = metadata("MiXeD.dcl.eth", "SceneA", "0,0");
+    let path = "/scene-screens";
+    let cast = json!({"entity": 512, "src": "livekit-video://current-stream", "playing": true,
+        "volume": 0.5, "loop": false, "source": "dcl-cast"});
+
+    // Before any write a screen shows what the scene deployed.
+    assert_eq!(
+        call(&app, "GET", path, &scene, json!({}), OUTSIDER_KEY).await,
+        (StatusCode::OK, json!({"screens": []}))
+    );
+    // A visitor cannot set a screen.
+    let (status, _) = call(&app, "PUT", path, &scene, cast.clone(), OUTSIDER_KEY).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for invalid in [
+        json!({"src": "https://example.test/a.mp4"}),
+        json!({"entity": -1, "src": ""}),
+        json!({"entity": 512, "src": "a".repeat(2049)}),
+        json!({"entity": 512, "src": "a\nb"}),
+        json!({"entity": 512, "src": "", "volume": 1.5}),
+        json!({"entity": 512, "src": "", "source": "other"}),
+    ] {
+        let (status, _) = call(&app, "PUT", path, &scene, invalid.clone(), KEY).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    }
+    assert_eq!(
+        call(&app, "GET", path, &scene, json!({}), KEY).await.1,
+        json!({"screens": []})
+    );
+
+    // The owner sets it with no other client in the scene; a visitor who starts later reads it.
+    let (status, _) = call(&app, "PUT", path, &scene, cast.clone(), KEY).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&app, "GET", path, &scene, json!({}), OUTSIDER_KEY).await,
+        (StatusCode::OK, json!({"screens": [cast]}))
+    );
+    // Another scene of the world is another place.
+    let other = metadata("MiXeD.dcl.eth", "SceneB", "1,1");
+    assert_eq!(
+        call(&app, "GET", path, &other, json!({}), OUTSIDER_KEY)
+            .await
+            .1,
+        json!({"screens": []})
+    );
+    // A later change replaces the screen; the fields it leaves out are stored as absent.
+    let off = json!({"entity": 512, "src": ""});
+    let (status, _) = call(&app, "PUT", path, &scene, off.clone(), KEY).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&app, "GET", path, &scene, json!({}), OUTSIDER_KEY)
+            .await
+            .1,
+        json!({"screens": [off]})
+    );
+}
+
+#[tokio::test]
+async fn scene_screens_belong_to_one_deployment_and_are_bounded() {
+    use super::super::moderation::screens::{MAX_SCREENS, Screen};
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        eprintln!("GUARDED scene screens store: CATALYST_TEST_DATABASE_URL unset");
+        return;
+    };
+    let store = super::super::moderation::Moderation::new(pool);
+    let by = Address::parse(&address_of(KEY)).unwrap();
+    let screen = |entity: u32, src: &str| Screen {
+        entity,
+        src: src.to_owned(),
+        playing: Some(true),
+        volume: None,
+        looping: None,
+        source: None,
+    };
+    for entity in 0..u32::try_from(MAX_SCREENS).unwrap() {
+        assert!(
+            store
+                .put_screen("place", "first", &screen(entity, "a"), &by)
+                .await
+                .unwrap()
+        );
+    }
+    // A full place takes a change of a screen it has, and no new screen.
+    assert!(
+        store
+            .put_screen("place", "first", &screen(0, "b"), &by)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .put_screen("place", "first", &screen(4000, "a"), &by)
+            .await
+            .unwrap()
+    );
+    let first = store.screens("place", "first").await.unwrap();
+    assert_eq!(first.len(), usize::try_from(MAX_SCREENS).unwrap());
+    assert_eq!(first[0], screen(0, "b"));
+    assert!(store.screens("other", "first").await.unwrap().is_empty());
+
+    // Entity numbers of another deployment name other things: its first write drops them.
+    assert!(store.screens("place", "second").await.unwrap().is_empty());
+    assert!(
+        store
+            .put_screen("place", "second", &screen(7, "c"), &by)
+            .await
+            .unwrap()
+    );
+    assert!(store.screens("place", "first").await.unwrap().is_empty());
+    assert_eq!(
+        store.screens("place", "second").await.unwrap(),
+        vec![screen(7, "c")]
+    );
+}
+
+#[tokio::test]
+async fn scene_screens_take_a_write_from_an_admin_while_the_grant_is_active() {
+    let Some(pool) = crate::db::scratch::isolated_pool(8).await else {
+        eprintln!("GUARDED scene screens admin write: CATALYST_TEST_DATABASE_URL unset");
+        return;
+    };
+    let mut state = comms_state(pool.clone(), Settings::for_tests());
+    state.scenes = Arc::new(ToolkitScenes);
+    state.policy = Arc::new(ActorPolicy {
+        pool: Some(pool.clone()),
+        unavailable: false,
+        protected: BTreeSet::new(),
+    });
+    let app = super::super::router(Arc::new(state));
+    let scene = metadata("MiXeD.dcl.eth", "SceneA", "0,0");
+    let other = metadata("MiXeD.dcl.eth", "SceneB", "1,1");
+    let path = "/scene-screens";
+    let admin_key = random_key();
+    let admin = json!({"admin": address_of(&admin_key)});
+    let screen = |src: &str| json!({"entity": 512, "src": src});
+
+    // A wallet with no grant is a visitor.
+    let (status, _) = call(&app, "PUT", path, &scene, screen("a.mp4"), &admin_key).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The owner grants it on SceneA: it writes there, and not on another scene of the world.
+    let (status, body) = call(&app, "POST", "/scene-admin", &scene, admin.clone(), KEY).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = call(&app, "PUT", path, &scene, screen("a.mp4"), &admin_key).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, "PUT", path, &other, screen("a.mp4"), &admin_key).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        call(&app, "GET", path, &scene, json!({}), OUTSIDER_KEY)
+            .await
+            .1,
+        json!({"screens": [screen("a.mp4")]})
+    );
+    assert_eq!(
+        call(&app, "GET", path, &other, json!({}), OUTSIDER_KEY)
+            .await
+            .1,
+        json!({"screens": []})
+    );
+
+    // Once the grant is removed the wallet writes no more; what it set stays.
+    let (status, body) = call(&app, "DELETE", "/scene-admin", &scene, admin, KEY).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = call(&app, "PUT", path, &scene, screen("b.mp4"), &admin_key).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        call(&app, "GET", path, &scene, json!({}), OUTSIDER_KEY)
+            .await
+            .1,
+        json!({"screens": [screen("a.mp4")]})
+    );
+}

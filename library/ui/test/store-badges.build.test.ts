@@ -53,7 +53,7 @@ describe('when the home sections offer a mobile store download', () => {
   for (const store of ['google_play', 'app_store']) {
     for (const width of [320, 360, 390, 768]) {
       describe(`and the ${store} badge renders at ${width}px`, () => {
-        it('should contain and center the badge in both links', async () => {
+        it('should fill the column with the store download and center its content in both links', async () => {
           await session!.send('Emulation.setDeviceMetricsOverride', {
             width,
             height: 844,
@@ -62,16 +62,13 @@ describe('when the home sections offer a mobile store download', () => {
           })
           await session!.navigate(`${server!.resolvedUrls!.local[0]}?store=${store}`)
           await waitForLinks('a[target="_blank"]', 2)
-          await evaluate(`(async () => {
-          await document.fonts.ready;
-          await Promise.all([...document.querySelectorAll('a[target="_blank"] img')].map(image=>image.decode()));
-        })()`)
+          await evaluate(`document.fonts.ready.then(() => null)`)
           const measurements = await evaluate<{
             overflow: boolean
             sections: {
               contains: boolean
               centered: boolean
-              imageRatio: number
+              mark: number
               height: number
               name: string
               href: string
@@ -81,21 +78,23 @@ describe('when the home sections offer a mobile store download', () => {
           overflow:document.documentElement.scrollWidth>innerWidth,
           sections:['hero','closing'].map(id=>{
             const link=document.querySelector('#'+id+' a[target="_blank"]');
-            const image=link.querySelector('img');const a=link.getBoundingClientRect(),i=image.getBoundingClientRect();
+            const face=link.firstElementChild,range=document.createRange();range.selectNodeContents(face);
+            const a=link.getBoundingClientRect(),i=range.getBoundingClientRect(),mark=link.querySelector('svg').getBoundingClientRect();
             link.focus();
-            return {contains:i.left>=a.left-.5&&i.right<=a.right+.5&&i.top>=a.top-.5&&i.bottom<=a.bottom+.5,
+            return {contains:i.left>=a.left-.5&&i.right<=a.right+.5&&i.top>=a.top-.5&&i.bottom<=a.bottom+.5&&face.scrollWidth<=face.clientWidth,
               centered:Math.abs((a.left+a.right)/2-innerWidth/2)<.5&&Math.abs((i.left+i.right-a.left-a.right)/2)<.5,
-              imageRatio:i.width/i.height,height:a.height,name:link.getAttribute('aria-label'),href:link.href,focusable:document.activeElement===link};
+              mark:mark.width,height:a.height,name:[face.firstElementChild.textContent,face.querySelector('[role=img]').getAttribute('aria-label')].join(' '),href:link.href,focusable:document.activeElement===link};
           })
         }))()`)
           expect(measurements.overflow).toBe(false)
           for (const section of measurements.sections) {
             expect(section.contains).toBe(true)
             expect(section.centered).toBe(true)
-            expect(section.height).toBe(56)
-            expect(section.imageRatio).toBeCloseTo(store === 'google_play' ? 163 / 41 : 140 / 36, 2)
+            // ButtonDownload xl: a 56px face in its 4px frame, the mark at 32px.
+            expect(section.height).toBe(64)
+            expect(section.mark).toBe(32)
             expect(section.name).toBe(
-              store === 'google_play' ? 'Get it on Google Play' : 'Download on the App Store'
+              store === 'google_play' ? 'Download on Google Play' : 'Download on App Store'
             )
             expect(section.href).toContain(
               store === 'google_play' ? 'play.google.com/' : 'apps.apple.com/'

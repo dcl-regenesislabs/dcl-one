@@ -113,9 +113,10 @@ describe("One list: a private list is never rendered to another account", () => 
     expect(m.shop.requests.some((r) => r.url.pathname.endsWith("/picks"))).toBe(false);
   });
 
-  it("lists are the Marketplace's: signed out, a list link goes to the overview without reading the list", async () => {
+  it("a list link is anyone's with the rollout on, once signed in: signed out, it asks to sign in and reads nothing", async () => {
     const m = mountShop({ path: "/shop/my-favorites/list-private", who: "signedOut", routes: [{ method: "GET", path: /^\/v1\/lists\/list-private$/, reply: () => ({ status: 401, body: { ok: false, message: "unauthorized" } }) }] });
-    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
+    expect(await screen.findByText("Get Started")).toBeInTheDocument();
+    expect(m.router.state.location.pathname).toBe("/shop/my-favorites/list-private");
     expect(m.shop.requests.some((r) => r.url.pathname.startsWith("/v1/lists"))).toBe(false);
   });
 
@@ -174,7 +175,7 @@ describe("One list: a private list is never rendered to another account", () => 
 
   it("the default list is never shown as someone else's", async () => {
     const m = mountShop({ path: `/shop/my-favorites/${DEFAULT_LIST_ID}`, who: "signedOut", routes: [{ method: "GET", path: /^\/v1\/lists\/[^/]+$/, reply: () => ({ body: { ok: true, data: LISTS[0] } }) }] });
-    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
+    expect(await screen.findByText("Get Started")).toBeInTheDocument();
     expect(m.shop.requests.some((r) => r.url.pathname.endsWith("/picks"))).toBe(false);
   });
 });

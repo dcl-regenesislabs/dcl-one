@@ -62,7 +62,9 @@ export function useReelList(key: string | null, fetchPage: (offset: number, limi
   // `epoch` counts resets, so a batch started before one knows the list was read again. `open` is the
   // removal batches not yet settled and `gone` the ids they removed: a page read before the service
   // applied the deletes still lists them. `pending` is those of them not yet answered as deleted (the
-  // service may still count them), and `stalled` a page that held only such photos.
+  // service may still count them), and `stalled` a page that held only such photos. `stale` is a full
+  // page that brought nothing new with no batch open to wait for: asking again from the same offset
+  // would get the same page.
   const state = useRef({
     generation: 0,
     epoch: 0,
@@ -71,6 +73,7 @@ export function useReelList(key: string | null, fetchPage: (offset: number, limi
     done: false,
     failed: false,
     stalled: false,
+    stale: false,
     unmounted: false,
     count: 0,
     ids: new Set<string>(),
@@ -94,6 +97,7 @@ export function useReelList(key: string | null, fetchPage: (offset: number, limi
     if (s.loading || s.done || s.stalled) return
     s.loading = true
     s.failed = false
+    s.stale = false
     setError(false)
     // A retried first page shows the spinner again, not the empty reel.
     if (s.count === 0) setLoaded(false)
@@ -111,6 +115,7 @@ export function useReelList(key: string | null, fetchPage: (offset: number, limi
         // While a batch is open, a full page of photos already held or being deleted would come back the
         // same on every ask: wait for the batch to settle instead.
         s.stalled = !s.done && s.open > 0 && fresh.length === 0
+        s.stale = !s.done && !s.stalled && fresh.length === 0
         setPhotos((list) => [...list, ...fresh])
         setDone(s.done)
         // The service still counts the photos whose delete it has yet to answer.
@@ -136,6 +141,7 @@ export function useReelList(key: string | null, fetchPage: (offset: number, limi
     s.done = false
     s.failed = false
     s.stalled = false
+    s.stale = false
     s.count = 0
     s.ids = new Set()
     setPhotos([])
@@ -300,6 +306,8 @@ export function useReelList(key: string | null, fetchPage: (offset: number, limi
       await new Promise<void>((resolve) => waiters.current.push(resolve))
       if (s.epoch !== epoch) return 'reset'
       if (s.failed) return 'failed'
+      // No progress and nothing to wait for: the next ask would be the same page.
+      if (s.stale) return 'failed'
     }
   }, [load])
 

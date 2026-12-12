@@ -22,9 +22,24 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   Backpack preview, a photo booth) has no Trilight ambient. The Backpack is lit flat, and so are
   the pictures `avatar_render` takes: a booth has no light of its own, and the cameras that
   render it carry the flat ambient.
+- **The HUD's avatar cut-outs are drawn with no post-processing, and the system scene asks for
+  it.** The cameras of the lobby's avatar, the Backpack's, a passport's and an outfit's thumbnail
+  carry `PostProcessing` with `TONEMAP_NONE`, which on a texture camera means no curve, none of
+  the engine's grading and no bloom, as unity-explorer's avatar preview camera renders with
+  post-processing off: a white wearable comes out white, and a bright one does not glow over the
+  page. The engine has no rule of its own for these cameras. The minimap sets no `PostProcessing`
+  and keeps the engine's processing, and so do the pictures `avatar_render` takes. Such a camera
+  draws to a 16-bit float texture, which `/texture_camera_screenshot` reads as sRGB
+  (`common::frame`).
+- **The Backpack, the outfit thumbnails and the passport ask for a flat ambient of 2.2 light
+  units at the default ambient setting**, which scales it as it scales any scene's override. The
+  toon avatar is fully lit from a quarter of a unit. An emote's prop is a PBR mesh, which the flat
+  ambient lights at 0.45 of its base colour for each unit, so 2.2 units draw it in its own
+  colours, lifted by the ambient's reflection term (0.03 to 0.08 in linear light, by roughness),
+  which shows on dark colours.
 - **Face features are lit by the ambient alone.** As Unity's facial shader: no sun and no bands,
   so they are brighter than the body at noon and darker at night. A view without the sky envmap
-  takes the noon horizon colour, since its flat ambient would light them twentyfold. They keep
+  takes the noon horizon colour, since its flat ambient would light them several times over. They keep
   the body's outline, which Unity's face shader does not draw.
 - **The toon outline is a screen-space line, not an inverted hull.** It keeps Unity's colour,
   width falloff and 8 m cutoff. Kept differences: the cutoff is per mesh, not per avatar; an
@@ -58,14 +73,17 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   time still takes the sky when it arrives, a time the player stops the clock at after that
   wins, and the scene's time is back when it arrives again (on return, in another scene, or
   when the scene changes it) or when the clock runs again, the minimap's Auto switch included. No
-  override is kept for a scene. `~system/Runtime.getWorldTime` tells every scene, next to the
-  time, whether a scene holds it, the clock's speed and whether the clock sets the sky, so
-  that the minimap and a scene that shows the time of day read one source. Two exceptions.
-  `/time --force` beats a
-  scene's time whatever the setting, until the next `/time` that sets a time or a speed: the
-  scene editor lights a stopped scene with it. A portable's time comes after the scene's, wins
-  only over a running clock and never locks the menu: a portable follows the player
-  everywhere, so the player's own stopped time beats it.
+  override is kept for a scene. The day cycle keeps its own time while the clock is stopped or
+  set elsewhere: turning Auto on (`/time --day-cycle`) skips the sky to the time the cycle has
+  reached, so Auto always means the same sky and never carries on from the hour picked.
+  `/time --resume` only runs the clock again, from the time it was left at: the scene editor's
+  Play carries on from the sky its Pause held. `~system/Runtime.getWorldTime` tells every
+  scene, next to the time, whether a scene holds it, the clock's speed and whether the clock
+  sets the sky, so that the minimap and a scene that shows the time of day read one source. Two
+  exceptions. `/time --force` beats a scene's time whatever the setting, until the next `/time`
+  that sets a time or a speed: the scene editor lights a stopped scene with it. A portable's
+  time comes after the scene's, wins only over a running clock and never locks the menu: a
+  portable follows the player everywhere, so the player's own stopped time beats it.
   `transitionMode` in scene.json is ignored. HUD and `/time` skips take the nearest
   direction; SDK `SkyboxTime` keeps its own mode. `/time` reports the effective time.
 - **Scene environment components.** Skybox cloud speed accepts finite negative values for
@@ -303,6 +321,15 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     still the scene's refusal, with its toast. The call mic is unaffected. The choice is the
     engine's `Hear Nearby Voice` audio setting, saved with the rest and also listed in Settings;
     the popover switch writes it. Don't keep a copy in the HUD or mute by zeroing Voice Volume.
+  - A nearby voice fades on its own curve, not the scene-sound rolloff: full volume to 3 m, half
+    at 8 m, silent from 16 m (`Rolloff::NearbyVoice`). Its distance is the speaker's from the
+    listening player and its side is read in the camera's frame. Don't measure from the camera:
+    a third-person camera sits about 4.5 m behind the avatar, so a player beside you would be
+    quieter and less to that side than one further ahead. A voice inside half a metre fades to
+    the centre, and one nobody hears is centred, so neither flips ears on a few centimetres.
+    The panner stays at full strength, as the stereo panner's own law, and speakers beyond the
+    audible range are silent but still subscribed: neither is capped to the strength and decode
+    band another client uses.
   - A nearby mic the `Microphone` key opened plays the mic on/off sounds at 0.2 of the System
     volume, so quick presses stay quiet; one Speak opened, and a call's, play them in full.
   - While the nearby mic is open the popover says "Release [T] to stop speaking" during a key
@@ -737,6 +764,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **Pulse only.** unity-explorer falls back to LiveKit-only after five failed start-up attempts,
   through dual-transport proxies and LiveKit broadcast targeting. Here Pulse is the only
   avatar-state transport and none of that exists, so a retryable failure is retried without limit.
+  Movement and emotes go to Pulse alone, with no copy to a scene's `authoritative-server`: a
+  server of this engine reads avatar state from Pulse and drops it from byte transports
+  (`global_crdt.rs`). Profile announcements still go to that participant on every LiveKit room
+  as well, because the server consumes them there (`lib.rs` `Broadcast::copy_to_auth_server`).
   When a peer's Pulse membership ends, its avatar and nametag disappear, its avatar collider is
   removed, and it leaves Nearby and the map's People layer. Overlapping SDK player triggers see
   an exit when the collider is removed and an enter if it overlaps again on rejoin. Peers can
@@ -853,15 +884,76 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   D-pad up and down and cycles it with the right stick pressed down. Here the D-pad is the scene's
   actions 1 and 3 and the right stick turns the camera, so the bumpers step the level, as they
   zoomed before, and the cycle is the V key only.
+- **A tap of the walk key toggles walking.** unity-explorer walks only while the key is held. Here,
+  on every platform, a tap of the walk key (left Ctrl, `IaWalk`; let go within 0.25 s, as a
+  right-button tap toggles the camera lock) turns walking on until the next tap, and a hold walks
+  while the key is down. The reason is the web: forward is W, and Ctrl+W closes the browser tab, so
+  a player who taps Ctrl and then holds W never forms the chord. Scenes see the result as the key
+  at their root: the engine reports `IaWalk` down to the scene roots when walking starts and up
+  when it stops, so a scene's root events show it held while walking is toggled on. An entity's
+  pointer events hear the key itself: its down and up go with the key, and a drag or drag lock that
+  the press starts ends when the key is let go, not at the next tap. Unbinding the key stops
+  walking toggled on. With two inputs bound, a hold lasts until the last is let go. The toggle
+  reads the key where scenes do: while a HUD surface (a menu, photo mode) or a text field holds
+  input, a tap toggles nothing and scenes hear nothing of it; walking toggled on before stays on.
+  Photo mode's camera slows only while the key is held, so walking toggled on before photo mode
+  does not keep the camera slow. Any short press toggles, including one that starts a chord meant
+  for something else (Ctrl+wheel, Ctrl+click, Ctrl+Tab), and a press that starts in the world and
+  ends under a HUD surface; nothing beyond the avatar's pace and `/movement_state` shows the state.
+  Known limits of reporting the toggle as the key: the engine sends a scene's root input events
+  only to the scenes around the player, so a scene the player enters while walking is toggled on
+  does not see `IaWalk` held, and a scene left behind does not get its up. A scene that reads
+  `IA_WALK` at its root as a button (its down events) sees a down only on every second tap. The
+  SDK's `isPressed` takes the latest down or up from the scene's root and its entities together, so
+  in a scene with an entity that listens for the up of `IA_WALK` (or of any button), the up of a
+  tap reads the key let go while walking stays toggled on. The scene roots get the toggle's down
+  and up whatever entity took the key, so in such a scene a hold's down and up each come twice,
+  once at the root and once at the entity. The toggle alone does not remove the hazard: a tap of
+  Ctrl to stop walking while W is held is still Ctrl+W. So on the web, while a bound Ctrl is held
+  (a bound Cmd on macOS, where Cmd+W closes the tab and Ctrl+W closes nothing), the shell asks
+  before the page goes (the browser's own dialog, whose words a page cannot change). A chord the
+  browser keeps (close or open a tab or window, restore a tab, step through tabs) never reaches the
+  page, so the HUD tells the player what happened from what the chord did: the shell asked and the
+  player stayed (the shell tells the HUD as it asks), or the page was hidden or lost the focus with
+  the bound modifier held. It says so once the player is back on the page. The question takes the
+  focus, so after it the hold counts until the page sees the modifier let go or pressed anew (its
+  keyup or keydown, or a key or mouse event without it). The notice follows the hold, not the
+  chord. The shell asks however the page goes with the modifier held (Ctrl+W, a mouse close, a
+  reload, Back) and cannot tell which, so after its question the notice names Ctrl+W as one of the
+  modifier's shortcuts, not as the chord pressed; a focus loss with Ctrl held (another window
+  clicked, Ctrl+Shift+Esc) gets the Ctrl+T one. In fullscreen (F11, Ctrl+Cmd+F on macOS) the
+  browser keeps only its fullscreen keys, so those chords already reach the engine.
+- **In fullscreen on the web, a single Escape does not leave fullscreen.** The browser leaves
+  fullscreen on Escape before the page hears it. Here the shell locks the bound keys and Escape
+  while the page is fullscreen (`navigator.keyboard.lock`, Chromium only), for every player in
+  fullscreen whatever they bind, so that Escape reaches the engine as Cancel: a Cancel that frees a
+  locked cursor, ends a scene text field's focus or closes a HUD surface (the debug panel too) does
+  only that, and a Cancel with none of those to do leaves fullscreen. So from a locked cursor the
+  first Escape frees it and the second leaves. Holding Escape, or pressing the fullscreen key (F11,
+  Ctrl+Cmd+F on macOS), always leaves fullscreen. Escape is locked whatever Cancel is bound to, so
+  with Cancel moved to another key, that key, the fullscreen key or a held Escape leaves
+  fullscreen. A browser that refuses the list of bound keys gets Escape alone locked.
 - **A scene that forces first person on a drone camera keeps the player's aim.** unity-explorer's
   first-person camera then comes back with the aim it had when the player last left first person.
   Here the camera has one aim, so first person looks along the heading and pitch the drone had.
+- **A scene camera transition takes at most 60 s.** A virtual camera's `defaultTransition` time,
+  or the time its speed gives over the distance, is capped at 60 s; a time or speed of 0, a
+  negative or a value that is not a finite number is instant. Unity applies neither. Without the
+  cap an infinite or very long time kept the camera and its post-processing blend from ever
+  reaching the virtual camera; a scene that wants a slower move animates the virtual camera's
+  entity.
 - **The Camera Zoom sensitivity setting scales photo mode only.** The player camera reads which
   way the wheel turned, not how far, so the setting has nothing to scale there.
 - **Photo mode follows the engine's cursor convention.** unity-explorer's in-world camera has its
   own Lock/Unlock cursor actions. Here right-click toggles the lock as everywhere else, left-drag
   looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (K,
   as in Unity) closes photo mode and opens the gallery, where Unity's K only closes it.
+- **Photo mode's Shoot hint names the bound key, and Shoot refuses while busy.** unity-explorer
+  prints a fixed `[SPACE BAR]` under Shoot; here the hint follows the `TakePhoto` binding and
+  reads `SPACE BAR` only for the Space key, so a rebind shows the key that takes the photo.
+  Unity keeps a Shoot click made during the capture effect and takes the photo when the effect
+  ends; here the button keeps its look but ignores the click (`aria-disabled`), as the engine
+  refuses a photo while one is in flight.
 - **Left-drag camera: reticle at the centre, no per-frame cursor warp.** unity-explorer's
   left-button drag hides the cursor, shows its crosshair at the press point and warps the OS
   cursor back to the press point every frame. Here the drag holds the engine's `"camera"` cursor
@@ -1071,7 +1163,7 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   each TRY AGAIN the player confirms. Closing on the confirm step reports nothing, since no
   transfer started; closing before the wallet signed reports `canceled_gift`. The shell cannot
   reach analytics, so it tells the HUD how each transfer went and the HUD reports it. The sent and
-  received popups play unity-explorer's gift sound; its sound for the gift toast is not ported.
+  received popups play unity-explorer's gift sound, and the gift toast its own.
 - **The HUD's controls sound by what they are, not one by one.** A rule on the HUD's root
   (`library/ui/apps/hud/features/sound/uiSounds.ts`) gives every button a highlight and a press,
   a button named "Close…" or "Dismiss…" the softer press, a tab its own press, a switch its on
@@ -1090,8 +1182,34 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   - The full-screen pages share one opening and one closing sound, from the first page opening
     to the last closing; going between pages is the page list's tab press alone.
   - The debug panel's controls and the scene editor's are silent.
-  - Not ported: the backpack's equip and unequip sounds, the map's hover, click and zoom sounds,
-    the notification toasts' sounds and the search fields' typing sound.
+  - A double click that puts an item on presses the card twice before the item sounds;
+    unity-explorer's second click plays the equip clip alone. Selecting an emote slot presses
+    as a button; unity-explorer plays the equip clip there.
+  - The map's click sounds on a marker and on a click that picks a parcel; unity-explorer plays
+    it on every click on the map. The zoom buttons highlight as buttons.
+  - A search field sounds as its text changes, at most every 100 ms. unity-explorer plays the
+    same clip as the field takes the focus, on Enter and on its clear button; here the first
+    two are silent and the clear button presses as a button.
+  - A notification's toast sounds as it shows, a friend request, an accepted one, a badge, a
+    completed Credits goal and a gift each with unity-explorer's clip. Friends coming online
+    within 100 ms of each other sound once.
+  - Not ported: the backpack's own highlight and press clips for its items and slots (they
+    sound as buttons), and its outfit save and delete clips.
+- **The emotes wheel opens as B is pressed, and its digits are the quick emotes' bindings.**
+  unity-explorer toggles the wheel as B is released, and B held with a digit plays that slot
+  without showing it. Here B held with a digit opens the wheel and the digit plays from it, so
+  the wheel shows for that moment. A slot's number is the engine's quick emote, bound by default
+  to the numpad key and the top-row digit and rebindable like any action, where unity-explorer
+  fixes the digits. The digits 1 to 4 are also scene actions 3 to 6: a quick emote plays only
+  while the wheel is open, and a scene gets neither the press nor the release of a key pressed
+  on the open wheel, so Settings shows no conflict for those four default pairs. A quick emote
+  on any other scene action's input is marked as a conflict, and a saved table whose digit the
+  player gave to another action keeps it. The engine learns that the wheel is open from the HUD,
+  about a frame after the wheel shows: one of the digits 1 to 4 pressed in that gap plays its
+  emote and also reaches the scene as its action, press and release. The wheel's centre button
+  covers the whole hole and lightens under the pointer, with no highlight sound, where
+  unity-explorer's is smaller and shows nothing, and a slot that holds no emote neither
+  highlights nor sounds, where unity-explorer's does.
 - **The gift tile's corner glyph is the generic one.** The shell's "Preparing Gift for" tile shows
   the marketplace index's item category (wearable or emote), not the item's own.
 - **The Credits balance shows on `/play` only, and not for a guest.** The lobby's top bar and the
@@ -1374,6 +1492,61 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   shared menu header, the picture beside the name and wallet, and the passport header copies both.
 - **The passport's header tips open below their buttons.** unity-explorer's open above, over the
   panel's top edge; here the panel clips at that edge, so the tips open below.
+- **The passport's badge categories come with the badges.** As in unity-explorer the Badges tab
+  has a pill for All and for each category the profile has badges in (none for a single
+  category), heads each category's cards under All, lists a category's cards in the badges
+  service's order with the earned ones first, and names a tiered card with the tier reached. Two
+  things differ. unity-explorer asks the service for its category list and drops a badge whose
+  category is not on it; here the five categories and their order are held in the HUD, so the tab
+  needs one request, and a badge of any other category is listed under its own heading after
+  them, and a badge that comes with no category among ones that do under Other, last. A source
+  that sends no category at all gets one grid with no pills.
+- **The passport's item cards lift into a panel, and BUY opens the Shop.** As in unity-explorer
+  an equipped item or a creation is a 150x214 card that grows by a tenth under the pointer, over
+  its neighbours, into a framed panel: while the item is on primary sale it wears the ON SALE
+  ribbon and the panel holds its Credits price, BUY and a square link to its page, else VIEW. The
+  equipped items ask the catalogue once which of them are on sale, and stay on VIEW when it does
+  not answer; a card with no listing does not lift. These differ. BUY opens the item in the
+  in-world Shop, where the purchase is made, on a host that has it, and VIEW does too;
+  unity-explorer opens a purchase dialog from BUY and the web page from VIEW. On a host without
+  the in-world Shop both are the web link, and BUY and the square then lead to the same page: the
+  pair stays, so a card on sale reads the same on every host. Keyboard focus lifts a card as the
+  pointer does. The rarity colours are the design tokens, and the ribbon is the darker Primary
+  Dark 2, on which its white words read at 5.3:1 (3.6:1 on the ruby). The price is the
+  catalogue's own (`priceCredits` of `/v3/catalog/items`), and the catalogue is all the passport
+  reads: a sale the creator is running on the listing comes from the listings feed, which the
+  in-world Shop reads, so the Shop can show a lower price than the card it was opened from.
+  Creations keep the order the catalogue returns: the tab reads the first 100 of each kind, and
+  reversing that page, as unity-explorer does, orders a longer list neither way. Equipped Items
+  still lists a wearable that another equipped item hides, since the equipped set carries no
+  item's hides and replaces lists, and it has no placeholder cards, since a profile arrives with
+  its items.
+- **A profile field holding one of its list's values opens as that list.** unity-explorer shows
+  every stored value as typed text and offers the list only for an empty field. Here the list
+  stays a list showing the value, so a choice is changed with one pick, and only a value the list
+  does not have (another client's, or what follows picking Other) is typed.
+- **A refused profile save keeps its section open.** unity-explorer closes the editor whatever the
+  deploy answered. Here the section stays with its message and the edits, since a refused deploy
+  is common enough (a catalyst that is down) that losing what was typed would be the usual result.
+- **Unsaved profile edits are asked about before they are dropped.** CANCEL, another tab, the close
+  button and Escape ask first, the same question the popup layer asks before closing a passport
+  with work in progress, where unity-explorer's editor does not ask. With nothing changed none of
+  them asks.
+- **A birth date that is not a date holds SAVE back.** The field is marked once focus leaves it,
+  and SAVE waits for a real date or an empty field, which unity-explorer's editor does not do: the
+  profile then never takes text the read view cannot write as a date.
+- **SAVE with nothing changed deploys no profile.** It closes the section, as CANCEL would. The
+  engine deploys a new profile version per save, and a version that changes nothing costs a deploy
+  and a wait for no result.
+- **The profile editor's fields are 40px tall, not unity-explorer's 36px.** They are the shared
+  Dropdown control and the shared field in its size, so a field and a list in one row match and
+  neither is restyled for this form.
+- **Add Link is the HUD's dialog.** unity-explorer draws it as a panel of its own colour inside the
+  passport. Here it is the modal every other HUD dialog is, so it takes Escape, the backdrop and
+  the focus trap from the popup layer rather than from code of its own.
+- **The profile editor's controls show where the keyboard is.** unity-explorer's fields show no
+  mark of their own. Here each control keeps the one it has everywhere in the HUD, for a keyboard
+  user: a typed field's border turns ruby, and a list and a button draw a ring.
 - **A guest's Call from the passport is refused by a notice.** unity-explorer asks a guest to
   upgrade the account for Call and for a new direct message; here Call says voice chat is not
   available to guests, and Chat opens the conversation.
@@ -1539,18 +1712,30 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
       has the largest weight, a slow walk (a scene's walk speed of 0.6 m/s settles at 0.4) and
       the first 0.1 s of every start play Walk at the tree's rate, where Unity mixes up to half
       walk into Idle.
-    - A switch between Walk, Jog and Run starts the new clip at the normalized time the engine
-      reports for the clip it replaces, as the tree's children share one normalized time: the
-      three clips put each foot down at nearly the same normalized time (the right at 0.03 to
-      0.10, the left at 0.53 to 0.60), so no clip has an offset. A switch from or to Idle starts
-      the clip at its first frame.
-    - Every switch between Idle, Walk, Jog and Run cross-fades over 0.1 s. The clip switches at
-      the blend's midpoint between two gaits, where Unity has already moved half the weight, so
-      a 0.2 s fade showed each gait about 0.1 s late: full Jog 0.52 s into a start, full Run
-      0.28 s after Shift, full Idle 0.38 s after a stop from jog and 0.50 s from run (Unity 0.38
-      to 0.40, 0.18 to 0.20, 0.33 to 0.35 and 0.42 s). With 0.1 s: 0.42, 0.18, 0.32 and 0.40 s.
-      A start switches from Idle to Walk on its first tick, so Walk is full at 0.12 s, where
-      Unity reaches it at 0.18 to 0.20 s as the blend rises to 1.
+    - A switch between Walk, Jog and Run starts the new clip at the gait phase the engine
+      reports for the clip it replaces, as the tree's children share one normalized time. Walk
+      and Jog put each foot down at the same normalized time; Run's feet reach furthest forward
+      and land 0.07 to 0.09 of a cycle earlier, so Run's phase is offset by 0.08.
+    - A stop records the gait phase of the clip that gives way to Idle. While Idle plays, that
+      phase moves on at Idle's rate, as the tree's shared time does with Idle leading. The next
+      start from Idle rounds it up to the next point where Walk's feet pass (0.286, the right
+      foot planted, or 0.784, the left) and opens half way from there to the widest stance
+      (0.5 or 1.0): at 0.393 or 0.891, the stride under way and on the foot the phase reached.
+      Before the first stop the phase starts at 0.
+    - Every switch between Walk, Jog and Run, and a stop's switch from Walk to Idle once the
+      blend falls from Jog, cross-fades over 0.1 s. The clip switches at the blend's midpoint
+      between two gaits, where Unity has already moved half the weight, so a 0.2 s fade showed
+      each gait about 0.1 s late: full Jog 0.52 s into a start, full Run 0.28 s after Shift,
+      full Idle 0.38 s after a stop from jog and 0.50 s from run (Unity 0.38 to 0.40, 0.18 to
+      0.20, 0.33 to 0.35 and 0.42 s). With 0.1 s: 0.42, 0.18, 0.32 and 0.40 s.
+    - A stop that starts on Walk switches to Idle on its first tick and cross-fades over 0.2 s,
+      the time Unity's blend takes to fall from Walk to Idle. Waiting for the blend's midpoint
+      held Walk still for 0.1 s after the release. Only a release does this: a move cut to zero
+      with input held (a wall, a steep slope ahead) is left to the blend, so a tick of contact
+      does not restart the stride.
+    - A start from Idle switches to Walk on its first tick and fades in over the 0.25 s start
+      blend (below), so Walk is full at 0.25 s, where Unity reaches it at 0.18 to 0.20 s as the
+      blend rises to 1.
     - Above a gait's default speed, where the blend stays at the gait's index, the clip plays
       faster by the ground speed over that default: a scene's walk of 7.5 m/s plays Walk 5 times
       as fast. Unity keeps the tree's rate there, so its feet slide.
@@ -1604,6 +1789,20 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     keeps the animation non-idle for 1.5 s ends either. So does a jump that a scene raises
     (`jump_height`, `run_jump_height`) or a double jump, when it keeps the animation non-idle
     past 1.5 s from the take-off; Unity plays the player's own emote after the landing.
+- **The pose leaves standing over 0.25 s, a playing emote included.** For 0.25 s after the
+  movement scene's animation turns non-idle (input, the air, a `movePlayerTo`), each looping
+  clip the scene starts gets a transition that ends at that mark, or its own when that is
+  longer (`movement-scene/src/start-blend.ts`); a one-shot such as a jump's take-off keeps its
+  own. The engine ends a playing emote on that turn, so the emote leaves over the same
+  transitions, as Unity gives every emote stop a 0.25 s exit. Here an emote ended another way
+  (a scene's `stopEmote`, a dropped scene emote request) fades out over the blend of the clip
+  that replaces it, and so does one under a scene that publishes no animation (the engine's
+  own velocity choice). Remote avatars get this exit only when the animation reaches them
+  before the emote's stop. The sender ends a
+  looping emote with an explicit stop over Pulse within a frame or two, which the receiver
+  applies at once, while the receiver holds a scene animation about one packet interval so it
+  lands with the interpolated body. When the stop arrives first, the remote emote fades out over
+  the transition of the clip the avatar already holds.
 - **The local player turns toward its heading at the same pace at every frame rate.** The
   movement scene's facing takes 1/6 of the rotation left to its heading every 1/60 s
   (`movement-scene/src/turn.ts`): a frame runs its whole steps, then the part of a step left
@@ -1676,6 +1875,41 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   - An avatar the engine animates itself, with no scene animation, keeps the engine's marks
     (`crates/collectibles/src/emotes.rs`: walk 0.41 and 0.91 s of its 1 s clip, run 0.21 and
     0.54 s of its 0.667 s clip), so such an avatar steps at other times than the local player.
+  - No movement sound varies its pitch. unity-explorer plays each step, jump, landing and slide
+    sound up to 5 % higher or lower at random; `MovementAnimation.sounds` names only the file.
+- **The local player's slide sounds on Slide's four marks.** While a fall state plays Slide, the
+  movement scene (`movement-scene/src/sounds.ts`) plays one of the three slide sounds at random
+  on the clip's frames 0, 10, 20 and 30 (0, 1/6, 1/3 and 1/2 s of its 0.667 s loop), the times of
+  unity-explorer's slide events, with no least interval and off the ground. The marks count from
+  where the clip starts, as the steps' do: Slide takes over part way, from the fall loop's
+  normalized time, so its first sound is the next mark after that start, and the mark at frame 0
+  sounds as the clip loops. A fall state plays Slide (see "Sliding down a steep face plays one
+  clip instead of weights" above) from its start when it starts at a slide blend of 0.5 or more,
+  as after the avatar stuck on a face slips; otherwise once the blend reaches 0.6 while it falls.
+  Slide gives way to the fall loop once the blend drops below 0.4. Kept differences:
+  - unity-explorer's Down and Long Fall trees hold Slide at a `SlideBlend` of 1, and its
+    animator is expected to fire Slide's events at any weight above 0 (not checked in a running
+    client). Its slide sounds would then start as the blend leaves 0 and stop as it returns to
+    0. The blend moves 7 a second in both clients, so here the sounds stop about 0.06 s sooner
+    (the fall from 0.4). In a fall that meets the face they also start about 0.09 s later (the
+    climb to 0.6), about 0.14 s less in all, and a touch of the face too short for the blend to
+    reach 0.6 sounds nothing. When the avatar stuck on a face slips at a blend of 0.5 or more,
+    both clients start Slide as the fall state starts, so the start matches. After a shorter
+    stick the fall state starts on the fall loop here and turns to Slide once the blend reaches
+    0.6, up to about 0.09 s later, while unity-explorer weighs Slide in from the start. For
+    unity-explorer this is read from its animator controller, not checked in a running client.
+  - While Long Fall's tree weighs Slide in part, unity-explorer plays the tree at a pace between
+    the long fall loop's 48 frames and Slide's 40, so its marks come further apart. Here Slide
+    always plays at its own pace.
+  - A Slide that starts at frame 0 (the avatar stuck on a face slips at a blend of 0.5 or more,
+    or Down restarts the Slide that Long Fall played) does not sound the mark it starts on: its
+    first sound comes 1/6 s later, at frame 10, as a step does not sound on the mark its clip
+    starts on. unity-explorer's animator is expected to fire the frame-0 event as the state
+    starts (not checked in a running client), so its first sound would come at once.
+  - On the tick the scene turns back to the fall loop, the engine's report is still of the last
+    engine frame in which Slide played, and a mark Slide crossed in that frame does not sound, as
+    a step's mark does not on the tick its clip gives way. The same holds on the tick the fall
+    state gives way to Grounded or Hard Landing: only a fall state's Slide sounds.
 - **A timed `movePlayerTo` is the engine's move, and the movement scene animates it (#3353).**
   With a `duration` the engine carries the avatar along a straight line at a constant speed
   (`crates/restricted_actions/src/lib.rs`). The avatar faces its horizontal travel for the
@@ -1867,11 +2101,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     one-shots keep playing under an area: the movement scene can't tell that an area hides the
     avatar. Blocking and banning don't reach the loops either way: they play for the local player
     only, whom neither hides.
-- **The glider's opening and closing sounds play 8 dB under Unity's.** Every sound a scene lists
-  in `MovementAnimation.sounds` plays at volume 0.4, Unity's level for steps, jumps and
-  landings; Unity plays the glider's at 1.0. The engine knows a movement sound only by its file,
-  so it cannot tell a glider sound from a step. This holds until the volume is a protocol field
-  beside `MovementAnimation.sounds`, which the scene sets per sound.
+- **The glider's opening and closing sounds and the slide's play 8 dB under Unity's.** Every sound
+  a scene lists in `MovementAnimation.sounds` plays at volume 0.4, Unity's level for steps, jumps
+  and landings; Unity plays the glider's and the slide's at 1.0. The engine knows a movement sound
+  only by its file, so it cannot tell a glider or slide sound from a step. This holds until the
+  volume is a protocol field beside `MovementAnimation.sounds`, which the scene sets per sound.
 - **Movement sounds fall as exact `1 / d` to 32 m, then fade to silence at 50 m.**
   unity-explorer keys the movement sounds' rolloff at each doubling of distance from 1 m to
   32 m, gain halving from 1 to 1/32, and interpolates between the keys. Those keys sample the
@@ -1910,6 +2144,34 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   `ParticipantRemoved`, which unity-explorer also reads as another device, stays a retryable drop
   here: Pulse's `DuplicateSession` is what tells this client. The dialog is drawn as
   unity-explorer's error popup with its connection-lost icon.
+- **An untrusted start-up realm stops on the launch gate, not on a dialog of its own.** The rule
+  follows unity-explorer's: loopback on any scheme; over https the named `decentraland.org` hosts,
+  any host under `decentraland.zone` and a custom base domain; the catalyst server list. Kept
+  differences: the named hosts count over https only, where unity-explorer trusts them on any
+  scheme, because on cleartext whoever sits on the network answers as the host; the question is the
+  gate other launch parameters stop on (Exit first, Continue behind Advanced), with its copy; the
+  engine starts held on the home realm and travels on Continue, where Unity asks before it sets any
+  realm; the realm provider, worlds server and catalyst the session resolved are trusted without the
+  lookup, which is what lets a dcl-one node serve its own realms; a server list that cannot be read
+  asks the player, where Unity's start-up fails; a listed catalyst matches without regard to
+  trailing slashes. Exempt here beyond local scene development (`--preview`, `--editor`): runs
+  with nobody to answer (`--autopilot`, `--testing`, `--system-scene`). `--content-server` exempts
+  nothing, since it repoints the realm's scene and asset fetches and says nothing about the realm:
+  its override is left out of the boot on the held home realm and given to the launch's realm by
+  the first change there that lands. On web no link parameter exempts a realm, `preview` included,
+  because a link can set it; a preview served from loopback passes anyway. The web page reads the
+  server list only when the link leaves the session's catalyst where the gate does not ask about
+  it: with an untrusted `baseDomain`, `gateway` or `catalyst` the lookup is skipped and the realm
+  is asked about, so no server a link chose is contacted before the player answers. The gate can
+  also stop asking: behind Advanced the player may have it remember the exact values shown, on that
+  device, and take that back in Settings, where unity-explorer asks at every start. A remembered
+  value is one exact `name=value` pair, never a parameter as a whole, and never a `systemScene` or
+  a cleartext address off the machine: whoever answers there at a later launch is not who the
+  player allowed.
+- **`/open_deep_link` refuses a realm the launch would ask about.** unity-explorer opens its
+  ChangeRealm prompt for a deep link that reaches a running client. No link reaches a running
+  client here yet, and the permission prompt belongs to a scene, so the command that stands in
+  for one refuses instead of entering unasked.
 - **Rich text draws part of TextMeshPro's tags.** `TextShape` and `UiText` read them in
   `update_world/rich_text.rs`, and `TextShape`'s `lineSpacing` is applied in
   `update_world/text_shape.rs`, in hundredths of its font size between lines, as TextMeshPro
@@ -2014,6 +2276,33 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   lone character comes out as in a label, but an emoji with a variation selector is drawn by
   the face in the text's colour where the face has its character (❤️ in Inter). The engine's own
   UI does not split emoji out either.
+- **Chinese scene text is drawn from a face fetched on first use.** No bundled face has kana
+  or ideographs. A run of them the text's face lacks (`is_cjk` in `update_world/fonts.rs`) is
+  drawn in Noto Sans SC, in the text's colour.
+  - *Fetched, not shipped.* The face is one 2.5 MB file, 7,946 characters, at Fontsource's
+    jsDelivr path, pinned to a package version. That is the host a `fontSrc` family name already
+    resolves through, and no build grows for a player who never meets such text. A player that
+    host does not reach sees the missing-glyph rectangles.
+  - *The text waits for the fetch.* A text with such a character is drawn when the fetch ends or
+    fails, its other characters included, as a text waits for its `fontSrc`. Drawing it first
+    would shape it twice and move it when the face lands. A text already drawn keeps what it
+    shows meanwhile. Where the host does not answer, the wait is about two minutes (30 s for the
+    headers, four attempts) and then the rectangles are drawn; a transfer that keeps making
+    progress is never cut off.
+  - *A full atlas drops glyphs.* A `TextShape` draws these glyphs from an atlas of their own
+    (`CJK_ATLAS`), so thousands of distinct ideographs fill that one and no family's. It is
+    shared by every scene and kept for the rest of the session: one scene can churn or drop
+    another scene's Chinese glyphs, and a glyph that does not fit draws nothing. Rastering at a
+    lower resolution to make room would change the spread the outline and shadow are measured
+    in.
+  - *Not covered.* Japanese beyond kana: the file is the Simplified Chinese one, so kanji take
+    those forms, and it lacks 378 of the 2,965 JIS level-1 kanji (労, 仏, 厳), the wave dash 〜
+    and the half-width katakana. Rare Chinese characters (1,042 of GB2312's 3,008 level-2 ones;
+    4 of its 3,755 level-1 ones). Hangul. Bold and italic: the face is the regular weight for
+    every style. A character `is_cjk` names that the file lacks waits for the fetch and then
+    draws the rectangle. A scene `Input`, a `Dropdown`, name tags and the engine's own UI do not
+    split these runs out or start the fetch; once another text has, glyph fallback reaches the
+    face for them.
 - **glTF occlusion textures are ignored.** Scene materials drop a glTF's occlusion texture, so
   baked ambient occlusion does not darken the ambient light. The Unity client's scene shader
   does not sample it either, and content is authored against that look.
@@ -2087,6 +2376,15 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   scene it is dropped. The flag is true only while that room is connected. A client's room carries
   the scene the player is in. In a local preview or a world with one scene it carries every scene
   of the realm.
+- **A Cast presentation bot's topic messages reach the scene.** A scene message from a sender
+  that is not a wallet is dropped, except from `authoritative-server` and, on the `presentation`
+  topic only, from a non-empty `presentation-bot:` identity arriving on a LiveKit transport of
+  the receiving context that carries the destination scene, which the scene reads as the
+  message's `sender`. A transport whose `ConnectionHealth` is not connected delivers none; only
+  socket rooms carry that component, so the connection state of a LiveKit room does not gate the
+  message. The gatekeeper mints that identity for a holder of the place's streaming key and
+  LiveKit stamps each packet with the identity of its sender's token, so a player, whose identity
+  is a wallet address, cannot send as the bot.
 - **Native HUD preferences are persisted by the engine** (`hud-prefs.json`), because CEF's
   `localStorage` does not survive.
 - **Web is Chrome only.**

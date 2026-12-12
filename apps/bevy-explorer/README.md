@@ -87,7 +87,8 @@ subdomain, including the `cdn.decentraland.org` PR previews, `decentraland.zone`
 `dev`). The desktop workflow sets `BEVY_ANALYTICS_DEV=1` for a build of any ref but `main` or a tag,
 so a QA build pointed at `decentraland.org` is `dev`. Setting the variable builds nothing by itself:
 the key ships with the next web build on `main` and the next desktop `workflow_dispatch`. It is part
-of the compiled engine's cache key, so that build recompiles the WASM.
+of the compiled engine's cache key, so that build recompiles the WASM. Eligible hosted `dcl.dev`
+events carry `deployment=dcl_dev` and retain `environment=dev`.
 
 ## Actions and outputs
 
@@ -202,6 +203,24 @@ have published); a newer first attempt still waiting or failed does not. Any fai
 also fails the coordinated run and prevents automatic publication; graphical acceptance is still a
 separate verdict. The standalone manual build/release entrypoints remain available.
 
+### Scene-node preflight
+
+Before enabling required confinement for managed multiplayer, create and run a Kubernetes Job
+on the tainted scene node pool. Pin the Linux ARM64 candidate by its immutable image digest and
+use the same node selector, tolerations and container security profile as the production scene
+pods. Run the candidate's bundled `dcl_deno_ipc --sandbox-self-test --require`. Require exit 0
+and a report with `holds: true`, `ubuntuCaBundleReadable: true`, seccomp and `noNewPrivs` enabled,
+and Landlock enforced. A supported kernel needs Landlock filesystem ABI 3 or later and Landlock
+enabled in its LSM list.
+
+Start the same candidate with `--orchestrated --scene-host-sandbox require`. Wait for the
+`scene-host-sandbox` report, a scene tick and successful certificate verification on scene HTTPS
+and secure WebSocket requests. Record the digest, node image and kernel, runtime security
+profile, self-test report and scene results in the [scene node rollout issue](https://github.com/decentraland/dcl-one/issues/2781).
+Once the preflight passes, add `--scene-host-sandbox require` to the managed scene pod's
+`engine_args` in [pods.rs](../../services/catalyst/multiplayer/src/pods.rs). Repeat the preflight
+when the image digest, kernel, node image or runtime profile changes.
+
 For timing queries, image jobs now appear under `Bevy Explorer / CI` as `APIs + Sites / build (...)`;
 non-Linux package jobs use `Headless packages / build (...)`. Linux package compilation is the
 `Headless Smoke` job; count it once rather than adding a second compilation series.
@@ -295,6 +314,33 @@ Before archiving `decentraland/bevy-explorer`, verify one `next` of each package
 Web: port 8080, UID/GID 101; serves the app at `/` (a gateway must keep engine, bridge-scene,
 movement-scene and service-worker paths same-origin). Headless: UID/GID 1000, writable `/data` and `/tmp`; supply realm,
 scene, admission and deployment settings explicitly (no Catalyst or LiveKit included).
+
+Run the headless image with a read-only root filesystem, all capabilities dropped,
+and bounded tmpfs mounts. The engine writes logs and cached content to `/data`.
+The scene hosts create their sockets in `/tmp`.
+
+```bash
+docker run -i --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m \
+  --tmpfs /data:rw,nosuid,nodev,noexec,size=1g,uid=1000,gid=1000 <image> \
+  --orchestrated --scene-host-sandbox require
+```
+
+Keep the container runtime's seccomp profile active. If it blocks the `landlock_*`
+or `seccomp` system calls, extend the profile to allow those calls. The engine exits with status `78`
+if the shared scene host cannot apply the required sandbox. Block cloud
+metadata endpoints and internal networks at the container's network boundary.
+See [Scene host sandbox](../../rendering/bevy-explorer/source/deploy/headless/launcher/README.md#scene-host-sandbox).
+
+For a Docker deployment, use these same container restrictions for the self-test in the
+[scene-node preflight](#scene-node-preflight). Pass `--init` so the scene host runs as a child process.
+
+```bash
+docker run --rm --init --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m \
+  --tmpfs /data:rw,nosuid,nodev,noexec,size=1g,uid=1000,gid=1000 \
+  --entrypoint /usr/local/bin/dcl_deno_ipc <image> --sandbox-self-test --require
+```
 
 ## Profile picture parity
 

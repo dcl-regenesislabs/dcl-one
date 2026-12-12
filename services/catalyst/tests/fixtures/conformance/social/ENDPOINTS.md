@@ -99,7 +99,7 @@ token or an operator role, is listed as not capturable.
 | POST | `/v1/private-voice-chats`; PATCH/DELETE `/v1/private-voice-chats/{callId}` | `{calleeAddress}`, `{intention: accepted\|rejected}`; signed | no: write | local `social/src/rpc/http.rs:70`, `:75`, `:749`, `:795`, `:827` |
 | GET | `/v1/private-voice-chats/incoming` | signed | no capture (#507) | local `social/src/rpc/http.rs:71`, `:775` |
 | POST | `/v1/community-voice-chats`; DELETE `/v1/community-voice-chats/{communityId}`; POST `.../participants`, DELETE `.../participants/{address}`; PUT/PATCH/DELETE `.../speakers/{address}`; POST `.../speak-requests`, DELETE `.../speak-requests/{address}` | signed | no: write | local `social/src/rpc/http.rs:79-108`, `:845-1015` |
-| GET | `/health/live`, `/health/ready`, `/health/startup` | `@dcl/http-server` status checks (`src/components.ts`) | yes | `health-live` (200 `alive`, `text/plain`), `health-ready`, `health-startup` (200 `{"details":{"httpServer":{"status":"pass"}},"status":"pass"}`, `application/health+json`) |
+| GET | `/health/live`, `/health/ready`, `/health/startup` | `@dcl/http-server` status checks (`src/components.ts`); not carried: the node answers 404, and the service's readiness is the `social-rpc` check of the root `/health` | yes | `health-live` (200 `alive`, `text/plain`), `health-ready`, `health-startup` (200 `{"details":{"httpServer":{"status":"pass"}},"status":"pass"}`, `application/health+json`) |
 | GET | unknown path | | yes | `unknown-path-404` |
 
 Local routes with no production counterpart on this host, not captured:
@@ -300,6 +300,11 @@ replayed in process: `preflight-notifications` (200 with `*` for methods and
 headers, no `max-age` or `vary`, against 204), `-expired-timestamp` and
 `-bad-signature` (the recorded chains) and `unsubscribe-address-no-signature`.
 
+Not carried: the service's own health probes (`/health/*`). The node answers
+one health endpoint, its root `/health`; notifications registers no check
+there, as its routes need only the database, which the `postgres` check
+reports.
+
 ## badges.decentraland.org (Catalyst: `/badges`)
 
 | method | path | params | capturable | fixtures |
@@ -312,6 +317,11 @@ headers, no `max-age` or `vary`, against 204), `-expired-timestamp` and
 | GET | badge art: `https://assets-cdn.decentraland.org/<badgeId>[/<tier>]/{2d,3d}/{normal,hrm,basecolor}.png` (the URLs the `assets` object carries) | | yes | `asset-2d`, `asset-3d`, `asset-404` |
 | OPTIONS | any | CORS preflight | yes | `preflight-categories` |
 | GET | unknown path | | yes | `unknown-path-404` |
+
+Not carried: the badge processor's `/status`. The processor runs as leased
+jobs inside `serve` and has no listener of its own; their state is on
+`/admin/api/jobs`, and the node's root `/health` is its one health endpoint.
+`GET /badges/status` stays the API's status document, not a probe.
 
 ## profile-images.decentraland.org (Catalyst: `/profile-images`)
 

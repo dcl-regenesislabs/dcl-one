@@ -269,6 +269,32 @@ describe('the chat conversation options from the keyboard', () => {
   )
 
   it(
+    'should toggle the Auto-Translate row once from a click on its switch, which takes no focus',
+    async () => {
+      await click(KEBAB)
+      const { x, y } = await center('[role=menuitemcheckbox] input')
+      expect(
+        await evaluate<string | null>(
+          `document.elementFromPoint(${x},${y})?.closest('[role=menuitemcheckbox]')?.getAttribute('role') ?? null`
+        )
+      ).toBe('menuitemcheckbox')
+      expect(await evaluate<boolean>(`document.elementFromPoint(${x},${y}).matches('input')`)).toBe(
+        false
+      )
+      await click('[role=menuitemcheckbox] input')
+      expect(
+        await evaluate(
+          "document.querySelector('[role=menuitemcheckbox]').getAttribute('aria-checked')"
+        )
+      ).toBe('true')
+      expect(await evaluate<boolean>("document.activeElement?.matches('input') ?? false")).toBe(
+        false
+      )
+    },
+    TIMEOUT
+  )
+
+  it(
     'should close on a press outside, opened from the keyboard',
     async () => {
       await evaluate(`document.querySelector('${KEBAB}').focus()`)

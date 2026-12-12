@@ -148,6 +148,7 @@ describe('deleteReels', () => {
   })
 
   it('counts delete_photo once for each photo the service deleted, as the single delete does', async () => {
+    expectConsoleOutput('warn', [['[gallery] delete failed', new Error('offline')]])
     const { host } = setup(async (id) => {
       if (id === 'p4') throw new Error('offline')
       return { ok: id !== 'p1' }
@@ -337,7 +338,10 @@ describe('the batch lock', () => {
       retry: vi.fn(),
       current: () => true
     }
-    const done = deleteReels(reel(1), host)
+    let done!: ReturnType<typeof deleteReels>
+    act(() => {
+      done = deleteReels(reel(1), host)
+    })
     await act(async () => {})
     expect(result.current).toBe(true)
     gate.resolve({ ok: true })
@@ -506,7 +510,10 @@ describe('downloadReels', () => {
     const { result } = renderHook(() => useReelBatchBusy())
     const gate = deferred<ReturnType<typeof okBody>>()
     vi.stubGlobal('fetch', vi.fn(() => gate.promise))
-    const done = downloadOneReel(photo('a'))
+    let done!: ReturnType<typeof downloadOneReel>
+    act(() => {
+      done = downloadOneReel(photo('a'))
+    })
     await act(async () => {})
     expect(result.current).toBe(true)
     gate.resolve(okBody())

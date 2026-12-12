@@ -2,12 +2,18 @@
 //! metadata, the processed/replaced decision, the hash-verified download
 //! into a temporary file, and the line-by-line hand-off of every entity to
 //! the batch deployer.
+//!
+//! A download is local work: it spools into the `peer-snapshots` scratch
+//! namespace ([`Namespace::PeerSnapshots`]), never into a blob tree, and
+//! is gone once its pass ends. Only the processing receipt
+//! (`content.processed_snapshots`) outlives it.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use futures::StreamExt;
 use reqwest::Client;
@@ -23,7 +29,20 @@ use crate::auth::{HashV1Writer, is_canonical_cid};
 use crate::batch_deployer::{BatchDeployer, DeploymentReport};
 use crate::deploy_remote_entity::{BodyStats, DecodedSink, stream_body};
 use crate::http::read_body_capped;
-use crate::storage::{StagingGuard, Storage, create_staging_file, resolve_file_path};
+use crate::storage::upload_spool::{ClaimKind, ScratchClaim, sweep_unclaimed};
+use crate::storage::{Namespace, Storage};
+
+/// The file name prefix of a spool in the scratch namespace, a claimed file named
+/// `peer-snapshot-<pid>-<uuid>` ([`ScratchClaim`]). The reclaim looks only at these.
+const SPOOL_PREFIX: &str = "peer-snapshot-";
+
+/// The route label of a spool that could not be removed.
+const SPOOL_ROUTE: &str = "peer-snapshots";
+
+/// How old an unheld spool must be before a download reclaims it. A download and its pass hold
+/// their spool's claim for as long as they read it, however long they pause, so this only
+/// spares a spool its process just left.
+const ABANDONED_SPOOL_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// Cap on a snapshot body, wire and decoded, enforced as it streams to disk.
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -709,7 +728,7 @@ pub async fn deploy_entities_from_snapshot(
     };
 
     tokio::pin!(cancelled);
-    let mut file = tokio::select! {
+    let spool = tokio::select! {
         biased;
         _ = &mut cancelled => return Err(SyncError::Stopped),
         result = download_snapshot_file(
@@ -721,8 +740,9 @@ pub async fn deploy_entities_from_snapshot(
             retry_wait_ms,
         ) => result?,
     };
-    // Reading it can outlast the staging sweep's age floor on a first sync.
-    file.keep_fresh();
+    // Held until the pass returns, and by the reader until it stops reading, so neither the
+    // reclaim of abandoned spools nor a cancelled pass removes a file still being read.
+    let spool = Arc::new(spool);
     if storage.withholds(snapshot_hash) {
         return Err(SyncError::EntityNotFound {
             entity_id: snapshot_hash.to_string(),
@@ -740,9 +760,10 @@ pub async fn deploy_entities_from_snapshot(
         stats: ParseStats::default(),
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<SyncDeployment>>(1);
+    let reader_spool = spool.clone();
     let reader = tokio::task::spawn_blocking(move || {
-        let result = read_snapshot_records(file.path().to_path_buf(), line_filter, tx);
-        drop(file);
+        let result = read_snapshot_records(reader_spool.path().to_path_buf(), line_filter, tx);
+        drop(reader_spool);
         result
     });
 
@@ -867,12 +888,12 @@ impl DecodedSink for SnapshotSpool {
     }
 }
 
-/// A snapshot body streamed into a staging file and hashed as it is decoded.
-/// The reader owns the guard, which keeps the file young while it is read
-/// and unlinks it when reading ends. The store's leased staging sweep
-/// reclaims abandoned staging files after a crash.
+/// A snapshot body streamed into a scratch spool and hashed as it is decoded.
+/// The claim holds the file from its creation until the pass and its reader
+/// let go, then unlinks it. A spool left by a process that died is reclaimed
+/// by a later download ([`reclaim_abandoned_spools`]).
 struct SpooledSnapshot {
-    guard: StagingGuard,
+    guard: ScratchClaim,
     stats: BodyStats,
     digest: String,
 }
@@ -884,17 +905,15 @@ async fn spool_snapshot(
 ) -> Result<SpooledSnapshot, String> {
     let hasher = CidHasher::for_cid(snapshot_hash)
         .ok_or_else(|| format!("{snapshot_hash} is not a canonical CID"))?;
-    let final_path = resolve_file_path(storage.root(), snapshot_hash).map_err(|e| e.to_string())?;
-    if let Some(dir) = final_path.parent() {
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    }
-    let (file, guard) = create_staging_file(
-        storage.staging_path(&final_path.with_file_name("peer-snapshot"), "peer-snapshot"),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let dir = spool_dir(storage)?;
+    // A stalled body, and on a first sync the pass that reads it, can outlast the reclaim's age:
+    // the claim, not the file's age, keeps the reclaim away.
+    let guard = ScratchClaim::create(&dir, SPOOL_PREFIX, ClaimKind::File, SPOOL_ROUTE)
+        .await
+        .map_err(|e| format!("claiming a spool in {}: {e}", dir.display()))?;
+    let file = guard
+        .file()
+        .map_err(|e| format!("opening the spool in {}: {e}", dir.display()))?;
     let mut sink = SnapshotSpool { file, hasher };
     let stats = stream_body(resp, MAX_BODY_BYTES, &mut sink).await?;
     let SnapshotSpool { mut file, hasher } = sink;
@@ -909,6 +928,25 @@ async fn spool_snapshot(
     })
 }
 
+/// The scratch directory peer snapshot downloads spool into, which no route serves and the
+/// blob collector never walks.
+fn spool_dir(storage: &Storage) -> Result<PathBuf, String> {
+    storage
+        .scratch_dir_of(Namespace::PeerSnapshots)
+        .ok_or_else(|| "the storage layout binds no peer snapshot scratch directory".to_string())
+}
+
+/// Removes the spools in `dir` that no download or pass holds any more, once
+/// [`ABANDONED_SPOOL_AGE`] old, and answers how many. Only regular files named as
+/// [`spool_snapshot`] names them go; anything else in the directory stays. Best effort.
+async fn reclaim_abandoned_spools(dir: &Path) -> usize {
+    let reclaimed = sweep_unclaimed(dir, SPOOL_PREFIX, ClaimKind::File, ABANDONED_SPOOL_AGE).await;
+    if reclaimed > 0 {
+        info!(reclaimed, dir = %dir.display(), "Reclaimed abandoned peer snapshot spools");
+    }
+    reclaimed
+}
+
 async fn download_snapshot_file(
     client: &crate::http::CheckedRedirectClient,
     storage: &Storage,
@@ -916,7 +954,7 @@ async fn download_snapshot_file(
     advertisers: &[(&str, &CancellationToken)],
     max_retries: u32,
     retry_wait_ms: u64,
-) -> Result<StagingGuard, SyncError> {
+) -> Result<ScratchClaim, SyncError> {
     if storage.withholds(snapshot_hash) {
         return Err(SyncError::EntityNotFound {
             entity_id: snapshot_hash.to_string(),
@@ -926,6 +964,7 @@ async fn download_snapshot_file(
     if advertisers.is_empty() {
         return Err(SyncError::NoServers);
     }
+    reclaim_abandoned_spools(&spool_dir(storage).map_err(SyncError::Other)?).await;
 
     metrics::download_job_started(advertisers.len());
     let mut next = 0;
@@ -982,7 +1021,7 @@ async fn download_snapshot_attempt(
     storage: &Storage,
     snapshot_hash: &str,
     server: &str,
-) -> Result<StagingGuard, SyncError> {
+) -> Result<ScratchClaim, SyncError> {
     let remote_server = metrics::remote_server(server);
     let started = std::time::Instant::now();
     let spooled = spool_snapshot_attempt(client, storage, snapshot_hash, server).await;
@@ -1062,17 +1101,29 @@ mod tests {
     const GOOD_HASH_2: &str = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdH";
     const GOOD_HASH_3: &str = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdJ";
 
-    fn staged_files(storage: &Storage, hash: &str) -> Vec<PathBuf> {
-        let blob = resolve_file_path(storage.root(), hash).unwrap();
-        let dir = blob.parent().unwrap();
-        match std::fs::read_dir(dir) {
+    /// The spools in the peer snapshot scratch directory.
+    fn staged_files(storage: &Storage) -> Vec<PathBuf> {
+        match std::fs::read_dir(spool_dir(storage).unwrap()) {
             Ok(entries) => entries
                 .map(|entry| entry.unwrap().path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "tmp"))
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(SPOOL_PREFIX))
+                })
                 .collect(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => panic!("could not read snapshot staging directory: {error}"),
         }
+    }
+
+    /// Whether the content tree holds the shard directory a blob named `hash` would sit in.
+    fn content_shard_exists(storage: &Storage, hash: &str) -> bool {
+        crate::storage::resolve_file_path(storage.root(), hash)
+            .unwrap()
+            .parent()
+            .unwrap()
+            .exists()
     }
 
     #[test]
@@ -1257,6 +1308,11 @@ mod tests {
             assert_eq!(got, Some(value), "{series}:\n{rendered}");
         }
         assert!(!storage.exist(&cid).await.unwrap());
+        assert!(path.starts_with(spool_dir(&storage).unwrap()));
+        assert!(
+            !content_shard_exists(&storage, &cid),
+            "a download never touches the content tree"
+        );
         drop(spool);
         assert!(!path.exists());
 
@@ -1293,7 +1349,7 @@ mod tests {
         );
         assert_eq!(metrics::sample(&recorded.render(), &hash_errors), Some(1.0));
         assert!(!storage.exist(&cid).await.unwrap());
-        assert!(staged_files(&storage, &cid).is_empty());
+        assert!(staged_files(&storage).is_empty());
 
         server.abort();
         let _ = tokio::fs::remove_dir_all(&tmp).await;
@@ -1337,7 +1393,7 @@ mod tests {
         let client = crate::sync::test_sync_client(Client::new());
         let retire_peer = async {
             body_stalled.notified().await;
-            while staged_files(&storage, &cid).is_empty() {
+            while staged_files(&storage).is_empty() {
                 tokio::task::yield_now().await;
             }
             retired.cancel();
@@ -1353,14 +1409,121 @@ mod tests {
         .expect("retirement must release the stalled response");
         let spool = result.expect("the current peer keeps the one download attempt");
         assert_eq!(tokio::fs::read(spool.path()).await.unwrap(), PAYLOAD);
-        assert_eq!(staged_files(&storage, &cid), [spool.path().to_path_buf()]);
+        assert_eq!(staged_files(&storage), [spool.path().to_path_buf()]);
         drop(spool);
-        assert!(staged_files(&storage, &cid).is_empty());
+        assert!(staged_files(&storage).is_empty());
 
         for server in [retired_server, current_server] {
             server.abort();
         }
         let _ = tokio::fs::remove_dir_all(&tmp).await;
+    }
+
+    /// With every directory bound on its own, a download spools under the scratch root, apart
+    /// from both blob trees and from their parents, and leaves nothing behind once released.
+    #[tokio::test]
+    async fn a_download_spools_in_scratch_bound_apart_from_the_blob_trees() {
+        const PAYLOAD: &[u8] = b"### Decentraland json snapshot\n{\"entityId\":\"Qm1\"}\n";
+        let cid = hash_bytes_v1(PAYLOAD);
+        let (base, server) = spawn_content_server(gzip(PAYLOAD), Some("gzip")).await;
+        let tmp = std::env::temp_dir().join(format!(
+            "catalyst-snap-scratch-{}-{}",
+            std::process::id(),
+            unique()
+        ));
+        let _cleanup = crate::sync_test_support::RemoveOnDrop(tmp.clone());
+        let content = tmp.join("volume-a/content");
+        let item_files = tmp.join("volume-b/item-files");
+        let scratch = tmp.join("pod/scratch");
+        let storage = Storage::from_layout(crate::storage::StorageLayout::explicit(
+            crate::storage::TreeBinding::any(&content),
+            crate::storage::TreeBinding::any(&item_files),
+            scratch.clone(),
+        ))
+        .await
+        .unwrap();
+        let cancel = CancellationToken::new();
+
+        let spool = download_snapshot_file(
+            &crate::sync::test_sync_client(Client::new()),
+            &storage,
+            &cid,
+            &[(base.as_str(), &cancel)],
+            1,
+            0,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            spool.path().parent(),
+            Some(&*scratch.join("peer-snapshots"))
+        );
+        assert_eq!(tokio::fs::read(spool.path()).await.unwrap(), PAYLOAD);
+        for tree in [&content, &item_files] {
+            assert_eq!(
+                std::fs::read_dir(tree).unwrap().count(),
+                0,
+                "{} holds nothing of the download",
+                tree.display()
+            );
+        }
+        assert!(!tmp.join("volume-a/tmp").exists());
+        assert!(!storage.exist(&cid).await.unwrap());
+        let path = spool.path().to_path_buf();
+        drop(spool);
+        assert!(!path.exists());
+        assert!(staged_files(&storage).is_empty());
+
+        server.abort();
+    }
+
+    /// A download reclaims the spools a dead process left, and only those: a spool its pass
+    /// still holds stays however long the pass has been paused, as do a young spool and every
+    /// file or directory that is not a spool.
+    #[tokio::test]
+    async fn abandoned_spools_are_reclaimed_and_held_ones_kept() {
+        use std::time::SystemTime;
+        let (storage, tmp) = temp_storage("snap-reclaim").await;
+        let _cleanup = crate::sync_test_support::RemoveOnDrop(tmp.clone());
+        let dir = spool_dir(&storage).unwrap();
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let long_ago = SystemTime::now() - 2 * ABANDONED_SPOOL_AGE;
+        let age = |path: &Path| {
+            std::fs::File::open(path)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        };
+        let spool_name = |n: u32| format!("{SPOOL_PREFIX}{n}-{}", uuid::Uuid::new_v4().simple());
+        let abandoned = dir.join(spool_name(1));
+        let young = dir.join(spool_name(2));
+        let legacy = dir.join("peer-snapshot.dead.0.tmp");
+        let unknown = dir.join("operator-notes.tmp");
+        for file in [&abandoned, &young, &legacy, &unknown] {
+            std::fs::write(file, b"bytes").unwrap();
+        }
+        let not_a_file = dir.join(spool_name(3));
+        std::fs::create_dir(&not_a_file).unwrap();
+
+        // A spool its pass holds, with the modified time of one written long ago and no refresh.
+        let held = ScratchClaim::create(&dir, SPOOL_PREFIX, ClaimKind::File, SPOOL_ROUTE)
+            .await
+            .unwrap();
+        let held_path = held.path().to_path_buf();
+        for path in [&abandoned, &legacy, &unknown, &not_a_file, &held_path] {
+            age(path);
+        }
+
+        assert_eq!(reclaim_abandoned_spools(&dir).await, 1);
+        assert!(!abandoned.exists());
+        for kept in [&young, &legacy, &unknown, &not_a_file, &held_path] {
+            assert!(kept.exists(), "{} is kept", kept.display());
+        }
+
+        drop(held);
+        assert!(!held_path.exists(), "the pass removes its own spool");
+        assert_eq!(reclaim_abandoned_spools(&dir.join("missing")).await, 0);
     }
 
     /// A snapshot pass counts its streamed and processed entities under `source="snapshots"`,
@@ -1426,6 +1589,14 @@ mod tests {
         )
         .await;
         assert!(outcome.is_err(), "an unreadable line fails the snapshot");
+        assert!(
+            staged_files(&storage).is_empty(),
+            "the pass releases its spool"
+        );
+        assert!(
+            !content_shard_exists(&storage, &cid),
+            "the processed snapshot is a receipt, not a stored blob"
+        );
 
         let rendered = recorded.render();
         let source = "remote_server=\"\",source=\"snapshots\"";

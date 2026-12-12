@@ -152,15 +152,14 @@ impl Plugin for PhotoModePlugin {
     }
 }
 
-/// The keys read inside photo mode: the nametag and HUD keys and the cursor lock toggle. A scene
-/// taking the camera, or the player leaving the world, closes the mode.
+/// The keys read inside photo mode: the HUD key and the cursor lock toggle. A scene taking the
+/// camera, or the player leaving the world, closes the mode.
 fn read_photo_mode_keys(
     input_manager: InputManager,
     mut camera: Query<(&PrimaryCamera, &mut PhotoCamera)>,
     player: Query<Has<OutOfWorld>, With<PrimaryUser>>,
     mut requests: EventWriter<PhotoModeRequest>,
     mut locks: ResMut<CursorLocks>,
-    mut nametags: ResMut<avatar::dynamic_nametag::NametagsVisible>,
 ) {
     let Ok((primary, mut photo)) = camera.single_mut() else {
         return;
@@ -172,9 +171,6 @@ fn read_photo_mode_keys(
 
     if input_manager.just_down(SystemAction::HideUi, InputPriority::Ui) {
         photo.hud_hidden = !photo.hud_hidden;
-    }
-    if input_manager.just_down(SystemAction::HideNames, InputPriority::Ui) {
-        nametags.0 = !nametags.0;
     }
 
     let locked = locks.0.contains(PHOTO_CURSOR_LOCK);
@@ -203,7 +199,6 @@ pub(crate) fn apply_photo_mode_requests(
     player: Query<Has<OutOfWorld>, With<PrimaryUser>>,
     settings: Res<PhotoCameraSettings>,
     mut locks: ResMut<CursorLocks>,
-    mut nametags: ResMut<avatar::dynamic_nametag::NametagsVisible>,
     mut sessions: Local<u32>,
 ) {
     let Some(request) = requests.read().last().copied() else {
@@ -234,7 +229,6 @@ pub(crate) fn apply_photo_mode_requests(
         *sessions += 1;
         let mut photo = PhotoCamera::new(start, fov.to_degrees(), source);
         photo.session = *sessions;
-        photo.nametags_visible_before = nametags.0;
         // the camera-to-player dither would show in the photos; the player camera restores it
         commands
             .entity(entity)
@@ -259,12 +253,6 @@ pub(crate) fn apply_photo_mode_requests(
         });
     } else {
         let source = photo.map(|p| p.source).unwrap_or(source);
-        // N flips the global setting for the photo only
-        if let Some(photo) = photo {
-            if nametags.0 != photo.nametags_visible_before {
-                nametags.0 = photo.nametags_visible_before;
-            }
-        }
         let current = *transform;
         // the player camera retargets this tween to its follow position next frame
         commands
@@ -380,6 +368,7 @@ fn move_photo_camera(
             SystemAction::PhotoTiltLeft,
         ),
         running: input_manager.is_down(CommonInputAction::IaModifier, p),
+        // the walk key held: walking toggled on outside photo mode leaves the camera's pace alone
         walking: input_manager.is_down(CommonInputAction::IaWalk, p),
         aim: input_manager.get_analog(POINTER_SET, p),
         mouse_dragging: !cursor_locked && input_manager.is_down(CommonInputAction::IaPointer, p),
@@ -478,7 +467,6 @@ mod tests {
             .add_event::<PhotoModeChanged>()
             .init_resource::<PhotoCameraSettings>()
             .init_resource::<CursorLocks>()
-            .insert_resource(avatar::dynamic_nametag::NametagsVisible(true))
             .init_resource::<Time>()
             .init_resource::<Asked>()
             .init_resource::<Placed>()

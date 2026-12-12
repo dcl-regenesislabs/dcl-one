@@ -1,14 +1,11 @@
 // The toast of a gift that arrived: a pill at the top centre naming who sent it, drawn by the new-notification
-// toast host (../notifications/NotificationToast) in the gift's turn. It plays the gift sound as it shows. Clicking
-// it opens the gift-received popup; nothing opens on its own, so a gift never covers the world.
+// toast host (../notifications/NotificationToast) in the gift's turn, which also sounds it. Clicking it opens the
+// gift-received popup; nothing opens on its own, so a gift never covers the world.
 
 import { SpecialNotification } from '@dcl/one-ui'
-import { useEffect } from 'react'
 import { shortAddr } from '@explorer-core/lib/identity'
 import { knownUserColor, useProfile } from '../session/profileStore'
-import { useOptionalSession } from '../session/SessionContext'
 import { GIFT_ON_ITS_WAY, type GiftNotice } from './GiftReceivedPopup'
-import { GIFT_SOUND } from './giftTracking'
 import giftThumbnail from '../../assets/gifting/gift-thumbnail.png'
 
 export function GiftToast({
@@ -22,8 +19,6 @@ export function GiftToast({
   onClick: () => void
 }): React.JSX.Element {
   const sender = useProfile(gift.senderAddress)
-  const playSound = useOptionalSession()?.playSound
-  useEffect(() => playSound?.(GIFT_SOUND), [playSound])
 
   return (
     <SpecialNotification

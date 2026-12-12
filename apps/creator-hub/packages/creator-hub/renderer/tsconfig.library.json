@@ -29,6 +29,7 @@
     "../../../../../library/ui/apps/creatorHub.ts",
     "../../../../../library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
     "../../../../../library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+    "../../../../../library/ui/components/ParcelAtlas/MapImagery.tsx",
     "../../../../../library/ui/components/ParcelAtlas/mapView.ts",
     "../../../../../library/shop/land/atlas.ts",
     "../../../../../library/ui/components/Tooltip/Tooltip.tsx",

@@ -1,14 +1,14 @@
 /* The design system's Explorer modal: 600px wide, 48px above and below the content, 64px at the sides, 24px corners,
-   Brand/Purple Dark under its two pink glows (the design's radial gradients, sized to the card as they stretch with it). */
+   Brand/Purple Dark under its two pink glows (the design's radial gradients, sized to the card as they stretch with it).
+   At most its container's height less 40px (the HUD dialog card's limit): the card clips, and its scroll area scrolls. */
 .modal {
   position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  align-items: center;
   width: 600px;
   max-width: 100%;
-  padding: 48px 64px;
+  max-height: calc(100% - 40px);
   overflow: hidden;
   border-radius: var(--r-xl);
   background:
@@ -18,6 +18,18 @@
   color: var(--text);
 }
 
+/* The card's padding and what it holds, scrolling up and down when the card reaches its height limit. Content wider than
+   the column (the Credits packs) reaches into the padding without scrolling sideways. */
+.scroll {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  padding: 48px 64px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 /* The slot: a 472px column, its sections 32px apart. */
 .content {
   position: relative;
@@ -27,6 +39,20 @@
   gap: 32px;
   width: 472px;
   max-width: 100%;
+}
+/* Wide: the modal's 800px maximum, its column 672px (64px in from each side). */
+.modal[data-size='wide'] {
+  width: 800px;
+}
+.modal[data-size='wide'] .content {
+  width: 672px;
+}
+/* The close-button (filled, 40px) 16px in from the top-right corner, over the content's padding. */
+.close {
+  position: absolute;
+  z-index: 1;
+  top: 16px;
+  right: 16px;
 }
 
 /* A section's header: the illustration, the title and what stands under it, 16px apart. */

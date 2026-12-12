@@ -27,6 +27,9 @@ default = ["db"]
 # `api_error`, the database errors' API answers. dcl-auth goes without
 # it, so dcl-scene-cli links no database driver.
 db = ["dep:sqlx"]
+# `Outbound::admitting_loopback_literals`, for a test's loopback stand-in of an
+# upstream. Never enabled by a normal dependency of a shipped binary.
+test-support = []
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

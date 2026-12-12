@@ -9,6 +9,7 @@ import { installHudMainThreadCostMeter, recordHudReactCommit } from './lib/hudMa
 import { registerCoiServiceWorker } from '@explorer-core/lib/coiServiceWorker'
 import { installCefNativeBridge } from '@explorer-core/lib/cefNativeBridge'
 import { installHudAutomation } from '@explorer-core/lib/hudAutomation'
+import { installHudLogRing } from '@explorer-core/lib/hudLogRing'
 import { installLocalNetworkFetch } from '@explorer-core/lib/localNetworkFetch'
 import { installHudScale } from '@explorer-core/lib/hudScale'
 import { countLaunch } from '@explorer-core/lib/launchCount'
@@ -19,6 +20,10 @@ import { loadPrefs } from '@explorer-core/lib/prefs'
 import { bootAnalytics, dropAttributionParams, listenForGoogleTag } from '@explorer-core/lib/analytics'
 import { AUTH_RETURN_PARAM } from '@explorer-core/features/auth/sso'
 import './styles/global.css'
+
+// Capture HUD console output and uncaught errors from boot for `/debug` diagnostics (web only;
+// on native CEF `on_console_message` already forwards HUD console lines into engine tracing).
+if (!isNativeHud()) installHudLogRing()
 
 // Before anything fetches: annotate loopback/local-network requests so Chrome's Local Network
 // Access permission (142+) prompts instead of silently blocking — preview realms live on localhost.

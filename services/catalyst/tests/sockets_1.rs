@@ -15,6 +15,8 @@ mod archipelago;
 mod db;
 #[path = "support/gate.rs"]
 mod gate;
+#[path = "support/lost_commit.rs"]
+mod lost_commit;
 
 #[path = "archipelago_ban_check.rs"]
 mod archipelago_ban_check;

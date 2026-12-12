@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { DEFAULT_REALM } from '@hud-host'
 import { Minimap } from '../../features/minimap/Minimap'
-import { fakeSession, renderSettled } from '../harness'
+import { UiSoundRoot } from '../../features/sound/UiSoundRoot'
+import { fakeSession, renderSettled, soundsPlayed } from '../harness'
 import { mapLayers } from '@explorer-core/features/map/mapLayersStore'
 import { navigation } from '@explorer-core/features/map/navigation'
 import { mapPins } from '@explorer-core/features/map/mapPins'
@@ -92,6 +93,23 @@ describe('minimap header', () => {
   })
 })
 
+describe('minimap sounds', () => {
+  it("its map highlights and clicks with the map's sounds", async () => {
+    const session = fakeSession()
+    await renderSettled(
+      <UiSoundRoot play={session.playSound}>
+        <Minimap minimap={session.minimap} map={session.map} sceneTitle="Genesis Plaza" setEngineViewport={vi.fn()} />
+      </UiSoundRoot>
+    )
+    const map = screen.getByRole('button', { name: 'Open map' })
+    soundsPlayed(session)
+    fireEvent.pointerOver(map)
+    expect(soundsPlayed(session)).toEqual(['mapHover'])
+    fireEvent.click(map)
+    expect(soundsPlayed(session)).toEqual(['mapClick'])
+  })
+})
+
 describe('minimap menu', () => {
   // the place has no scene (no `donatePlace`) in each case: the realm alone tells
   async function openMenu(
@@ -142,15 +160,49 @@ describe('minimap menu', () => {
   it('lists the scene options first: Set as Home, Copy Link, Reload Scene', async () => {
     await openMenu(DEFAULT_REALM)
     const menu = screen.getByRole('menu', { name: 'Minimap settings' })
-    const names = [...menu.querySelectorAll('[role^="menuitem"], [role="switch"]')].map(
-      (el) => el.getAttribute('aria-label') ?? (el as HTMLInputElement).labels?.[0]?.textContent ?? el.textContent
+    const names = [...menu.querySelectorAll('[role^="menuitem"]')].map((el) => el.getAttribute('aria-label') ?? el.textContent)
+    expect(names).toEqual(['Set as Home', 'Copy Link', 'Reload Scene', 'Minimap settings'])
+  })
+
+  it('Minimap settings opens the rotation mode and the style beside it; a choice is kept and the menu stays open', async () => {
+    await openMenu(DEFAULT_REALM)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Minimap settings' }))
+    expect(screen.getByText('Visualization style')).toBeInTheDocument()
+    const camera = screen.getByRole('menuitemradio', { name: 'Rotate with camera' })
+    expect(camera).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(camera)
+    expect(screen.getByRole('menuitemradio', { name: 'Rotate with camera' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('menuitemradio', { name: 'Fixed north' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('menu', { name: 'Minimap settings' })).toBeInTheDocument()
+    // Kept past the minimap: a new one reads it back.
+    cleanup()
+    await openMenu(DEFAULT_REALM)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Minimap settings' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Rotate with camera' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('outside Genesis City offers the rotation mode but no visualisation style', async () => {
+    const session = fakeSession()
+    await renderSettled(
+      <Minimap minimap={{ ...session.minimap, satelliteView: null, linkRealm: 'boedo.dcl.eth' }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />
     )
-    expect(names.slice(0, 3)).toEqual(['Set as Home', 'Copy Link', 'Reload Scene'])
+    fireEvent.click(screen.getByRole('button', { name: 'Minimap settings' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Minimap settings' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Fixed north' })).toBeInTheDocument()
+    expect(screen.queryByText('Visualization style')).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: 'Satellite' })).toBeNull()
+  })
+
+  it('Set as Home is one control, its row: the switch it draws is no second one', async () => {
+    await openMenu(DEFAULT_REALM)
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Set as Home' })
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(row.querySelector('input')?.closest('[inert]')).not.toBeNull()
   })
 
   it('Set as Home makes the parcel the player stands on home', async () => {
     const session = await openMenu(DEFAULT_REALM)
-    const toggle = screen.getByRole('switch', { name: 'Set as Home' })
+    const toggle = screen.getByRole('menuitemcheckbox', { name: 'Set as Home' })
     expect(toggle).not.toBeChecked()
     fireEvent.click(toggle)
     expect(session.map.setHome).toHaveBeenCalledWith(DEFAULT_REALM, { x: 10, y: 20 })
@@ -158,14 +210,14 @@ describe('minimap menu', () => {
 
   it('in a World, Set as Home makes the World home', async () => {
     const session = await openMenu('boedo.dcl.eth')
-    fireEvent.click(screen.getByRole('switch', { name: 'Set as Home' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Set as Home' }))
     expect(session.map.setHome).toHaveBeenCalledWith('boedo.dcl.eth', { x: 0, y: 0 })
   })
 
   it('reads on where the player stands in the home place, and turning it off takes the home back', async () => {
     placeAt.place = { id: 'p', title: 'Plaza', positions: ['10,20', '11,20'], base_position: '10,20' }
     const session = await openMenu(DEFAULT_REALM, { at: { x: 11, y: 20 }, home: { realm: null, parcel: '10,20', pinned: true } })
-    const toggle = await screen.findByRole('switch', { name: 'Set as Home', checked: true })
+    const toggle = await screen.findByRole('menuitemcheckbox', { name: 'Set as Home', checked: true })
     fireEvent.click(toggle)
     expect(session.map.clearHome).toHaveBeenCalledTimes(1)
     expect(session.map.setHome).not.toHaveBeenCalled()
@@ -181,7 +233,7 @@ describe('minimap menu', () => {
   it('in a preview offers Reload Scene but no Set as Home', async () => {
     await openMenu(null)
     expect(screen.getByRole('menuitem', { name: 'Reload Scene' })).toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Set as Home' })).toBeNull()
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Set as Home' })).toBeNull()
   })
 
   it('offers no Set as Home to a guest with no account', async () => {
@@ -192,7 +244,7 @@ describe('minimap menu', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Minimap settings' }))
     expect(screen.getByRole('menuitem', { name: 'Copy Link' })).toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Set as Home' })).toBeNull()
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Set as Home' })).toBeNull()
   })
 
   it("copies a Genesis City parcel's link with the player's address", async () => {
@@ -222,6 +274,111 @@ describe('minimap menu, closing', () => {
     })
     expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
     expect(dispatchCancelLayer()).toBe(false)
+  })
+
+  it('opened from the keyboard, focuses its first row, and Cancel gives the focus back to its button', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Minimap settings' })
+    button.focus()
+    fireEvent.click(button, { detail: 0 })
+    expect(document.activeElement).toBe(screen.getByRole('menuitemcheckbox', { name: 'Set as Home' }))
+    act(() => {
+      expect(dispatchCancelLayer()).toBe(true)
+    })
+    expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('closes as the focus leaves its button and menu, and stays open as it moves between them', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Minimap settings' })
+    fireEvent.click(button, { detail: 1 })
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Set as Home' })
+    fireEvent.blur(button, { relatedTarget: row })
+    expect(screen.getByRole('menu', { name: 'Minimap settings' })).toBeInTheDocument()
+    fireEvent.blur(row, { relatedTarget: screen.getByRole('button', { name: 'Zoom in' }) })
+    expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
+    expect(dispatchCancelLayer()).toBe(false)
+  })
+
+  it('opened with a pointer, keeps no focus on its button, nor gives it back after Reload Scene or Cancel', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Minimap settings' })
+    // A mouse press focuses what it presses in Chromium; jsdom does not, so the test does it.
+    button.focus()
+    fireEvent.click(button, { detail: 1 })
+    expect(screen.getByRole('menu', { name: 'Minimap settings' })).toBeInTheDocument()
+    expect(document.activeElement).not.toBe(button)
+    const reload = screen.getByRole('menuitem', { name: 'Reload Scene' })
+    act(() => reload.focus())
+    fireEvent.click(reload, { detail: 1 })
+    expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
+    expect(document.activeElement).not.toBe(button)
+
+    button.focus()
+    fireEvent.click(button, { detail: 1 })
+    act(() => screen.getByRole('menuitem', { name: 'Copy Link' }).focus())
+    act(() => {
+      expect(dispatchCancelLayer()).toBe(true)
+    })
+    expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
+    expect(document.activeElement).not.toBe(button)
+  })
+
+  it('closes on Tab from its button, and Shift+Tab from its menu stops on the button and closes it', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Minimap settings' })
+    fireEvent.click(button, { detail: 0 })
+    button.focus()
+    fireEvent.keyDown(button, { key: 'Tab' })
+    expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
+    expect(dispatchCancelLayer()).toBe(false)
+
+    fireEvent.click(button, { detail: 0 })
+    const first = screen.getByRole('menuitemcheckbox', { name: 'Set as Home' })
+    expect(document.activeElement).toBe(first)
+    // The browser's own Shift+Tab is held back: it would move on from a row the close removes.
+    expect(fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(screen.queryByRole('menu', { name: 'Minimap settings' })).toBeNull()
+    expect(document.activeElement).toBe(button)
+    expect(dispatchCancelLayer()).toBe(false)
+  })
+
+  it('Shift+Tab from a submenu row is left to the browser and keeps the menu open', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Minimap settings' }), { detail: 0 })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Minimap settings' }))
+    const camera = screen.getByRole('menuitemradio', { name: 'Rotate with camera' })
+    expect(fireEvent.keyDown(camera, { key: 'Tab', shiftKey: true })).toBe(true)
+    expect(screen.getByRole('menu', { name: 'Minimap settings' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitemradio', { name: 'Rotate with camera' })).toBeInTheDocument()
+  })
+
+  it('Shift+Tab on its button leaves the menu open for the blur to close', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Minimap settings' })
+    fireEvent.click(button, { detail: 0 })
+    button.focus()
+    const shiftTab = fireEvent.keyDown(button, { key: 'Tab', shiftKey: true })
+    expect(shiftTab).toBe(true)
+    expect(screen.getByRole('menu', { name: 'Minimap settings' })).toBeInTheDocument()
+  })
+
+  it('Reload Scene gives the focus of a keyboard-opened menu back to its button', async () => {
+    const session = fakeSession()
+    await renderSettled(<Minimap minimap={{ ...session.minimap, linkRealm: DEFAULT_REALM }} map={session.map} sceneTitle="" setEngineViewport={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Minimap settings' })
+    fireEvent.click(button, { detail: 0 })
+    const reload = screen.getByRole('menuitem', { name: 'Reload Scene' })
+    act(() => reload.focus())
+    fireEvent.click(reload)
+    expect(document.activeElement).toBe(button)
   })
 })
 
@@ -300,7 +457,8 @@ describe('minimap layers', () => {
     const container = await renderAt()
     act(() => navigation.start({ id: 'p', title: 'Near', positions: ['1,0'], base_position: '1,0' } as never))
     const edge = container.querySelector<HTMLElement>('[data-marker="destination-edge"]')
-    await new Promise((r) => setTimeout(r, 50))
+    // the map's frames run in this wait
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     expect(edge?.hidden).toBe(true)
   })
 })

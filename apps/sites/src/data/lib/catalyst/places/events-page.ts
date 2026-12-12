@@ -14,8 +14,21 @@ export const LIVE_NOW_REFRESH_MS = 60_000;
 const LIVE_EVENTS_LIMIT = 20;
 const UPCOMING_LIMIT = 10;
 const UPCOMING_WINDOW_MS = 24 * 60 * 60_000;
-/** The source's All Events window: every active event, bucketed by day on the client. */
+/** The source's All Events window: one read of at most 200 active events, bucketed by day on the client; it pages no further. */
 export const CALENDAR_LIMIT = 200;
+/** A dated read pages one-time events at the list's own maximum. */
+export const DATED_PAGE_LIMIT = 500;
+/** Recurring events come with every stored date (`with_recurrent_dates`), which the list serves 25 a page. */
+export const RECURRING_PAGE_LIMIT = 25;
+/** Each later page starts this many rows early: rows that end between two reads shift none past it unread. */
+export const PAGE_OVERLAP = 5;
+/**
+ * The most pages one dated page request reads of each list, so a crafted `?from=&to=` costs the events API at most
+ * DATED_MAX_READS + RECURRING_MAX_READS calls (about 1,985 one-time and 165 recurring events). A list with more
+ * fails the read, so the page shows the calendar unavailable rather than an incomplete one.
+ */
+export const DATED_MAX_READS = 4;
+export const RECURRING_MAX_READS = 8;
 /** Minimum reported players for an event to join Live Now. */
 export const DEFAULT_MIN_USERS = 5;
 
@@ -26,7 +39,8 @@ export const eventsPageKeys = {
   all: ["events"] as const,
   live: () => ["events", "live"] as const,
   upcoming: () => ["events", "upcoming"] as const,
-  calendar: () => ["events", "calendar"] as const,
+  /** `before`: the dated read's exclusive upper bound; the undated read keeps its original key. */
+  calendar: (before?: string) => (before ? (["events", "calendar", before] as const) : (["events", "calendar"] as const)),
   detail: (id: string) => ["events", "detail", id] as const,
   place: (target: PlaceTarget) =>
     ["events", "place", "world" in target ? `world:${target.world}` : `position:${target.position.join(",")}`] as const,
@@ -71,9 +85,46 @@ export async function fetchUpcoming(opts: GetOptions = {}, now = Date.now()): Pr
   return data.filter((event) => isPublic(event) && !event.live);
 }
 
-export async function fetchCalendar(opts: GetOptions = {}): Promise<Event[]> {
-  const { data } = await fetchEvents({ list: "active", limit: CALENDAR_LIMIT }, opts);
-  return data.filter(isPublic);
+/**
+ * Without a bound, the first CALENDAR_LIMIT active events, as source. With `before` (an instant), every
+ * active event whose next occurrence starts before it, each recurring one with all its stored dates, so an
+ * occurrence past its next ten still lands on its day.
+ */
+export async function fetchCalendar(opts: GetOptions = {}, before?: string): Promise<Event[]> {
+  if (!before) {
+    const { data } = await fetchEvents({ list: "active", limit: CALENDAR_LIMIT }, opts);
+    return data.filter(isPublic);
+  }
+  const [once, recurring] = await Promise.all([
+    readEveryPage({ list: "active", to: before, recurrent: false }, DATED_PAGE_LIMIT, DATED_MAX_READS, opts),
+    readEveryPage(
+      { list: "active", to: before, recurrent: true, with_recurrent_dates: true },
+      RECURRING_PAGE_LIMIT,
+      RECURRING_MAX_READS,
+      opts,
+    ),
+  ]);
+  return [...once, ...recurring].filter(isPublic);
+}
+
+/**
+ * Every row of a list the API answers with no total: pages until a short one, each later page overlapping
+ * the last by PAGE_OVERLAP rows, and rows a page repeats kept once. When `reads` pages are all full it throws,
+ * so the page shows the calendar unavailable rather than an incomplete one.
+ */
+async function readEveryPage(
+  params: Omit<Parameters<typeof fetchEvents>[0] & object, "limit" | "offset">,
+  limit: number,
+  reads: number,
+  opts: GetOptions,
+): Promise<Event[]> {
+  const seen = new Map<string, Event>();
+  for (let read = 0; read < reads; read++) {
+    const { data, received } = await fetchEvents({ ...params, limit, offset: read * (limit - PAGE_OVERLAP) }, opts);
+    for (const event of data) if (!seen.has(event.id)) seen.set(event.id, event);
+    if ((received ?? data.length) < limit) return [...seen.values()];
+  }
+  throw new CatalystError(`more events before ${params.to} than ${reads} pages hold`, "events");
 }
 
 /** Null when the events service does not know the id; an outage throws. */
@@ -139,11 +190,11 @@ export const upcomingQuery = () =>
     queryFn: ({ signal }) => fetchUpcoming({ signal }),
   });
 
-export const calendarQuery = () =>
+export const calendarQuery = (before?: string) =>
   queryOptions({
-    queryKey: eventsPageKeys.calendar(),
+    queryKey: eventsPageKeys.calendar(before),
     staleTime: EVENTS_PAGE_STALE_MS,
-    queryFn: ({ signal }) => fetchCalendar({ signal }),
+    queryFn: ({ signal }) => fetchCalendar({ signal }, before),
   });
 
 export const eventDetailQuery = (id: string) =>

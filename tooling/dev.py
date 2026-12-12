@@ -271,10 +271,20 @@ def scene_proxy_hosts(config):
 # Cast on this stack, from settings.json. `"cast_bot_bin"`: the built `cast-bot` (`nix build .#cast-bot`) the API
 # starts per presentation; unset, or a path that is not executable (a warning, never a stop: every command
 # reads this), presentations answer 503. `"personal_worlds": N`: the realm hosts N personal test worlds
-# (`<address>.dcl.eth`); unset, none.
+# (`<address>.dcl.eth`); unset, none. `"cast_presentations": N`: N presentations run at once, 0 for no limit;
+# unset, the API's default.
 def cast_settings(config):
     keys = {'cast_bot_bin': 'CAST_BOT_BIN', 'personal_worlds': 'WORLDS_PERSONAL_WORLDS_MAX'}
     env = {env: str(config[key]) for key, env in keys.items() if config.get(key)}
+    if 'cast_presentations' in config and config['cast_presentations'] is not None:
+        limit = config['cast_presentations']
+        # Tokio Semaphore::MAX_PERMITS is usize::MAX >> 3; larger values panic on startup.
+        max_permits = (sys.maxsize * 2 + 1) >> 3
+        if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= max_permits:
+            env['MAX_CONCURRENT_PRESENTATIONS'] = str(limit)
+        else:
+            print(f'settings.json: cast_presentations {limit!r} must be an integer in 0..={max_permits}; ignored',
+                  file=sys.stderr)
     if 'CAST_BOT_BIN' in env and not os.access(env['CAST_BOT_BIN'], os.X_OK):
         print(f"settings.json: cast_bot_bin {env.pop('CAST_BOT_BIN')} is not executable; Cast presentations answer 503",
               file=sys.stderr)
@@ -608,6 +618,7 @@ def runtime_env(config, refuse_exposed_relayer=True):
         'CONTENT_FORWARD_UPSTREAM_URL': '', 'WORLDS_FORWARD_UPSTREAM_URL': '',
         'STORAGE_ROOT_FOLDER': str(STATE / 'content'),
         'AB_CDN_CACHE_DIR': str(STATE / 'ab-cdn'), 'AB_CDN_CACHE_MAX_BYTES': '536870912',
+        'SATELLITE_MAPS_CACHE_MAX_BYTES': '268435456',
         'PROFILE_IMAGES_CACHE_DIR': str(STATE / 'profile-images'),
         'PROFILE_IMAGES_CACHE_MAX_BYTES': '134217728',
         'BVIMPOSTERS_STORE_ROOT': str(STATE / 'imposters'),
@@ -678,6 +689,8 @@ def runtime_env(config, refuse_exposed_relayer=True):
             'EVENTS_FEATURE_FLAGS_URL': 'https://feature-flags.decentraland.org',
             'EXPLORER_REGISTRY_SOURCE_URL': 'https://asset-bundle-registry.decentraland.org',
             'ABGEN_UPSTREAM_AB_CDN': 'https://ab-cdn.decentraland.org',
+            # The satellite map's KTX2 tiles, served as JPEG at /satellite-maps (the web Shop's LAND map).
+            'SATELLITE_MAPS_UPSTREAM_URL': 'https://abgen-cdn.decentraland.org/SatelliteMaps',
             # Temporary: imposter tiles read through from the community CDN until the node bakes
             # its own (decentraland/dcl-one#1711).
             'BVIMPOSTERS_UPSTREAM_URL': 'https://bevy-imposters.dclregenesislabs.xyz',
@@ -721,8 +734,6 @@ def runtime_env(config, refuse_exposed_relayer=True):
             'PRICE_FALLBACK_SOURCES': 'coinbase=https://api.coinbase.com,binance=https://api.binance.com,'
                                       'kraken=https://api.kraken.com',
             'RPC_ENDPOINT_POLYGON': 'https://rpc.decentraland.org/polygon?project=dcl-one-dev',
-            # The builder's rarities, deployment checks and publication receipts; unset, they answer 503.
-            'BUILDER_POLYGON_RPC_URL': 'https://rpc.decentraland.org/polygon?project=dcl-one-dev',
         })
     if config['profile'] == 'testnet':
         env.update(testnet_env(config, refuse_exposed_relayer))
@@ -749,7 +760,6 @@ def testnet_env(config, refuse_exposed_relayer=True):
         'MARKETPLACE_SUBGRAPH_URL': 'https://subgraph.decentraland.org/marketplace-sepolia',
         'ETH_RPC_URL': 'https://rpc.decentraland.org/sepolia',
         'RPC_ENDPOINT_POLYGON': 'https://rpc.decentraland.org/amoy',
-        'BUILDER_POLYGON_RPC_URL': 'https://rpc.decentraland.org/amoy',
         'TRADE_RPC_URLS': '80002=https://rpc.decentraland.org/amoy,11155111=https://rpc.decentraland.org/sepolia',
         # Gasless approvals, cancels and Credits purchases: the local relay admits Amoy's Decentraland contracts
         # (the contract-addresses list under `amoy`) and pays testnet gas through the .zone transactions API, or
@@ -1025,7 +1035,7 @@ def project(config, postgres_only=False):
             # Ready once it has reached the database, and not while its renderer cannot start.
             worker['readiness_probe'] = {
                 'http_get': {'host': '127.0.0.1', 'port': config['ingress_port'] + PROFILE_IMAGES_METRICS_OFFSET,
-                             'path': '/health/ready'}, 'period_seconds': 2, 'failure_threshold': 300}
+                             'path': '/health'}, 'period_seconds': 2, 'failure_threshold': 300}
         processes['profile-images'] = worker
     return {'version': '0.5', 'processes': processes}
 
@@ -1078,7 +1088,9 @@ def postgres(config):
                            '-p', str(config['port'] + 3), '-k', '',
                            '-c', 'max_connections=400', '-c', 'shared_buffers=64MB',
                            # Concurrent test binaries apply the schema at once; an apply holds thousands of locks.
-                           '-c', 'max_locks_per_transaction=256', *durability], env)
+                           '-c', 'max_locks_per_transaction=256',
+                           # The schema runner's holders report is tested against a prepared transaction.
+                           '-c', 'max_prepared_transactions=2', *durability], env)
 
 
 def ensure_collation(config, database='catalyst'):

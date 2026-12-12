@@ -175,9 +175,13 @@ pub fn derive(
             h
         )
     });
-    // Curation identity comes from the signed deployment, never scene-authored metadata.
-    let creator_address = non_empty(Some(deployer_address)).map(|s| s.to_lowercase());
-    let owner = creator_address.clone();
+    // Two identities. `metadata_owner` and `metadata_creator` are what the scene names,
+    // unauthenticated text; `deployer`, from the signed deployment, is the only one that
+    // inherits curation or is recorded with a removal. `serve_identities` writes the
+    // served `owner` and `creator_address` from them.
+    let deployer = non_empty(Some(deployer_address)).map(|s| s.to_lowercase());
+    let owner = non_empty(m.get("owner").and_then(Value::as_str));
+    let creator = non_empty(m.get("creator").and_then(Value::as_str));
     let categories = creator_categories(&tags);
     let id = super::parcel_place_id(&base);
     let at = deployed_at.map(|d| DateTime::<Utc>::from_naive_utc_and_offset(d, Utc));
@@ -185,10 +189,9 @@ pub fn derive(
         "id": id,
         "title": title,
         "description": description,
-        "owner": owner,
-        "metadata_owner": non_empty(m.get("owner").and_then(Value::as_str)),
-        "metadata_creator": non_empty(m.get("creator").and_then(Value::as_str)),
-        "creator_address": creator_address,
+        "metadata_owner": owner,
+        "metadata_creator": creator,
+        "deployer": deployer,
         "sdk": non_empty(m.get("runtimeVersion").and_then(Value::as_str)),
         "positions": positions,
         "base_position": base,
@@ -207,17 +210,53 @@ pub fn derive(
     if local {
         raw["local"] = json!(true);
     }
-    Some(DerivedPlace {
+    let mut place = DerivedPlace {
         id,
         base_position: base,
         title,
         description,
-        creator_address,
+        creator_address: None,
         content_rating,
         deployed_at,
         raw,
         local,
-    })
+    };
+    serve_identities(&mut place);
+    Some(place)
+}
+
+/// The longest owner or creator, in bytes, a scene may name. Both reach btree
+/// indexes (`place_owner_idx`, `place_creator_idx`, `place_raw_creator_idx`,
+/// `place_metadata_creator_idx`) whose entries cannot exceed about 2.7 KB, and
+/// one row over it fails its whole page and with it the pass. An address is 42
+/// bytes and a name far shorter than this; 256 leaves room for `LOWER` growing
+/// a multibyte value.
+const MAX_NAMED_IDENTITY: usize = 256;
+
+/// The served `owner` and `creator_address` (column and document) of a derived
+/// place: the one its scene names (`raw.metadata_owner`, `raw.metadata_creator`),
+/// else the address that signed its deployment (`raw.deployer`). Every path
+/// that sets what a scene names calls this, so a cached pass serves the same.
+/// A name longer than [`MAX_NAMED_IDENTITY`] counts as none and is not kept.
+fn serve_identities(place: &mut DerivedPlace) {
+    for named in ["metadata_owner", "metadata_creator"] {
+        if place.raw[named]
+            .as_str()
+            .is_some_and(|s| s.len() > MAX_NAMED_IDENTITY)
+        {
+            place.raw[named] = Value::Null;
+        }
+    }
+    let served = |named: &str| {
+        place.raw[named]
+            .as_str()
+            .or_else(|| place.raw["deployer"].as_str())
+            .map(str::to_string)
+    };
+    let (owner, creator) = (served("metadata_owner"), served("metadata_creator"));
+    place.raw["owner"] = json!(owner);
+    place.raw["creator_address"] = json!(creator);
+    place.creator_address = creator;
 }
 
 /// Keyset, never OFFSET: an undeployment sets deleter_deployment mid-scan and
@@ -320,7 +359,9 @@ pub(crate) fn overlapping_places_sql() -> &'static str {
         let ranking = raw_float8_sql("ranking");
         format!(
             r#"
-    SELECT f.id AS fresh_id, p.id, p.highlighted, p.creator_address,
+    SELECT f.id AS fresh_id, p.id, p.highlighted,
+           -- A row no derive pass stamped with its deployer keeps the column.
+           CASE WHEN p.raw ? 'deployer' THEN p.raw->>'deployer' ELSE p.creator_address END AS deployer,
            {ranking} AS ranking,
            {EXCLUDE_FROM_RANKING_SQL} AS exclude_from_ranking,
            raw->>'highlighted_image' AS highlighted_image
@@ -604,24 +645,25 @@ pub struct Curation {
 
 #[derive(Debug, Clone)]
 pub struct CurationCandidate {
-    pub creator_address: Option<String>,
+    pub deployer: Option<String>,
     pub curation: Curation,
 }
 
 /// A fresh place inherits the curation of the one curated place its parcels
-/// overlap when the same creator deployed both (a redeploy under a new base
+/// overlap when the same address deployed both (a redeploy under a new base
 /// parcel keeps its highlight); two curated predecessors, or none, inherit
-/// nothing.
+/// nothing. The address is the signed deployer (`raw.deployer`), never the
+/// creator a scene names: any deployer can name any wallet.
 pub fn inherited_curation(
     candidates: &[CurationCandidate],
-    creator: Option<&str>,
+    deployer: Option<&str>,
 ) -> Option<Curation> {
-    let creator = creator.filter(|c| !c.is_empty())?;
+    let deployer = deployer.filter(|d| !d.is_empty())?;
     let mut curated = candidates.iter().filter(|c| {
         (c.curation.highlighted
             || c.curation.exclude_from_ranking
             || c.curation.ranking.unwrap_or(0.0) > 0.0)
-            && c.creator_address.as_deref() == Some(creator)
+            && c.deployer.as_deref() == Some(deployer)
     });
     let predecessor = curated.next()?;
     if curated.next().is_some() {
@@ -696,6 +738,7 @@ fn apply_scene_file(place: &mut DerivedPlace, scene: &Value, metadata: &Value) {
         non_empty(scene.get("creator").and_then(Value::as_str))
             .or_else(|| non_empty(scene_json(metadata).get("creator").and_then(Value::as_str)))
     );
+    serve_identities(place);
     place.raw["sdk"] = json!(
         non_empty(scene.get("runtimeVersion").and_then(Value::as_str)).or_else(|| non_empty(
             scene_json(metadata)
@@ -851,6 +894,7 @@ async fn derive_catalogue(
                     for key in ["sdk", "metadata_creator"] {
                         place.raw[key] = previous[key].clone();
                     }
+                    serve_identities(&mut place);
                 } else {
                     let file = scene_file(storage, &entity, &hash).await;
                     if let Some(pass) = pass.as_mut() {
@@ -1071,7 +1115,7 @@ pub(super) async fn upsert_page(
         candidates.entry(fresh_id).or_default().push((
             id,
             CurationCandidate {
-                creator_address: r.try_get("creator_address").unwrap_or(None),
+                deployer: r.try_get("deployer").unwrap_or(None),
                 curation: Curation {
                     highlighted: r.try_get("highlighted").unwrap_or(false),
                     ranking: r.try_get("ranking").unwrap_or(None),
@@ -1096,7 +1140,7 @@ pub(super) async fn upsert_page(
                 c
             })
             .collect();
-        if let Some(curation) = inherited_curation(&mine, p.creator_address.as_deref()) {
+        if let Some(curation) = inherited_curation(&mine, p.raw["deployer"].as_str()) {
             inherited.push((p.id.clone(), curation));
         }
     }
@@ -1283,7 +1327,11 @@ mod tests {
         .expect("derives");
         assert_eq!(p.base_position, "135,2");
         assert_eq!(p.title.as_deref(), Some("My Scene"));
+        // The scene names neither a creator nor an owner: the signer is served.
         assert_eq!(p.creator_address.as_deref(), Some("0xabc"));
+        assert_eq!(p.raw["creator_address"], "0xabc");
+        assert_eq!(p.raw["owner"], "0xabc");
+        assert_eq!(p.raw["deployer"], "0xabc");
         assert_eq!(p.content_rating.as_deref(), Some("E"));
         assert_eq!(p.raw["image"], "/content/contents/hash123");
         assert_eq!(p.raw["positions"], json!(["135,2", "135,3"]));
@@ -1295,37 +1343,151 @@ mod tests {
     }
 
     #[test]
-    fn scene_file_metadata_cannot_replace_the_signed_deployer_identity() {
+    fn scene_metadata_names_the_served_identity_and_the_signed_deployer_stays_apart() {
         let mut metadata = wrapped();
         metadata["v"]["owner"] = json!("0xLAND");
         metadata["v"]["runtimeVersion"] = json!("6");
         metadata["v"]["tags"] =
             json!(["poi", "game", "game", "art", "social", "music", "featured"]);
         let mut place = derive("0xDEPLOYER", &[], None, &metadata, None, "/content", true).unwrap();
+        // The entity metadata names no creator: the signed deployer is served,
+        // and `metadata_creator` still says the scene named none.
+        assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+        assert_eq!(place.raw["creator_address"], "0xdeployer");
+        assert_eq!(place.raw["metadata_creator"], Value::Null);
         apply_scene_file(
             &mut place,
             &json!({ "creator": "0xAUTHOR", "runtimeVersion": "7.1" }),
             &metadata,
         );
-        assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
-        assert_eq!(place.raw["owner"], "0xdeployer");
+        // Served: the owner and the creator the scene names, as written, before the deployer.
+        assert_eq!(place.creator_address.as_deref(), Some("0xAUTHOR"));
+        assert_eq!(place.raw["creator_address"], "0xAUTHOR");
+        assert_eq!(place.raw["owner"], "0xLAND");
+        // Authority: the signed deployer, in a key no scene metadata writes.
+        assert_eq!(place.raw["deployer"], "0xdeployer");
         assert_eq!(place.raw["metadata_owner"], "0xLAND");
         assert_eq!(place.raw["metadata_creator"], "0xAUTHOR");
         assert_eq!(place.raw["sdk"], "7.1");
         assert_eq!(place.raw["categories"], json!(["game", "art", "social"]));
+        // Neither the scene.json nor the entity metadata names a creator: the
+        // signed deployer is served again, and the owner the scene names stays.
         apply_scene_file(&mut place, &json!({}), &metadata);
         assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+        assert_eq!(place.raw["creator_address"], "0xdeployer");
+        assert_eq!(place.raw["owner"], "0xLAND");
         assert_eq!(place.raw["sdk"], "6");
         assert_eq!(place.raw["metadata_creator"], Value::Null);
         // A scene.json without a creator falls back to the entity metadata's.
         metadata["v"]["creator"] = json!("0xMETA");
         apply_scene_file(&mut place, &json!({ "creator": "" }), &metadata);
         assert_eq!(place.raw["metadata_creator"], "0xMETA");
+        assert_eq!(place.creator_address.as_deref(), Some("0xMETA"));
+        assert_eq!(place.raw["creator_address"], "0xMETA");
+        // The scene.json's creator wins over the entity metadata's.
+        apply_scene_file(&mut place, &json!({ "creator": "0xAUTHOR" }), &metadata);
+        assert_eq!(place.creator_address.as_deref(), Some("0xAUTHOR"));
+        // Without a stored scene.json the entity metadata's creator is served.
+        let unread = derive("0xDEPLOYER", &[], None, &metadata, None, "/content", true).unwrap();
+        assert_eq!(unread.creator_address.as_deref(), Some("0xMETA"));
+        assert_eq!(unread.raw["creator_address"], "0xMETA");
+        for place in [&place, &unread] {
+            assert_eq!(place.raw["owner"], "0xLAND");
+            assert_eq!(place.raw["deployer"], "0xdeployer");
+        }
+    }
+
+    #[test]
+    fn a_scene_that_names_no_owner_serves_the_signed_deployer() {
+        let mut blank = wrapped();
+        blank["v"]["owner"] = json!("  ");
+        blank["v"]["creator"] = json!("");
+        for metadata in [wrapped(), blank] {
+            let place =
+                derive("0xDEPLOYER", &[], None, &metadata, None, "/content", false).unwrap();
+            assert_eq!(place.raw["owner"], "0xdeployer");
+            assert_eq!(place.raw["creator_address"], "0xdeployer");
+            assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+            // What the scene names is kept apart: it names none.
+            assert_eq!(place.raw["metadata_owner"], Value::Null);
+            assert_eq!(place.raw["metadata_creator"], Value::Null);
+            assert_eq!(place.raw["deployer"], "0xdeployer");
+            // A deployment without a deployer has nobody to serve.
+            let unsigned = derive(" ", &[], None, &metadata, None, "/content", false).unwrap();
+            assert_eq!(unsigned.raw["owner"], Value::Null);
+            assert_eq!(unsigned.raw["creator_address"], Value::Null);
+            assert_eq!(unsigned.creator_address, None);
+        }
+    }
+
+    #[test]
+    fn an_overlong_named_owner_or_creator_counts_as_none() {
+        let longest = "a".repeat(MAX_NAMED_IDENTITY);
+        let over = "b".repeat(MAX_NAMED_IDENTITY + 1);
+        let mut metadata = wrapped();
+        metadata["v"]["owner"] = json!(over);
+        metadata["v"]["creator"] = json!(longest);
+        let mut place =
+            derive("0xDEPLOYER", &[], None, &metadata, None, "/content", false).unwrap();
+        // Served: the signed deployer instead of the overlong owner, which is not kept.
+        assert_eq!(place.raw["owner"], "0xdeployer");
+        assert_eq!(place.raw["metadata_owner"], Value::Null);
+        assert_eq!(place.creator_address.as_deref(), Some(longest.as_str()));
+        assert_eq!(place.raw["metadata_creator"], longest.as_str());
+        // A scene.json's overlong creator, and one read back from a cached row.
+        apply_scene_file(&mut place, &json!({ "creator": over }), &metadata);
         assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+        assert_eq!(place.raw["creator_address"], "0xdeployer");
+        assert_eq!(place.raw["metadata_creator"], Value::Null);
+        place.raw["metadata_creator"] = json!(over);
+        serve_identities(&mut place);
+        assert_eq!(place.creator_address.as_deref(), Some("0xdeployer"));
+        assert_eq!(place.raw["metadata_creator"], Value::Null);
     }
 
     #[tokio::test]
-    async fn creator_filters_match_the_deployer_or_the_scene_json_creator() {
+    async fn a_scene_naming_an_overlong_owner_and_creator_does_not_halt_the_pass() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let deployment = scene(&pool, "bafyoverlong", "11,11", &["11,11"], None).await;
+        scene(&pool, "bafyneighbour", "12,12", &["12,12"], None).await;
+        // Random hex does not compress below the btree entry limit.
+        let overlong: String = (0..250)
+            .map(|_| uuid::Uuid::new_v4().simple().to_string())
+            .collect();
+        sqlx::query(
+            "UPDATE content.deployments SET entity_metadata = jsonb_set(jsonb_set( \
+             entity_metadata::jsonb, '{v,owner}', to_jsonb($2::text)), '{v,creator}', to_jsonb($2::text))::json \
+             WHERE id = $1",
+        )
+        .bind(deployment)
+        .bind(&overlong)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let summary = run_once_with_storage(&pool, DeriveScope::All, "/content", None, None)
+            .await
+            .unwrap();
+        assert_eq!(summary.derived, 2);
+        let rows: Vec<(String, Option<String>, Value)> = sqlx::query_as(
+            "SELECT base_position, creator_address, raw FROM explore.place \
+             WHERE base_position IN ('11,11', '12,12') ORDER BY base_position",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        for (base, creator, raw) in rows {
+            assert_eq!(creator.as_deref(), Some("0xabc"), "{base}");
+            assert_eq!(raw["owner"], "0xabc", "{base}");
+            assert_eq!(raw["metadata_owner"], Value::Null, "{base}");
+            assert_eq!(raw["metadata_creator"], Value::Null, "{base}");
+        }
+    }
+
+    #[tokio::test]
+    async fn creator_filters_match_the_creator_a_scene_names_else_its_signed_deployer() {
         use axum::body::{Body, to_bytes};
         use tower::ServiceExt;
         let Some(pool) = crate::db::scratch::pool(2).await else {
@@ -1344,7 +1506,16 @@ mod tests {
         let mut derived = derive(deployer, &[], None, &meta, None, "/content", false).unwrap();
         apply_scene_file(&mut derived, &json!({ "creator": author }), &meta);
         let derived_id = derived.id.clone();
-        upsert_page(&pool, vec![derived], None).await.unwrap();
+        // A second scene names no creator: its own deployer is served.
+        let lone_deployer = "0x00000000000000000000000000000000000D0002";
+        meta["v"]["scene"]["base"] = json!("-149,79");
+        meta["v"]["scene"]["parcels"] = json!(["-149,79"]);
+        let mut unnamed = derive(lone_deployer, &[], None, &meta, None, "/content", false).unwrap();
+        apply_scene_file(&mut unnamed, &json!({}), &meta);
+        let unnamed_id = unnamed.id.clone();
+        upsert_page(&pool, vec![derived, unnamed], None)
+            .await
+            .unwrap();
         // A mirrored row carries no `metadata_creator`; its column (the owner)
         // and its document's `creator_address` match.
         let mirrored_id = uuid::Uuid::new_v4().to_string();
@@ -1405,14 +1576,29 @@ mod tests {
             }
         };
         for path in ["/api/places", "/api/map/places", "/api/destinations"] {
-            for creator in [
-                deployer.to_uppercase().replace("0X", "0x"),
-                author.to_string(),
-                author.to_lowercase(),
-            ] {
+            // A derived row serves the creator its scene.json names, as written.
+            for creator in [author.to_string(), author.to_lowercase()] {
                 assert_eq!(
                     listed(path, creator.clone()).await,
-                    vec![(derived_id.clone(), deployer.to_string())],
+                    vec![(derived_id.clone(), author.to_string())],
+                    "{path} {creator}"
+                );
+            }
+            // The deployer of a scene that names a creator is not its creator.
+            for creator in [
+                deployer.to_string(),
+                deployer.to_uppercase().replace("0X", "0x"),
+            ] {
+                assert!(
+                    listed(path, creator.clone()).await.is_empty(),
+                    "{path} {creator}"
+                );
+            }
+            // The deployer of a scene that names none is, lowercased.
+            for creator in [lone_deployer.to_string(), lone_deployer.to_lowercase()] {
+                assert_eq!(
+                    listed(path, creator.clone()).await,
+                    vec![(unnamed_id.clone(), lone_deployer.to_lowercase())],
                     "{path} {creator}"
                 );
             }
@@ -1434,18 +1620,23 @@ mod tests {
             );
         }
         // `only_served_creator` answers a wallet only the rows that serve it
-        // as `creator_address`: not the creator a scene.json names, nor a
-        // mirrored document's own creator.
+        // as `creator_address`: a derived row under the creator its scene.json
+        // names, else under its deployer; a mirrored row under its column, not
+        // its document's creator.
         let served = "/api/places?only_served_creator=true";
         assert_eq!(
-            listed(served, deployer.to_uppercase().replace("0X", "0x")).await,
-            vec![(derived_id.clone(), deployer.to_string())]
+            listed(served, author.to_lowercase()).await,
+            vec![(derived_id.clone(), author.to_string())]
         );
         assert_eq!(
             listed(served, owner.to_string()).await,
             vec![(mirrored_id.clone(), owner.to_string())]
         );
-        for creator in [author, legacy_creator, stranger] {
+        assert_eq!(
+            listed(served, lone_deployer.to_string()).await,
+            vec![(unnamed_id, lone_deployer.to_lowercase())]
+        );
+        for creator in [deployer, legacy_creator, stranger] {
             assert!(
                 listed(served, creator.to_string()).await.is_empty(),
                 "{creator}"
@@ -1453,9 +1644,433 @@ mod tests {
         }
         // Any other value of the flag leaves the filter as it is.
         assert_eq!(
-            listed("/api/places?only_served_creator=1", author.to_string()).await,
-            vec![(derived_id, deployer.to_string())]
+            listed(
+                "/api/places?only_served_creator=1",
+                legacy_creator.to_string()
+            )
+            .await,
+            vec![(mirrored_id, owner.to_string())]
         );
+    }
+
+    /// Parcels of a column no other test uses: `parcel(i)` is the i-th of it.
+    fn own_parcels() -> impl Fn(u32) -> String {
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let x = u32::from_str_radix(&token[..4], 16).unwrap();
+        let y = u32::from_str_radix(&token[4..8], 16).unwrap();
+        move |i| format!("{x},{}", y + i)
+    }
+
+    /// A derived place whose scene.json was read: `owner` and `creator` are
+    /// what the scene names.
+    fn derived_place(
+        deployer: &str,
+        owner: Option<&str>,
+        creator: Option<&str>,
+        base: &str,
+        parcels: &[String],
+    ) -> DerivedPlace {
+        let mut meta = wrapped();
+        meta["v"]["scene"]["base"] = json!(base);
+        meta["v"]["scene"]["parcels"] = json!(parcels);
+        meta["v"]["owner"] = json!(owner);
+        let mut place = derive(deployer, &[], None, &meta, None, "/content", false).unwrap();
+        apply_scene_file(&mut place, &json!({ "creator": creator }), &meta);
+        place
+    }
+
+    async fn get(pool: &PgPool, uri: &str) -> Value {
+        use axum::body::{Body, to_bytes};
+        use tower::ServiceExt;
+        let state = Arc::new(crate::ExploreState::new(
+            pool.clone(),
+            crate::Settings::for_tests(),
+            None,
+        ));
+        let response = crate::router(state)
+            .oneshot(axum::http::Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK, "{uri}");
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_derived_place_serves_the_owner_its_scene_names_else_its_signed_deployer() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let parcel = own_parcels();
+        // Mixed case, as a scene may write them.
+        let wallet = |prefix: &str| format!("0x{prefix}{:0>38}", uuid::Uuid::new_v4().simple());
+        let (deployer, owner, creator) = (wallet("DD"), wallet("AA"), wallet("CC"));
+        let place =
+            |owner, creator, i| derived_place(&deployer, owner, creator, &parcel(i), &[parcel(i)]);
+        let named = place(Some(owner.as_str()), Some(creator.as_str()), 0);
+        // Without `metadata.owner` the served owner is the signed deployer,
+        // whatever creator the scene names.
+        let unowned = place(None, Some(creator.as_str()), 1);
+        let anonymous = place(None, None, 2);
+        let ids = [named.id.clone(), unowned.id.clone(), anonymous.id.clone()];
+        upsert_page(&pool, vec![named, unowned, anonymous], None)
+            .await
+            .unwrap();
+        let mut served = Vec::new();
+        for id in &ids {
+            let body = get(&pool, &format!("/api/places/{id}")).await;
+            served.push((
+                body["data"]["owner"].clone(),
+                body["data"]["creator_address"].clone(),
+            ));
+        }
+        assert_eq!(
+            served,
+            vec![
+                (json!(owner.to_lowercase()), json!(creator)),
+                (json!(deployer.to_lowercase()), json!(creator)),
+                (
+                    json!(deployer.to_lowercase()),
+                    json!(deployer.to_lowercase())
+                ),
+            ]
+        );
+        // The `owner` filter reads the same value: a named owner hides the deployer.
+        for (wallet, rows) in [(&owner, 1), (&creator, 0), (&deployer, 2)] {
+            let body = get(&pool, &format!("/api/places?owner={wallet}")).await;
+            assert_eq!(
+                body["data"].as_array().map(Vec::len),
+                Some(rows),
+                "{wallet}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn curation_follows_the_signed_deployer_whatever_creator_a_scene_names() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let parcel = own_parcels();
+        let studio = "0x00000000000000000000000000000000000d0101";
+        let squatter = "0x00000000000000000000000000000000000d0102";
+        let author = "0x00000000000000000000000000000000000c0101";
+        let other = "0x00000000000000000000000000000000000c0102";
+        let place = |deployer, creator, base: u32, parcels: &[u32]| {
+            let parcels: Vec<String> = parcels.iter().map(|i| parcel(*i)).collect();
+            derived_place(deployer, None, Some(creator), &parcel(base), &parcels)
+        };
+        let curation = |id: String| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (bool, Option<String>)>(
+                    "SELECT highlighted, raw->>'ranking' FROM explore.place WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let predecessor = place(studio, author, 0, &[0, 1, 2]);
+        let predecessor_id = predecessor.id.clone();
+        upsert_page(&pool, vec![predecessor], None).await.unwrap();
+        sqlx::query("UPDATE explore.place SET highlighted = true, raw = raw || '{\"ranking\": 1900}' WHERE id = $1")
+            .bind(predecessor_id).execute(&pool).await.unwrap();
+        // Another deployer over one of its parcels, naming the same creator: nothing.
+        let claimed = place(squatter, author, 1, &[1]);
+        let claimed_id = claimed.id.clone();
+        upsert_page(&pool, vec![claimed], None).await.unwrap();
+        assert_eq!(curation(claimed_id).await, (false, None));
+        // The same deployer under a new base, naming another creator: its curation.
+        let moved = place(studio, other, 2, &[2]);
+        let moved_id = moved.id.clone();
+        upsert_page(&pool, vec![moved], None).await.unwrap();
+        assert_eq!(curation(moved_id).await, (true, Some("1900".into())));
+        // A predecessor no derive pass stamped with a deployer (a mirrored
+        // row) is matched on its column.
+        let mirrored_id = uuid::Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO explore.place (id, base_position, title, creator_address, highlighted, raw) \
+             VALUES ($1, $2, 'Mirrored', $3, true, $4)",
+        )
+        .bind(&mirrored_id)
+        .bind(parcel(10))
+        .bind(studio)
+        .bind(json!({ "owner": studio, "positions": [parcel(10), parcel(11)], "ranking": 7 }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let heir = place(studio, other, 11, &[11]);
+        let heir_id = heir.id.clone();
+        upsert_page(&pool, vec![heir], None).await.unwrap();
+        assert_eq!(curation(heir_id).await, (true, Some("7".into())));
+    }
+
+    #[tokio::test]
+    async fn a_removal_records_the_signed_deployer_of_a_derived_place_and_the_owner_of_any_other() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let parcel = own_parcels();
+        let deployer = "0x00000000000000000000000000000000000d0201";
+        let claimed_owner = "0x00000000000000000000000000000000000a0201";
+        let claimed_creator = "0x00000000000000000000000000000000000c0201";
+        let mirrored_owner = "0x00000000000000000000000000000000000b0201";
+        let derived = derived_place(
+            deployer,
+            Some(claimed_owner),
+            Some(claimed_creator),
+            &parcel(0),
+            &[parcel(0)],
+        );
+        // A deployment without a deployer records none: the owner its scene
+        // names is never taken in its place.
+        let unsigned = derived_place(
+            "",
+            Some(claimed_owner),
+            Some(claimed_creator),
+            &parcel(1),
+            &[parcel(1)],
+        );
+        assert_eq!(unsigned.raw["deployer"], Value::Null);
+        let (derived_id, unsigned_id) = (derived.id.clone(), unsigned.id.clone());
+        upsert_page(&pool, vec![derived, unsigned], None)
+            .await
+            .unwrap();
+        // A mirrored row, and a derived row written before `raw.deployer`
+        // existed (its `raw.owner` is its deployer): both keep `raw.owner`.
+        let mirrored_id = uuid::Uuid::new_v4().to_string();
+        let older_id = uuid::Uuid::new_v4().to_string();
+        for (id, i, raw) in [
+            (
+                &mirrored_id,
+                2,
+                json!({ "owner": mirrored_owner, "creator_address": claimed_creator }),
+            ),
+            (
+                &older_id,
+                3,
+                json!({ "source": "content", "owner": deployer, "creator_address": deployer,
+                        "metadata_owner": claimed_owner }),
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO explore.place (id, base_position, title, creator_address, raw) \
+                 VALUES ($1, $2, 'Place', $3, $4)",
+            )
+            .bind(id)
+            .bind(parcel(i))
+            .bind(raw["owner"].as_str())
+            .bind(raw)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let ids = vec![
+            derived_id.clone(),
+            unsigned_id.clone(),
+            mirrored_id.clone(),
+            older_id.clone(),
+        ];
+        sqlx::query("UPDATE explore.place SET disabled = true WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut recorded: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT place_id, owner_address FROM explore.place_removal_pending WHERE place_id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        recorded.sort();
+        let mut expected = vec![
+            (derived_id, Some(deployer.to_string())),
+            (unsigned_id, None),
+            (mirrored_id, Some(mirrored_owner.to_string())),
+            (older_id, Some(deployer.to_string())),
+        ];
+        expected.sort();
+        assert_eq!(recorded, expected);
+    }
+
+    #[tokio::test]
+    async fn the_destinations_feed_lists_a_derived_place_with_an_owner_or_a_named_contact() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let deployer = "0x00000000000000000000000000000000000d0301";
+        // None of these parcels is a road (`explore.road_positions`).
+        let place = |deployer: &str,
+                     base: &str,
+                     title: &str,
+                     owner: Option<&str>,
+                     contact: Option<&str>| {
+            let mut meta = wrapped();
+            meta["v"]["scene"]["base"] = json!(base);
+            meta["v"]["scene"]["parcels"] = json!([base]);
+            meta["v"]["display"]["title"] = json!(title);
+            meta["v"]["owner"] = json!(owner);
+            meta["v"]["contact"] = json!({ "name": contact });
+            derive(
+                deployer,
+                &[],
+                None,
+                &meta,
+                Some("hash123"),
+                "/content",
+                false,
+            )
+            .unwrap()
+        };
+        upsert_page(
+            &pool,
+            vec![
+                place(
+                    deployer,
+                    "135,3",
+                    "Owned",
+                    Some("0x00000000000000000000000000000000000a0301"),
+                    None,
+                ),
+                place(
+                    deployer,
+                    "135,4",
+                    "Signed by a studio",
+                    None,
+                    Some("Harbor Studio"),
+                ),
+                // The scene names nobody, and the template's contact name is no
+                // contact: the signed deployer is the owner behind these two.
+                place(deployer, "135,5", "Nameless", None, None),
+                place(deployer, "135,6", "Template contact", None, Some("sdk")),
+                // A deployment without a deployer has no owner to fall back on.
+                place("", "135,7", "Unsigned", None, Some("sdk")),
+                place("", "135,8", "Unsigned studio", None, Some("Harbor Studio")),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let body = get(&pool, "/api/destinations?limit=100").await;
+        let mut titles: Vec<&str> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["title"].as_str())
+            .collect();
+        titles.sort_unstable();
+        assert_eq!(
+            titles,
+            vec![
+                "Nameless",
+                "Owned",
+                "Signed by a studio",
+                "Template contact",
+                "Unsigned studio"
+            ]
+        );
+        let body = get(&pool, "/api/destinations?positions=135,5").await;
+        assert_eq!(body["data"][0]["owner"], deployer);
+        // A lookup is not gated: a place nobody stands behind is still found by its parcel.
+        let body = get(&pool, "/api/destinations?positions=135,7").await;
+        assert_eq!(body["data"][0]["title"], "Unsigned");
+        assert_eq!(body["data"][0]["owner"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_pass_rewrites_a_row_derived_before_the_deployer_was_recorded() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let root = std::env::temp_dir().join(format!("deployer-rewrite-{token}"));
+        let storage = crate::storage::Storage::from_config(&root).await.unwrap();
+        let deployment = scene(&pool, "bafyolder", "7,7", &["7,7"], None).await;
+        // The scene.json is never stored: the row's cached reading of it is used.
+        sqlx::query("INSERT INTO content.content_files (deployment, content_hash, key) VALUES ($1, 'bafyscenejson', 'scene.json')")
+            .bind(deployment).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO explore.place (id, base_position, title, creator_address, raw) \
+             VALUES ($1, '7,7', 'scene bafyolder', '0xabc', $2)",
+        )
+        .bind(super::super::parcel_place_id("7,7"))
+        .bind(json!({
+            "source": "content", "owner": "0xabc", "creator_address": "0xabc",
+            "metadata_owner": null, "metadata_creator": "0xAuthor", "sdk": "7",
+            "positions": ["7,7"], "entity_id": "bafyolder",
+            "scene_metadata_entity": "bafyolder", "scene_metadata_hash": "bafyscenejson",
+        }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let summary =
+            run_once_with_storage(&pool, DeriveScope::All, "/content", Some(&storage), None)
+                .await
+                .unwrap();
+        assert_eq!((summary.derived, summary.pruned), (1, 0));
+        let (creator, raw): (Option<String>, Value) = sqlx::query_as(
+            "SELECT creator_address, raw FROM explore.place WHERE base_position = '7,7'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(creator.as_deref(), Some("0xAuthor"));
+        assert_eq!(raw["creator_address"], "0xAuthor");
+        // The scene names no owner: the signed deployer stays the served owner.
+        assert_eq!(raw["owner"], "0xabc");
+        assert_eq!(raw["metadata_owner"], Value::Null);
+        assert_eq!(raw["deployer"], "0xabc");
+        assert_eq!(raw["sdk"], "7");
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_cached_pass_still_serves_the_signed_deployer_of_a_scene_that_names_no_creator() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let root = std::env::temp_dir().join(format!("deployer-cached-{token}"));
+        let storage = crate::storage::Storage::from_config(&root).await.unwrap();
+        // Neither the entity metadata nor the scene.json names a creator or an owner.
+        let deployment = scene(&pool, "bafyunnamed", "9,9", &["9,9"], None).await;
+        let bytes = bytes::Bytes::from_static(br#"{"runtimeVersion":"7"}"#);
+        let hash = crate::auth::hash_bytes(&bytes);
+        storage.store(&hash, bytes).await.unwrap();
+        sqlx::query("INSERT INTO content.content_files (deployment, content_hash, key) VALUES ($1, $2, 'scene.json')")
+            .bind(deployment).bind(&hash).execute(&pool).await.unwrap();
+        for cached in [false, true] {
+            if cached {
+                // The blob no longer reads: only the row's cached reading of it
+                // lets this pass derive the place.
+                let path = storage.file_path(&hash).await.unwrap().unwrap();
+                tokio::fs::remove_file(&path).await.unwrap();
+                tokio::fs::create_dir(&path).await.unwrap();
+                assert!(scene_file(&storage, "bafyunnamed", &hash).await.is_err());
+            }
+            let summary =
+                run_once_with_storage(&pool, DeriveScope::All, "/content", Some(&storage), None)
+                    .await
+                    .unwrap();
+            assert_eq!(summary.derived, 1, "cached: {cached}");
+            let (creator, raw): (Option<String>, Value) = sqlx::query_as(
+                "SELECT creator_address, raw FROM explore.place WHERE base_position = '9,9'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(creator.as_deref(), Some("0xabc"), "cached: {cached}");
+            assert_eq!(raw["creator_address"], "0xabc", "cached: {cached}");
+            assert_eq!(raw["owner"], "0xabc", "cached: {cached}");
+            assert_eq!(raw["deployer"], "0xabc", "cached: {cached}");
+            // What the scene names stays apart from the fallback: it names none.
+            assert_eq!(raw["metadata_creator"], Value::Null, "cached: {cached}");
+            assert_eq!(raw["metadata_owner"], Value::Null, "cached: {cached}");
+            assert_eq!(raw["sdk"], "7", "cached: {cached}");
+        }
+        tokio::fs::remove_dir_all(root).await.unwrap();
     }
 
     #[tokio::test]
@@ -1629,9 +2244,9 @@ mod tests {
         }
     }
 
-    fn candidate(creator: &str, curation: Curation) -> CurationCandidate {
+    fn candidate(deployer: &str, curation: Curation) -> CurationCandidate {
         CurationCandidate {
-            creator_address: Some(creator.to_string()),
+            deployer: Some(deployer.to_string()),
             curation,
         }
     }
@@ -1788,6 +2403,24 @@ mod tests {
                 .derived,
             2
         );
+        // The cached reading still names the served creator; the deployer stays apart.
+        let cached: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT creator_address, raw->>'creator_address', raw->>'deployer' FROM explore.place",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            cached,
+            vec![
+                (
+                    Some("0xforged".into()),
+                    Some("0xforged".into()),
+                    Some("0xabc".into())
+                );
+                2
+            ]
+        );
         sqlx::query("UPDATE content.deployments SET entity_id = 'first-redeploy' WHERE id = $1")
             .bind(first)
             .execute(&pool)
@@ -1810,13 +2443,25 @@ mod tests {
                 .derived,
             1
         );
-        let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT base_position, raw->>'sdk', creator_address FROM explore.place ORDER BY base_position")
+        let rows: Vec<(String, String, Option<String>, String)> = sqlx::query_as("SELECT base_position, raw->>'sdk', creator_address, raw->>'deployer' FROM explore.place ORDER BY base_position")
             .fetch_all(&pool).await.unwrap();
+        // The faulted row keeps the creator it served; the refreshed scene.json
+        // names none, so its signed deployer is served.
         assert_eq!(
             rows,
             vec![
-                ("1,1".into(), "7".into(), "0xabc".into()),
-                ("2,2".into(), "8".into(), "0xabc".into())
+                (
+                    "1,1".into(),
+                    "7".into(),
+                    Some("0xforged".into()),
+                    "0xabc".into()
+                ),
+                (
+                    "2,2".into(),
+                    "8".into(),
+                    Some("0xabc".into()),
+                    "0xabc".into()
+                )
             ]
         );
         tokio::fs::remove_dir(&path).await.unwrap();

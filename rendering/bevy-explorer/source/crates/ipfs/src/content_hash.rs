@@ -30,17 +30,36 @@ pub(crate) enum Check {
     Unknown,
 }
 
+fn cid_v1_codec(hash: &str) -> Option<u8> {
+    match (hash.len(), hash.get(..7)) {
+        (59, Some("bafkrei")) => Some(RAW),
+        (59, Some("bafybei")) => Some(DAG_PB),
+        _ => None,
+    }
+}
+
+fn is_cid_v0(hash: &str) -> bool {
+    hash.len() == 46 && hash.starts_with("Qm")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn is_content_hash_filename(hash: &str) -> bool {
+    (is_cid_v0(hash) || cid_v1_codec(hash).is_some())
+        && hash.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
 pub(crate) fn check_content_hash(hash: &str, bytes: &[u8]) -> Check {
     // base58 of a sha-256 multihash, and base32 of a sha-256 CIDv1 behind its `b` prefix
-    let computed = match hash.len() {
-        46 if hash.starts_with("Qm") => {
-            let mut multihash = vec![0x12, 0x20];
-            multihash.extend(sha256(bytes));
-            base58(&multihash)
+    let computed = if is_cid_v0(hash) {
+        let mut multihash = vec![0x12, 0x20];
+        multihash.extend(sha256(bytes));
+        base58(&multihash)
+    } else {
+        match cid_v1_codec(hash) {
+            Some(RAW) => format!("b{}", base32(&cid(RAW, bytes))),
+            Some(DAG_PB) => format!("b{}", base32(&file_cid(bytes))),
+            _ => return Check::Unknown,
         }
-        59 if hash.starts_with("bafkrei") => format!("b{}", base32(&cid(RAW, bytes))),
-        59 if hash.starts_with("bafybei") => format!("b{}", base32(&file_cid(bytes))),
-        _ => return Check::Unknown,
     };
     if hash == computed {
         Check::Matches

@@ -26,6 +26,31 @@ to `~/.local/share/cef` at runtime; on Linux the loader needs `LD_LIBRARY_PATH` 
 `source/readme.md`), and on Windows the desktop workflow's staging shows what CEF needs; there
 `CEF_PATH` takes a Windows path, and `just` runs from Git Bash (see [Platforms](platforms.md#native)).
 
+A `--realm` (or a `--deep-link`'s realm) that is not Decentraland's or the deployment's own asks
+first: the client holds the world on the home realm and the HUD shows its launch gate, where
+Continue travels to the realm and Exit quits. Trusted without asking: a world name; loopback on any
+scheme; over https only, the three named `decentraland.org` hosts, any host under
+`decentraland.zone` and a host under a custom `--base-domain`; and the realm provider, worlds server
+and catalyst the client resolved (`common::trusted_realm`); the HUD also looks the realm up in the
+catalyst server list before it asks. `--preview` and `--editor` never ask, and neither does a run
+with nobody to answer (`--autopilot`, `--testing`, `--system-scene`). A `--content-server` does not
+change the question: its override reaches the realm when Continue takes the player there. The web page
+applies the same rule to `?realm=` before the engine loads, with no exemption a link could set. It
+reads the server list only from a catalyst the gate does not ask about itself: with an untrusted
+`baseDomain`, `gateway` or `catalyst` in the link nothing is fetched before the player answers.
+
+The gate can stop asking about a value. Behind Advanced, "Always allow" remembers each exact
+`name=value` pair on the gate, on this device, when the player continues with it ticked. The next
+launch carrying exactly that pair does not stop on it; any other value of the same parameter does. Four
+kinds of row are asked about every time: one with no value of its own (`sceneJs`), a `gateway` value the
+Explorer refused, a `systemScene`, since it replaces the Explorer's interface and whoever serves that
+address later would take the session over, and an `http://` or `ws://` address that is not on this
+machine, since on another network someone else answers as that host. The pairs are kept with the HUD's
+stored values (the engine's `hud-prefs.json` on desktop), at most 50 of them, and Settings lists them
+in the Gameplay tab, where Forget All makes
+each ask again. On desktop the engine does not read the list: it still starts with the world held
+on the home realm for a `--realm` it does not trust, and the HUD then travels there without asking.
+
 For an isolated native session, set `DCL_PROFILE_DIR` to an absolute directory before launching.
 Config, logs and content cache use that directory instead of the OS profile. Temporary
 embedded-browser data continues to use the process's temporary directory. Relative or empty
@@ -406,15 +431,19 @@ State, in every build:
 - `/chat_history [count]`: the last chat messages sent and received (200 kept), oldest first,
   with the sender's address and `messageId`, and `total` counting every message so far. Commands,
   emote markers and direct messages are left out; `/dm_history` has those.
-- `/time [hours] [speed] [--force] [--resume]`: the time of day. Bare, it reports
+- `/time [hours] [speed] [--force] [--resume] [--day-cycle]`: the time of day. Bare, it reports
   `time H:M -> H:M, speed S (elapsed: <seconds since midnight>)`: the time the sky shows. While
   the scene the player stands in holds it (`/sky_state` `sceneLocked`), the minimap's Night/Day controls are off
   and a `/time` without `--force` moves the clock, not the sky. With the "Allow overriding
   scene controls" setting on nothing is locked and a time the clock is stopped at here wins
   until a scene's time arrives again or the clock runs again. `--force` (with a time) beats a scene's time whatever the setting, until the next
   `/time` that sets a time or a speed; `--resume` runs the clock again and hands the sky back.
-  `/sky_state` adds `timeSource` (`skybox`, `scene` or `clock`), `sceneLocked` and
-  `overrideAllowed`, the Skybox debug section's readings.
+  `--day-cycle` does the same and also puts the clock at the time the day cycle has reached: the
+  cycle starts at 10:00 with the engine and runs on at its own speed while the clock is stopped
+  or set elsewhere. The minimap's Auto switch sends it when turned on.
+  `/sky_state` adds `timeSource` (`skybox`, `scene` or `clock`), `dayCycleHour` (the cycle's
+  time, where `--day-cycle` returns), `sceneLocked` and `overrideAllowed`, the Skybox debug
+  section's readings.
 - `/permissions_in_force`: the permissions whose effect acts on the player now, as JSON:
   `inForce`, a list of `scene` (the hash of the scene that causes it, a portable's or a
   neighbour's included) and `type` (`ForceCamera` while the scene holds the camera,
@@ -424,7 +453,9 @@ State, in every build:
 - `/voice_state`: the mic (`available`, `enabled`, and `sceneBlocked` while the scene the player
   stands in turns nearby voice off or its room refuses the player) and, in LiveKit builds, each voice room's state
   and the addresses speaking.
-- `/nametag_state`: the nametags, as JSON: `visible` (the `/nametags [bool]` toggle), `shown`,
+- `/nametag_state`: the nametags, as JSON: `visible` (the `/nametags [bool]` toggle, which the
+  nametags key, N by default, flips in the world and in photo mode; the value stays when photo
+  mode closes), `shown`,
   `sceneAvatars` (of those shown, the tags over a scene's avatars), `plates` (of those shown, the
   tags with a scene's `AvatarNametag` plate) and `hidden` (the tags that
   don't show), `atlas` (the glyph atlas' distance-field and colour page sizes, in
@@ -637,7 +668,9 @@ State, in every build:
   owner's, or absent) lands in `lastError`. The E2E capture scenario restores with it.
 - `/open_deep_link <url>` (standalone): applies a `decentraland://` place link (realm, position)
   as `--deep-link` does at launch, and answers once the realm or the teleport is set. Sign-in links
-  are not handled.
+  are not handled. A realm the launch would have asked about is refused, with the reason: a
+  running client has nothing to ask a link with. That covers every catalyst but the client's own,
+  since the command does not read the server list.
 
 - `/tree_wind [true|false]`: whether the landscape's trees, bushes, grass, flowers and reeds sway
   in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
@@ -653,23 +686,29 @@ State, in every build:
   layer and a value it shows or hides that layer, in preview mode only. The debug panel's
   "Landscape" section binds it.
 - `/scene_logs [count] [--since seq] [--severity trace|debug|info|warn|error] [--client]
-  [--panel]`: the active scene's log lines (the debug panel's parcel with `--panel`), oldest
-  first, from the scene's own ring of its last 1000 lines. Every line, of any scene and of the
-  client, takes its `seq` from one counter. The first line is a header `latestSeq=N dropped=N
-  source=scene` (`scene+client` with `--client`, ` omitted=N` when `count` left older lines out):
+  [--panel | --all-scenes]`: the active scene's log lines (the debug panel's parcel with `--panel`,
+  or every loaded scene labelled as `[scene:<label>]` with `--all-scenes`, which conflicts with
+  `--panel`), oldest first, from each scene's ring of its last 1000 lines. Every line, of any scene
+  and of the client, takes its `seq` from one counter. The first line is a header `latestSeq=N
+  dropped=N source=scene` (`scene+client` with `--client`, ` omitted=N` when `count` or the
+  `--all-scenes` exact 512 KiB rendered byte budget left older lines out):
   `latestSeq` is the newest seq given out, to pass as the next read's `--since` (only lines after
   it), and `dropped` counts the lines after the cursor that were evicted before this read (exact
   without `--since`; with it, the most it can be). A `/reload` starts the scene's ring again: the
   new scene's lines take later seqs, so the cursor still selects only them, but the lines the old
   scene wrote after the cursor are gone and `dropped` does not count them. `count` keeps the
   newest lines (20, or all with `--since`). `--client` adds the engine's own warnings and errors
-  from a ring of the last 1000 (never its info lines; a line is cut at 4096 bytes and a credential
-  in it is replaced). On the web a client line logged while the ring is being read or written is
+  from a ring of the last 1000 (and with `--all-scenes`, its info lines from a separate ring of
+  the last 1000). Every returned line (scene or client) is cut at 4096 bytes, scrubbed of
+  credentials on read, and has control/line-separator/bidi characters escaped; scene labels are
+  truncated to 64 bytes with brackets and control characters escaped. On the web a client line
+  logged while its ring is being read or written is
   not kept, and a read whose cursor it follows counts it in `dropped`. Every line reads
-  `<seq> [<time>] [scene] <severity> <text>` or `<seq> [<time>] [client:<target>] <severity>
-  <text>`, whatever the flags. A scene line's time is the scene's own clock, in seconds since it
-  started; a client line's is the engine's, in seconds since launch: the two clocks differ, and
-  the seq gives the order across them. A text's further lines are indented four spaces.
+  `<seq> [<time>] [scene] <severity> <text>`, `<seq> [<time>] [scene:<label>] <severity> <text>`
+  or `<seq> [<time>] [client:<target>] <severity> <text>`. A scene line's time is the scene's own
+  clock, in seconds since it started; a client line's is the engine's, in seconds since launch: the
+  two clocks differ, and the seq gives the order across them. A text's further lines are indented
+  four spaces.
   `--severity` is the least severity shown. A scene's lines are `info` (its `console.log`) or
   `error` (what it writes with `console.error` or throws, and what the engine reports about it),
   so `--severity error` reads every failure of the scene; the client's lines are `warn` or
@@ -704,7 +743,8 @@ Movement:
 
 - `/movement_state`: the active locomotion settings, the last completed movement step's
   `requested`, `actual` and `external` velocities in SDK axes, whether the player is on the ground
-  and its height over it (the debug panel's Locomotion section).
+  and its height over it, and whether a tap of the walk key toggled walking on (`walkToggled`) (the
+  debug panel's Locomotion section).
 - `/move_player_to <x> <y> <z> [duration] [--camera-target x y z] [--avatar-target x y z] [--wait
   [--timeout-seconds S]]` (preview only): moves the player to a Decentraland world point, over
   `duration` seconds or at once, as a scene's `movePlayerTo` does and through the same mapping
@@ -885,7 +925,8 @@ of the contract.
 
 - **Out-of-bounds culling can't be tested against localhost.** A loopback realm forces
   show-out-of-bounds on regardless of `--preview`. Point the client at the same preview server
-  by LAN address, `--realm http://$(ipconfig getifaddr en0):<port>`. Colliders follow the same
+  by LAN address, `--realm http://$(ipconfig getifaddr en0):<port>`, and continue past the launch
+  gate, which asks about a LAN address. Colliders follow the same
   switch: a run that shows out-of-bounds geometry keeps its colliders on, and any other run turns
   off a collider that leaves the bounds and counts it in the debug panel's Scene Content section,
   and cuts collider queries to the space each scene is drawn in.

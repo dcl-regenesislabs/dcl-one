@@ -210,6 +210,45 @@ class PublicationTest(unittest.TestCase):
                 self.assertIn('quay.io/example/bevy-headless:main', indexes[0])
                 self.assertIn(f'quay.io/example/bevy-headless:sha-{sha}', indexes[0])
 
+    def test_profile_images_publishes_arm64_alone_and_refuses_another_platform(self):
+        sha = 'c' * 40
+        env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',
+               'QUAY_PROFILE_IMAGES_REPOSITORY': 'quay.io/example/dcl-one-profile-images',
+               'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
+        for published, error in ((('arm64',), None), (('amd64', 'arm64'), 'unexpected platforms')):
+            def command(*args, **kwargs):
+                output = ''
+                if args[:2] == ('skopeo', 'inspect'):
+                    self.assertEqual(args[3],
+                        f'docker-archive:/archives/profile-images-image-linux-arm64-{sha}/image.tar.gz')
+                    output = json.dumps({'architecture': 'arm64', 'os': 'linux', 'config': {'Labels': {
+                        'org.opencontainers.image.revision': sha}}})
+                elif args[:2] == ('skopeo', 'copy'):
+                    Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '3' * 64)
+                elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
+                    output = json.dumps({'manifests': [
+                        {'platform': {'os': 'linux', 'architecture': arch}} for arch in published]})
+                return subprocess.CompletedProcess(args, 0, stdout=output)
+
+            with self.subTest(published=published), patch.dict(publish.os.environ, env, clear=True), \
+                    patch('sys.argv', ['image-publish.py', '/archives', '--component', 'profile-images']), \
+                    patch.object(publish, 'run', side_effect=command) as commands, \
+                    patch('sys.stdout', new_callable=io.StringIO):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        publish.main()
+                    continue
+                publish.main()
+                calls = [call.args for call in commands.call_args_list]
+                copies = [call for call in calls if call[:2] == ('skopeo', 'copy')]
+                self.assertEqual([call[-1] for call in copies],
+                                 [f'docker://quay.io/example/dcl-one-profile-images:sha-{sha}-arm64'])
+                indexes = [call for call in calls if call[:4] == ('docker', 'buildx', 'imagetools', 'create')]
+                self.assertEqual(len(indexes), 1)
+                self.assertIn('quay.io/example/dcl-one-profile-images:main', indexes[0])
+                self.assertIn(f'quay.io/example/dcl-one-profile-images:sha-{sha}', indexes[0])
+                self.assertIn(f'quay.io/example/dcl-one-profile-images@sha256:{"3" * 64}', indexes[0])
+
     def test_only_headless_arm64_is_optional(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(publish.platforms(Path(root), 'bevy-explorer-web', 'a' * 40), ('amd64', 'arm64'))

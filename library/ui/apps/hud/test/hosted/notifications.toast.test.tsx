@@ -11,7 +11,8 @@ import {
 import { ago } from '../../features/notifications/summary'
 import { setBackpackOpener } from '../../features/backpack/backpackOpener'
 import { NOTIFICATIONS_KEPT, type NotificationsState } from '../../features/session/useEngineSession'
-import { fakeSession, renderSession, enterAsGuest } from '../harness'
+import { SessionProvider } from '../../features/session/SessionContext'
+import { fakeSession, renderSession, enterAsGuest, soundsPlayed } from '../harness'
 
 const notif = (id: string, over: Partial<AppNotification> = {}): AppNotification => ({
   id,
@@ -38,6 +39,38 @@ afterEach(() => {
 })
 
 describe('new-notification toasts', () => {
+  it('a toast with a sound plays it once as it shows, each in its turn; the others are silent', () => {
+    const session = fakeSession()
+    const played = (): string[] => soundsPlayed(session)
+    const view = render(
+      <SessionProvider value={session}>
+        <NotificationToastHost notifications={session.notifications} />
+      </SessionProvider>
+    )
+    act(() =>
+      queueNotificationToasts([
+        notif('request', { type: 'social_service_friendship_request' }),
+        notif('accepted', { type: 'social_service_friendship_accepted' }),
+        notif('badge', { type: 'badge_granted' }),
+        notif('goal', { type: 'credits_goal_completed' }),
+        notif('sold'),
+        notif('odd', { type: 'toString' })
+      ])
+    )
+    expect(played()).toEqual(['toastFriendRequest'])
+    // another render of the same toast is not the toast showing again
+    view.rerender(
+      <SessionProvider value={{ ...session }}>
+        <NotificationToastHost notifications={session.notifications} />
+      </SessionProvider>
+    )
+    expect(played()).toEqual([])
+    for (const next of [['toastFriendAccepted'], ['toastReward'], ['toastReward'], [], []]) {
+      act(() => vi.advanceTimersByTime(TOAST_MS))
+      expect(played()).toEqual(next)
+    }
+  })
+
   it('shows one toast at a time, in the order queued, each for TOAST_MS', () => {
     host()
     act(() => queueNotificationToasts([notif('a'), notif('b')]))

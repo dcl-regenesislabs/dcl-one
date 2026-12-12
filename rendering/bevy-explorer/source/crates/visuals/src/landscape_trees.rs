@@ -156,6 +156,17 @@ struct TreeMaterials {
     textures: Vec<Handle<Image>>,
 }
 
+pub(super) fn capture_textures_ready(world: &World, server: &AssetServer) -> bool {
+    world
+        .get_resource::<TreeMaterials>()
+        .is_some_and(|materials| {
+            materials
+                .textures
+                .iter()
+                .all(|image| server.is_loaded_with_dependencies(image.id()))
+        })
+}
+
 /// Parcels to scan either side of the player's parcel for instances within `distance_m`.
 pub(crate) fn tree_radius_parcels(distance_m: f32) -> i32 {
     (distance_m / PARCEL_SIZE).floor() as i32 + 1

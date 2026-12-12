@@ -641,10 +641,11 @@
   transform: rotate(180deg);
 }
 
+/* The summary above the pager, which spans the list so that it is centred under it and measures the width it has. */
 .listFoot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--dcl-space-12);
   font-size: 13px;
   color: var(--dcl-neutrals-gray);
@@ -1624,11 +1625,6 @@ a.saleItem:focus-visible .saleName {
   .tiles,
   .audienceTiles {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .listFoot {
-    flex-direction: column;
-    align-items: stretch;
   }
 
   .colHead {

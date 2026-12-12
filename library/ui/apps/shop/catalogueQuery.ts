@@ -73,6 +73,8 @@ export interface CatalogueFilters {
   /** Creator sales only: needs the creator-sales rollout. */
   deals: boolean
   smart: boolean
+  /** A campaign's collections, sorted, that scope the catalogue; empty for the whole of it. */
+  contracts: string[]
 }
 
 export const defaultFilters = (kind: CatalogueKind): CatalogueFilters => ({
@@ -85,7 +87,8 @@ export const defaultFilters = (kind: CatalogueKind): CatalogueFilters => ({
   maxCredits: null,
   status: null,
   deals: false,
-  smart: false
+  smart: false,
+  contracts: []
 })
 
 /** A search keeps the server's relevance order unless another sort was picked. */
@@ -96,8 +99,12 @@ export function serverSort(filters: Pick<CatalogueFilters, 'search' | 'sort'>): 
 /** The web Shop's default status (its items grid's `defaultStatusFor`): what is on sale, or everything while searching. */
 export const defaultStatus = (search: string): CatalogueStatus => (search !== '' ? 'all' : 'on_sale')
 
-/** The status the catalogue reads: the one picked in the filters, else the default for the search. */
-export const statusOf = (filters: Pick<CatalogueFilters, 'status' | 'search'>): CatalogueStatus => filters.status ?? defaultStatus(filters.search)
+/**
+ * The status the catalogue reads: what is on sale inside a campaign's scope (the web's event page locks it so, a search
+ * included), else the one picked in the filters, else the default for the search.
+ */
+export const statusOf = (filters: Pick<CatalogueFilters, 'status' | 'search' | 'contracts'>): CatalogueStatus =>
+  filters.contracts.length > 0 ? 'on_sale' : (filters.status ?? defaultStatus(filters.search))
 
 /** Deals are on-sale listings, so they read the listings feed whatever the status says. */
 export const readsListings = (filters: CatalogueFilters, creatorSales: boolean): boolean => statusOf(filters) === 'on_sale' || (creatorSales && filters.deals)
@@ -120,6 +127,7 @@ export const shopQueries = {
         const sortBy = serverSort(filters)
         const smart = filters.kind === 'wearable' && filters.smart ? true : undefined
         const paging = { first: SHOP_PAGE_SIZE, skip: page * SHOP_PAGE_SIZE }
+        const contractAddresses = filters.contracts.length > 0 ? filters.contracts : undefined
         if (readsListings(filters, creatorSales))
           return fetchShopItems(
             {
@@ -134,6 +142,7 @@ export const shopQueries = {
               discounted: creatorSales && filters.deals ? true : undefined,
               minPriceCredits: filters.minCredits ?? undefined,
               maxPriceCredits: filters.maxCredits ?? undefined,
+              contractAddresses,
               ...paging
             },
             shopReads(signal)
@@ -152,6 +161,7 @@ export const shopQueries = {
             isOnSale: status === 'not_for_sale' ? false : undefined,
             minPriceCredits: priced ? (filters.minCredits ?? undefined) : undefined,
             maxPriceCredits: priced ? (filters.maxCredits ?? undefined) : undefined,
+            contractAddresses,
             ...paging
           },
           shopReads(signal)

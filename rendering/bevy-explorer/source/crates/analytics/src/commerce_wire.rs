@@ -84,15 +84,9 @@ pub(crate) fn payment_event(name: &str) -> Option<&'static Receipt> {
 
 // A misspelled payment event must never fall through to the identified track path.
 pub(crate) fn is_payment_alias(name: &str) -> bool {
-    fn normalized(name: &str) -> impl Iterator<Item = char> + '_ {
-        name.chars()
-            .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')
-            .map(|c| c.to_ascii_lowercase())
-    }
-    CONTRACT
-        .events
-        .keys()
-        .any(|canonical| normalized(canonical).eq(normalized(name)))
+    CONTRACT.events.keys().any(|canonical| {
+        crate::normalized_wire_name(canonical).eq(crate::normalized_wire_name(name))
+    })
 }
 
 // Preserve a browser UUIDv4 for handover deduplication. Use an event-scoped ID

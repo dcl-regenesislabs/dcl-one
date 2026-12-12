@@ -199,6 +199,7 @@ export function WearableCard({
         <span
           className={`${styles.action} ${equipped ? styles.unequip : styles.equip}`}
           role="button"
+          data-ui-sound={equipped ? 'unequip' : 'equip'}
           onClick={(event) => {
             event.stopPropagation()
             onEquip?.()

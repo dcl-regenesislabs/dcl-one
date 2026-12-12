@@ -5,6 +5,7 @@ import { App } from './App'
 import { registerCoiServiceWorker } from '@explorer-core/lib/coiServiceWorker'
 import { installCefNativeBridge } from '@explorer-core/lib/cefNativeBridge'
 import { installHudAutomation } from '@explorer-core/lib/hudAutomation'
+import { installHudLogRing } from '@explorer-core/lib/hudLogRing'
 import { installLocalNetworkFetch } from '@explorer-core/lib/localNetworkFetch'
 import { installHudScale } from '@explorer-core/lib/hudScale'
 import { countLaunch } from '@explorer-core/lib/launchCount'
@@ -19,6 +20,10 @@ import './styles/global.css'
 // same document behind the HUD. Resolves to the unmount function; a no-op when the page redirected
 // to the shell instead. Upstream this was the module body of react-web/src/main.tsx.
 export async function mountPlayApp(container: HTMLElement): Promise<() => void> {
+  // Capture HUD console output and uncaught errors from boot for `/debug` diagnostics (web only;
+  // on native CEF `on_console_message` already forwards HUD console lines into engine tracing).
+  if (!isNativeHud()) installHudLogRing()
+
   // Before anything fetches: annotate loopback/local-network requests so Chrome's Local Network
   // Access permission (142+) prompts instead of silently blocking — preview realms live on localhost.
   installLocalNetworkFetch()

@@ -1,38 +1,41 @@
 /* The Buy Credits panel over the app (shell/credits/overlay). Sizes are reference px: the overlay applies the
    HUD's scale. */
-.title {
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
-  color: var(--text);
-}
-.loading {
-  display: flex;
-  justify-content: center;
-  padding: 48px 0;
-}
+/* A step's status (role=status): its header and text, the modal's 32px apart (ShopModal's column). */
 .status {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  padding: 32px 24px;
-  text-align: center;
+  gap: 32px;
+  width: 100%;
 }
-.note {
+/* A step's text, as the Shop's steps write it: body/md in Text/Secondary on the brand card, centred. */
+.text {
+  width: 100%;
   margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-dim);
+  font-size: var(--type-16);
+  line-height: 1.5;
+  text-align: center;
+  color: var(--dcl-text-secondary-on-brand);
 }
-/* A message with the panel's actions right under it. */
-.message {
-  margin: 0 0 16px;
-  font-size: var(--fs-sm);
-  color: var(--text-dim);
-}
+/* The payment page's link under the text, as the Shop's text actions: body/md, underlined. */
 .link {
-  color: var(--lavender);
-  font-size: var(--fs-sm);
+  color: var(--text);
+  font-size: var(--type-16);
+  line-height: 1.5;
   text-decoration: underline;
+}
+.link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* The loading step's spinner in the packs' place (the Shop's Processing height). */
+.working {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 139px;
 }
 .balance {
   display: flex;
@@ -47,22 +50,58 @@
   width: 20px;
   height: 20px;
 }
+/* A pack's Credits mark (Figma shop/credits): the 20px outline coin in the text's colour, beside its amount. */
+.mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text);
+}
 .balanceValue {
   font-weight: var(--fw-semibold);
   color: var(--text);
 }
-/* The packs' modal: its width is its content's, whatever box the host's page gives elements, so four cards fill it edge
-   to edge whatever padding and border the modal draws around them. */
-.packsModal {
-  box-sizing: content-box;
+/* The packs' header (Figma Header): the title (heading/3) and the balance under it, 8px apart, centred. */
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
 }
+.heading {
+  margin: 0;
+  font-size: var(--type-22);
+  font-weight: var(--fw-semibold);
+  line-height: 1.25;
+  text-align: center;
+  color: var(--text);
+}
+/* The balance (body/md on brand, then the price: the 16px coin and its amount in body/md-strong). */
+.headerBalance {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--type-16);
+  line-height: 1.5;
+  color: var(--dcl-text-secondary-on-brand);
+}
+.headerBalance .coin {
+  width: 16px;
+  height: 16px;
+}
+/* The packs, four across and 16px apart (Figma Packs, 752px): wider than the modal's 672px column, they reach into its
+   padding, centred. 16px above them is room for a Recommended tag, half over a card's top edge. */
 .packs {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 28px 16px;
-  /* Room above the cards for a Recommended tag, half over a card's top edge. */
-  margin: 28px 0 0;
-  padding: 0;
+  width: max-content;
+  max-width: calc(4 * 176px + 3 * 16px);
+  margin: 0;
+  padding: 16px 0 0;
   list-style: none;
 }
 /* A pack (Figma credits-card, explorer, md): 176 wide, the amount and the picture on top and the price's button at
@@ -161,9 +200,10 @@
   height: 40px;
   font-size: var(--type-14);
 }
+/* The Credits granted: the pack's picture over the title, as the Shop's Purchase successful sets its illustration. */
 .granted {
-  width: 120px;
-  height: 120px;
+  width: 96px;
+  height: 96px;
   object-fit: contain;
 }
 .grantedCredits {

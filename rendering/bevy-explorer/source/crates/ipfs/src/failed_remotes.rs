@@ -51,7 +51,7 @@ pub fn may_pass_on_retry(error: &AssetLoadError) -> bool {
 }
 
 /// How long any failure is answered from memory before its url is asked for again.
-pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
+pub const RETRY_AFTER: Duration = Duration::from_secs(10);
 
 /// Most urls held at once.
 pub(crate) const LIMIT: usize = 4096;

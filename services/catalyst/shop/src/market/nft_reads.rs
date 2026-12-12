@@ -7199,6 +7199,121 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(listed(24, 0).await, (24, 30));
+        // Past the lookup's limit the page joins the signers. Each case bumps
+        // `eth` signers on Ethereum and `matic` on Polygon: fillers that match
+        // no seller, `b` on Polygon (no listing of `b`'s), and `a`, who lists
+        // on both networks, on one or both, so a bump read from the wrong
+        // network moves other rows. On each snapshot the joined statement and
+        // today's lookup give the same keys and total; through the route,
+        // the shape the counts pick gives the exact reader's page.
+        let since = super::super::trades::mirrored_since(&state.settings, utc.naive_utc());
+        let keys_of = |keys: &[super::super::account_listing::Key]| -> Vec<String> {
+            keys.iter()
+                .map(|k| {
+                    format!(
+                        "{}-{}-{}-{}",
+                        k.chain_id, k.contract, k.token_id, k.minted_at
+                    )
+                })
+                .collect()
+        };
+        let mut shapes = Vec::new();
+        for (eth, matic, a_on, total) in [
+            (17, 2, [true, false], 28),
+            (2, 17, [false, true], 28),
+            (16, 16, [false, true], 28),
+            (17, 17, [true, true], 26),
+        ] {
+            let fillers = |n: usize, from: usize| -> Vec<String> {
+                (from..from + n)
+                    .map(|i| format!("0x{:040x}", 4096 + i))
+                    .collect()
+            };
+            let mut eth_callers = fillers(eth - usize::from(a_on[0]), 0);
+            let mut matic_callers = fillers(matic - 1 - usize::from(a_on[1]), 1000);
+            matic_callers.push(b.to_owned());
+            for (on, callers) in a_on.into_iter().zip([&mut eth_callers, &mut matic_callers]) {
+                if on {
+                    callers.push(a.to_owned());
+                }
+            }
+            for (net, callers) in [
+                (ChainNet::Ethereum, &eth_callers),
+                (ChainNet::Matic, &matic_callers),
+            ] {
+                assert_eq!(
+                    callers.len(),
+                    if net == ChainNet::Ethereum {
+                        eth
+                    } else {
+                        matic
+                    }
+                );
+                sqlx::query(
+                    "INSERT INTO shop.trade_event (network, block_number, log_index, block_time, marketplace_address, kind, caller, new_index, tx_hash)
+                     SELECT $1, 10 + g.i, 0, 1, $2, 'signer_index_increased', g.caller, 1, '0x1'
+                     FROM unnest($3::text[]) WITH ORDINALITY g(caller, i)",
+                )
+                .bind(net.db_name())
+                .bind(crate::market::trade_events::marketplaces(net)[0].0)
+                .bind(callers)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            shapes.push(super::super::account_listing::listed_shape(eth, matic));
+            let rows = usize::try_from(total).unwrap();
+            assert_eq!(listed(100, 0).await, (rows, total), "{eth}, {matic}");
+            assert_eq!(listed(24, 0).await, (24, total), "{eth}, {matic}");
+            let mut snapshot = pool.begin().await.unwrap();
+            let mut pages = Vec::new();
+            for joined in [false, true] {
+                let (keys, total) = super::super::account_listing::listed_page_keys_shaped(
+                    &mut snapshot,
+                    sources,
+                    (100, 0),
+                    utc,
+                    since,
+                    joined,
+                )
+                .await
+                .unwrap();
+                pages.push((keys_of(&keys), total));
+            }
+            snapshot.rollback().await.unwrap();
+            assert_eq!(pages[0], pages[1], "{eth}, {matic}");
+            assert_eq!(pages[0].1, total, "{eth}, {matic}");
+            // `a`'s v3-only listings leave on the bumped networks only:
+            // Ethereum's tokens 1 and 3 (token 2 keeps its legacy order),
+            // Polygon's 1 and 2.
+            let listed_on = |chain: i64, token: &str| {
+                pages[0]
+                    .0
+                    .iter()
+                    .any(|k| k.starts_with(&format!("{chain}-{c}-{token}-")))
+            };
+            for (on, chain, tokens) in [(a_on[0], 1, ["1", "3"]), (a_on[1], 137, ["1", "2"])] {
+                for token in tokens {
+                    assert_eq!(
+                        listed_on(chain, token),
+                        !on,
+                        "{eth}, {matic}: {chain}-{token}"
+                    );
+                }
+            }
+            assert!(listed_on(1, "2"), "{eth}, {matic}");
+            sqlx::query(
+                "DELETE FROM shop.trade_event WHERE kind = 'signer_index_increased' AND block_number > 10",
+            )
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        {
+            use super::super::account_listing::ListedShape::{Joined, Lookup};
+            assert_eq!(shapes, [Joined, Joined, Lookup, Joined]);
+        }
+        assert_eq!(listed(24, 0).await, (24, 30));
         // A contract index raised past the trade fold voids every v3 listing
         // on that venue and network, whoever signed it: Polygon's tokens 1
         // and 2, through the contract bits.
@@ -7577,9 +7692,10 @@ mod tests {
     /// Through the route, every seller's page counts each exact read by its
     /// reason with `page="listed"`: before a build, before its activation,
     /// and while more signers than `LISTED_SIGNER_CAP` have an index bump
-    /// past a trade cursor. Served from the rows it counts nothing, and every
-    /// answer is the exact reader's. An explicit `sortBy=newest` is the same
-    /// page.
+    /// past a trade cursor. Served from the rows it counts nothing, with
+    /// the signers looked up or, past `LISTED_SIGNER_LOOKUP`, joined, and
+    /// every answer is the exact reader's. An explicit `sortBy=newest` is
+    /// the same page.
     #[test]
     fn every_sellers_page_counts_its_exact_reads_by_reason() {
         let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
@@ -7683,16 +7799,22 @@ mod tests {
                             .unwrap();
                         }
                     };
+                    let clear = async || {
+                        sqlx::query("DELETE FROM shop.trade_event WHERE network = 'matic'")
+                            .execute(&pool)
+                            .await
+                            .unwrap();
+                    };
+                    let lookup = super::super::account_listing::LISTED_SIGNER_LOOKUP;
                     let cap = super::super::account_listing::LISTED_SIGNER_CAP;
-                    bump(cap).await;
-                    assert_eq!(page().await, exact);
-                    assert_eq!(counted("signers"), 0);
+                    for signers in [lookup, lookup + 1, cap] {
+                        bump(signers).await;
+                        assert_eq!(page().await, exact, "{signers} signers");
+                        assert_eq!(counted("signers"), 0, "{signers} signers");
+                        clear().await;
+                    }
                     assert_eq!(counted("pre_cutover"), 1);
                     assert_eq!(counted("not_activated"), 2);
-                    sqlx::query("DELETE FROM shop.trade_event WHERE network = 'matic'")
-                        .execute(&pool)
-                        .await
-                        .unwrap();
                     bump(cap + 1).await;
                     assert_eq!(page().await, exact);
                     assert_eq!(counted("signers"), 1);

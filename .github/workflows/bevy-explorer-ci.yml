@@ -19,6 +19,8 @@
       - tooling/upstream-drift*.py
       - tooling/tests/test_upstream_*.py
       - tooling/bevy-target-cache.py
+      - tooling/bevy-test-bin.py
+      - tooling/run-unittest-parallel.py
       - tooling/play-artifact.py
       - tooling/check-local-hashing.mjs
       - tooling/hud_shared_inputs.py
@@ -93,11 +95,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check publication and selection guards
         run: |
-          python3 -m unittest discover -s tooling/tests -p 'test_image_publish.py' -v
-          python3 -m unittest discover -s tooling/tests -p 'test_hud_shared_inputs.py' -v
-          python3 -m unittest discover -s tooling/tests -p 'test_bevy_*.py' -v
-          python3 -m unittest discover -s tooling/tests -p 'test_play_*.py' -v
-          python3 -m unittest discover -s tooling/tests -p 'test_upstream_*.py' -v
+          python3 tooling/run-unittest-parallel.py -s tooling/tests -v \
+            -p 'test_image_publish.py' \
+            -p 'test_hud_shared_inputs.py' \
+            -p 'test_bevy_*.py' \
+            -p 'test_play_*.py' \
+            -p 'test_upstream_*.py' \
+            -p 'test_run_unittest_parallel.py'
       - name: Reject suppressed dead code
         run: python3 tooling/bevy-dead-code-check.py
       - name: Check the avatar preview boot contract
@@ -144,7 +148,7 @@ jobs:
         if: steps.guards.outputs.provenance == 'true'
         run: python3 tooling/vendor-provenance.py
       - name: Verify the vendored texture decoder bytes and patch replay
-        run: python3 rendering/bevy-explorer/source/vendor/basisu/verify.py
+        run: python3 library/vendor/basisu/verify.py
   changes:
     # It reads nothing from the guards, so it runs beside them. The build jobs need only this job; stop-builds ends
     # them when a guard or a format check fails.
@@ -201,7 +205,7 @@ jobs:
   scene-runtime:
     # What scenes run in is built once, here, and kept in the cache by the key of its inputs: the
     # jobs that need it name this one and take it from there (.github/actions/bevy-explorer-scene-runtime).
-    if: needs.changes.outputs.headless == 'true' || needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.headless == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.test == 'true'
     name: Scene runtime
     runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04 || 'ubuntu-24.04' }}
     steps:
@@ -217,6 +221,7 @@ jobs:
     name: Test Suite
     needs:
       - changes
+      - scene-runtime
     if: ${{ needs.changes.outputs.test == 'true' && (needs.changes.outputs.native-matrix == 'true' || github.actor != 'dependabot[bot]') }}
     strategy:
       fail-fast: false
@@ -407,9 +412,9 @@ jobs:
       # Every cargo call of a native job writes its messages to target/cargo-messages: the prune keeps only the units they name.
       - name: Test the texture decoder boundaries
         run: |
-          cargo test --manifest-path vendor/basisu/Cargo.toml --locked --lib --target-dir target \
+          cargo test --manifest-path ../../../library/vendor/basisu/Cargo.toml --locked --lib --target-dir target \
             --no-run --message-format=json-render-diagnostics > target/cargo-messages/basisu.jsonl
-          cargo test --manifest-path vendor/basisu/Cargo.toml --locked --lib --target-dir target
+          cargo test --manifest-path ../../../library/vendor/basisu/Cargo.toml --locked --lib --target-dir target
       # the patched Bevy crates are git dependencies, not workspace members, so `cargo test --all`
       # never compiles their tests, and cargo tests a non-member with dev-dependencies only from
       # its own workspace. Only this job rebuilds that workspace, at ../bevy. It has no lock file:
@@ -428,30 +433,39 @@ jobs:
           cargo test --manifest-path ../bevy/Cargo.toml -p bevy_pbr --lib --target-dir target/fork-tests \
             --no-run --message-format=json-render-diagnostics > target/cargo-messages/fork-tests-pbr.jsonl
           cargo test --manifest-path ../bevy/Cargo.toml -p bevy_pbr --lib --target-dir target/fork-tests
+      - name: Take the scene runtime from its job
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Run the native test suite
         env:
+          DCL_TEST_REQUIRE_SCENE_HOST_SANDBOX: '1'
           RUSTC_WRAPPER: ${{ runner.os == 'Windows' && steps.compiler-cache.outcome == 'success' && 'sccache' || '' }}
         run: |
-          # macOS builds the workspace crates without optimization; the dependencies keep opt-level 3 from the cache.
-          [ "$RUNNER_OS" != macOS ] || export CARGO_PROFILE_CI_TEST_OPT_LEVEL=0
           # Reports belong to this run, including when an older target was restored.
           rm -rf target/cargo-timings
+          # Build both the sidecar and its tests with the embedded runtime on Linux.
+          runtime_features=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            runtime_features=(--features dcl_deno_ipc/embed-scene-runtime)
+          fi
           # The dcl_deno_ipc integration test makes Cargo build the sidecar in this invocation.
-          if ! cargo test --all --profile ci-test --locked --timings --no-run --message-format=json-render-diagnostics > target/cargo-messages/native-tests.jsonl; then
+          if ! cargo test --all "${runtime_features[@]}" --profile ci-test --locked --timings --no-run --message-format=json-render-diagnostics > target/cargo-messages/native-tests.jsonl; then
+            [ -n "${RUSTC_WRAPPER:-}" ] || exit 1
             export RUSTC_WRAPPER=
-            cargo test --all --profile ci-test --locked --timings --no-run --message-format=json-render-diagnostics > target/cargo-messages/native-tests.jsonl
+            cargo test --all "${runtime_features[@]}" --profile ci-test --locked --timings --no-run --message-format=json-render-diagnostics > target/cargo-messages/native-tests.jsonl
           fi
           python3 "$GITHUB_WORKSPACE/tooling/dev-regressions.py" --bevy-artifacts target/cargo-messages/native-tests.jsonl
-          cargo test --all --profile ci-test --locked -- --test-threads=1
+          cargo test --all "${runtime_features[@]}" --profile ci-test --locked -- --test-threads=1
       - name: Test environment and shadow shader pipelines
         if: runner.os == 'Linux'
         env:
           WGPU_BACKEND: vulkan
         run: |
           set -o pipefail
-          cargo test -p visuals --lib --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
-            > target/cargo-messages/visuals.jsonl
-          cargo test -p visuals --lib --profile ci-test --locked -- --ignored --test-threads=1 \
+          python3 "$GITHUB_WORKSPACE/tooling/bevy-test-bin.py" target/cargo-messages/native-tests.jsonl visuals \
+            -- --ignored --test-threads=1 \
             | tee "$RUNNER_TEMP/explorer-shader-tests.log"
           grep -Fx 'test environment::tests::scene_environment_pipelines_compile ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
           grep -Fx 'test terrain::tests::soft_shadow_pipelines_compile ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
@@ -464,12 +478,33 @@ jobs:
           WGPU_BACKEND: vulkan
         run: |
           set -o pipefail
-          cargo test -p imposters --lib --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
-            > target/cargo-messages/imposters.jsonl
-          cargo test -p imposters --lib --profile ci-test --locked \
+          python3 "$GITHUB_WORKSPACE/tooling/bevy-test-bin.py" target/cargo-messages/native-tests.jsonl imposters \
             debug_imposters::tests::debug_imposter_colors_render -- --ignored --exact --test-threads=1 \
             | tee "$RUNNER_TEMP/explorer-imposter-shader-test.log"
           grep -Fx 'test debug_imposters::tests::debug_imposter_colors_render ... ok' "$RUNNER_TEMP/explorer-imposter-shader-test.log"
+      - name: Test scene material emission
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          python3 "$GITHUB_WORKSPACE/tooling/bevy-test-bin.py" target/cargo-messages/native-tests.jsonl scene_material \
+            test::blended_emission_takes_the_alpha_once -- --ignored --exact --test-threads=1 \
+            | tee "$RUNNER_TEMP/explorer-scene-material-shader-test.log"
+          grep -Fx 'test test::blended_emission_takes_the_alpha_once ... ok' "$RUNNER_TEMP/explorer-scene-material-shader-test.log"
+      - name: Test particle shader pipelines
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          python3 "$GITHUB_WORKSPACE/tooling/bevy-test-bin.py" target/cargo-messages/native-tests.jsonl particle_system \
+            plugin::tests:: -- --ignored --test-threads=1 \
+            | tee "$RUNNER_TEMP/explorer-particle-shader-tests.log"
+          grep -Fx 'test plugin::tests::orientation_variants_compile ... ok' "$RUNNER_TEMP/explorer-particle-shader-tests.log"
+          grep -Fx 'test plugin::tests::orientation_variants_compile_on_web_limits ... ok' "$RUNNER_TEMP/explorer-particle-shader-tests.log"
+          grep -Fx 'test plugin::tests::every_simulate_pipeline_variant_compiles ... ok' "$RUNNER_TEMP/explorer-particle-shader-tests.log"
+          grep -Fx 'test plugin::tests::a_moving_emitter_leaves_an_even_trail_on_the_gpu ... ok' "$RUNNER_TEMP/explorer-particle-shader-tests.log"
       - name: Test the avatar renderer binary
         # The node's profile-image renderer. The bin needs its feature, which `cargo test --all` does not enable;
         # this is the feature set apps/bevy-explorer/build-avatar-render.py ships. Linux only, as the node is.
@@ -478,6 +513,12 @@ jobs:
           cargo test -p decentra-bevy --no-default-features --features=avatar_render --bin avatar_render --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
             > target/cargo-messages/avatar-render.jsonl
           cargo test -p decentra-bevy --no-default-features --features=avatar_render --bin avatar_render --profile ci-test --locked
+      - name: Test the satellite renderer binary
+        if: runner.os == 'Linux'
+        run: |
+          cargo test -p decentra-bevy --no-default-features --features=satellite_capture --bin satellite_capture --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
+            > target/cargo-messages/satellite-capture.jsonl
+          cargo test -p decentra-bevy --no-default-features --features=satellite_capture --bin satellite_capture --profile ci-test --locked
       - name: Use Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -488,9 +529,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -o pipefail
-          cargo test --all --lib --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
-            > target/cargo-messages/gateway.jsonl
-          cargo test --all --lib --profile ci-test --locked \
+          python3 "$GITHUB_WORKSPACE/tooling/bevy-test-bin.py" target/cargo-messages/native-tests.jsonl common \
             gateway::gateway_tests::gateway_routes_match_deployment -- --ignored --exact \
             | tee "$RUNNER_TEMP/explorer-gateway-routes.log"
           # Cargo succeeds when an exact filter matches zero tests.
@@ -644,16 +683,24 @@ jobs:
         env:
           CARGO_MESSAGES: ${{ github.workspace }}/rendering/bevy-explorer/source/target/cargo-messages/headless.jsonl
         run: python3 ../../../apps/bevy-explorer/build-headless.py --scene-runtime-cache ../../../.cache/scene-runtime
+      - name: Test the headless sandbox CLI
+        run: |
+          cargo test --release --locked --no-default-features --features headless,livekit --bin headless --no-run \
+            --message-format=json-render-diagnostics > target/cargo-messages/headless-tests.jsonl
+          cargo test --release --locked --no-default-features --features headless,livekit --bin headless
       - name: Record the path dependencies' file times for the cache
         run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Strip the Linux distribution before testing
+        id: strip-headless
         run: strip ../../../apps/bevy-explorer/dist/headless/native/headless ../../../apps/bevy-explorer/dist/headless/native/dcl_deno_ipc
+      - name: Check the scene host sandbox
+        run: ../../../apps/bevy-explorer/dist/headless/native/dcl_deno_ipc --sandbox-self-test --require
       - name: Smoke test
         run: |
           set -o pipefail
           ../../../apps/bevy-explorer/dist/headless/native/headless \
             --realm https://decentraland.github.io/scene-explorer-tests/scene-explorer-tests \
-            --location 52,-52 --server-mode --preview --timeout 30 2>&1 | tee smoke.log
+            --location 52,-52 --server-mode --preview --timeout 30 --scene-host-sandbox require 2>&1 | tee smoke.log
       - name: Assert scenes ticked
         run: |
           if ! grep -q "first tick reached" smoke.log; then
@@ -674,12 +721,68 @@ jobs:
             exit 1
           fi
           echo "ok: ticks advanced $first -> $last"
+      - name: Smoke test the orchestrated server with required scene host confinement
+        run: |
+          python3 - ../../../apps/bevy-explorer/dist/headless/native/headless <<'EOF'
+          import json, subprocess, sys, threading, urllib.request
+          realm = "https://decentraland.github.io/scene-explorer-tests/scene-explorer-tests"
+          about = json.load(urllib.request.urlopen(realm + "/about", timeout=30))
+          urn = about["configurations"]["scenesUrn"][0]
+          add = {"type": "add-scene", "sceneId": urn.split(":")[3].split("?")[0], "urn": urn,
+                 "realm": "scene-explorer-tests"}
+          engine = subprocess.Popen(
+              [sys.argv[1], "--orchestrated", "--scene-host-sandbox", "require", "--preview", "--realm", realm],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+          watchdog = threading.Timer(180, engine.kill)
+          watchdog.start()
+          def add_scene():
+              engine.stdin.write(json.dumps(add) + "\n")
+              engine.stdin.flush()
+          events = {}
+          ticking = False
+          for line in engine.stdout:
+              if not line.startswith("@bevy-ctl "):
+                  continue
+              event = json.loads(line.removeprefix("@bevy-ctl "))
+              print(event, flush=True)
+              events.setdefault(event["type"], event)
+              # an add-scene right after starting is refused before preview mode is known
+              if event["type"] == "starting":
+                  threading.Timer(5, add_scene).start()
+              # a scene still ticking and not broken a few seconds after it went live
+              ticking = (event["type"] == "scene-status" and event["scene"] == add["sceneId"]
+                         and event["tick"] >= 60 and not event["broken"])
+              if ticking or event["type"] == "scene-broken":
+                  break
+          engine.stdin.close()
+          exit_code = engine.wait(timeout=30)
+          watchdog.cancel()
+          assert exit_code == 0, exit_code
+          assert events["starting"]["sceneHostSandbox"] == {"mode": "require"}, events
+          sandbox = events["scene-host-sandbox"]
+          assert sandbox["mode"] == "require" and sandbox["seccomp"] and sandbox["noNewPrivs"], sandbox
+          assert sandbox["landlock"] in ("fullyEnforced", "partiallyEnforced"), sandbox
+          assert "scene-live" in events and "scene-broken" not in events, events
+          assert ticking, events
+          EOF
+      - name: Smoke test the headless image
+        if: ${{ !cancelled() && steps.strip-headless.outcome == 'success' }}
+        run: |
+          echo "Docker $(docker version --format '{{.Server.Version}}')"
+          context="$RUNNER_TEMP/headless-image"
+          mkdir -p "$context/dist/headless"
+          cp ../../../apps/bevy-explorer/dist/headless/native/{headless,dcl_deno_ipc,LICENSE} "$context/dist/headless/"
+          docker build --build-arg "VCS_REF=$GITHUB_SHA" -f ../../../apps/bevy-explorer/Dockerfile.headless \
+            -t bevy-explorer-headless:ci "$context"
+          python3 ../../../apps/bevy-explorer/image-smoke.py headless --revision "$GITHUB_SHA" --arch amd64
       - name: Upload smoke log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bevy-explorer-headless-smoke-log-${{ github.sha }}
-          path: rendering/bevy-explorer/source/smoke.log
+          path: |
+            rendering/bevy-explorer/source/smoke.log
+            apps/bevy-explorer/dist/image-smoke-headless.log
           retention-days: 7
       - name: Upload the tested headless binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -862,6 +965,9 @@ jobs:
       # set apps/bevy-explorer/build-avatar-render.py ships.
       - name: Avatar renderer binary with its feature
         run: cargo clippy --locked -p decentra-bevy --no-default-features --features=avatar_render --bin avatar_render --message-format=json-render-diagnostics -- -D warnings > target/cargo-messages/avatar-render.jsonl
+        shell: bash
+      - name: Windowless satellite renderer with its shipping feature
+        run: cargo clippy --locked -p decentra-bevy --no-default-features --features=satellite_capture --bin satellite_capture --message-format=json-render-diagnostics -- -D warnings > target/cargo-messages/satellite-capture.jsonl
         shell: bash
       - name: Record the path dependencies' file times for the cache
         run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target

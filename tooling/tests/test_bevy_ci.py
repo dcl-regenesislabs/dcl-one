@@ -113,6 +113,18 @@ class WorkflowTest(unittest.TestCase):
                 paths = local.workflow_paths(workflow, event, source=ci.ROOT)
                 self.assertEqual(local.matching_paths([host, sibling, suite], paths), expected)
 
+    def test_the_library_path_crates_the_engine_compiles_start_its_workflows(self):
+        local = load_tool('ci-local')
+        changes = ['library/vendor/basisu/src/lib.rs', 'library/dcl-satellite-tiles/src/lib.rs']
+        for workflow in ('bevy-explorer-ci.yml', 'bevy-explorer-scenes.yml'):
+            with self.subTest(workflow=workflow):
+                paths = local.workflow_paths(workflow, 'push', source=ci.ROOT)
+                for change in changes:
+                    self.assertEqual(local.matching_paths([change], paths), [change], change)
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertTrue(any(change.startswith(entry.rstrip('/') + '/') for entry in ci.INPUTS))
+
     def test_preview_patches_match_the_explorer_pins(self):
         preview = tomllib.loads((ci.ROOT / 'rendering/avatar-preview/Cargo.toml').read_text())
         explorer = tomllib.loads((ci.ROOT / 'rendering/bevy-explorer/source/Cargo.toml').read_text())
@@ -190,7 +202,7 @@ class WorkflowTest(unittest.TestCase):
             'run: python3 tooling/bevy-ci.py guards-plan', 'actions/cache/restore@', 'patched-sources.py verify $NAMES'))
         self.assertLess(guards, restore)
         self.assertLess(restore, verify)
-        for step in ("python3 -m unittest discover -s tooling/tests -p 'test_upstream_*.py' -v",
+        for step in ("-p 'test_upstream_*.py'",
                      'run: python3 tooling/bevy-ci.py guards-plan',
                      "if: steps.guards.outputs.pins != ''",
                      'run: python3 tooling/upstream-drift.py check $PINS',
@@ -394,7 +406,7 @@ class WorkflowTest(unittest.TestCase):
                          'tooling/tests/check_hud_manifest_nix.py'):
                 with self.subTest(event=event, path=name):
                     self.assertTrue(any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns))
-        self.assertIn("-p 'test_hud_shared_inputs.py' -v", workflow)
+        self.assertIn("-p 'test_hud_shared_inputs.py'", workflow)
 
     def test_pure_nix_hud_corpus_runs_after_nix_install_and_before_heavy_builds(self):
         workflow = (ci.ROOT / '.github/workflows/apis-sites-images.yml').read_text()
@@ -463,10 +475,10 @@ class WorkflowTest(unittest.TestCase):
         for name in readers:
             self.assertIn('changes', needs(name), name)
         # The build jobs do not wait for the guards; the jobs that package or publish still do.
-        for name in ('test', 'clippy', 'scene-runtime'):
+        for name in ('clippy', 'scene-runtime'):
             self.assertEqual(needs(name), {'changes'}, name)
-        # The two that run or carry what scenes run in wait for the one job that builds it.
-        for name in ('headless-smoke', 'build-deploy-web'):
+        # Jobs that run or package the scene runtime wait for the job that builds it.
+        for name in ('test', 'headless-smoke', 'build-deploy-web'):
             self.assertEqual(needs(name), {'changes', 'scene-runtime'}, name)
             self.assertIn('uses: ./.github/actions/bevy-explorer-scene-runtime\n', jobs[name], name)
         self.assertIn("          build: 'true'\n", jobs['scene-runtime'])
@@ -886,6 +898,14 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {*ci.LANES, 'scenes'})
+
+    def test_trusted_realm_cases_select_the_test_suite_clippy_and_web(self):
+        # The HUD's rule and `common`'s tests both read the table: a change to it alone checks both.
+        before = self.git('rev-parse', 'HEAD')
+        self.write(ci._artifact.TRUSTED_REALM_CASES, '[]')
+        selected = ci.select(before, self.commit())
+        self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]},
+                         {'test', 'clippy', 'web'})
 
     def test_cargo_lock_selects_native_matrix_only_when_the_locked_packages_change(self):
         def lock(*packages, dependencies=()):
@@ -1474,6 +1494,7 @@ class SelectionTest(unittest.TestCase):
             ci.WORKFLOW: {*ci.LANES, 'native-matrix'},
             'apps/bevy-explorer/README.md': set(),
             'tooling/tests/test_bevy_linux_deps.py': set(),
+            'tooling/bevy-dead-code-check.py': set(),
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -1627,7 +1648,7 @@ class SelectionTest(unittest.TestCase):
             ({f'{vendor}/bevy_dui/upstream.lock.json': '{}'}, '', True),
             ({'tooling/vendor-provenance.py': 'changed'}, '', True),
             ({'tooling/enet-provenance.py': 'changed'}, '', True),
-            ({'tooling/upstream-drift.py': 'changed', 'rendering/bevy-explorer/source/vendor/basisu/x.c': 'x'}, '', False),
+            ({'tooling/upstream-drift.py': 'changed', 'library/vendor/basisu/x.c': 'x'}, '', False),
         ]
         for files, expected, provenance in cases:
             with self.subTest(files=sorted(files)):

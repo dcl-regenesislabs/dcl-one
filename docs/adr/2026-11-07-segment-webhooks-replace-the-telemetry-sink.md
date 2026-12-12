@@ -21,7 +21,7 @@ consumers the notifier fed over SNS read it next.
   Segment's webhook deliveries, verifies them with a shared signing key, and
   publishes the parsed events to SNS for the badges, notifications and
   multi-accounting consumers (`events-notifier/src/controllers/handlers/forward-explorer-events.ts`,
-  `forward-web-events.ts`, `forward-onboarding-checkpoint.ts`,
+  `forward-web-events.ts`,
   `src/logic/event-parser.ts`).
 - The node has no SNS and no separate consumers: every backend area runs in
   one `catalyst` binary over one database (`AGENTS.md`, "Scope").
@@ -34,7 +34,7 @@ consumers the notifier fed over SNS read it next.
 - The sites and the Explorer post to Segment with a public write key. The node
   keeps no analytics write path of its own.
 - The notifier's webhooks are served under `/events-notifier`
-  (`POST /forward`, `POST /forward-web`, `POST /forward-onboarding-checkpoint`)
+  (`POST /forward`, `POST /forward-web`)
   by `services/catalyst/social/src/segment_webhooks`, nested by `serve` behind
   the social writes guard (`services/catalyst/social/src/writes.rs`) and routed
   by the gateway as an absorbed service (`infra/gateway/routes.nix`). The
@@ -56,20 +56,10 @@ consumers the notifier fed over SNS read it next.
   table next; a trigger announces every stored row on the
   `social.client_events` channel, and wallet flags notified on the
   `credits.wallet_flags` channel are applied to the credits.
-- The explorer's CP7 checkpoints are recorded in the explore onboarding state
-  (`services/catalyst/explore/src/api/onboarding.rs`) by a local call, where
-  the notifier posted them to the auth server; a refusal is a warning, as the
-  notifier's fire-and-forget call was. A Segment event is accepted as a
-  checkpoint only from `/forward` after its auth chain verified: the chain's
-  owner is the checkpoint's user identifier, the OTP event's own
-  email is dropped (the onboarding state resolves the wallet to the email
-  the auth server bound to it, so a client-chosen address reaches no
-  nudge, and keeps no row for a wallet without one), and no metadata is kept.
-  `/forward-onboarding-checkpoint`, whose body names any user, answers as the
-  notifier did and records nothing. The onboarding state is the table
-  `explore_api.onboarding_checkpoints`, kept `RETENTION_DAYS` per row, with
-  at most `MAX_METADATA_BYTES` of metadata per checkpoint (DATABASE.md,
-  "Onboarding checkpoints workload").
+- Login events are ordinary client events with no checkpoint side effects.
+  Checkpoint onboarding routes, reminder queries and OTP checkpoint events
+  are not served. Existing checkpoint storage is removed only by its explicit
+  administrative release ([decision](2026-12-07-checkpoint-onboarding-removed.md)).
 - The parity gate is `services/catalyst/tests/notifier_parity.rs` over
   `services/catalyst/tests/fixtures/notifier_parity`, the notifier's own
   fixture bodies and unit-spec cases; `known_gaps.json` is its ratchet and
@@ -91,10 +81,6 @@ consumers the notifier fed over SNS read it next.
   - a web identify whose wallet is missing or not an address stores no row;
     the explorer's `sentAt` is not stored; the two delay metrics are
     histograms.
-  - the OTP checkpoint is recorded by the chain owner, without metadata, and
-    only once the chain verified (401 `Invalid AuthChain` otherwise);
-    `/forward-onboarding-checkpoint` records nothing; the notifier recorded
-    both by the identifier the body carried, before any check.
 - The notifier's `POST /forward-blockchain` (a tip reported by its sender) is
   not this router's: the shop serves it under the same prefix
   (`services/catalyst/shop/src/market/tips.rs`), the claim checked against

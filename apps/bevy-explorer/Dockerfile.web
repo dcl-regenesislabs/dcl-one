@@ -1,4 +1,4 @@
-FROM nginx:1.30.7-alpine@sha256:b24de00298eb7fb23839442d46c780991be7bc7ddb081b6c0876ac777012e352
+FROM nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5
 ARG VCS_REF
 LABEL org.opencontainers.image.title="bevy-explorer-web" \
       org.opencontainers.image.source="https://github.com/decentraland/dcl-one" \

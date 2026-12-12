@@ -1,5 +1,7 @@
 // The Places browser: the 68px header band the menu pages share (title,
 // section pills, Filter & Sort, search), a row of category chips, and a five-column grid of cards.
+// The Featured chip shows the curated places in the feed's order: Filter & Sort is off while it is
+// chosen, and it and the Recent pill, which is a sort, leave each other.
 // Shared by the in-world PlacesPage and the post-jump-in PlacesPicker; the host supplies a
 // pick action.
 
@@ -11,6 +13,8 @@ import { isHiddenPlace, type DiscoverPlace } from '@explorer-core/features/place
 import { placeAnalytics } from '@explorer-core/features/places/placesAnalytics'
 import { track } from '@explorer-core/lib/analytics'
 import { CAT_ICONS } from '../map/mapArt'
+import { FEATURED_CATEGORY, PLACE_CATEGORIES } from './placeCategories'
+import featuredIcon from '../../assets/map/icons/layer-poi.png'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import styles from './PlacesPage.module.css'
 import { BrowseLoading, Button, EmptyState } from '@dcl/one-ui'
@@ -32,7 +36,8 @@ const PILLS: { id: Pill; label: string; icon: React.JSX.Element; section: Places
   { id: 'my', label: 'My Places', icon: <Pin size={20} />, section: 'my' }
 ]
 
-const CATEGORIES = ['all', 'social', 'music', 'art', 'game', 'fashion', 'education', 'shop', 'sports', 'business']
+const CATEGORIES = ['all', FEATURED_CATEGORY, ...PLACE_CATEGORIES.map((c) => c.id)]
+const CHIP_ICONS: Record<string, string | undefined> = { ...CAT_ICONS, [FEATURED_CATEGORY]: featuredIcon }
 
 const SORT_OPTIONS: { label: string; value: PlacesSort }[] = [
   { label: 'Most active', value: 'most_active' },
@@ -133,9 +138,23 @@ export function PlacesBrowser({
     setPill(next.id)
     setSection(next.section)
     setSortOpen(false)
-    if (next.id === 'recent') setSort('created_at')
-    else if (next.id === 'explore' && sort === 'created_at') setSort('most_active')
+    if (next.id === 'recent') {
+      setSort('created_at')
+      if (category === FEATURED_CATEGORY) setCategory('all')
+    } else if (next.id === 'explore' && sort === 'created_at') setSort('most_active')
   }
+
+  const pickCategory = (id: string): void => {
+    setCategory(id)
+    if (id !== FEATURED_CATEGORY) return
+    setSortOpen(false)
+    if (pill === 'recent') {
+      setPill('explore')
+      setSort('most_active')
+    }
+  }
+  // Sorting is for the public browse, and not for the curated set.
+  const sortable = section === 'all' && category !== FEATURED_CATEGORY
 
   // A search or a personal section shows everything it returns: hiding is for the unfiltered browse only.
   const filtered = search.trim() !== '' || section !== 'all'
@@ -159,12 +178,12 @@ export function PlacesBrowser({
         <Tabs variant="section" className={styles.sectionTabs} items={PILLS} value={pill} onChange={pick} aria-label="Places sections" />
         <div className={styles.tools}>
           <div className={styles.sortWrap}>
-            <button type="button" className={styles.sort} aria-haspopup="listbox" aria-expanded={sortOpen} disabled={section !== 'all'} onClick={() => setSortOpen((o) => !o)}>
+            <button type="button" className={styles.sort} aria-haspopup="listbox" aria-expanded={sortOpen} disabled={!sortable} onClick={() => setSortOpen((o) => !o)}>
               <FilterGlyph />
               <span>Filter &amp; Sort</span>
               <ChevronDown size={14} />
             </button>
-            {sortOpen && section === 'all' && (
+            {sortOpen && sortable && (
               <>
                 <div className={styles.sortScrim} onClick={() => setSortOpen(false)} />
                 <div className={styles.sortMenu} role="listbox" aria-label="Sort by">
@@ -198,8 +217,8 @@ export function PlacesBrowser({
 
       <div className={styles.categories} role="group" aria-label="Categories">
         {CATEGORIES.map((c) => (
-          <button key={c} type="button" aria-pressed={c === category} className={`${styles.category} ${c === category ? styles.categoryOn : ''}`.trim()} onClick={() => setCategory(c)}>
-            <img src={CAT_ICONS[c] ?? CAT_ICONS.all} alt="" width={26} height={26} draggable={false} />
+          <button key={c} type="button" aria-pressed={c === category} className={`${styles.category} ${c === category ? styles.categoryOn : ''}`.trim()} onClick={() => pickCategory(c)}>
+            <img src={CHIP_ICONS[c] ?? CAT_ICONS.all} alt="" width={26} height={26} draggable={false} />
             {c}
           </button>
         ))}

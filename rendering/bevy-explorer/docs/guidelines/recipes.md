@@ -148,7 +148,9 @@ the defs; a material extension's defs do not reach a separate material.
 ## A pipeline-compile test for a shader
 
 Every shader change gets a test that compiles every pipeline variant off-screen, `#[ignore]`d
-because CI has no GPU. The `pipeline_test` crate holds the setup these tests share:
+because it needs a GPU. The Linux test job of `bevy-explorer-ci.yml` runs them on Mesa's Vulkan
+driver, one step per crate that checks each test's `ok` line; add a new test to its crate's step.
+The `pipeline_test` crate holds the setup these tests share:
 
 1. `headless_app()`: a `DefaultPlugins` app with `WinitPlugin`, `LogPlugin`,
    `GilrsPlugin` and `PipelinedRenderingPlugin` disabled, no primary window and

@@ -2,6 +2,8 @@
 
 use clap::Args;
 
+use crate::storage::StorageConfig;
+
 /// The process: its database pool, HTTP listener and public URLs, and which jobs it runs.
 #[derive(Args, Clone, Debug)]
 pub struct NodeConfig {
@@ -62,7 +64,7 @@ pub struct NodeConfig {
     pub index_metrics_bind: String,
 
     /// The standalone profile-images process's listener: `/metrics` and its
-    /// health checks (`/health`, `/health/live`, `/health/ready`). Loopback by
+    /// health check, `/health` (also `/health/live`, `/health/ready`). Loopback by
     /// default; it also accepts another address, for a cluster that probes or
     /// scrapes the worker from outside its pod and restricts access to it.
     #[arg(
@@ -72,12 +74,12 @@ pub struct NodeConfig {
     )]
     pub profile_images_metrics_bind: String,
 
-    #[arg(
-        long,
-        env = "STORAGE_ROOT_FOLDER",
-        default_value = "/var/lib/catalyst/content"
-    )]
-    pub storage_root_folder: String,
+    #[command(flatten)]
+    pub storage: StorageConfig,
+
+    /// Require Linux Landlock and separate block work volumes for enabled generators.
+    #[arg(long, env = "GENERATOR_CONFINEMENT", default_value = "off", value_parser = ["off", "strict"])]
+    pub generator_confinement: String,
 
     #[arg(long, env = "RUST_LOG", default_value = "info")]
     pub rust_log: String,
@@ -111,11 +113,6 @@ pub struct NodeConfig {
     /// is this node's own `<PUBLIC_URL>/satellite`.
     #[arg(long, env = "MAP_SATELLITE_BASE_URL", default_value = "")]
     pub map_satellite_base_url: String,
-
-    /// The bearer of `/onboarding/{checkpoint,pending-nudges}` (or
-    /// ONBOARDING_API_KEY_FILE); unset, both answer 401.
-    #[arg(long, env = "ONBOARDING_API_KEY", hide_env_values = true)]
-    pub onboarding_api_key: Option<String>,
 
     /// Magic application audience for account deletion.
     #[arg(long, env = "MAGIC_CLIENT_ID")]
@@ -199,9 +196,28 @@ pub struct NodeConfig {
     /// it false: a process with it true also serves comms' /ws, /ws/v4 and the
     /// socket-reading connector routes and runs the island subscriber, which
     /// mints every cluster change. False, the process runs only the
-    /// per-process jobs and explicitly enabled Comms cleanup leases.
+    /// per-process jobs, the fleet-wide jobs if FLEET_JOBS_STANDBY is set, and
+    /// explicitly enabled Comms cleanup leases.
     #[arg(long, env = "FLEET_JOBS_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
     pub fleet_jobs_enabled: bool,
+
+    /// Let this API replica (FLEET_JOBS_ENABLED=false) contend for every
+    /// fleet-wide job lease, so the jobs resume here when the primary's
+    /// process ends. It serves no /ws and runs no island subscriber: those
+    /// stay with the primary. Needs job leases and NATS, and the settings,
+    /// keys and storage mounts of the primary: a job that takes its lease
+    /// here runs with this process's configuration.
+    #[arg(long, env = "FLEET_JOBS_STANDBY", default_value_t = false, action = clap::ArgAction::Set)]
+    pub fleet_jobs_standby: bool,
+    /// Hold the connector role of the primary under a job lease
+    /// (`comms-connector-primary`): the process admits /ws and /ws/v4 sockets
+    /// and runs the island subscriber only while it holds the lease. When it
+    /// loses the lease session it closes its sockets with 1012, answers 503 to
+    /// upgrades and admits again once it has the lease back. Off, the primary
+    /// admits sockets from startup to shutdown whatever happens to its lease
+    /// session. Needs FLEET_JOBS_ENABLED=true, job leases and NATS.
+    #[arg(long, env = "CONNECTOR_ROLE_LEASED", default_value_t = false, action = clap::ArgAction::Set)]
+    pub connector_role_leased: bool,
 
     /// Allow this serve to take the durable Comms cleanup leases even when
     /// FLEET_JOBS_ENABLED=false. Enable job leases on the primary and standby.
@@ -270,10 +286,22 @@ pub struct NodeConfig {
 pub const PG_CONNECTIONS_BESIDE_POOLS: u32 = 4;
 
 impl NodeConfig {
+    /// Whether this process contends for the fleet-wide jobs: the primary, and
+    /// an API replica that stands by for them.
+    pub fn runs_fleet_jobs(&self) -> bool {
+        self.fleet_jobs_enabled || self.fleet_jobs_standby
+    }
+
+    /// Whether this `serve` is the one process that holds the connector
+    /// sockets and runs the island subscriber. A fleet-jobs standby is not.
+    pub fn connector_primary(&self) -> bool {
+        self.fleet_jobs_enabled
+    }
+
     /// Whether this `serve` opens the sync pool: only a process that can hold
-    /// the `sync` lease runs the worker, so an API replica never uses one.
+    /// the `sync` lease runs the worker, so a plain API replica never uses one.
     pub fn opens_sync_pool(&self) -> bool {
-        self.sync_enabled && self.fleet_jobs_enabled
+        self.sync_enabled && self.runs_fleet_jobs()
     }
 
     /// The most PostgreSQL connections this `serve` holds at once.
@@ -397,10 +425,22 @@ pub struct WritesConfig {
     #[arg(long, env = "CATALYRST_CONTENT_ADMIN_TOKEN", hide_env_values = true)]
     pub catalyrst_content_admin_token: Option<String>,
 
-    // data plane, market half: the economy relay and broker ledgers, the
-    // signatures (rentals) store, the presence archive and the marketplace's
-    // local lists, cancellations and moderation are local authority too, so
-    // they sit behind the social switch's twin (`marketplace::DataWrites`).
+    /// The data plane's write switch, the one list of what it gates. Off by
+    /// default: each write route below answers 503 with `Retry-After` and
+    /// each job below does not run, while the reads keep answering. Places:
+    /// favorites, likes and reports. Events: creating, editing and deleting
+    /// events, RSVPs, poster uploads, event profile settings and
+    /// subscriptions. Marketplace: signed trades, local lists and picks,
+    /// cancellations, federated bids, orders and trades, moderation and
+    /// disputes, coupons and the coupon-sync job, campaign images. Shop: MANA
+    /// actions and executions, NAME custody, outfits and notify
+    /// subscriptions. Also the economy relay's transactions
+    /// (OPS_WRITES_ENABLED decides them in trial mode), the price override
+    /// console, rentals, and the presence archive unless
+    /// PRESENCE_COLLECTOR_ENABLED is set. Open while off: the MANA quote,
+    /// `POST /v1/payments/verify`, the relayer controls, the Wert and Transak
+    /// on-ramp routes, the historical holdings reads and the profile faces
+    /// read.
     #[arg(long, env = "DATA_WRITES_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub data_writes_enabled: bool,
 }
@@ -447,7 +487,10 @@ mod tests {
         assert_eq!(cli.node.http_server_port, 5210);
         assert_eq!(cli.node.bind_addr(), "127.0.0.1:5210");
         assert_eq!(cli.node.serve_metrics_bind, "127.0.0.1:5006");
-        assert_eq!(cli.node.storage_root_folder, "/var/lib/catalyst/content");
+        assert_eq!(
+            cli.node.storage.storage_root_folder,
+            "/var/lib/catalyst/content"
+        );
         assert_eq!(cli.node.rust_log, "info");
         assert_eq!(cli.node.pg_pool_size, 60);
         assert_eq!(cli.node.sync_pool_size(), 16);
@@ -478,6 +521,16 @@ mod tests {
         assert_eq!(primary.serve_pg_connections(), 80);
         assert!(!replica.opens_sync_pool());
         assert_eq!(replica.serve_pg_connections(), 64);
+        // A fleet-jobs standby can hold the sync lease, so it opens the pool,
+        // but it is never the connector primary.
+        let standby = super::NodeConfig {
+            fleet_jobs_standby: true,
+            ..replica.clone()
+        };
+        assert!(standby.runs_fleet_jobs() && !standby.connector_primary());
+        assert!(!replica.runs_fleet_jobs() && !replica.connector_primary());
+        assert!(primary.runs_fleet_jobs() && primary.connector_primary());
+        assert_eq!(standby.serve_pg_connections(), 80);
         assert_eq!(replica.index_pg_connections(), 64);
         // One primary and three replicas: 80 + 3 * 64.
         let primary = super::NodeConfig {
@@ -616,5 +669,30 @@ mod tests {
             .is_err(),
             "only true or false"
         );
+    }
+
+    /// Refusals name `DATA_WRITES_ENABLED` in `--help` as the list of what
+    /// the switch gates, so the list has to be there.
+    #[test]
+    fn help_lists_what_data_writes_gate() {
+        let help = match parse(&["x", "--help"]) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("--help must not parse"),
+        };
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        let start = help
+            .find("--data-writes-enabled")
+            .expect("--data-writes-enabled in --help");
+        let rest = &help[start + 2..];
+        let entry = &rest[..rest.find(" --").unwrap_or(rest.len())];
+        for gated in [
+            "Places: favorites",
+            "RSVPs",
+            "signed trades",
+            "rentals",
+            "Open while off",
+        ] {
+            assert!(entry.contains(gated), "--help lacks {gated:?}: {entry}");
+        }
     }
 }

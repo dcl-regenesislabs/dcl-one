@@ -14,17 +14,17 @@
 //
 // The Backpack's page keeps its hole shut until told the avatar is drawn (avatarPreviewReady).
 import ReactEcs, { UiEntity } from '@dcl/react-ecs'
-import { AssetLoadLoadingState, AvatarShape, CameraLayer, CameraLayers, Material, MeshRenderer, PrimaryPointerInfo, TextureCamera, Transform, engine } from '@dcl/sdk/ecs'
+import { AssetLoadLoadingState, AvatarShape, CameraLayer, CameraLayers, Material, MeshRenderer, PostProcessing, PrimaryPointerInfo, TextureCamera, Tonemapping, Transform, engine } from '@dcl/sdk/ecs'
 import { Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import type { Entity } from '@dcl/ecs'
 import type { Ctx } from '../bridge'
-import { PREVIEW_MAX_ZOOM, type EngineViewportRequest, type FeatureFlag, type PreviewFocus, type PreviewNametag } from '@explorer-core/engine/protocol'
+import { PREVIEW_MAX_ZOOM, PREVIEW_MIN_ZOOM, type EngineViewportRequest, type FeatureFlag, type PreviewFocus, type PreviewNametag, type PreviewStageTheme } from '@explorer-core/engine/protocol'
 import { currentLook } from './avatarDraft'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import { LOBBY_BACKGROUNDS_FLAG, LOBBY_STAGE_PRESETS, chosenStagePreset, offeredStagePresets } from '@explorer-core/engine/lobbyStage'
 import { BevyApi } from '../bevy-api'
-import { SCROLL_FOLLOW, SHOP_FRAMING, SHOP_NAMES_FRAMING, SHOP_NAMETAG_SCALE, fovForRange, panned, rangeForFov, recentreShare, recentred, scrolledFov, shiftWithin } from './previewView'
+import { FLAT_PREVIEW_AMBIENT, SCROLL_FOLLOW, SHOP_FRAMING, SHOP_NAMES_FRAMING, SHOP_NAMETAG_SCALE, fovForRange, panned, rangeForFov, recentreShare, recentred, scrolledFov, shiftWithin } from './previewView'
 
 type Rect = { x: number; y: number; width: number; height: number }
 
@@ -40,12 +40,13 @@ const OUTFIT_PICTURE_LAYER = 14
 const BACKDROP_TOP = Color4.create(0.31, 0, 0.565, 1)
 const BACKDROP_BOTTOM = Color4.create(0.345, 0.078, 0.514, 1)
 const BACKDROP_BANDS = Array.from({ length: 24 }, (_, i) => Color4.lerp(BACKDROP_TOP, BACKDROP_BOTTOM, i / 23))
-// Podium layers (gold top, orange ring, dark base). The preview's ambient light is 5×, so these
-// are about a fifth of the colours they render as.
+// Podium layers (gold top, orange ring, dark base). They are matte (roughness 1), which the
+// preview's flat ambient (FLAT_PREVIEW_AMBIENT) lights evenly from every side at their own colour
+// plus a faint grey (0.03 in linear light), so these are a little under the colours they render as.
 const PODIUM_LAYERS = [
-  { color: Color4.create(0.34, 0.2, 0.02, 1), scale: 0.96, y: -0.06, height: 0.12 },
-  { color: Color4.create(0.4, 0.12, 0.02, 1), scale: 1.01, y: -0.1, height: 0.1 },
-  { color: Color4.create(0.07, 0.05, 0.09, 1), scale: 1.05, y: -0.16, height: 0.12 }
+  { color: Color4.create(0.96, 0.8, 0, 1), scale: 0.96, y: -0.06, height: 0.12 },
+  { color: Color4.create(0.99, 0.58, 0, 1), scale: 1.01, y: -0.1, height: 0.1 },
+  { color: Color4.create(0.3, 0.16, 0.41, 1), scale: 1.05, y: -0.16, height: 0.12 }
 ]
 // Camera framing per focus for the 960×960 preview frame (avatar at 2× scale): the visible height
 // (orthographic) and the height it's centred on, measured against the reference: whole body with the
@@ -109,6 +110,10 @@ const LOBBY_FEET = { x: 8, y: 0, z: 8 }
 // The Shop's stage (library/ui/apps/shop/assets/stage.jpg, the same file): drawn behind the avatar where the page
 // says it draws it, so the avatar's window in the page shows no seam.
 const SHOP_STAGE = 'images/shop-stage.jpg'
+// The holiday theme's night stage (library/ui/apps/shop/assets/stage-holidays.jpg, the same file), in its place.
+const SHOP_STAGE_HOLIDAYS = 'images/shop-stage-holidays.jpg'
+/** The stage image for the page's theme (previewStage's `theme`): the night stage for `holidays`, else the Shop's own. */
+export const shopStageImageFor = (theme: PreviewStageTheme | undefined): string => (theme === 'holidays' ? SHOP_STAGE_HOLIDAYS : SHOP_STAGE)
 // Frames to let the stage and the avatar's first look settle before the page drops its stand-in,
 // and how long to wait for an avatar to load at all.
 const LOBBY_SETTLE_FRAMES = 45
@@ -163,6 +168,8 @@ let cameraEntity: Entity | null = null
 let podiumEntities: Entity[] = []
 // The Shop's stage image on screen (previewStage), in place of the backdrop bands and the podium.
 let shopStage: Rect | null = null
+// The stage image the page draws there: its own, or a campaign theme's (previewStage's `theme`).
+let shopStageImage = SHOP_STAGE
 // The nametag the Shop's page wants over its avatar (previewNametag) and its key (the tag as JSON, '' for none),
 // and what the engine was last told for which avatar.
 let shopNametag: PreviewNametag | null = null
@@ -333,7 +340,7 @@ function createPreview(): void {
   const podium = lobby ? [] : PODIUM_LAYERS.map((layer) => {
     const e = engine.addEntity()
     MeshRenderer.setCylinder(e, 1, 1)
-    Material.setPbrMaterial(e, { albedoColor: layer.color, metallic: 0, roughness: 0.6 })
+    Material.setPbrMaterial(e, { albedoColor: layer.color, metallic: 0, roughness: 1 })
     CameraLayers.create(e, { layers: [BACKPACK_LAYER] })
     Transform.create(e, { position: Vector3.create(8, layer.y, 8), scale: podiumLayerScale(layer) })
     return e
@@ -346,8 +353,12 @@ function createPreview(): void {
     showAvatars: false,
     showSkybox: false,
     showFog: false,
-    ambientBrightnessOverride: lobby ? 2 : 5
+    ambientBrightnessOverride: lobby ? 2 : FLAT_PREVIEW_AMBIENT
   })
+  // a cut-out over the HUD's page is drawn as it is lit: with no tonemapping curve, a texture
+  // camera gets none of the engine's grading or bloom either. Set with the camera, since the
+  // engine rebuilds a camera whose curve changes.
+  PostProcessing.create(c, { tonemapping: Tonemapping.TONEMAP_NONE })
   TextureCamera.create(c, {
     width: res.width,
     height: res.height,
@@ -965,6 +976,7 @@ export function registerAvatarPreview(ctx: Ctx): void {
   // the floor the image has, so the Backpack's podium steps aside. The avatar is framed as the page draws it.
   ctx.on('previewStage', (msg) => {
     const page = msg.framing === 'names' ? SHOP_NAMES_FRAMING : SHOP_FRAMING
+    shopStageImage = shopStageImageFor(msg.theme)
     // The stage staying up (resized, or another page): its place moves, and the camera eases to the page's framing,
     // from wherever it is, only when that framing changes. A resize midway leaves the ease running.
     if (shopStage != null && msg.rect != null) {
@@ -994,7 +1006,7 @@ export function registerAvatarPreview(ctx: Ctx): void {
   })
   ctx.on('previewZoom', (msg) => {
     if (stage !== 'backpack') return
-    const next = Math.min(PREVIEW_MAX_ZOOM, Math.max(1, Number.isFinite(msg.zoom) ? msg.zoom : 1))
+    const next = Math.min(PREVIEW_MAX_ZOOM, Math.max(PREVIEW_MIN_ZOOM, Number.isFinite(msg.zoom) ? msg.zoom : 1))
     const anchor = Number.isFinite(msg.anchor) ? Math.min(1, Math.max(0, msg.anchor)) : 0.5
     // The height under the anchor stays where it is: the same share of the view above the framing's centre, before and after.
     const above = (fit.centre - anchor) * fit.scale
@@ -1195,8 +1207,10 @@ async function pictureOf(layer: number, yaw: number, current: () => boolean): Pr
     showAvatars: false,
     showSkybox: false,
     showFog: false,
-    ambientBrightnessOverride: 5
+    ambientBrightnessOverride: FLAT_PREVIEW_AMBIENT
   })
+  // no image effects, as the Backpack's preview
+  PostProcessing.create(camera, { tonemapping: Tonemapping.TONEMAP_NONE })
   TextureCamera.create(camera, {
     width: THUMBNAIL_SIZE * 2,
     height: THUMBNAIL_SIZE * 2,
@@ -1345,7 +1359,7 @@ function renderPreviewWindow(r: Rect, origin: { x: number; y: number }, camera: 
         // The Shop's stage, placed as the page places it: its window into it shows the same pixels.
         <UiEntity
           uiTransform={{ positionType: 'absolute', position: { left: shopStage.x - r.x, top: shopStage.y - r.y }, width: shopStage.width, height: shopStage.height }}
-          uiBackground={{ texture: { src: SHOP_STAGE }, textureMode: 'stretch' }}
+          uiBackground={{ texture: { src: shopStageImage }, textureMode: 'stretch' }}
         />
       ) : (
         // The page's left-column purple, as thin bands so it reads as a smooth gradient.

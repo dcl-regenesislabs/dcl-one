@@ -138,11 +138,12 @@ class NativeCacheKeyTest(unittest.TestCase):
             self.assertTrue((ROOT / tree).is_dir(), tree)
 
     def test_identity_comes_from_the_commit_and_rejects_anything_else(self):
-        with patch.object(cache, 'output', side_effect=['a' * 40, 'b' * 40, 'c' * 40]) as output:
-            self.assertEqual(cache.vendored_trees(), ['a' * 40, 'b' * 40, 'c' * 40])
+        trees = [chr(ord('a') + i) * 40 for i in range(len(cache.VENDORED))]
+        with patch.object(cache, 'output', side_effect=trees) as output:
+            self.assertEqual(cache.vendored_trees(), trees)
         self.assertEqual([call.args[-1] for call in output.call_args_list],
                          [f'HEAD:{path}' for path in cache.VENDORED])
-        with patch.object(cache, 'output', side_effect=['a' * 40, 'HEAD:missing', 'c' * 40]):
+        with patch.object(cache, 'output', side_effect=[trees[0], 'HEAD:missing', *trees[2:]]):
             with self.assertRaisesRegex(RuntimeError, 'no Git identity'):
                 cache.vendored_trees()
 

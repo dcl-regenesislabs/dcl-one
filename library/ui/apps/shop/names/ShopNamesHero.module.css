@@ -74,16 +74,28 @@
     overflow: hidden;
   }
 
-  /* The profile's full-body snapshot (256x512, the avatar from about 10% to 89% of its height) scaled so the avatar
-     stands as tall as the design's 747px figure, its head at the top of the crop, which cuts it at the waist. */
-  .body {
+  /* The avatar's box: the profile's full-body snapshot's (256x512, the avatar from about 10% to 89% of its height)
+     scaled so the avatar stands as tall as the design's 747px figure, its head at the top of the crop, which cuts it
+     at the waist. The live avatar's preview fills the same box, framed as the snapshot is. Decorative: it takes no
+     pointer or touch, so the page scrolls through it. */
+  .stage {
     position: absolute;
     top: -100px;
     left: 50%;
+    width: 473px;
     height: 946px;
-    max-width: none;
     transform: translateX(-50%);
     pointer-events: none;
+  }
+
+  /* The snapshot at the box's height, centred: a render that isn't 1:2 keeps its own width. */
+  .body {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    height: 100%;
+    max-width: none;
+    transform: translateX(-50%);
   }
 
   .content {
@@ -124,47 +136,43 @@
     line-height: 1.25;
   }
 
-  /* name-claim-input, viewport=desktop: the field and CLAIM NAME in one row (space/12), the counter and the message
-     space/8 under it. */
+  /* name-claim-input, viewport=desktop: the field and CLAIM NAME in one row (space/12, CLAIM NAME centred on the
+     field), and space/8 under them the line the field's state gives, across the whole row. The markup reads field,
+     line, CLAIM NAME, which is the mobile order. */
   .claim {
-    display: flex;
-    flex-direction: column;
-    gap: var(--dcl-space-8);
+    display: grid;
+    grid-template-areas:
+      'field cta'
+      'helper helper';
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--dcl-space-8) var(--dcl-space-12);
     width: 100%;
     max-width: 785px;
   }
 
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--dcl-space-12);
-  }
-
-  /* input-white: a 4px gap between the field and its ring. The ring is 3px of White 60 while the field is typed in,
-     1px on hover, and border/input-error for a NAME that can't be claimed. */
+  /* input-white: a 4px gap between the field and the box's edge, where the ring is drawn inside the box (Figma's
+     inside stroke), so the box is 56px tall whatever the state. The ring is 3px of White 60 while the field is typed
+     in, 1px on hover, and border/input-error for a NAME that can't be claimed. */
   .outline {
     display: flex;
-    flex: 1 1 0;
+    grid-area: field;
     min-width: 0;
     padding: var(--dcl-space-4);
-    border: 3px solid transparent;
     border-radius: 14px;
     cursor: text;
   }
 
   .outline:hover {
-    outline: 1px solid var(--dcl-transparencies-white-60);
-    outline-offset: -1px;
+    box-shadow: inset 0 0 0 1px var(--dcl-transparencies-white-60);
   }
 
   .outline:focus-within {
-    border-color: var(--dcl-transparencies-white-60);
-    outline: none;
+    box-shadow: inset 0 0 0 3px var(--dcl-transparencies-white-60);
   }
 
   .outline[data-invalid] {
-    border-color: var(--dcl-feedback-error);
-    outline: none;
+    box-shadow: inset 0 0 0 3px var(--dcl-feedback-error);
   }
 
   .field {
@@ -238,19 +246,73 @@
     white-space: nowrap;
   }
 
+  .cta {
+    grid-area: cta;
+  }
+
+  /* The coin and the amount after the label, the button's own gap apart (8px on lg, 12px on xl). */
   .price {
     display: inline-flex;
     align-items: center;
     gap: var(--dcl-space-4);
-    margin-inline-start: var(--dcl-space-8);
+    margin-inline-start: var(--button-gap, var(--dcl-space-8));
     vertical-align: top;
   }
 
+  /* The line under the field. `.reserve` lays out, unseen, the longest error with an action's line under it, in the
+     same cell as what is shown: the cell is as tall as the taller of the two, so the field and CLAIM NAME stay put
+     from one state to the next, and still grow with the text when it is zoomed. */
   .helper {
+    display: grid;
+    grid-area: helper;
+    align-self: start;
+    min-width: 0;
+  }
+
+  .reserve,
+  .shown {
     display: flex;
+    grid-area: 1 / 1;
     flex-direction: column;
     gap: var(--dcl-space-4);
-    min-height: 18px;
+    min-width: 0;
+  }
+
+  .shown[data-tone='error'],
+  .reserve {
+    gap: var(--dcl-space-8);
+  }
+
+  .reserve {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  /* The error's text past its icon (16px and space/4). */
+  .reserve::before {
+    content: attr(data-text);
+    padding-inline-start: calc(16px + var(--dcl-space-4));
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  /* An action's line. */
+  .reserve::after {
+    content: '\00a0';
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  /* The counter, and the line under it, start at the white field's edge rather than its ring's box (4px further
+     out): the ring is clear while the field isn't typed in, so the field's edge is the one that shows. The error
+     and its action keep the box's edge. */
+  .counter,
+  .message {
+    padding-inline-start: var(--dcl-space-4);
   }
 
   .counter {
@@ -259,10 +321,6 @@
     font-size: var(--dcl-font-size-body-xs);
     font-weight: 400;
     line-height: 1.5;
-  }
-
-  .counter[data-invalid] {
-    color: var(--dcl-feedback-error);
   }
 
   .message {
@@ -275,6 +333,54 @@
     font-size: var(--dcl-font-size-body-sm);
     font-weight: 400;
     line-height: 20px;
+  }
+
+  /* input-white's error feedback: general/warning-error (16px) centred on the text, space/4, then body/sm in
+     feedback/error. */
+  .feedback {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    color: var(--dcl-feedback-error);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  .feedbackIcon {
+    flex: none;
+  }
+
+  /* taken-action: body/sm-strong in Neutrals/Snow, underlined and in capitals, then its 14px icon 2px after it. */
+  .action {
+    display: flex;
+    align-items: flex-start;
+  }
+
+  .action > :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dcl-neutrals-snow);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    text-decoration: underline;
+    text-decoration-skip-ink: none;
+    text-transform: uppercase;
+    text-underline-position: from-font;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .action > :is(a, button) svg {
+    flex: none;
   }
 
   .sr {
@@ -339,8 +445,9 @@
       width: 260px;
     }
 
-    .body {
+    .stage {
       top: -61px;
+      width: 288px;
       height: 576px;
     }
 
@@ -357,14 +464,15 @@
     }
   }
 
-  /* mobile: stacked as the title, the subtitle, the nametag over the avatar cropped at the waist, then the field with
-     CLAIM NAME under it at full width (space/12). */
+  /* mobile (names-hero 4697:103682): stacked as the title, the subtitle, then space/24, the nametag (size md) over the
+     avatar cropped at the waist in a 315px column, and right under it the field, the line under it (space/8) and
+     CLAIM NAME at full width (space/12); space/32 above, space/16 on the sides and below. */
   @media (max-width: 1023px) {
     .hero {
       flex-direction: column;
       align-items: stretch;
-      gap: var(--dcl-space-24);
-      padding: var(--dcl-space-24) var(--dcl-space-16);
+      padding: var(--dcl-space-32) var(--dcl-space-16) var(--dcl-space-16);
+      gap: 0;
     }
 
     .content {
@@ -373,35 +481,97 @@
 
     .text {
       order: 1;
+      gap: var(--dcl-space-8);
     }
 
+    /* The avatar column: 315px wide (narrower on the narrowest phones), centred, its glow behind it; the nametag
+       space/12 over the crop, 218px tall. */
     .avatar {
       order: 2;
-      width: 100%;
+      align-self: center;
+      gap: var(--dcl-space-12);
+      width: min(315px, 100%);
+      margin-top: var(--dcl-space-24);
       padding-top: 0;
+    }
+
+    .crop {
+      height: 218px;
+    }
+
+    /* The design's 551.6px figure at the top of the crop: the snapshot (the avatar 79% of its height) 698px tall. */
+    .stage {
+      top: -74px;
+      width: 349px;
+      height: 698px;
     }
 
     .claim {
       order: 3;
+      grid-template-areas:
+        'field'
+        'helper'
+        'cta';
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0;
       min-width: 0;
       max-width: none;
     }
 
+    .helper {
+      margin-top: var(--dcl-space-8);
+    }
+
+    /* Figma's mobile CTA is the xl button (56px, a 20px coin); the desktop one is lg, in the field's row. Sized here,
+       not by a size prop read from the viewport, so the server's HTML already paints it at its phone size. Through
+       `.claim >` and the attribute, to outrank Button's own `.root[data-size='lg']`. */
+    .claim > .cta[data-size] {
+      --button-height: 56px;
+      --button-gap: var(--dcl-space-12);
+      width: 100%;
+      margin-top: var(--dcl-space-12);
+      padding-inline: var(--dcl-space-32);
+      border-radius: var(--dcl-radius-lg);
+      font-size: var(--dcl-font-size-button-xl);
+    }
+
+    .price img {
+      width: 20px;
+      height: 20px;
+    }
+
+    /* heading/2 on one line, and the subtitle in body/lg. */
     .title {
-      font-size: var(--dcl-font-size-heading-1);
+      font-size: var(--dcl-font-size-heading-2);
+      font-weight: 600;
+      line-height: 1.25;
     }
 
     .subtitle {
-      font-size: var(--dcl-font-size-body-md);
+      font-size: var(--dcl-font-size-body-lg);
+      font-weight: 400;
+      line-height: 1.5;
     }
 
-    .row {
-      flex-direction: column;
-      align-items: stretch;
+    /* nametag-preview size md: heading/5, a 1.5px border, space/4 and 10px of padding, 6px apart, the cursor 18px
+       and the badge 14px. */
+    .nametag {
+      gap: 6px;
+      padding: var(--dcl-space-4) 10px;
+      border-width: 1.5px;
     }
 
-    .row > :last-child {
-      width: 100%;
+    .nametagName {
+      font-size: var(--dcl-font-size-heading-5);
+    }
+
+    .nametagCursor {
+      height: 18px;
+    }
+
+    .verified {
+      width: 14px;
+      height: 14px;
     }
   }
 }

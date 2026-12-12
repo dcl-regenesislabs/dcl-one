@@ -23,6 +23,13 @@ vi.mock("../lib/auth-framing", async (original) => ({
   ...(await original<typeof import("../lib/auth-framing")>()),
   isFramed: () => frame.framed,
 }));
+const attribute = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/data/lib/catalyst/social/referrals", async (original) => ({
+  ...(await original<typeof import("@/data/lib/catalyst/social/referrals")>()),
+  attributeInvitedSignIn: attribute,
+}));
+
+import { storeReferrer } from "@/core/lib/referrer";
 
 import {
   getAuthRequestId,
@@ -88,6 +95,7 @@ async function open(query: string) {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   setIdentity(null);
   frame.framed = false;
   handoff.post.mockResolvedValue({ identityId: "9b2c1a1e-4c3d-4f5e-8a6b-7c8d9e0f1a2b", expiration: "" });
@@ -189,6 +197,18 @@ describe("Continue hands over the session the visitor confirmed, as it is now", 
     fireEvent.click(continueButton);
     expect(await screen.findByRole("button", { name: "Sign in again" })).toBeTruthy();
     expect(handoff.post).not.toHaveBeenCalled();
+  });
+
+  it("attributes a stored invite referrer after handing off the desktop session", async () => {
+    const inviter = "0xabcdef0123456789abcdef0123456789abcdef01";
+    const active = session(7 * DAY);
+    storeReferrer(inviter);
+    signIn(active, "managed");
+    await open("flow=deeplink");
+    const continueButton = await screen.findByRole("button", { name: "Continue" });
+    fireEvent.click(continueButton);
+    await screen.findByText("Sign-in successful");
+    expect(attribute).toHaveBeenCalledWith(active, inviter);
   });
 });
 

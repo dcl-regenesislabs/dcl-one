@@ -145,6 +145,8 @@ function nodeProxy(): Record<string, ProxyOptions> {
     "/archipelago-ea-stats": to(),
     "/asset-bundle-registry": to(),
     "/ab-cdn": to(),
+    // The satellite map photos the Shop's LAND map and cards show (satelliteImagery.ts), and their manifest.
+    "/satellite-maps/": to(),
     "/assets-cdn": to(),
     "/config": to(),
     "/feature-flags": to(),

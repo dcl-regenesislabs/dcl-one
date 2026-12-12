@@ -122,7 +122,7 @@ mod tests {
             SegmentEventPerformanceMetrics::from_snapshot(&snapshot),
         );
         let common =
-            SegmentEventCommonExplorerFields::new("session".into(), "version".into(), None);
+            SegmentEventCommonExplorerFields::new("session".into(), "version".into(), None, "dev");
         serde_json::to_value(
             build_segment_event_batch_item(
                 "user".into(),

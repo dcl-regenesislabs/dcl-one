@@ -16,10 +16,10 @@ export type LobbyPlace = DiscoverPlace & { connected_addresses?: string[] | null
 
 // Reopening the lobby (or walking between scenes) shouldn't refetch what it just had.
 const cache = new Map<string, { at: number; promise: Promise<unknown> }>()
-function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+function cached<T>(key: string, load: () => Promise<T>, fresh = false): Promise<T> {
   const hit = cache.get(key)
   const now = Date.now()
-  if (hit && now - hit.at < CACHE_TTL) return hit.promise as Promise<T>
+  if (!fresh && hit && now - hit.at < CACHE_TTL) return hit.promise as Promise<T>
   for (const [k, entry] of cache) if (now - entry.at >= CACHE_TTL) cache.delete(k)
   const promise = load()
   cache.set(key, { at: now, promise })
@@ -40,13 +40,17 @@ async function placesData(url: string, init?: RequestInit): Promise<LobbyPlace[]
   return json.data
 }
 
-/** Connected wallets when known, else the place's user count. */
+/** How many people a place shows: the larger of the wallets in its room and its presence count. They are
+ *  read apart (the room from LiveKit, the count from the presence snapshot) and either can miss players
+ *  the other has: players can be present with an empty room roster, so an empty room beside a count of
+ *  three is three, never zero. The service raises `user_count` to the room's size, so this is its figure. */
 export function placeOnline(p: { connected_addresses?: readonly string[] | null; user_count?: number }): number {
-  return p.connected_addresses?.length ?? p.user_count ?? 0
+  return Math.max(p.connected_addresses?.length ?? 0, p.user_count ?? 0)
 }
 
-export function fetchHighlighted(): Promise<LobbyPlace[]> {
-  return cached('highlighted', () => placesData(`${PLACES_API}/destinations?with_realms_detail=true&with_connected_users=true&only_highlighted=true`))
+/** `fresh` skips the cached read, for a count that is being refreshed. */
+export function fetchHighlighted({ fresh = false }: { fresh?: boolean } = {}): Promise<LobbyPlace[]> {
+  return cached('highlighted', () => placesData(`${PLACES_API}/destinations?with_realms_detail=true&with_connected_users=true&only_highlighted=true`), fresh)
 }
 
 /** The place covering a parcel (null when the parcel is empty). */

@@ -4,9 +4,11 @@ import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "reac
 import { Link } from "react-router";
 
 import { ChromeLink, PagedRail, ShopLandCard } from "@dcl/one-ui";
-import type { Tiles } from "@shop/land/tiles";
+import { tilesByEstateId, type LandTile, type Tiles } from "@shop/land/tiles";
 import { nodeMapImage } from "@web-core/thumbnail";
 import { cardManaAmount } from "../../land/LandCard";
+import { EnsureQueryClient } from "../../market/components/kit";
+import { useLandAerial } from "../../land/satelliteImagery";
 import { nearbyOnSale } from "../../land/landFacts";
 import { tileHref } from "../../land/LandMap";
 
@@ -44,8 +46,39 @@ function useCardsPerView(ref: RefObject<HTMLDivElement | null>, count: number): 
 const mapImage = (tile: { x: number; y: number; estateId: string | null }) =>
   nodeMapImage(tile.estateId ? `https://api.decentraland.org/v2/estates/${tile.estateId}/map.png` : `https://api.decentraland.org/v2/parcels/${tile.x}/${tile.y}/map.png`);
 
-export default function LandNearby({ tiles, parcels, ownEstateId, chainId }: { tiles: Tiles | null; parcels: readonly Coord[]; ownEstateId: string | null; chainId: number }) {
+/** One nearby LAND's card, with the drone shot of the whole estate when it is one. */
+function NearbyCard({ tile, size, position, chainId, parcels }: { tile: LandTile; size: number; position: number; chainId: number; parcels: readonly Coord[] }) {
+  const aerial = useLandAerial(parcels);
+  const name = tile.name?.trim() || (tile.estateId ? "Estate" : "Parcel");
+  const location = tile.estateId ? `${size.toLocaleString("en-US")} LAND` : `${tile.x},${tile.y}`;
+  return (
+    <ShopLandCard
+      name={name}
+      href={tileHref(tile, chainId)}
+      linkLabel={`${name}, ${location}`}
+      linkComponent={ChromeLink}
+      image={mapImage(tile)}
+      position={position}
+      network="ethereum"
+      sale={tile.price !== null ? cardManaAmount(tile.price) : undefined}
+      location={location}
+      kind={tile.estateId ? "estate" : "parcel"}
+      aerial={aerial}
+    />
+  );
+}
+
+export default function LandNearby(props: { tiles: Tiles | null; parcels: readonly Coord[]; ownEstateId: string | null; chainId: number }) {
+  return (
+    <EnsureQueryClient>
+      <Nearby {...props} />
+    </EnsureQueryClient>
+  );
+}
+
+function Nearby({ tiles, parcels, ownEstateId, chainId }: { tiles: Tiles | null; parcels: readonly Coord[]; ownEstateId: string | null; chainId: number }) {
   const nearby = useMemo(() => (tiles ? nearbyOnSale(tiles, parcels, ownEstateId) : []), [tiles, parcels, ownEstateId]);
+  const byEstate = useMemo(() => (tiles ? tilesByEstateId(tiles) : {}), [tiles]);
   const rail = useRef<HTMLDivElement | null>(null);
   const perPage = useCardsPerView(rail, nearby.length);
   if (!nearby.length) return null;
@@ -61,25 +94,16 @@ export default function LandNearby({ tiles, parcels, ownEstateId, chainId }: { t
       </header>
       <div ref={rail}>
       <PagedRail perPage={perPage} gap={GAP} bleed={HOVER_ROOM} variant="shop" dots previousLabel="Previous LAND" nextLabel="Next LAND" dotsLabel="Nearby LAND pages">
-        {nearby.map(({ tile, size }, i) => {
-          const name = tile.name?.trim() || (tile.estateId ? "Estate" : "Parcel");
-          const location = tile.estateId ? `${size.toLocaleString("en-US")} LAND` : `${tile.x},${tile.y}`;
-          return (
-            <ShopLandCard
-              key={tile.estateId ? `e${tile.estateId}` : tile.id}
-              name={name}
-              href={tileHref(tile, chainId)}
-              linkLabel={`${name}, ${location}`}
-              linkComponent={ChromeLink}
-              image={mapImage(tile)}
-              position={i}
-              network="ethereum"
-              sale={tile.price !== null ? cardManaAmount(tile.price) : undefined}
-              location={location}
-              kind={tile.estateId ? "estate" : "parcel"}
-            />
-          );
-        })}
+        {nearby.map(({ tile, size }, i) => (
+          <NearbyCard
+            key={tile.estateId ? `e${tile.estateId}` : tile.id}
+            tile={tile}
+            size={size}
+            position={i}
+            chainId={chainId}
+            parcels={tile.estateId ? (byEstate[tile.estateId] ?? [tile]) : [tile]}
+          />
+        ))}
       </PagedRail>
       </div>
     </section>

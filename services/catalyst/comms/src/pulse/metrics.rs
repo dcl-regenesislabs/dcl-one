@@ -41,6 +41,7 @@ const PARCELS: &str = "pulse_scene_listener_parcels";
 const AOI_CLIPPED: &str = "pulse_scene_listener_aoi_clipped_total";
 const RESYNC_SEQ_GAP: &str = "pulse_resync_seq_gap";
 const HANDSHAKES: &str = "pulse_handshakes_total";
+const AVATAR_ADMISSIONS: &str = "pulse_avatar_admissions_total";
 pub(crate) const ENET_SOCKET_ERRORS: &str = "pulse_enet_socket_errors_total";
 
 pub(crate) const SIMULATION_TICK_DURATION: &str = "pulse_simulation_tick_duration_seconds";
@@ -62,6 +63,10 @@ const CLUSTER_SIZE_MAX: &str = "pulse_cluster_size_max";
 
 pub fn handshake(protocol: &'static str, outcome: &'static str) {
     counter!(HANDSHAKES, "protocol" => protocol, "outcome" => outcome).increment(1);
+}
+
+pub(crate) fn avatar_admission(outcome: &'static str) {
+    counter!(AVATAR_ADMISSIONS, "outcome" => outcome).increment(1);
 }
 
 /// A send or receive on the ENet UDP socket failed and cost one datagram; the server kept serving.

@@ -71,6 +71,11 @@ export type CheckoutDeps = {
   store: CartStore;
   /** A self-custody wallet approves MANA spending explicitly; resolves true once the approval is granted. */
   requestApproval?: (request: ApprovalRequest) => Promise<boolean>;
+  /**
+   * Every MANA approval takes `requestApproval`'s step, a managed wallet's too: a host whose guard lets an approve go only
+   * from the buyer's own authorization (the in-world shell's). Off, a managed wallet signs it without a step of ours.
+   */
+  approvalStepAlways?: boolean;
   guard?: SpendGuard;
   /** A credits group of one unit paid with Credits and MANA together (see SplitPlan); absent, credits pay it all. */
   split?: SplitPlan;
@@ -629,7 +634,7 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
     for (const [i, { auth, requiredWei }] of pending.entries()) {
       // Each approval starts only while the purchase is still its caller's: the one before may have waited on the wallet.
       if (!ctx.review.live()) throw new SaleCancelledError();
-      if (needsApprovalStep(ctx.walletKind, false)) {
+      if (deps.approvalStepAlways === true || needsApprovalStep(ctx.walletKind, false)) {
         const granted = deps.requestApproval ? await deps.requestApproval({ auth, index: i + 1, total: pending.length, requiredWei, keyId }) : false;
         if (!granted) {
           const failure: GroupFailure = { kind: "rejected", message: "MANA spending was not approved, so nothing was bought." };

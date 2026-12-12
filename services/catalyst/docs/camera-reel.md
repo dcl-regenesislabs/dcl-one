@@ -11,7 +11,7 @@ CAMERA_REEL_SOURCE_DATABASE_URL=... CAMERA_REEL_SOURCE_BUCKET_URL=... \
   catalyst camera-reel import --database-url "$DATABASE_URL" [--batch 500] [--concurrency 8] [--dry-run] [--prune]
 ```
 
-Both source settings may also be passed as `--source-database-url` and `--bucket-url`; neither value is printed. `STORAGE_ROOT_FOLDER` names the blob store, as for `serve`.
+Both source settings may also be passed as `--source-database-url` and `--bucket-url`; neither value is printed. The storage settings name the blob store as for `serve` ([storage](storage.md)).
 
 - Each photo keeps its id, owner (lowercased), document, visibility and `created_at`. Its image and thumbnail are fetched from `<bucket>/<key>`, the key ending the row's `url` and `thumbnail_url`, and stored by hash; the image key's `<file>` is kept as the photo's file name. A row with no `thumbnail_url`, or whose thumbnail object is missing, gets the 640x360 thumbnail an upload generates.
 - An imported photo is unmoderated (`review_status` `ok`), records no photo event and does not count again toward a community's photos. `MAX_IMAGES_PER_USER` is not applied: the old service enforced it when the photos were taken.

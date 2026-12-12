@@ -11,8 +11,8 @@
 //! named and described by its own LAND data document, read per request
 //! through Shop's reader (`LandMarket::parcel_data`); while that read has no
 //! answer, it takes the tile's name and an empty description, uncached. A
-//! live estate's description is empty (the grid has no description
-//! column). An estate the
+//! live estate's name comes from its tiles and its description from the grid's
+//! estate descriptions (empty without one). An estate the
 //! grid does not hold answers from the LAND index when that index proves it
 //! minted and holding no LAND (a dissolved estate, size 0), named by its
 //! latest Estate data document; that answer, and the 404 of an estate
@@ -349,7 +349,7 @@ fn uncacheable(mut resp: Response) -> Response {
 
 /// Owned parcels first, then every parcel carrying the estate id (the
 /// `map.png` estate selection's rule); the estate's name is the name its
-/// tiles carry.
+/// tiles carry and its description comes from the grid's estate descriptions.
 pub(crate) fn estate_nft(state: &Shared, grid: &Grid, id: &str) -> Option<NftMetadata> {
     let coords: Vec<(i32, i32)> = grid
         .estates_owned
@@ -367,7 +367,12 @@ pub(crate) fn estate_nft(state: &Shared, grid: &Grid, id: &str) -> Option<NftMet
         .filter_map(|t| t.name.clone())
         .find(|n| !n.is_empty())
         .unwrap_or_default();
-    Some(estate_document(state, id, name, &coords))
+    let description = grid
+        .estate_descriptions
+        .get(id)
+        .cloned()
+        .unwrap_or_default();
+    Some(estate_document(state, id, name, description, &coords))
 }
 
 /// An estate the LAND index proves minted and empty (the atlas's
@@ -378,12 +383,16 @@ pub(crate) fn dissolved_estate_nft(
     id: &str,
     data: crate::land_authz::EstateData,
 ) -> NftMetadata {
-    let mut nft = estate_document(state, id, data.name, &[]);
-    nft.description = data.description;
-    nft
+    estate_document(state, id, data.name, data.description, &[])
 }
 
-fn estate_document(state: &Shared, id: &str, name: String, coords: &[(i32, i32)]) -> NftMetadata {
+fn estate_document(
+    state: &Shared,
+    id: &str,
+    name: String,
+    description: String,
+    coords: &[(i32, i32)],
+) -> NftMetadata {
     let mut attributes = vec![NftAttribute {
         trait_type: "Size".into(),
         value: casts::len_i64(coords.len()),
@@ -394,7 +403,7 @@ fn estate_document(state: &Shared, id: &str, name: String, coords: &[(i32, i32)]
     NftMetadata {
         id: id.to_string(),
         name,
-        description: String::new(),
+        description,
         image: format!(
             "{}/estates/{id}/map.png?size=24&width=1024&height=1024",
             s.map_image_base_url
@@ -1226,5 +1235,52 @@ mod tests {
             }
         }
         db.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn live_estate_carries_its_description_from_the_grid_and_roundtrips() {
+        let tile: super::super::tiles::Tile = serde_json::from_value(json!({
+            "id": "1,1", "x": 1, "y": 1, "type": "owned", "top": false, "left": false,
+            "topLeft": false, "updatedAt": 0, "estateId": "500", "name": "Kept"
+        }))
+        .unwrap();
+        let tiles: HashMap<String, super::super::tiles::Tile> = [("1,1".to_string(), tile)].into();
+        let empty_body = super::super::build::canonical_body_with_estates(&tiles, &HashMap::new());
+        let empty_json: Value = serde_json::from_slice(&empty_body).unwrap();
+        assert!(empty_json.get("estateDescriptions").is_none());
+        assert_eq!(empty_body, super::super::build::canonical_body(&tiles));
+
+        let descriptions: HashMap<String, String> = [(
+            "500".to_string(),
+            "The first estate to be ever created".to_string(),
+        )]
+        .into();
+        let body = super::super::build::canonical_body_with_estates(&tiles, &descriptions);
+        let loaded = Grid::from_json(
+            &body,
+            1_700_000_000_000,
+            chrono::Utc::now().naive_utc(),
+            None,
+        )
+        .unwrap();
+
+        let state = crate::api::tests_support::state_without_db().await;
+        state.map.set(loaded);
+        for (status, body) in estate_and_token(&state, "500").await {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["name"], "Kept");
+            assert_eq!(body["description"], "The first estate to be ever created");
+        }
+        for resp in estate_and_token_responses(&state, "500", &revalidating()).await {
+            assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+            assert!(resp.headers().contains_key(header::LAST_MODIFIED));
+        }
+
+        // Without an entry in estate_descriptions, description falls back to "".
+        state.map.set(grid_with_estate("500"));
+        for (status, body) in estate_and_token(&state, "500").await {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["description"], "");
+        }
     }
 }

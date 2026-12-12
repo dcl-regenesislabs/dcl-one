@@ -124,6 +124,7 @@ fn expected_pending_steps() -> Vec<&'static str> {
             "0111_shop_escrow_name_write_ahead",
             "0112_shop_escrow_reclaim_retry",
             "0113_world_admission_redemption",
+            "0114_explore_place_removal_deployer",
             "0115_job_projection_revisions",
             "0116_rate_limit_buckets_unlogged",
             "0117_land_authz_token_rank",
@@ -133,11 +134,18 @@ fn expected_pending_steps() -> Vec<&'static str> {
             "0121_shop_land_listing_map_mana",
             "0122_shop_nft_autovacuum",
             "0123_shop_land_listing_geography",
+            "0124_player_report_evidence_namespace",
             "0125_shop_land_listing_minted_at",
             "0126_credits_card_admission",
             "0127_credits_card_evidence",
             "0128_shop_account_listing_legacy_price",
             "0129_content_deleter_queue_any_status",
+            "0130_shop_campaign_content",
+            "0131_onboarding_checkpoints_retired",
+            "0132_land_authz_token_right_time",
+            "0133_blob_handoff_pins_expiry_index",
+            "0134_shop_account_listing_token_right_guard",
+            "0135_shop_land_data_time",
         ])
         .collect()
 }
@@ -1657,6 +1665,62 @@ fn shipped_main_v2_capture_matches_its_pinned_executor_provenance() {
         hex::encode(Sha256::digest(MAIN_V2.as_bytes()))
     );
     assert!(!MAIN_V2.contains("0020_social_voice_notifications"));
+}
+
+/// The object pass leaves an installed function alone, so step
+/// `0114_explore_place_removal_deployer` is what gives a stamped database the
+/// removal trigger body a fresh one has.
+#[tokio::test]
+async fn an_upgraded_removal_trigger_records_the_signed_deployer_as_a_fresh_database_does() {
+    let Some(old) = prepared_v2(None).await else {
+        return;
+    };
+    let pool = &old.pool;
+    async fn body(pool: &PgPool) -> String {
+        sqlx::query_scalar(
+            "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = 'explore' AND p.proname = 'capture_place_removal'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+    assert!(!body(pool).await.contains("deployer"));
+    release_result(pool, &release_v3()).await.unwrap();
+    schema_migrate::migrate(pool, catalyst::db::SCHEMA_SQL, catalyst::db::MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    let Some(fresh) = with_schema(catalyst::db::SCHEMA_SQL).await else {
+        return;
+    };
+    assert_eq!(body(pool).await, body(&fresh.pool).await);
+    fresh.drop().await;
+    // A derived place records its deployer, not the owner its scene names;
+    // a row without the key records its owner.
+    sqlx::raw_sql(
+        "INSERT INTO explore.place (id, base_position, raw) VALUES \
+           ('derived', '7,7', '{\"source\":\"content\",\"positions\":[\"7,7\"],\"owner\":\"0xscene\",\"deployer\":\"0xsigned\"}'), \
+           ('mirrored', '7,8', '{\"positions\":[\"7,8\"],\"owner\":\"0xowner\"}'); \
+         UPDATE explore.place SET disabled = true WHERE id IN ('derived', 'mirrored')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let recorded: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT place_id, owner_address FROM explore.place_removal_pending \
+         WHERE place_id IN ('derived', 'mirrored') ORDER BY place_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        recorded,
+        vec![
+            ("derived".to_string(), Some("0xsigned".to_string())),
+            ("mirrored".to_string(), Some("0xowner".to_string())),
+        ]
+    );
+    old.drop().await;
 }
 
 #[tokio::test]

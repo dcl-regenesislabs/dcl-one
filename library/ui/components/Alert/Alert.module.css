@@ -1,0 +1,79 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+/* Figma `alert` (4512:86553), as the shop purchase modal draws its tone=warning: Transparencies/Yellow 20 (Brand/Yellow
+ * at 20%), radius/sm, 12px of padding top and bottom and 8px at the sides, the 20px general/alert icon in
+ * System/Orange (feedback/warning) 8px before the content, the label/tag title 2px above the body/xs message, both in
+ * Text/Primary. The error, info and success tones are not drawn in the frames this follows: they take the same 20%
+ * tint and icon colour of their feedback colour. */
+@layer dcl.components {
+  .root {
+    --alert-surface: color-mix(in srgb, var(--dcl-feedback-info) 20%, transparent);
+    --alert-ink: var(--dcl-feedback-info);
+    display: flex;
+    gap: var(--dcl-space-8);
+    align-items: flex-start;
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--dcl-space-12) var(--dcl-space-8);
+    border-radius: var(--dcl-radius-sm);
+    background: var(--alert-surface);
+    color: var(--dcl-text-primary);
+    text-align: start;
+  }
+
+  .root[data-tone='warning'] {
+    --alert-surface: color-mix(in srgb, var(--dcl-brand-yellow) 20%, transparent);
+    --alert-ink: var(--dcl-feedback-warning);
+  }
+
+  .root[data-tone='error'] {
+    --alert-surface: color-mix(in srgb, var(--dcl-feedback-error) 20%, transparent);
+    --alert-ink: var(--dcl-feedback-error);
+  }
+
+  .root[data-tone='success'] {
+    --alert-surface: color-mix(in srgb, var(--dcl-feedback-success) 20%, transparent);
+    --alert-ink: var(--dcl-feedback-success);
+  }
+
+  .icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    background: var(--alert-ink);
+    -webkit-mask: url('../../assets/general-alert.svg') center / contain no-repeat;
+    mask: url('../../assets/general-alert.svg') center / contain no-repeat;
+  }
+
+  .content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .title {
+    composes: text6c6162656c2f746167 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+  }
+
+  .text {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+  }
+
+  .text a {
+    color: inherit;
+  }
+
+  @media (forced-colors: active) {
+    .root {
+      border: 1px solid CanvasText;
+    }
+
+    .icon {
+      background: CanvasText;
+    }
+  }
+}

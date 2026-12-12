@@ -6,7 +6,7 @@
 // URL, the order and its follow; the dialog only shows them. The old Marketplace's buy-MANA-with-fiat flow
 // (decentraland-dapps BuyManaWithFiatModal, then Transak's widget) is its model.
 
-import type { Ref } from 'react'
+import type { Ref, RefObject } from 'react'
 
 import { Button } from '../../components/Button/Button'
 import { Modal } from '../../components/Modal/Modal'
@@ -66,6 +66,10 @@ export type ShopBuyManaStep =
 export type ShopBuyManaDialogProps = {
   step: ShopBuyManaStep
   onClose: () => void
+  /** Where focus goes when the dialog closes, instead of the control that opened it. */
+  returnFocusRef?: RefObject<HTMLElement | null>
+  /** Where focus goes when that control left the page while the dialog was open. */
+  returnFocusFallbackRef?: RefObject<HTMLElement | null>
 }
 
 const ENDED: Record<'failed' | 'cancelled' | 'refunded' | 'untracked', { title: string; text: string }> = {
@@ -215,10 +219,11 @@ function statusActions(step: Extract<ShopBuyManaStep, { kind: 'status' }>, onClo
       </>
     )
   }
+  // "Done", not "Close": the title bar's close already has that name, and two controls named alike can't be told apart.
   return step.onRetry ? (
     <>
       <Button size="lg" variant="secondary" onClick={onClose}>
-        Close
+        Done
       </Button>
       <Button size="lg" onClick={step.onRetry}>
         Try again
@@ -226,7 +231,7 @@ function statusActions(step: Extract<ShopBuyManaStep, { kind: 'status' }>, onClo
     </>
   ) : (
     <Button size="lg" onClick={onClose}>
-      Close
+      Done
     </Button>
   )
 }
@@ -236,13 +241,15 @@ function statusActions(step: Extract<ShopBuyManaStep, { kind: 'status' }>, onClo
  * in a frame, which asks for the amount; `status` says how the order is going or how it ended. A press beside the
  * checkout doesn't close the dialog while the buyer is in it.
  */
-export function ShopBuyManaDialog({ step, onClose }: ShopBuyManaDialogProps) {
+export function ShopBuyManaDialog({ step, onClose, returnFocusRef, returnFocusFallbackRef }: ShopBuyManaDialogProps) {
   return (
     <Modal
       layout="titled"
       title={titleOf(step)}
       closeOnBackdrop={step.kind !== 'widget'}
       onClose={onClose}
+      returnFocusRef={returnFocusRef}
+      returnFocusFallbackRef={returnFocusFallbackRef}
       actions={step.kind === 'status' ? statusActions(step, onClose) : undefined}
     >
       {step.kind === 'intro' ? (

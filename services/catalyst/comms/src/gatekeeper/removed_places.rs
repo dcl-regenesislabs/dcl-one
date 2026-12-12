@@ -40,8 +40,12 @@ impl RemovedPlaces {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+    /// A Genesis place Explore derived answers its signed deployer
+    /// (`raw.deployer`), as the removal trigger records it: its `raw.owner`
+    /// can be scene-authored text. Either way a Genesis notice goes to the LAND
+    /// owner (`notifications::owner`), never to this value.
     pub async fn place(&self, id: &str) -> Result<Option<PlaceContext>, sqlx::Error> {
-        sqlx::query_as("SELECT id AS place_id, CASE WHEN world THEN COALESCE(raw->>'owner', creator_address) ELSE raw->>'owner' END AS owner_address, world, world_name, base_position, COALESCE(raw->'positions', jsonb_build_array(base_position)) AS positions FROM explore.place_indexed WHERE id = $1 ORDER BY (raw->>'local' = 'true') DESC NULLS LAST LIMIT 1").bind(id).fetch_optional(&self.pool).await
+        sqlx::query_as("SELECT id AS place_id, CASE WHEN world THEN COALESCE(raw->>'owner', creator_address) WHEN raw ? 'deployer' THEN raw->>'deployer' ELSE raw->>'owner' END AS owner_address, world, world_name, base_position, COALESCE(raw->'positions', jsonb_build_array(base_position)) AS positions FROM explore.place_indexed WHERE id = $1 ORDER BY (raw->>'local' = 'true') DESC NULLS LAST LIMIT 1").bind(id).fetch_optional(&self.pool).await
     }
     /// Enrich an already established world identity. A Place's base parcel
     /// does not identify a world deployment: sibling scenes may stand elsewhere.
@@ -159,6 +163,37 @@ mod tests {
         );
         assert_eq!(rows[0].positions, json!(["0,0"]));
         assert!(rows[0].cleaned_at.is_none());
+    }
+    #[tokio::test]
+    async fn a_derived_genesis_place_answers_its_signed_deployer_not_the_owner_its_scene_names() {
+        let Some(pool) = crate::db::scratch::pool(4).await else {
+            return;
+        };
+        let deployer = "0xdddddddddddddddddddddddddddddddddddddddd";
+        let claimed = "0xcccccccccccccccccccccccccccccccccccccccc";
+        let derived = format!("removed-{}", Uuid::new_v4());
+        sqlx::query("INSERT INTO explore.place (id, base_position, creator_address, raw) VALUES ($1, '0,0', $2, $3)")
+            .bind(&derived).bind(claimed)
+            .bind(json!({"source":"content","positions":["0,0"],"owner":claimed,"creator_address":claimed,"deployer":deployer}))
+            .execute(&pool).await.unwrap();
+        let mirrored = format!("removed-{}", Uuid::new_v4());
+        insert(&pool, &mirrored, false, None).await;
+        let feed = RemovedPlaces::new(pool.clone());
+        for (id, owner) in [
+            (&derived, deployer),
+            (&mirrored, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        ] {
+            let context = feed.place(id).await.unwrap().unwrap();
+            assert_eq!(context.owner_address.as_deref(), Some(owner), "{id}");
+            sqlx::query("UPDATE explore.place SET disabled = true WHERE id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let rows = events(&pool, id).await;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].owner_address.as_deref(), Some(owner), "{id}");
+        }
     }
     #[tokio::test]
     async fn disable_rewrites_deduplicate_but_readd_starts_a_new_removal() {

@@ -1147,6 +1147,13 @@ async fn a_pass_reuses_regenerates_prunes_and_rekeys() {
     let bytes = state.storage.retrieve(&month.hash).await.unwrap().unwrap();
     let wrong = catalyst::auth::hash_bytes_v1(b"a CID from a broken DAG");
     state.storage.store(&wrong, bytes.clone()).await.unwrap();
+    // Older than the collector's age floor: the re-key must restart its age.
+    std::fs::File::options()
+        .write(true)
+        .open(state.storage.file_path(&wrong).await.unwrap().unwrap())
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
     sqlx::query("UPDATE content.snapshots SET hash = $1 WHERE hash = $2")
         .bind(&wrong)
         .bind(&month.hash)
@@ -1167,6 +1174,11 @@ async fn a_pass_reuses_regenerates_prunes_and_rekeys() {
     assert_eq!(
         state.storage.retrieve(&month.hash).await.unwrap().unwrap(),
         bytes
+    );
+    let moved = state.storage.file_info(&month.hash).await.unwrap().unwrap();
+    assert!(
+        moved.modified.unwrap().elapsed().unwrap() < std::time::Duration::from_secs(600),
+        "the re-keyed file is young again"
     );
 
     // An entity of the year window overwritten after the pass: the outdated

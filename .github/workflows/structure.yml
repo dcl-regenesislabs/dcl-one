@@ -42,6 +42,14 @@ jobs:
         run: |
           python3 -m unittest discover -s tooling/tests -p test_table_edge_check.py
           python3 tooling/table-edge-check.py
+      # Needs the base commit and the history down to the merge base: this job's checkout has fetch-depth 0.
+      - name: Validate that migration steps the base has are unchanged
+        if: success() || failure()
+        env:
+          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 -m unittest discover -s tooling/tests -p test_migration_immutable_check.py
+          python3 tooling/migration-immutable-check.py
       - name: Check UI standards
         if: success() || failure()
         env:

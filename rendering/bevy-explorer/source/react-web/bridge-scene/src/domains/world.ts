@@ -189,6 +189,7 @@ export function registerWorld(ctx: Ctx): void {
   // style and drops its Genesis City markers. Poll ~2s, push on change.
   let realmAcc = 2
   let lastRealm = ''
+  let realmPrefix = ''
   // A page that reloads or starts late missed the last push, and the realm won't change to resend it.
   ctx.on('hello', () => {
     lastRealm = ''
@@ -203,18 +204,21 @@ export function registerWorld(ctx: Ctx): void {
         const satelliteView = satelliteViewOrNone ?? null
         const baseUrl = realmInfo?.baseUrl ?? ''
         const realmName = realmInfo?.realmName ?? ''
-        // Key on all three, so a change in any of them re-publishes.
-        const key = `${baseUrl}|${realmName}|${JSON.stringify(satelliteView)}`
+        const preview = realmInfo?.isPreview ?? false
+        // Key on all four, so a change in any of them re-publishes.
+        const key = `${baseUrl}|${realmName}|${String(preview)}|${JSON.stringify(satelliteView)}`
         if (key === lastRealm) return
-        lastRealm = key
-        // Only on change, so this is a handful of lines per session. Worth it: when the
-        // minimap misreads a World the symptom (Genesis City markers on a world map) gives no
-        // hint what the realm advertised.
-        console.log(`[world] realm baseUrl=${baseUrl} name=${realmName} satelliteView=${JSON.stringify(satelliteView)}`)
-        ctx.send({ kind: 'realmInfo', realm: realmName || baseUrl, satelliteView })
         // Every scene is replaced, but the player can land on the parcel they were already on
         // (a World spawns at 0,0), so the parcel guard alone would keep the old title forever.
         sceneLookup.reset()
+        ctx.send({ kind: 'realmInfo', realm: realmName || baseUrl, satelliteView, preview })
+        // after the send, so a failed one is made again on the next poll
+        lastRealm = key
+        realmPrefix = `${baseUrl}|${realmName}`
+        // Only on change, so this is a handful of lines per session. Worth it: when the
+        // minimap misreads a World the symptom (Genesis City markers on a world map) gives no
+        // hint what the realm advertised.
+        console.log(`[world] realm baseUrl=${baseUrl} name=${realmName} preview=${String(preview)} satelliteView=${JSON.stringify(satelliteView)}`)
       })
       .catch(() => undefined)
   })
@@ -246,23 +250,26 @@ export function registerWorld(ctx: Ctx): void {
         if (pos == null) return
         const px = Math.floor(pos.x / 16)
         const py = Math.floor(pos.z / 16)
-        const key = `${px},${py}`
+        // Keyed by the realm last sent too: an answer in flight across a realm change is asked again.
+        const key = `${realmPrefix}|${px},${py}`
         if (!sceneLookup.poll(key)) return
-        const scenes = await BevyApi.liveSceneInfo().catch(() => null)
-        if (scenes == null) return // transient RPC failure — the next tick retries
-        const current = scenes.find((s) => !s.isSuper && !s.isPortable && s.parcels.some((p) => p.x === px && p.y === py))
-        // A miss the lookup does not publish yet leaves the header's title as it is.
-        if (!sceneLookup.settle(key, current != null)) return
         // read with the scene, so a visit is never paired with the realm the player just left
-        const [{ realmInfo }, satelliteView] = await Promise.all([getRealm({}), BevyApi.getSatelliteView()]).catch(() => [{ realmInfo: undefined }, null] as const)
+        const read = await Promise.all([BevyApi.liveSceneInfo(), getRealm({}), BevyApi.getSatelliteView()]).catch(() => null)
+        if (read == null) return // transient RPC failure — the next tick retries
+        const [scenes, { realmInfo }, satelliteView] = read
+        if (realmInfo == null) return
+        const current = scenes.find((s) => !s.isSuper && !s.isPortable && s.parcels.some((p) => p.x === px && p.y === py))
+        // A miss the lookup does not publish yet leaves the header's title as it is. Nothing is
+        // awaited from here to the send: a settled parcel is never asked again.
+        if (!sceneLookup.settle(key, current != null)) return
         ctx.send({
           kind: 'sceneInfo',
           title: current?.title ?? '',
           parcel: { x: px, y: py },
           scene: current?.hash,
-          realm: realmInfo?.realmName ?? '',
+          realm: realmInfo.realmName,
           genesis: satelliteView != null,
-          preview: realmInfo?.isPreview ?? false
+          preview: realmInfo.isPreview
         })
       })
     )

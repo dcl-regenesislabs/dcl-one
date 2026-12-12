@@ -1,5 +1,27 @@
-import { useRef, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import styles from './SearchBar.module.css'
+
+// When a pointer last pressed in each document, unless a key other than a modifier came after it. A HUD field that
+// gains focus within a second of that press drew it from the press and shows no ring; any other focus (the keyboard,
+// a screen reader, a script long after a click) shows it, however the press ended.
+const lastPress = new WeakMap<Document, number>()
+const PRESS_FOCUS_MS = 1000
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'])
+function trackInput(doc: Document) {
+  if (lastPress.has(doc)) return
+  lastPress.set(doc, -Infinity)
+  const pointer = () => lastPress.set(doc, performance.now())
+  doc.addEventListener('pointerdown', pointer, true)
+  doc.addEventListener('mousedown', pointer, true)
+  doc.addEventListener(
+    'keydown',
+    (event) => {
+      if (!MODIFIERS.has(event.key)) lastPress.set(doc, -Infinity)
+    },
+    true
+  )
+}
+const focusedByPress = (doc: Document) => performance.now() - (lastPress.get(doc) ?? -Infinity) < PRESS_FOCUS_MS
 
 export type SearchBarProps = {
   label: string
@@ -15,6 +37,8 @@ export type SearchBarProps = {
   clearOnEscape?: boolean
   /** Class of the field itself; `className` styles the box around it. */
   inputClassName?: string
+  /** The field itself, for a host that moves the focus back to it, such as a combobox after its clear. */
+  inputRef?: Ref<HTMLInputElement>
   /** A visual before the field, such as a magnifier. The `hud` field sizes it: 15px, or 19 by 18px when light. */
   leading?: ReactNode
   /** What the clear button draws. Defaults to a multiplication sign, or Figma's clear disc on the semi-transparent field. */
@@ -78,6 +102,7 @@ export function SearchBar({
   clearOnEscape = false,
   className,
   inputClassName,
+  inputRef,
   leading,
   clearIcon,
   appearance = 'default',
@@ -85,11 +110,20 @@ export function SearchBar({
   fieldSize,
   viewport,
   onKeyDown,
+  onPointerDown,
+  onFocus,
+  onBlur,
   ...input
 }: SearchBarProps) {
   const hud = appearance === 'hud'
   const semi = appearance === 'semiTransparent'
   const field = useRef<HTMLInputElement>(null)
+  // Chrome matches :focus-visible on any focused text field, so the HUD's light field marks a focus a pointer press
+  // gave it and draws its ring only for a focus that came from the keyboard; leaving the field forgets the press.
+  const [pointerFocus, setPointerFocus] = useState(false)
+  useEffect(() => {
+    if (hud && field.current) trackInput(field.current.ownerDocument)
+  }, [hud])
   // The HUD leaves Escape to the session, which blurs the field.
   const escapeClears = clearOnEscape && !hud
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -109,7 +143,11 @@ export function SearchBar({
   )
   const control = (
     <input
-      ref={field}
+      ref={(node) => {
+        field.current = node
+        if (typeof inputRef === 'function') inputRef(node)
+        else if (inputRef) inputRef.current = node
+      }}
       autoComplete="off"
       {...input}
       type="text"
@@ -120,6 +158,19 @@ export function SearchBar({
       value={value}
       onChange={(event) => onValueChange(event.target.value)}
       onKeyDown={escapeClears || onKeyDown ? handleKeyDown : undefined}
+      onPointerDown={(event) => {
+        onPointerDown?.(event)
+        // A press on a field the keyboard focused gives no new focus, so it drops the ring here.
+        if (hud && event.currentTarget.ownerDocument.activeElement === event.currentTarget) setPointerFocus(true)
+      }}
+      onFocus={(event) => {
+        onFocus?.(event)
+        if (hud) setPointerFocus(focusedByPress(event.currentTarget.ownerDocument))
+      }}
+      onBlur={(event) => {
+        onBlur?.(event)
+        if (hud) setPointerFocus(false)
+      }}
     />
   )
   const clear = onClear && value && (
@@ -160,10 +211,12 @@ export function SearchBar({
         className={[styles.hud, className].filter(Boolean).join(' ')}
         data-variant={variant}
         data-size={fieldSize ?? 'md'}
+        data-pointer-focus={pointerFocus ? '' : undefined}
         onPointerDown={(event) => {
           if (event.target instanceof Element && event.target.closest('input, button')) return
           event.preventDefault()
           field.current?.focus()
+          setPointerFocus(true)
         }}
       >
         {leadingVisual}

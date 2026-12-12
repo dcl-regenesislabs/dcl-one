@@ -1,9 +1,9 @@
 import React, { useCallback } from 'react';
-import { IoAlertCircleOutline as AlertIcon } from 'react-icons/io5';
 import { VscQuestion as QuestionIcon } from 'react-icons/vsc';
 import { AiOutlineInfoCircle as InfoIcon } from 'react-icons/ai';
 import { FiAlertTriangle as WarningIcon } from 'react-icons/fi';
 import { cx } from '../../../lib/utils/cx';
+import WarningErrorIcon from '../../Icons/Feedback';
 
 import { type Props, MessageType } from './types';
 
@@ -24,23 +24,23 @@ const Message: React.FC<Props> = ({
     switch (type) {
       case MessageType.ERROR:
         return (
-          <AlertIcon
+          <WarningErrorIcon
             className="Icon"
-            size={16}
+            size={14}
           />
         );
       case MessageType.WARNING:
         return (
           <WarningIcon
             className="Icon"
-            size={16}
+            size={14}
           />
         );
       case MessageType.QUESTION:
         return (
           <QuestionIcon
             className="Icon"
-            size={16}
+            size={14}
           />
         );
       case MessageType.INFO:
@@ -48,7 +48,7 @@ const Message: React.FC<Props> = ({
         return (
           <InfoIcon
             className="Icon"
-            size={16}
+            size={14}
           />
         );
     }

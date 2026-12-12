@@ -19,11 +19,16 @@ let
     ];
     ExposedPorts."5212/tcp" = { };
   };
+  # Retain only the self-contained error document from the same Sites build.
+  # The API image needs neither the Node runtime nor the rest of the web client.
+  siteErrorDocument = pkgs.runCommand "foundation-site-error-document" { } ''
+    install -Dm444 ${sites.app}/build/client/errors/404.html "$out/share/dcl-one/sites/404.html"
+  '';
   # `serve` starts one `cast-bot` per Cast presentation (CAST_BOT_BIN); the image carries it beside
   # the node, which never links it (docs/adr/2026-11-17-cast-presenter-bot-process.md). The
   # community chat message router runs as its own container from this image, with the entrypoint
   # /bin/catalyst-message-router (docs/adr/2026-11-18-community-chat-message-router.md).
-  apis = build: build "foundation-apis" [ catalyst message-router ] {
+  apis = build: build "foundation-apis" [ catalyst message-router siteErrorDocument ] {
     Entrypoint = [ "${lib.getExe catalyst}" ];
     Cmd = [ "serve" ];
     Env = [

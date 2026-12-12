@@ -16,7 +16,7 @@ import { Sidebar } from '../../features/sidebar/Sidebar'
 import { pending } from '@explorer-core/lib/analytics'
 import { BASE_DOMAIN } from '@hud-host'
 import { eventAt } from './eventFixtures'
-import { FakeDriver, fakeSession } from '../harness'
+import { FakeDriver, fakeSession, renderSettled } from '../harness'
 
 // a Tuesday noon, local time: the calendar's "today"
 const NOW = new Date(2026, 8, 8, 12, 0, 0)
@@ -32,7 +32,7 @@ interface Hud {
   open: () => void
 }
 
-function renderHud(options: { compact?: { onTravel: () => void }; refused?: boolean; pickedFromLobby?: boolean } = {}): Hud {
+async function renderHud(options: { compact?: { onTravel: () => void }; refused?: boolean; pickedFromLobby?: boolean } = {}): Promise<Hud> {
   const driver = new FakeDriver()
   let current!: EngineSession
   let showModal: () => void = () => undefined
@@ -59,7 +59,7 @@ function renderHud(options: { compact?: { onTravel: () => void }; refused?: bool
       </SessionProvider>
     )
   }
-  render(<Tree />)
+  await renderSettled(<Tree />)
   const is = (which: 'range' | 'live' | 'highlight', m: GetEventsRequest): boolean => (which === 'range' ? m.list == null : m.list === which)
   const answered = new Set<number>()
   return {
@@ -75,8 +75,8 @@ function renderHud(options: { compact?: { onTravel: () => void }; refused?: bool
   }
 }
 
-function openWith(range: EventData[], extra: { live?: EventData[]; highlighted?: EventData[] } = {}, options: Parameters<typeof renderHud>[0] = {}): Hud {
-  const hud = renderHud(options)
+async function openWith(range: EventData[], extra: { live?: EventData[]; highlighted?: EventData[] } = {}, options: Parameters<typeof renderHud>[0] = {}): Promise<Hud> {
+  const hud = await renderHud(options)
   hud.open()
   hud.answer('highlight', extra.highlighted ?? [])
   hud.answer('live', extra.live ?? [])
@@ -121,8 +121,8 @@ describe('events: the sidebar', () => {
 })
 
 describe('events: the calendar', () => {
-  it('reads five days from today, the live events and the highlighted ones, signed through the bridge', () => {
-    const hud = renderHud()
+  it('reads five days from today, the live events and the highlighted ones, signed through the bridge', async () => {
+    const hud = await renderHud()
     hud.open()
     const sent = hud.driver.sentOf('getEvents')
     expect(sent).toHaveLength(3)
@@ -134,8 +134,8 @@ describe('events: the calendar', () => {
     expect(screen.getByRole('button', { name: 'Next days' })).toBeDisabled()
   })
 
-  it('shows each event under its day, big when live, reminded or of a community the user is in', () => {
-    const hud = openWith(
+  it('shows each event under its day, big when live, reminded or of a community the user is in', async () => {
+    const hud = await openWith(
       [
         eventAt('live', at(0, 11), { name: 'Live show', live: true }),
         eventAt('plain', at(0, 18), { name: 'Plain talk' }),
@@ -161,7 +161,7 @@ describe('events: the calendar', () => {
   })
 
   it('steps the range by the days shown, and cannot go before today', async () => {
-    const hud = openWith([])
+    const hud = await openWith([])
     expect(screen.getByRole('button', { name: 'Previous days' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Next days' }))
     expect(hud.driver.last('getEvents')).toMatchObject(calendarRange(addDays(today, 5), 5))
@@ -179,7 +179,7 @@ describe('events: the calendar', () => {
   })
 
   it('stops at today when the days shown grew since the step forward', async () => {
-    const hud = openWith([], { highlighted: [eventAt('h', at(2, 18), { name: 'Headliner', highlighted: true })] })
+    const hud = await openWith([], { highlighted: [eventAt('h', at(2, 18), { name: 'Headliner', highlighted: true })] })
     await userEvent.click(screen.getByRole('button', { name: 'Next days' }))
     hud.answer('range', [])
     await userEvent.click(screen.getByRole('button', { name: 'Sat, Sep 12' }))
@@ -192,7 +192,7 @@ describe('events: the calendar', () => {
   })
 
   it('shows an error with Retry when the read fails, and reads again', async () => {
-    const hud = renderHud()
+    const hud = await renderHud()
     hud.open()
     hud.answer('highlight', [])
     hud.answer('live', [])
@@ -208,19 +208,85 @@ describe('events: the calendar', () => {
     expect(screen.getByRole('button', { name: 'Event: Back again' })).toBeInTheDocument()
   })
 
-  it('counts a read the bridge never answers as failed, and still takes a late answer', () => {
+  it('counts a read the bridge never answers as failed, and keeps the Retry in place when a late answer arrives', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)
-    const hud = renderHud()
+    const hud = await renderHud()
     hud.open()
     act(() => void vi.advanceTimersByTime(EVENTS_REPLY_TIMEOUT_MS))
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    // a card swapped in under the pointer would take the click meant for Retry
+    hud.answer('range', [eventAt('a', at(0, 18), { name: 'Late answer' })])
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Event: Late answer' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    hud.answer('highlight', [])
+    hud.answer('live', [])
     hud.answer('range', [eventAt('a', at(0, 18), { name: 'Late answer' })])
     expect(screen.getByRole('button', { name: 'Event: Late answer' })).toBeInTheDocument()
   })
 
+  it('drops a highlighted answer that comes after its timeout, so the calendar keeps its columns', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const hud = await renderHud()
+    hud.open()
+    act(() => void vi.advanceTimersByTime(EVENTS_REPLY_TIMEOUT_MS))
+    const pills = screen.getAllByRole('button', { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), / }).length
+    hud.answer('highlight', [eventAt('h', at(2, 18), { name: 'Late headliner', highlighted: true })])
+    expect(screen.queryByRole('region', { name: 'Highlighted events' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), / })).toHaveLength(pills)
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('reads the highlighted events answered after the calendar failed as none, until Retry', async () => {
+    const hud = await renderHud()
+    hud.open()
+    hud.answer('live', [])
+    hud.answer('range', 'failed')
+    const pills = screen.getAllByRole('button', { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), / }).length
+    hud.answer('highlight', [eventAt('h', at(2, 18), { name: 'On-time headliner', highlighted: true })])
+    expect(screen.queryByRole('region', { name: 'Highlighted events' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), / })).toHaveLength(pills)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    hud.answer('highlight', [eventAt('h', at(2, 18), { name: 'On-time headliner', highlighted: true })])
+    hud.answer('live', [])
+    hud.answer('range', [])
+    expect(screen.getByRole('region', { name: 'Highlighted events' })).toBeInTheDocument()
+  })
+
+  it('still takes a live answer that comes after its timeout', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const hud = await renderHud()
+    hud.open()
+    hud.answer('highlight', [])
+    hud.answer('range', [eventAt('a', at(0, 18), { name: 'Evening set' })])
+    act(() => void vi.advanceTimersByTime(EVENTS_REPLY_TIMEOUT_MS))
+    hud.answer('live', [eventAt('l', at(-1, 9), { name: 'Late live', live: true })])
+    expect(screen.getByRole('button', { name: 'Event: Late live' })).toBeInTheDocument()
+  })
+
+  it('keeps a day\'s Retry in place when its late answer arrives', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const hud = await openWith([])
+    fireEvent.click(screen.getByRole('button', { name: 'Thu, Sep 10' }))
+    act(() => void vi.advanceTimersByTime(EVENTS_REPLY_TIMEOUT_MS))
+    const request = hud.driver.sentOf('getEvents').at(-1)!
+    hud.driver.emit({ kind: 'events', request: request.request, events: [eventAt('d', at(2, 18), { name: 'Late day' })] })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Event: Late day' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    const retried = hud.driver.sentOf('getEvents').at(-1)!
+    expect(retried.request).not.toBe(request.request)
+    expect(retried.from).toBe(request.from)
+    hud.driver.emit({ kind: 'events', request: retried.request, events: [eventAt('d', at(2, 18), { name: 'Late day' })] })
+    expect(screen.getByRole('button', { name: 'Event: Late day' })).toBeInTheDocument()
+  })
+
   it('offers an empty slot that opens the create-event page', async () => {
-    openWith([])
+    await openWith([])
     const slots = screen.getAllByRole('button', { name: 'Create event on this day' })
     expect(slots).toHaveLength(15)
     await userEvent.click(slots[0])
@@ -233,10 +299,10 @@ describe('events: the calendar', () => {
 describe('events: the highlighted carousel', () => {
   const highlighted = [eventAt('h1', at(2, 10), { name: 'Festival', highlighted: true }), eventAt('h2', at(3, 10), { name: 'Art week', highlighted: true })]
 
-  it('takes the last day\'s place and moves on by itself', () => {
+  it('takes the last day\'s place and moves on by itself', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)
-    openWith([], { highlighted })
+    await openWith([], { highlighted })
     expect(screen.queryByRole('button', { name: 'Sat, Sep 12' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Fri, Sep 11' })).toBeInTheDocument()
     const carousel = screen.getByRole('region', { name: 'Highlighted events' })
@@ -250,8 +316,8 @@ describe('events: the highlighted carousel', () => {
     expect(within(carousel).getByRole('button', { name: 'Event: Festival' })).toBeInTheDocument()
   })
 
-  it('shows the friends at a live highlighted event once the friends list arrives', () => {
-    const hud = openWith([], { highlighted: [eventAt('h1', at(0, 11), { name: 'Festival', highlighted: true, live: true, connected_addresses: [FRIEND, '0xother'] })] })
+  it('shows the friends at a live highlighted event once the friends list arrives', async () => {
+    const hud = await openWith([], { highlighted: [eventAt('h1', at(0, 11), { name: 'Festival', highlighted: true, live: true, connected_addresses: [FRIEND, '0xother'] })] })
     const carousel = screen.getByRole('region', { name: 'Highlighted events' })
     expect(within(carousel).queryByRole('tooltip')).toBeNull()
     expect(within(carousel).getByLabelText('2 here now')).toBeInTheDocument()
@@ -263,7 +329,7 @@ describe('events: the highlighted carousel', () => {
 
 describe('events: a day', () => {
   it('opens from the day\'s name, counts its events and goes back to the calendar', async () => {
-    const hud = openWith([])
+    const hud = await openWith([])
     await userEvent.click(screen.getByRole('button', { name: 'Tomorrow' }))
     expect(hud.driver.last('getEvents')).toMatchObject(dayRange(addDays(today, 1)))
     expect(screen.getByRole('heading', { name: 'Tomorrow' })).toBeInTheDocument()
@@ -276,7 +342,7 @@ describe('events: a day', () => {
   })
 
   it('offers the next day when the day has no events', async () => {
-    const hud = openWith([])
+    const hud = await openWith([])
     await userEvent.click(screen.getByRole('button', { name: 'Thu, Sep 10' }))
     hud.driver.emit({ kind: 'events', request: hud.driver.last('getEvents')!.request, events: [] })
     expect(screen.getByText('No plans here yet')).toBeInTheDocument()
@@ -287,7 +353,7 @@ describe('events: a day', () => {
   })
 
   it('shows an error with Retry when the day cannot be read', async () => {
-    const hud = openWith([])
+    const hud = await openWith([])
     await userEvent.click(screen.getByRole('button', { name: 'Tomorrow' }))
     hud.driver.emit({ kind: 'events', request: hud.driver.last('getEvents')!.request, events: [], failed: true })
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -295,7 +361,7 @@ describe('events: a day', () => {
   })
 
   it('has working buttons on its cards: the reminder, the calendar, share and the jump', async () => {
-    const hud = openWith([])
+    const hud = await openWith([])
     await userEvent.click(screen.getByRole('button', { name: 'Today' }))
     hud.driver.emit({
       kind: 'events',
@@ -316,7 +382,7 @@ describe('events: a day', () => {
 
 describe('events: the reminder', () => {
   it('changes when the service confirms, on the card and in the detail alike', async () => {
-    const hud = openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
+    const hud = await openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
     const remind = (): HTMLElement => within(card('Evening set')).getByRole('button', { name: 'Remind me' })
     await userEvent.click(remind())
     expect(remind()).toHaveAttribute('aria-pressed', 'false')
@@ -337,17 +403,17 @@ describe('events: the reminder', () => {
   })
 
   it('says so when the service refuses, and leaves the reminder as it was', async () => {
-    const hud = openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
+    const hud = await openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
     await userEvent.click(within(card('Evening set')).getByRole('button', { name: 'Remind me' }))
     hud.driver.emit({ kind: 'eventAttending', eventId: 'a', attending: true, failed: true })
     expect(screen.getByText('There was an error changing your interest on the event. Please try again.')).toBeInTheDocument()
     expect(within(card('Evening set')).getByRole('button', { name: 'Remind me' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('counts an unanswered change as failed, and still takes the service\'s late confirmation', () => {
+  it('counts an unanswered change as failed, and still takes the service\'s late confirmation', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)
-    const hud = openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
+    const hud = await openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
     const remind = (): HTMLElement => within(card('Evening set')).getByRole('button', { name: 'Remind me' })
     fireEvent.click(remind())
     act(() => void vi.advanceTimersByTime(EVENTS_REPLY_TIMEOUT_MS))
@@ -362,7 +428,7 @@ describe('events: the reminder', () => {
   })
 
   it('settles a reminder answered after the page closed: its analytics, or its error', async () => {
-    const hud = openWith([eventAt('a', at(1, 18), { name: 'Evening set' }), eventAt('b', at(1, 20), { name: 'Late set' })])
+    const hud = await openWith([eventAt('a', at(1, 18), { name: 'Evening set' }), eventAt('b', at(1, 20), { name: 'Late set' })])
     await userEvent.click(within(card('Evening set')).getByRole('button', { name: 'Remind me' }))
     await userEvent.click(within(card('Late set')).getByRole('button', { name: 'Remind me' }))
     act(() => hud.session().events.toggle())
@@ -380,15 +446,15 @@ describe('events: the reminder', () => {
 
 describe('events: jump in', () => {
   it('closes the page without reopening it after the startup lobby took the pick', async () => {
-    const hud = openWith([eventAt('l', at(0, 11), { name: 'Live set', live: true, x: 1, y: 2 })], {}, { pickedFromLobby: true })
+    const hud = await openWith([eventAt('l', at(0, 11), { name: 'Live set', live: true, x: 1, y: 2 })], {}, { pickedFromLobby: true })
     await userEvent.click(within(card('Live set')).getByRole('button', { name: /jump in/i }))
     expect(hud.session().events.open).toBe(false)
   })
 })
 
 describe('events: sign-out', () => {
-  it("drops the lobby's events, and a read or reminder answered after it changes nothing", () => {
-    const hud = renderHud()
+  it("drops the lobby's events, and a read or reminder answered after it changes nothing", async () => {
+    const hud = await renderHud()
     act(() => hud.session().events.data.loadLobby())
     const lobbyRead = hud.driver.last('getEvents')!.request
     hud.driver.emit({ kind: 'events', request: lobbyRead, events: [eventAt('a', at(1, 18), { attending: true })] })
@@ -418,7 +484,7 @@ describe('events: the detail', () => {
   })
 
   it('shows when, who, what and where, and each date the event repeats on', async () => {
-    const hud = openWith([weekly])
+    const hud = await openWith([weekly])
     expect(hud.driver.last('getEventPlaces')).toMatchObject({ placeIds: ['p1'] })
     hud.driver.emit({ kind: 'eventPlaces', request: hud.driver.last('getEventPlaces')!.request, places: [{ id: 'p1', title: 'Casino', world_name: null, base_position: '10,-20' }] })
     await userEvent.click(screen.getByRole('button', { name: 'Event: Weekly poker' }))
@@ -438,7 +504,7 @@ describe('events: the detail', () => {
   })
 
   it('jumps in from its place row, closing itself and the page', async () => {
-    const hud = openWith([{ ...weekly, world: true, server: 'casino.dcl.eth' }])
+    const hud = await openWith([{ ...weekly, world: true, server: 'casino.dcl.eth' }])
     await userEvent.click(screen.getByRole('button', { name: 'Event: Weekly poker' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Jump in to/ }))
     expect(hud.driver.last('changeRealm')).toMatchObject({ realm: 'casino.dcl.eth' })
@@ -449,7 +515,7 @@ describe('events: the detail', () => {
 
   it('stays open in the lobby\'s modal, with the detail, when the startup lobby refuses the jump', async () => {
     const onTravel = vi.fn()
-    const hud = openWith([{ ...weekly, world: true, server: 'casino.dcl.eth' }], {}, { compact: { onTravel }, refused: true })
+    const hud = await openWith([{ ...weekly, world: true, server: 'casino.dcl.eth' }], {}, { compact: { onTravel }, refused: true })
     await userEvent.click(screen.getByRole('button', { name: 'Event: Weekly poker' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Jump in to/ }))
     expect(screen.getByRole('dialog', { name: 'Weekly poker' })).toBeInTheDocument()
@@ -459,7 +525,7 @@ describe('events: the detail', () => {
   })
 
   it('leaves the full page open when the startup lobby refuses a card\'s jump', async () => {
-    const hud = openWith([], {}, { refused: true })
+    const hud = await openWith([], {}, { refused: true })
     await userEvent.click(screen.getByRole('button', { name: 'Today' }))
     hud.driver.emit({ kind: 'events', request: hud.driver.last('getEvents')!.request, events: [eventAt('live', at(0, 11), { name: 'Live set', live: true, x: 5, y: 7 })] })
     await userEvent.click(within(card('Live set')).getByRole('button', { name: /jump in/i }))
@@ -468,7 +534,7 @@ describe('events: the detail', () => {
   })
 
   it('does not travel when the event\'s server is not a world name', async () => {
-    const hud = openWith([{ ...weekly, world: true, server: 'https://realm.example/about' }])
+    const hud = await openWith([{ ...weekly, world: true, server: 'https://realm.example/about' }])
     await userEvent.click(screen.getByRole('button', { name: 'Event: Weekly poker' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Jump in to/ }))
     expect(hud.driver.sentOf('changeRealm')).toHaveLength(0)
@@ -483,7 +549,7 @@ describe('events: sharing', () => {
   it('copies the link and shares on X from the share menu', async () => {
     const writeText = vi.fn(() => Promise.resolve())
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
+    await openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
     await userEvent.click(within(card('Evening set')).getByRole('button', { name: 'Share' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }))
     expect(writeText).toHaveBeenCalledWith(`https://${BASE_DOMAIN}/whats-on/?id=a`)
@@ -497,7 +563,7 @@ describe('events: sharing', () => {
 
   it('says so when the link cannot be copied', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(() => Promise.reject(new Error('not focused'))) } })
-    openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
+    await openWith([eventAt('a', at(1, 18), { name: 'Evening set' })])
     // toasts outlive a test
     const copied = (): number => screen.queryAllByText('Link copied to clipboard!').length
     const before = copied()
@@ -511,7 +577,7 @@ describe('events: sharing', () => {
 
 describe('events: analytics', () => {
   it('reports what opened the page and each day opened', async () => {
-    openWith([])
+    await openWith([])
     await userEvent.click(screen.getByRole('button', { name: 'Tomorrow' }))
     const sent = queued().filter((e) => e.event === 'events_section_opened' || e.event === 'events_by_day_opened')
     expect(sent).toHaveLength(2)

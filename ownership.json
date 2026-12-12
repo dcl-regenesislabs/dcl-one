@@ -71,6 +71,7 @@
       "paths": [
         "/services/catalyst/social/",
         "/.github/workflows/profile-images-benchmark.yml",
+        "/.github/workflows/profile-images-images.yml",
         "/tooling/social-*.cjs",
         "/tooling/social-captures.json",
         "/tooling/tests/social-*.test.cjs"
@@ -139,6 +140,17 @@
         "/library/protocol/",
         "/.github/workflows/protocol.yml",
         "/.github/workflows/protocol-release.yml"
+      ]
+    },
+    {
+      "id": "satellite-tiles",
+      "description": "Satellite map tile paths and their KTX2 to JPEG conversion, which the Explorer engine and the catalyst node share",
+      "owners": [
+        "@decentraland/client",
+        "@decentraland/apis"
+      ],
+      "paths": [
+        "/library/dcl-satellite-tiles/"
       ]
     },
     {
@@ -326,7 +338,7 @@
         "/rendering/bevy-explorer/source/.cargo/config.toml",
         "/rendering/bevy-explorer/source/local-harness/benchmark/",
         "/rendering/bevy-explorer/source/local-harness/presence/harness-util/",
-        "/rendering/bevy-explorer/source/vendor/",
+        "/library/vendor/basisu/",
         "/rendering/bevy-explorer/vendor/",
         "/rendering/bevy-explorer/patches/"
       ]

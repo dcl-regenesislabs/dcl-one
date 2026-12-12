@@ -92,6 +92,12 @@ export interface ShopCapabilities {
    */
   mana?: boolean
   /**
+   * Whether this managed (web2) buyer is shown MANA while it holds some: the same rule as `mana`, for an account the HUD
+   * then shows MANA to while the header's MANA (shop.balance `mana: true`) is above zero. The shell's purchase dialog reads
+   * the balance again itself. Absent means not.
+   */
+  manaWhenHeld?: boolean
+  /**
    * Whether this shell's refusals carry a code (lib/shellReply), so the HUD tells a busy shell by SHOP_BUSY alone.
    * Absent from a shell from before codes, which says busy in LEGACY_SHOP_BUSY_MESSAGE's words only.
    */

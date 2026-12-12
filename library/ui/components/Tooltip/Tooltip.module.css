@@ -21,7 +21,7 @@
   font-family: var(--font-family, Inter, system-ui, sans-serif);
   font-size: var(--tooltip-size, 12px);
   font-weight: var(--tooltip-weight, 600);
-  line-height: 15px;
+  line-height: var(--tooltip-line-height, 15px);
   box-shadow: var(--tooltip-shadow, var(--shadow-panel, 0 8px 24px rgba(0, 0, 0, 0.35)));
   opacity: 0;
   pointer-events: none;

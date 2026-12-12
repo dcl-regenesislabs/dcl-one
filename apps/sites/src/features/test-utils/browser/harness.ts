@@ -9,6 +9,16 @@ import { findBrowser, openSession } from "../../../../../../library/ui/figma/rev
 
 export type Point = { x: number; y: number };
 
+export const BROWSERS = [
+  process.env.BROWSER_PATH,
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/opt/homebrew/bin/chromium",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+  "/run/current-system/sw/bin/chromium",
+];
 type PageOptions = {
   /** The folder Vite serves the entry from: Sites unless another package runs the test. */
   root?: string;
@@ -51,6 +61,9 @@ export function browserPage(
 
   return {
     evaluate,
+    get runtimeErrors() {
+      return session!.runtimeErrors;
+    },
     send: (method: string, params?: Record<string, unknown>) => session!.send(method, params),
     load: () => session!.navigate(server!.resolvedUrls!.local[0]!),
     /** Waits until the expression is true in the page, then for two more frames. */

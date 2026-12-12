@@ -6,7 +6,7 @@ use common::{
     structs::{MicState, PermissionType, PermissionUsed, PermissionValue},
 };
 use dcl_component::proto_components::common::Vector2;
-use dcl_js::system_api::{JsBindingsData, PermissionTypeDetail};
+use dcl_js::system_api::{JsBindingsData, JsBindingsTable, PermissionTypeDetail};
 use deno_core::{op2, OpDecl, OpState};
 use std::{cell::RefCell, rc::Rc};
 use system_bridge::{
@@ -298,7 +298,7 @@ pub async fn op_native_input(state: Rc<RefCell<OpState>>) -> Result<String, OpEr
 #[op2]
 pub async fn op_get_bindings(
     state: Rc<RefCell<OpState>>,
-) -> Result<JsPlain<JsBindingsData>, OpError> {
+) -> Result<JsPlain<JsBindingsTable>, OpError> {
     Ok(JsPlain(dcl_js::system_api::op_get_bindings(state).await?))
 }
 

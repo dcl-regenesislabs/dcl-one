@@ -73,3 +73,9 @@
     grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   }
 }
+
+/* The empty state sits 48px under the filters (design review, 2026-12-08). The shared EmptyState keeps no top padding
+   of its own at `lg`, so the panel places it. */
+.empty {
+  margin-top: var(--dcl-space-48);
+}

@@ -34,8 +34,8 @@ function SavedItems({ hasTabs }: { hasTabs: boolean }) {
   const itemsPath = shopPath("items");
   const itemsHref = useHref(itemsPath);
   const openItems = useLinkClickHandler<HTMLAnchorElement>(itemsPath);
-  // Lists are the old Marketplace's (market/access.tsx); the old shop's favorites are one saved grid.
-  const lists = useMarketplace() && !!account;
+  // Lists are the old Marketplace's (market/access-rule.ts): anyone signed in may keep them, with the rollout on.
+  const lists = useMarketplace("everyone") && !!account;
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [picking, setPicking] = useState<{ key: string; name: string } | null>(null);
   const list = useMemo(() => Object.values(items), [items]);
@@ -94,7 +94,8 @@ export function ListsOverview({ account }: { account: string }) {
 export default function MyFavorites() {
   const { account } = useShopWallet();
   const [params, setParams] = useSearchParams();
-  const marketplace = useMarketplace();
+  // The lists tab: anyone signed in, with the rollout on (market/access-rule.ts `everyone`).
+  const marketplace = useMarketplace("everyone");
   const tab = params.get("tab") === "lists" && account && marketplace ? "lists" : "saved";
   useSeo({ title: TITLE, noindex: true });
   useEffect(() => {

@@ -29,6 +29,25 @@ class Upstream(BaseHTTPRequestHandler):
     def do_GET(self):
         # Model replica-local Engine.IO sessions across separate HTTP connections.
         target = urlsplit(self.path)
+        if target.path in ("/missing-document", "/v1/missing-document", "/content/missing-document",
+                           "/missing-resource", "/errors/404.html"):
+            product = self.server.product
+            status, mime, body = 404, "text/plain", b"Not found"
+            if product == "sites" and target.path == "/errors/404.html":
+                status, mime, body = 200, "text/html", b"<h1>Page not found</h1>"
+            elif product == "apis" and target.path == "/missing-resource":
+                mime, body = "application/json", b'{"error":"resource missing"}'
+            elif product == "apis" and self.headers.get("X-Dcl-Site-Error-Document") == "1":
+                mime, body = "text/html", b"<h1>Page not found</h1>"
+            self.send_response(status)
+            if product == "apis" and target.path != "/missing-resource":
+                self.send_header("Vary", "X-Dcl-Site-Error-Document, Sec-Fetch-Mode, Sec-Fetch-Dest")
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
         if target.path == "/auth-api/socket.io/":
             query = parse_qs(target.query)
             sid = socket.gethostname()
@@ -84,7 +103,7 @@ class Upstream(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_POST = do_PUT = do_GET
+    do_HEAD = do_POST = do_PUT = do_GET
 
 
 def serve():
@@ -278,21 +297,39 @@ def assert_budget(statuses, capacity):
 def client(args):
     table = json.loads(Path(args.table).read_text())
     (public, admitted, untrusted, trusted, accel, storage_trusted, late, rate_public, rate_trusted,
-     rate_untrusted, rate_admitted, scene_storage, rate_scene_storage, rate_scene_storage_total) = args.targets
+     rate_untrusted, rate_admitted, scene_storage, rate_scene_storage, rate_scene_storage_total,
+     accel_direct) = args.targets
     for host in args.targets:
         wait_ready(host)
 
-    # nginx's internal flag alone is insufficient after a host-alias rewrite.
-    forged_accel = {"X-Accel-Redirect": "/__protected_storage/0a/blob"}
-    for path in ["/peer/__protected_storage/0a/blob", "/worlds/__protected_storage/0a/blob",
-                 "/peer/%5f%5fprotected_storage/0a/blob", "/worlds/x/../__protected_storage/0a/blob",
-                 "//peer//__protected_storage/0a/blob"]:
-        result = request(accel, path, vhost="gateway.example.test", headers=forged_accel)
-        assert result[0] == 404, ("external storage alias", path, result)
-    for vhost in ["example.test", "peer.example.test", "worlds.example.test", "gateway.example.test",
-                  "worlds-content-server.example.test", "abcdn.example.test", "ipfs.example.test"]:
-        result = request(accel, "/__protected_storage/0a/blob", vhost=vhost, headers=forged_accel)
-        assert result[0] == 404, ("external storage path", vhost, result)
+    navigation = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+    status, body, headers = request(public, "/missing-document?from=sites", headers=navigation, include_headers=True)
+    assert (status, body) == (404, b"<h1>Page not found</h1>"), (status, body)
+    assert "Sec-Fetch-Dest" in headers["vary"][0], headers
+    assert request(public, "/missing-document", headers=navigation, method="HEAD") == (404, b"")
+    assert request(public, "/missing-resource", headers=navigation) == (404, b'{"error":"resource missing"}')
+    for path, host, method, headers in [
+        ("/missing-document", "example.test", "GET", {}),
+        ("/missing-document", "example.test", "GET", {"X-Dcl-Site-Error-Document": "1"}),
+        ("/missing-document", "example.test", "POST", navigation),
+        ("/v1/missing-document", "example.test", "GET", navigation),
+        ("/content/missing-document", "example.test", "GET", navigation),
+        ("/missing-document", "peer.example.test", "GET", navigation),
+    ]:
+        assert request(public, path, vhost=host, method=method, headers=headers) == (404, b"Not found"), path
+
+    for protected_gateway in (accel, accel_direct):
+        # nginx's internal flag alone is insufficient after a host-alias rewrite.
+        forged_accel = {"X-Accel-Redirect": "/__protected_storage/0a/blob"}
+        for path in ["/peer/__protected_storage/0a/blob", "/worlds/__protected_storage/0a/blob",
+                     "/peer/%5f%5fprotected_storage/0a/blob", "/worlds/x/../__protected_storage/0a/blob",
+                     "//peer//__protected_storage/0a/blob"]:
+            result = request(protected_gateway, path, vhost="gateway.example.test", headers=forged_accel)
+            assert result[0] == 404, ("external storage alias", path, result)
+        for vhost in ["example.test", "peer.example.test", "worlds.example.test", "gateway.example.test",
+                      "worlds-content-server.example.test", "abcdn.example.test", "ipfs.example.test"]:
+            result = request(protected_gateway, "/__protected_storage/0a/blob", vhost=vhost, headers=forged_accel)
+            assert result[0] == 404, ("external storage path", vhost, result)
     print("Protected storage rejects direct and rewritten external requests, including forged X-Accel headers.", flush=True)
 
     def hit(path, product, *, host=public, vhost="example.test", target=None, headers=None, method="GET"):
@@ -429,36 +466,37 @@ def client(args):
     check_socket_affinity(public)
     for path in ["/ws", "/social-rpc", "/rpc/mainnet"]:
         websocket(public, path)
-    for path, vhost in [
-        ("/content/contents/test", "example.test"),
-        ("/content/contents/test", "peer.example.test"),
-        ("/content/contents/test", "worlds.example.test"),
-        ("/peer/content/contents/test", "gateway.example.test"),
-        ("/worlds/content/contents/test", "gateway.example.test"),
-        ("/contents/test", "worlds-content-server.example.test"),
-        ("/test", "ipfs.example.test"),
-        ("/content/contents/test", "abcdn.example.test"),
-        ("/abcdn/content/contents/test", "gateway.example.test"),
-    ]:
-        status, body, headers = request(accel, path, vhost=vhost, include_headers=True)
-        assert (status, body) == (200, b"authorized-blob"), (vhost, path, status, body)
-        # One value each: the app's Cache-Control, Content-Type and expose list reach
-        # the client as upstream sends them, and nginx adds no second copy.
-        for key, value in {"x-content-type-options": "nosniff",
-                           "referrer-policy": "strict-origin-when-cross-origin",
-                           "cross-origin-opener-policy": "same-origin",
-                           "access-control-allow-origin": "*", "etag": '"gateway-fixture"',
-                           "content-security-policy": "sandbox",
-                           "content-type": "image/png", "accept-ranges": "bytes",
-                           "cache-control": "public,max-age=31536000,s-maxage=31536000,immutable",
-                           "access-control-expose-headers":
-                               "ETag, Content-Range, Accept-Ranges, Content-Length"}.items():
-            assert headers.get(key) == [value], (vhost, path, key, headers)
-        # A Range the app does not support reaches nginx as a whole-file GET; upstream
-        # answers it with the whole file, not nginx's multipart 206 or HTML 416.
-        for byte_range in ["bytes=0-1,3-4", "bytes=-"]:
-            ranged = request(accel, path, vhost=vhost, headers={"Range": byte_range})
-            assert ranged == (200, b"authorized-blob"), (vhost, path, byte_range, ranged)
+    for protected_gateway in (accel, accel_direct):
+        for path, vhost in [
+            ("/content/contents/test", "example.test"),
+            ("/content/contents/test", "peer.example.test"),
+            ("/content/contents/test", "worlds.example.test"),
+            ("/peer/content/contents/test", "gateway.example.test"),
+            ("/worlds/content/contents/test", "gateway.example.test"),
+            ("/contents/test", "worlds-content-server.example.test"),
+            ("/test", "ipfs.example.test"),
+            ("/content/contents/test", "abcdn.example.test"),
+            ("/abcdn/content/contents/test", "gateway.example.test"),
+        ]:
+            status, body, headers = request(protected_gateway, path, vhost=vhost, include_headers=True)
+            assert (status, body) == (200, b"authorized-blob"), (vhost, path, status, body)
+            # One value each: the app's Cache-Control, Content-Type and expose list reach
+            # the client as upstream sends them, and nginx adds no second copy.
+            for key, value in {"x-content-type-options": "nosniff",
+                               "referrer-policy": "strict-origin-when-cross-origin",
+                               "cross-origin-opener-policy": "same-origin",
+                               "access-control-allow-origin": "*", "etag": '"gateway-fixture"',
+                               "content-security-policy": "sandbox",
+                               "content-type": "image/png", "accept-ranges": "bytes",
+                               "cache-control": "public,max-age=31536000,s-maxage=31536000,immutable",
+                               "access-control-expose-headers":
+                                   "ETag, Content-Range, Accept-Ranges, Content-Length"}.items():
+                assert headers.get(key) == [value], (vhost, path, key, headers)
+            # A Range the app does not support reaches nginx as a whole-file GET; upstream
+            # answers it with the whole file, not nginx's multipart 206 or HTML 416.
+            for byte_range in ["bytes=0-1,3-4", "bytes=-"]:
+                ranged = request(protected_gateway, path, vhost=vhost, headers={"Range": byte_range})
+                assert ranged == (200, b"authorized-blob"), (vhost, path, byte_range, ranged)
     assert request(public, "/about", method="POST", body=b"x" * (1024 * 1024 + 1))[0] == 413
     deployed = request(public, "/entities", vhost="worlds-content-server.example.test", method="POST",
                        body=b"x" * (1024 * 1024 + 1))
@@ -595,6 +633,7 @@ def smoke(args):
                                    "GATEWAY_TRUSTED_PROXY_CIDRS": fixture_ip + "/32"}),
                 ("rate-scene-storage", {"GATEWAY_MODE": "scene-storage"}),
                 ("rate-scene-storage-total", {"GATEWAY_MODE": "scene-storage"}),
+                ("accel-direct", {"GATEWAY_CONTENT_DIR": "/shared/content"}),
             ]
             targets = []
             for name, extra in cases:
@@ -610,7 +649,8 @@ def smoke(args):
                            "/test/smoke.py", "--rate-fixture", info["Config"]["Entrypoint"][0], "--table", table,
                            "--shrink", "total" if name.endswith("-total") else "rates")
                 else:
-                    docker("run", "-d", "--name", container, *common, *env_args, "-v", f"{storage}:/content:ro", image)
+                    docker("run", "-d", "--name", container, *common, *env_args, "-v", f"{storage}:/content:ro",
+                           "-v", f"{storage / 'contents'}:/shared/content:ro", image)
             docker("exec", fixture, "python3", "/test/smoke.py", "--unresolved", targets[6])
             late_fixture = token + "-late-upstreams"
             containers.append(late_fixture)
@@ -637,7 +677,7 @@ if __name__ == "__main__":
     parser.add_argument("--client", action="store_true")
     parser.add_argument("--unresolved")
     parser.add_argument("--table")
-    parser.add_argument("--targets", nargs=14)
+    parser.add_argument("--targets", nargs=15)
     parser.add_argument("--rate-fixture")
     parser.add_argument("--shrink", choices=("rates", "total"), default="rates")
     parser.add_argument("--image", default="foundation-gateway:nix")

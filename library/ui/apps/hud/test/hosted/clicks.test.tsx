@@ -76,7 +76,7 @@ describe('sidebar clicks', () => {
   it('the "..." panel closes on an outside click', async () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     await userEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    await userEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     expect(screen.getByRole('dialog', { name: 'Sidebar settings' })).toBeInTheDocument()
     await userEvent.click(document.body)
     expect(screen.queryByRole('dialog', { name: 'Sidebar settings' })).toBeNull()
@@ -159,6 +159,17 @@ describe('friends panel action clicks', () => {
     expect(vi.mocked(openFriendRequest)).toHaveBeenCalledWith('accept', expect.objectContaining({ address: '0xr' }))
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(vi.mocked(friends.act)).toHaveBeenCalledWith('reject', '0xr')
+  })
+
+  it("a received request's actions run without opening the request, and the row opens it", async () => {
+    vi.mocked(openFriendRequest).mockClear()
+    const friends = renderPanel({ received: [{ address: '0xq', name: 'Q', id: 'q1', message: 'Hi there' }] })
+    await userEvent.click(screen.getByRole('tab', { name: /Requests/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(vi.mocked(friends.act)).toHaveBeenCalledWith('reject', '0xq')
+    expect(vi.mocked(openFriendRequest)).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /Hi there/ }))
+    expect(vi.mocked(openFriendRequest)).toHaveBeenCalledWith('received', expect.objectContaining({ address: '0xq', message: 'Hi there' }))
   })
 
   it('cancel a sent request', async () => {

@@ -109,10 +109,12 @@ comms = [
   "social.private_voice_chat_participants",
   "social.private_voice_chats",
   "social.pulse_authority_generation",
+  "social.pulse_world_password_admissions",
   "social.room_metadata_projection",
   "social.room_presenters",
   "social.scene_admins",
   "social.scene_bans",
+  "social.scene_screens",
   "social.scene_stream_access",
   "social.scene_stream_cleanup",
   "social.user_bans",
@@ -140,6 +142,9 @@ explore = [
   "land_authz.index_cursor",
   "land_authz.token_right",
   "meta.projection_revisions",
+  "ops.asset_bundle_manifests",
+  "ops.file_publications",
+  "ops.imposter_bakes",
   "presence.hot_scene_snapshots",
   "presence.scene_occupancy",
   "presence.snapshots",
@@ -149,6 +154,7 @@ explore = [
   "social.community_members",
   "social.event_notification_intents",
   "social.scene_admins",
+  "worlds.mirror_passes",
   "worlds.world_scene_identity",
   "worlds.world_scenes",
   "worlds.worlds",
@@ -232,6 +238,7 @@ social = [
   "shop.chain_cursor",
   "shop.collections",
   "shop.items",
+  "shop.nft_contract",
   "shop.nft_event",
   "shop.sale_event",
   "shop.trade_event",
@@ -240,6 +247,7 @@ social = [
 storage = [
   "camera_reel.withheld_blobs",
   "content.denylist",
+  "ops.blob_handoff_pins",
 ]
 worlds = [
   "content.active_pointers",
@@ -263,11 +271,11 @@ worlds = [
 [upward]
 "builder -> shop" = "reads: the Polygon catalogue and its mirror state, for a collection's chain state (AGENTS.md, builder)"
 "chain_index -> shop" = "keeps: the chain indexes write the catalogue, committee, third-party and curation repair tables that shop and builder read"
-"comms -> social" = "keeps: the gatekeeper's room, webhook, island, moderation, report, stream and voice tables live in the social schema; it also locks social.communities for a community voice chat"
+"comms -> social" = "keeps: the gatekeeper's room, webhook, island, moderation, report, stream, voice and World password admission tables live in the social schema; it also locks social.communities for a community voice chat"
 "comms -> worlds" = "reads: the world row an admission locks and the world scene a stream key binds to"
-"content -> social" = "triggers: each insert of a profile deployment runs Social's function that queues its profile image job, where a profile-images worker was seen (AGENTS.md, social)"
+"content -> social" = "triggers: each insert of a profile deployment runs Social's function that queues its profile image job, while a profile-images worker was seen in the last seven days (AGENTS.md, social)"
 "content -> worlds" = "reads: a legacy thumbnail hash's blob, to serve it from /contents"
-"explore -> root" = "reads: the presence archive's snapshots, for live counts and place visits"
+"explore -> root" = "reads: the presence archive's snapshots, for live counts and place visits; keeps: the file publication ledger of the asset-bundle and imposter mounts (ADR 2026-11-24 node volume layout)"
 "explore -> shop" = "reads: a collection item's name and image, for the OpenSea metadata resolver"
 "explore -> social" = "reads and writes: the three event edges and the removal trigger's admin read (AGENTS.md, explore); triggers: each write of a local event runs Social's community ranking functions"
 "explore -> worlds" = "reads: world scenes and their identities for place identities, and whether this node hosts a world"
@@ -282,6 +290,7 @@ worlds = [
 "social -> shop" = "reads: the badge processor's sales, items and index cursors (AGENTS.md, social)"
 "storage -> camera_reel" = "reads: withheld photo hashes, so the blob store refuses to serve them"
 "storage -> content" = "reads: the content deny list, so the blob store refuses to serve it"
+"storage -> root" = "keeps: the handoff pins that keep a blob alive while the gateway opens it after the API's answer"
 "worlds -> social" = "reads and writes: community members, scene admins and bans for world policy, and the access recheck revision its scene host reads and queues"
 
 # table -> the functions of another module that its triggers run. The function's work is

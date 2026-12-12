@@ -136,8 +136,24 @@ jobs:
       # The skill installed at the repository root matches its source in figma/agent-kit (dependency-free).
       - run: node figma/agent-kit/cli.mjs check --target ../..
       - run: corepack enable
+      - name: Restore the pnpm store
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: ui-library-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('library/ui/pnpm-lock.yaml') }}
+          restore-keys: |
+            ui-library-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - id: install
+        env:
+          pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
         run: pnpm install --frozen-lockfile
+      - name: Save the pnpm store from main
+        if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck

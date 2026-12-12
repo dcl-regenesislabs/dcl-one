@@ -1,10 +1,10 @@
-import type { UsdBalance } from "./credits";
+import type { UsdBlock } from "./credits";
 
 export const CREDITS_BALANCE_QUERY_KEY = "shop-usd-balance";
 
 const POLL_MS = 15_000;
 
-export function nextBalancePoll(balance: UsdBalance | undefined, now: number = Date.now()): number | false {
+export function nextBalancePoll(balance: UsdBlock | undefined, now: number = Date.now()): number | false {
   const held = balance?.held;
   if (!held) return false;
   const eta = held.releasesAtSeconds;

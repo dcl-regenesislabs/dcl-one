@@ -1,0 +1,61 @@
+/* Buttons / button-credits. A 40px face (48px below 768px) in the shared 4px ButtonFrame. Gradients/Button Primary
+   gradient at rest; hover and press turn the face solid Primary and show the same gradient as a 2px ring. */
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    composes: frame from '../ButtonFrame/ButtonFrame.module.css';
+    /* Gradients/Button Primary gradient has no token yet: Primary Alt to Primary, top to bottom. */
+    --credits-gradient: linear-gradient(
+      180deg,
+      var(--dcl-primary-alt-primary-alt) 0%,
+      var(--dcl-primary-primary) 100%
+    );
+    --frame-ring: var(--credits-gradient);
+    --frame-radius: var(--dcl-radius-md);
+    /* White on the gradient: named exception `creditsbutton-gradient-contrast` in docs/ui-standards.md. */
+    color: var(--dcl-neutrals-white);
+
+    &:hover:not(:disabled, [data-disabled], [data-loading]) .face,
+    &:active:not(:disabled, [data-disabled], [data-loading]) .face {
+      background: var(--dcl-primary-primary);
+    }
+  }
+
+  .face {
+    composes: face from '../ButtonFrame/ButtonFrame.module.css';
+    composes: text627574746f6e2f736d from '../../foundations/typography/text-styles.module.css';
+    gap: var(--dcl-space-4);
+    height: 40px;
+    padding: var(--dcl-space-0) var(--dcl-space-12);
+    background: var(--credits-gradient);
+    text-transform: uppercase;
+  }
+
+  @media (max-width: 767px) {
+    .face {
+      height: 48px;
+    }
+  }
+
+  .icon {
+    display: block;
+    flex-shrink: 0;
+    width: 20px;
+    height: 21px;
+  }
+
+  /* Loading keeps the icon and label in place (and in the accessible name), invisible under the spinner. */
+  .root[data-loading] .icon,
+  .root[data-loading] .label {
+    opacity: 0;
+  }
+
+  /* The spinner's arc is white at 100%, not the Spinner's Primary, which the gradient face would hide. */
+  .root .spinner {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    border-top-color: var(--dcl-neutrals-white);
+  }
+}

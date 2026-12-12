@@ -447,7 +447,8 @@ fn is_land_registry(state: &MarketplaceState, contract: &str) -> bool {
 /// estate order, whose seller is checked against the land-authz index: the
 /// filters leave Ethereum and the registries in, and an order that is open
 /// (a sold or cancelled status, or a buyer, which only a sale sets, keeps
-/// none).
+/// none). An item filter keeps none either: a registry token has no
+/// `shop.nft` row, and the Ethereum item check reads that row's wearable.
 fn reads_land(state: &MarketplaceState, f: &OrderFilters) -> bool {
     let open_possible = f.buyer.is_none()
         && !matches!(f.status.as_deref(), Some(s) if s != "open" && s != "transferred");
@@ -455,7 +456,7 @@ fn reads_land(state: &MarketplaceState, f: &OrderFilters) -> bool {
         Some(c) => is_land_registry(state, c),
         None => !served(state).land.is_empty(),
     };
-    open_possible && land_possible && f.network != Some(Network::Matic)
+    open_possible && land_possible && f.network != Some(Network::Matic) && f.item_id.is_none()
 }
 
 #[derive(Clone, Copy)]
@@ -587,6 +588,36 @@ async fn book_networks(
         .into_iter()
         .filter(|net| matched.iter().any(|(_, network)| network == net.db_name()))
         .collect())
+}
+
+/// `f` for the legacy leg of a read on `conn`'s snapshot.
+///
+/// A composite `itemId` (`<contract>-<item id>`) names its own contract, and
+/// the legacy leg reads only that contract's orders. On the one network that
+/// [`book_networks`] gives the contract, the leg takes that network's arm of
+/// [`book_from`], which keeps the order of the item's token range and reads
+/// one count. A contract with no network proven, or on both, keeps both.
+/// The read's own networks stay those of `contractAddress`: the v3 leg
+/// matches an item ID on every contract.
+async fn legacy_scope(
+    conn: &mut PgConnection,
+    served: &Served,
+    mut f: OrderFilters,
+    now: DateTime<Utc>,
+) -> Result<OrderFilters, sqlx::Error> {
+    let contract = match (&f.item_id, f.network) {
+        (Some(item), None) => item.split_once('-').map(|(c, _)| c.to_string()),
+        _ => None,
+    };
+    if let Some(contract) = contract {
+        let nets = book_networks(conn, served, None, &[contract], false, now, None).await?;
+        f.network = match nets.as_slice() {
+            [ChainNet::Ethereum] => Some(Network::Ethereum),
+            [ChainNet::Matic] => Some(Network::Matic),
+            _ => None,
+        };
+    }
+    Ok(f)
 }
 
 /// Check the requested book and optional v3 leg on the snapshot used by
@@ -723,7 +754,8 @@ fn reads_trades(f: &OrderFilters) -> bool {
 }
 
 /// The v3 leg's predicates for `f` and their binds (from `$3`); `None` when
-/// the leg reads nothing (a status other than open, or a buyer).
+/// the leg reads nothing (a status other than open, a buyer, or an item id
+/// that is not a canonical decimal `uint256`).
 /// The trade leg's filters on `u`, their binds from `$3`, and the parameter
 /// naming the read's network when it filters one.
 fn trades_filters(f: &OrderFilters) -> Option<(String, Vec<String>, Option<String>)> {
@@ -757,8 +789,11 @@ fn trades_filters(f: &OrderFilters) -> Option<(String, Vec<String>, Option<Strin
             .rsplit_once('-')
             .map(|(_, id)| id.to_string())
             .unwrap_or_else(|| v.clone());
+        if !super::listings::is_canonical_uint(&bare) {
+            return None;
+        }
         let p = next(&mut binds, bare);
-        extra.push_str(&format!(" AND u.item_id::text = {p}"));
+        extra.push_str(&format!(" AND u.item_id = {p}::numeric"));
     }
     let mut network = None;
     if let Some(n) = f.network {
@@ -923,9 +958,9 @@ fn book_from(
     } else {
         String::new()
     };
+    let mut source = "shop.legacy_order".to_string();
     let mut sql = format!(
-        "FROM shop.legacy_order o \
-         LEFT JOIN shop.nft n ON n.network = o.network AND n.contract_address = o.contract_address AND n.token_id = o.token_id \
+        "LEFT JOIN shop.nft n ON n.network = o.network AND n.contract_address = o.contract_address AND n.token_id = o.token_id \
          {BOOK_NFT_FOLD_JOIN} {land_joins} WHERE {listed}",
     );
     let status = book_status(land);
@@ -975,7 +1010,19 @@ fn book_from(
     }
     if let Some(n) = f.network {
         let p = next(&mut binds, n.db_name().to_string());
-        sql.push_str(&format!(" AND o.network = {p}"));
+        // An Ethereum item read finds its orders by the contract. With the
+        // network as an index key the planner also reads every Ethereum
+        // order from the primary key, to AND the two. Under another
+        // collation the comparison is the same and no index holds its key.
+        // An open order keeps the plain column: the open-expiry index holds
+        // the network.
+        let fixes_open = matches!(f.status.as_deref(), Some("open" | "transferred"));
+        let column = if n == Network::Ethereum && f.item_id.is_some() && !fixes_open {
+            "o.network COLLATE \"C\""
+        } else {
+            "o.network"
+        };
+        sql.push_str(&format!(" AND {column} = {p}"));
     }
     if let Some(v) = &f.item_id {
         // The subgraph's item is `<contract>-<item id>`; a bare id takes the
@@ -992,18 +1039,56 @@ fn book_from(
         }
         let contract = next(&mut binds, contract);
         let item = next(&mut binds, item);
-        sql.push_str(&format!(
-            " AND o.contract_address = {contract} AND ( \
-                (o.network = 'matic' AND div(o.token_id, {ITEM_ID_SHIFT}::numeric) = {item}::numeric) \
-                OR (o.network = 'ethereum' AND EXISTS ( \
-                    SELECT 1 FROM shop.collections c \
-                    JOIN shop.items i ON i.network = c.network AND i.contract_address = c.contract_address AND i.urn = c.urn || ':' || n.wearable_id \
-                    WHERE c.network = 'ethereum' AND c.contract_address = o.contract_address AND {catalogue} AND {item_proof} \
-                      AND i.item_id = {item}::numeric)))",
+        // A Polygon token id is `item id * ITEM_ID_SHIFT + issued id`, so an
+        // item's tokens are one range of `legacy_order_token_idx`. An
+        // Ethereum order has no such range: its item is its NFT's wearable.
+        let matic_range = |token: &str| {
+            format!(
+                "{token} >= {item}::numeric * {ITEM_ID_SHIFT}::numeric AND {token} < ({item}::numeric + 1) * {ITEM_ID_SHIFT}::numeric"
+            )
+        };
+        // A leg reads a contract's orders only when the contract is a
+        // collection of the leg's network, which `listed` (Polygon) and
+        // `eth_exists` (Ethereum) require of each row.
+        let collection_on = |network: &str| {
+            format!(
+                "EXISTS (SELECT 1 FROM shop.collections c WHERE c.network = '{network}' AND c.contract_address = {contract})"
+            )
+        };
+        let eth_contract = collection_on("ethereum");
+        let eth_exists = format!(
+            "EXISTS (SELECT 1 FROM shop.collections c JOIN shop.items i ON i.network = c.network AND i.contract_address = c.contract_address AND i.urn = c.urn || ':' || n.wearable_id WHERE c.network = 'ethereum' AND c.contract_address = o.contract_address AND {catalogue} AND {item_proof} AND i.item_id = {item}::numeric)",
             item_proof = served.item_proof_sql()
-        ));
+        );
+        match f.network {
+            Some(Network::Matic) => sql.push_str(&format!(
+                " AND o.contract_address = {contract} AND {}",
+                matic_range("o.token_id")
+            )),
+            Some(Network::Ethereum) => sql.push_str(&format!(
+                " AND o.contract_address = {contract} AND {eth_contract} AND {eth_exists}"
+            )),
+            // Without a network (a contract with no network proven, or on
+            // both: `legacy_scope`), one `OR` over both would filter every
+            // order of the contract. Each network is its own leg of the
+            // source, so the Polygon leg seeks its range, and a leg is
+            // skipped for a contract that is not a collection of its
+            // network. Without that, the Polygon leg of item 0 would read
+            // the tokens of an Ethereum collection, whose IDs are below
+            // 2^216. The legs give no order, so a token ID sort reads both.
+            None => {
+                source = format!(
+                    "(SELECT * FROM shop.legacy_order WHERE network = 'matic' AND contract_address = {contract} AND {} AND {} \
+                      UNION ALL \
+                      SELECT * FROM shop.legacy_order WHERE network = 'ethereum' AND contract_address = {contract} AND {eth_contract})",
+                    matic_range("token_id"),
+                    collection_on("matic")
+                );
+                sql.push_str(&format!(" AND (o.network = 'matic' OR {eth_exists})"));
+            }
+        }
     }
-    Some((sql, binds))
+    Some((format!("FROM {source} o {sql}"), binds))
 }
 
 /// The status a legacy order reads. An open order stays open only while its
@@ -1032,15 +1117,29 @@ pub(super) fn book_status(land: bool) -> String {
 }
 
 /// The legacy leg's order for `sort_by`, ties by id as [`sort_merged`].
-fn book_order_by(sort_by: Option<OrderSortBy>) -> &'static str {
-    match sort_by {
-        Some(OrderSortBy::Oldest) => "o.created_at ASC, o.order_id ASC",
-        Some(OrderSortBy::RecentlyUpdated) => "o.updated_at DESC, o.order_id ASC",
-        Some(OrderSortBy::Cheapest) => "o.price ASC, o.order_id ASC",
-        Some(OrderSortBy::IssuedIdAsc) => "o.token_id ASC, o.order_id ASC",
-        Some(OrderSortBy::IssuedIdDesc) => "o.token_id DESC, o.order_id ASC",
-        _ => "o.created_at DESC, o.order_id ASC",
-    }
+///
+/// An item read (`item`) sorts a time or a price on `<column> + 0`, the same
+/// order on a key no index holds. Each of these columns has an index over
+/// the whole book, and for a small page the planner walks it until enough
+/// orders of the item pass, in place of the item's range of
+/// `legacy_order_token_idx`. With no index to walk it finds the item's
+/// orders first, at any page size. The token ID order keeps its column: the
+/// item's range of that index holds it.
+fn book_order_by(sort_by: Option<OrderSortBy>, item: bool) -> String {
+    let (column, direction) = match sort_by {
+        Some(OrderSortBy::Oldest) => ("created_at", "ASC"),
+        Some(OrderSortBy::RecentlyUpdated) => ("updated_at", "DESC"),
+        Some(OrderSortBy::Cheapest) => ("price", "ASC"),
+        Some(OrderSortBy::IssuedIdAsc) => ("token_id", "ASC"),
+        Some(OrderSortBy::IssuedIdDesc) => ("token_id", "DESC"),
+        _ => ("created_at", "DESC"),
+    };
+    let key = if item && column != "token_id" {
+        " + 0"
+    } else {
+        ""
+    };
+    format!("o.{column}{key} {direction}, o.order_id ASC")
 }
 
 /// A legacy row's columns, with the names it shares with a v3 order.
@@ -1076,6 +1175,25 @@ fn book_row(served: &Served, r: &sqlx::postgres::PgRow) -> Order {
     }
 }
 
+/// The statement of [`book_rows`] and its binds, or `None` when no order can
+/// match.
+fn book_rows_sql(
+    served: &Served,
+    f: &OrderFilters,
+    window: i64,
+    land: bool,
+    now_ms: i64,
+) -> Option<(String, Vec<String>)> {
+    let (from, binds) = book_from(served, f, now_ms, land)?;
+    let sql = format!(
+        "SELECT {} {from} ORDER BY {} LIMIT {}",
+        book_order_columns(land),
+        book_order_by(f.sort_by, f.item_id.is_some()),
+        window.max(0)
+    );
+    Some((sql, binds))
+}
+
 /// The legacy orders of `f` over the merged `window` from
 /// `shop.legacy_order` on a [`book_snapshot`].
 pub(super) async fn book_rows(
@@ -1087,15 +1205,9 @@ pub(super) async fn book_rows(
     now_ms: i64,
 ) -> Result<Vec<Keyed>, sqlx::Error> {
     let served = served(state);
-    let Some((from, binds)) = book_from(&served, f, now_ms, land) else {
+    let Some((sql, binds)) = book_rows_sql(&served, f, window, land, now_ms) else {
         return Ok(Vec::new());
     };
-    let sql = format!(
-        "SELECT {} {from} ORDER BY {} LIMIT {}",
-        book_order_columns(land),
-        book_order_by(f.sort_by),
-        window.max(0)
-    );
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
     for b in &binds {
         q = q.bind(b);
@@ -1134,7 +1246,13 @@ pub(super) async fn book_total(
     let cap = cap.max(0);
     let mut total = 0;
     for net in nets_of(f.network) {
-        let from = format!("{from} AND o.network = '{}'", net.db_name());
+        // An item read on one network already names it, in the form
+        // `book_from` chose.
+        let from = if f.network.is_some() && f.item_id.is_some() {
+            from.clone()
+        } else {
+            format!("{from} AND o.network = '{}'", net.db_name())
+        };
         let sql = if unfiltered {
             // The open-expiry index can fill a shallow count on its own.
             // Count unexpired terminal orders only for the remaining cap.
@@ -1417,9 +1535,10 @@ pub(super) async fn list_orders_for(
         let f = read.scoped_filter(f.clone());
         let now_ms = read.now.timestamp_millis();
         let (rows, total, trades) = async {
-            let rows = book_rows(&mut read.tx, state, &f, window, read.land, now_ms).await?;
+            let legacy = legacy_scope(&mut read.tx, &served(state), f.clone(), read.now).await?;
+            let rows = book_rows(&mut read.tx, state, &legacy, window, read.land, now_ms).await?;
             let cap = readers::count_cap(0, window);
-            let total = book_total(&mut read.tx, state, &f, cap, read.land, now_ms).await?;
+            let total = book_total(&mut read.tx, state, &legacy, cap, read.land, now_ms).await?;
             let trades = read_trades(&mut read.tx, state, &f, read.now).await?;
             Ok::<_, sqlx::Error>((rows, total, trades))
         }
@@ -2034,7 +2153,10 @@ mod tests {
                 "1000".to_string()
             ]
         );
-        assert_eq!(book_order_by(open.sort_by), "o.price ASC, o.order_id ASC");
+        assert_eq!(
+            book_order_by(open.sort_by, false),
+            "o.price ASC, o.order_id ASC"
+        );
         let (polygon, _) = book_from(&registries, &open, 1_000, false).unwrap();
         assert!(!polygon.contains("land_authz"), "{polygon}");
         // Another status is that status at any expiry; none is any unexpired.
@@ -2054,7 +2176,13 @@ mod tests {
         // The subgraph's composite item, or a bare id beside the contract.
         let item = parse_filters(&pairs(&[("itemId", "0xC-3")])).unwrap();
         let (sql, binds) = book_from(&registries, &item, 0, false).unwrap();
-        assert!(sql.contains("div(o.token_id"), "{sql}");
+        assert!(
+            !sql.contains("div(o.token_id")
+                && sql.contains(&format!(
+                    "network = 'matic' AND contract_address = $5 AND token_id >= $6::numeric * {ITEM_ID_SHIFT}::numeric AND token_id < ($6::numeric + 1) * {ITEM_ID_SHIFT}::numeric"
+                )),
+            "{sql}"
+        );
         assert!(
             sql.contains("c.contract_address = o.contract_address AND ((c.network = 'ethereum' AND c.chain_id = 1) OR (c.network = 'matic' AND c.chain_id = 137)) AND i.chain_id = 1 AND i.item_id = $6::numeric"),
             "{sql}"
@@ -2067,6 +2195,1198 @@ mod tests {
         for bad in [("tokenId", "abc"), ("itemId", "0xc-x"), ("tokenId", "")] {
             let f = parse_filters(&pairs(&[bad])).unwrap();
             assert!(book_from(&registries, &f, 0, false).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn item_id_filter_is_sargable_on_both_legs() {
+        let registries = Served {
+            ethereum: 1,
+            matic: 137,
+            land: "0xland".to_string(),
+            estate: "0xestate".to_string(),
+            land_network: "ethereum-mainnet",
+            names: "0xnames".to_string(),
+        };
+        let f = parse_filters(&pairs(&[("contractAddress", "0xABC"), ("itemId", "42")])).unwrap();
+        let (sql, binds) = book_from(&registries, &f, 0, false).unwrap();
+        // No network: each network is a leg of the source. The Polygon leg
+        // is the item's token range, each leg is read only for a collection
+        // of its network, and no `OR` holds the range.
+        assert!(
+            sql.starts_with(&format!(
+                "FROM (SELECT * FROM shop.legacy_order WHERE network = 'matic' AND contract_address = $6 \
+                 AND token_id >= $7::numeric * {ITEM_ID_SHIFT}::numeric AND token_id < ($7::numeric + 1) * {ITEM_ID_SHIFT}::numeric \
+                 AND EXISTS (SELECT 1 FROM shop.collections c WHERE c.network = 'matic' AND c.contract_address = $6) \
+                 UNION ALL SELECT * FROM shop.legacy_order WHERE network = 'ethereum' AND contract_address = $6 \
+                 AND EXISTS (SELECT 1 FROM shop.collections c WHERE c.network = 'ethereum' AND c.contract_address = $6)) o \
+                 LEFT JOIN shop.nft n "
+            )),
+            "{sql}"
+        );
+        let tail = &sql[sql.find(" AND (o.network = 'matic' OR EXISTS (").unwrap()..];
+        assert!(
+            !sql.contains("div(o.token_id")
+                && !sql.contains("o.token_id >=")
+                && tail.contains("n.wearable_id")
+                && tail.ends_with("AND i.item_id = $7::numeric))"),
+            "{sql}"
+        );
+        assert!(binds.ends_with(&["0xabc".to_string(), "42".to_string()]));
+
+        let matic_only = parse_filters(&pairs(&[
+            ("network", "MATIC"),
+            ("contractAddress", "0xABC"),
+            ("itemId", "42"),
+        ]))
+        .unwrap();
+        let (msql, mbinds) = book_from(&registries, &matic_only, 0, false).unwrap();
+        let mtail = &msql[msql.find("AND o.contract_address = $7").unwrap()..];
+        assert!(
+            msql.contains("AND o.network = $6")
+                && mtail
+                    == format!(
+                        "AND o.contract_address = $7 AND o.token_id >= $8::numeric * {ITEM_ID_SHIFT}::numeric AND o.token_id < ($8::numeric + 1) * {ITEM_ID_SHIFT}::numeric"
+                    ),
+            "{msql}"
+        );
+        assert!(mbinds.ends_with(&["matic".to_string(), "0xabc".to_string(), "42".to_string()]));
+
+        let eth_only = parse_filters(&pairs(&[
+            ("network", "ETHEREUM"),
+            ("contractAddress", "0xABC"),
+            ("itemId", "42"),
+        ]))
+        .unwrap();
+        let (esql, ebinds) = book_from(&registries, &eth_only, 0, false).unwrap();
+        let etail = &esql[esql.find("AND o.contract_address = $7").unwrap()..];
+        assert!(
+            esql.contains("AND o.network COLLATE \"C\" = $6")
+                && etail.starts_with(
+                    "AND o.contract_address = $7 AND EXISTS (SELECT 1 FROM shop.collections c WHERE c.network = 'ethereum' AND c.contract_address = $7) \
+                     AND EXISTS (SELECT 1 FROM shop.collections c JOIN shop.items i"
+                )
+                && etail.contains("n.wearable_id")
+                && !etail.contains("o.token_id >=")
+                && !etail.contains("o.network = 'matic'"),
+            "{esql}"
+        );
+        assert!(ebinds.ends_with(&[
+            "ethereum".to_string(),
+            "0xabc".to_string(),
+            "42".to_string()
+        ]));
+        // An open or transferred read keeps the network an index key, and so
+        // does a read with no item.
+        for (query, plain) in [
+            (vec![("status", "open")], true),
+            (vec![("status", "transferred")], true),
+            (vec![("status", "sold")], false),
+        ] {
+            let mut pairs_of = vec![
+                ("network", "ETHEREUM"),
+                ("contractAddress", "0xABC"),
+                ("itemId", "42"),
+            ];
+            pairs_of.extend(query);
+            let f = parse_filters(&pairs(&pairs_of)).unwrap();
+            let (sql, _) = book_from(&registries, &f, 0, false).unwrap();
+            assert_eq!(sql.contains(" AND o.network = $"), plain, "{sql}");
+            assert_eq!(
+                sql.contains(" AND o.network COLLATE \"C\" = $"),
+                !plain,
+                "{sql}"
+            );
+        }
+        let network_only = parse_filters(&pairs(&[("network", "ETHEREUM")])).unwrap();
+        let (sql, _) = book_from(&registries, &network_only, 0, false).unwrap();
+        assert!(sql.ends_with(" AND o.network = $5"), "{sql}");
+
+        // An item read sorts a time or a price on a key no index holds, in
+        // the same order.
+        for (sort, plain, item) in [
+            (
+                None,
+                "o.created_at DESC, o.order_id ASC",
+                "o.created_at + 0 DESC, o.order_id ASC",
+            ),
+            (
+                Some(OrderSortBy::Oldest),
+                "o.created_at ASC, o.order_id ASC",
+                "o.created_at + 0 ASC, o.order_id ASC",
+            ),
+            (
+                Some(OrderSortBy::RecentlyUpdated),
+                "o.updated_at DESC, o.order_id ASC",
+                "o.updated_at + 0 DESC, o.order_id ASC",
+            ),
+            (
+                Some(OrderSortBy::Cheapest),
+                "o.price ASC, o.order_id ASC",
+                "o.price + 0 ASC, o.order_id ASC",
+            ),
+            (
+                Some(OrderSortBy::IssuedIdAsc),
+                "o.token_id ASC, o.order_id ASC",
+                "o.token_id ASC, o.order_id ASC",
+            ),
+            (
+                Some(OrderSortBy::IssuedIdDesc),
+                "o.token_id DESC, o.order_id ASC",
+                "o.token_id DESC, o.order_id ASC",
+            ),
+        ] {
+            assert_eq!(book_order_by(sort, false), plain);
+            assert_eq!(book_order_by(sort, true), item);
+        }
+        let (rows_sql, _) = book_rows_sql(&registries, &f, 24, false, 0).unwrap();
+        assert!(
+            rows_sql.ends_with(" ORDER BY o.created_at + 0 DESC, o.order_id ASC LIMIT 24"),
+            "{rows_sql}"
+        );
+        let no_item = parse_filters(&pairs(&[("contractAddress", "0xABC")])).unwrap();
+        let (rows_sql, _) = book_rows_sql(&registries, &no_item, 24, false, 0).unwrap();
+        assert!(
+            rows_sql.ends_with(" ORDER BY o.created_at DESC, o.order_id ASC LIMIT 24"),
+            "{rows_sql}"
+        );
+
+        let max_uint = alloy_primitives::U256::MAX.to_string();
+        for (item_id, expected_bind) in [
+            ("0", "0"),
+            ("42", "42"),
+            ("0xABC-7", "7"),
+            (max_uint.as_str(), max_uint.as_str()),
+        ] {
+            let f = parse_filters(&pairs(&[("contractAddress", "0xABC"), ("itemId", item_id)]))
+                .unwrap();
+            let (extra, binds, _) = trades_filters(&f).expect(item_id);
+            assert!(
+                !extra.contains("u.item_id::text")
+                    && extra.contains(" AND u.item_id = $4::numeric"),
+                "{item_id}: {extra}"
+            );
+            assert_eq!(binds, vec!["0xabc".to_string(), expected_bind.to_string()]);
+        }
+
+        let too_long = "1".repeat(79);
+        let over_u256 = "9".repeat(78);
+        for bad in [
+            "00",
+            "07",
+            "0xabc-07",
+            "abc",
+            "0xabc-x",
+            "",
+            "0xabc-",
+            "+1",
+            "1.0",
+            too_long.as_str(),
+            over_u256.as_str(),
+        ] {
+            let f = parse_filters(&pairs(&[("itemId", bad)])).unwrap();
+            assert!(trades_filters(&f).is_none(), "{bad:?}");
+        }
+    }
+
+    fn bench_served() -> Served {
+        Served {
+            ethereum: 1,
+            matic: 137,
+            land: "0xland".to_string(),
+            estate: "0xestate".to_string(),
+            land_network: "ethereum-mainnet",
+            names: "0xnames".to_string(),
+        }
+    }
+
+    /// A book for the plans of the item filter, and its two contracts.
+    ///
+    /// The Polygon collection holds `49 * n` orders with their tokens:
+    /// `10 * n` of item 0, in the middle of the book by creation time, `n` of
+    /// each of the items 1 to 39 and none of item 40. 200 more Polygon
+    /// collections hold `50 * n` orders, half of item 0 and half over the
+    /// items 0 to 49: every collection numbers its items from 0, so they
+    /// share token ranges, and the contract is what selects an item's
+    /// orders. The Ethereum collection holds `n` orders, half of each of its
+    /// two items.
+    async fn seed_item_book(pool: &sqlx::PgPool, n: i64) -> (String, String) {
+        let polygon = format!("0x{:040x}", 1);
+        let ethereum = format!("0x{:040x}", 300);
+        let seller = "0x00000000000000000000000000000000000000aa";
+        let market = "0x00000000000000000000000000000000000000dd";
+        let collection = "network, contract_address, chain_id, name, creator, owner, urn, is_completed, \
+             is_approved, is_editable, created_at, updated_at, reviewed_at, mirrored_at";
+        let order = "network, marketplace_address, order_id, contract_address, token_id, seller, price, expires_at, \
+             status, created_block, created_log, created_at, updated_block, updated_log, updated_at";
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO shop.collections ({collection}) \
+             SELECT 'matic', '0x' || lpad(to_hex(g), 40, '0'), 137, 'Bench ' || g, '{seller}', '{seller}', \
+                    'urn:decentraland:matic:collections-v2:0x' || lpad(to_hex(g), 40, '0'), true, true, false, 0, 0, 0, now() \
+             FROM generate_series(1, 201) g; \
+             INSERT INTO shop.collections ({collection}) \
+             VALUES ('ethereum', '{ethereum}', 1, 'Bench Ethereum', '{seller}', '{seller}', \
+                     'urn:decentraland:ethereum:collections-v1:bench', true, true, false, 0, 0, 0, now()); \
+             INSERT INTO shop.items (network, contract_address, item_id, chain_id, item_type, urn, creator, rarity, \
+                 total_supply, max_supply, available, price, name, category, created_at, updated_at, reviewed_at, mirrored_at) \
+             SELECT 'ethereum', '{ethereum}', g, 1, 'wearable_v1', 'urn:decentraland:ethereum:collections-v1:bench:w' || g, \
+                    '{seller}', 'common', 1, 10, 9, 0, 'Wearable ' || g, 'hat', 0, 0, 0, now() \
+             FROM generate_series(0, 1) g; \
+             INSERT INTO shop.legacy_order ({order}) \
+             SELECT 'matic', '{market}', 'bench-' || g, '{polygon}', \
+                    (CASE WHEN g <= 10 * {n} THEN 0 ELSE (g - 10 * {n} - 1) / {n} + 1 END)::numeric * {ITEM_ID_SHIFT}::numeric + g, \
+                    '{seller}', 1000 + g, 4102444800000, CASE WHEN g % 4 = 0 THEN 'open' ELSE 'sold' END, \
+                    g, 0, 1600000000 + (g + 20 * {n}) % (49 * {n}), g, 0, 1600000000 + (g + 20 * {n}) % (49 * {n}) \
+             FROM generate_series(1, 49 * {n}) g; \
+             INSERT INTO shop.legacy_order ({order}) \
+             SELECT 'matic', '{market}', 'other-' || g, '0x' || lpad(to_hex(2 + g % 200), 40, '0'), \
+                    (CASE WHEN g % 2 = 0 THEN 0 ELSE g / 2 % 50 END)::numeric * {ITEM_ID_SHIFT}::numeric + g, \
+                    '{seller}', 1000 + g, 4102444800000, 'open', \
+                    g, 0, 1600000000 + g * 49 / 50, g, 0, 1600000000 + g * 49 / 50 \
+             FROM generate_series(1, 50 * {n}) g; \
+             INSERT INTO shop.legacy_order ({order}) \
+             SELECT 'ethereum', '{market}', 'eth-' || g, '{ethereum}', g, '{seller}', 1000 + g, 4102444800000, 'open', \
+                    g, 0, 1600000000 + g, g, 0, 1600000000 + g \
+             FROM generate_series(1, {n}) g; \
+             INSERT INTO shop.nft (network, contract_address, token_id, owner, wearable_id, minted_block, minted_at, \
+                 transferred_block, transferred_log, transferred_at) \
+             SELECT network, contract_address, token_id, seller, \
+                    CASE WHEN network = 'ethereum' THEN 'w' || token_id % 2 END, 1, 1, 1, 0, 1 \
+             FROM shop.legacy_order WHERE contract_address IN ('{polygon}', '{ethereum}'); \
+             ANALYZE shop.collections; ANALYZE shop.items; ANALYZE shop.legacy_order; ANALYZE shop.nft"
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
+        (polygon, ethereum)
+    }
+
+    /// The plan of `sql` on its second run, the shared buffers of its top
+    /// node (hit and read) and the `shop.legacy_order` indexes it scans (a
+    /// node that never ran scans none).
+    async fn explain(
+        conn: &mut PgConnection,
+        sql: &str,
+        binds: &[String],
+    ) -> (Vec<String>, u64, Vec<String>) {
+        let sql = format!("EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF) {sql}");
+        let mut lines: Vec<String> = Vec::new();
+        for _ in 0..2 {
+            let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone()));
+            for b in binds {
+                q = q.bind(b);
+            }
+            lines = q.fetch_all(&mut *conn).await.unwrap();
+        }
+        let buffers = lines
+            .iter()
+            .take_while(|l| !l.starts_with("Planning"))
+            .find_map(|l| l.trim().strip_prefix("Buffers: shared "))
+            .map(|l| {
+                l.split(',')
+                    .next()
+                    .unwrap_or_default()
+                    .split(' ')
+                    .filter_map(|t| t.strip_prefix("hit=").or(t.strip_prefix("read=")))
+                    .map(|n| n.parse::<u64>().unwrap())
+                    .sum()
+            })
+            .unwrap_or(0);
+        let mut indexes: Vec<String> = Vec::new();
+        for l in lines.iter().filter(|l| !l.contains("(never executed)")) {
+            let name = l
+                .split_once(" using ")
+                .or(l.split_once("Bitmap Index Scan on "))
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .filter(|n| n.starts_with("legacy_order_"));
+            if let Some(name) = name.filter(|n| !indexes.iter().any(|i| i == n)) {
+                indexes.push(name.to_string());
+            }
+        }
+        (lines, buffers, indexes)
+    }
+
+    /// Whether `plan` scans `legacy_order_token_idx` with the contract and
+    /// both bounds of the item's `token_id` range in its index condition.
+    fn seeks_item_range(plan: &[String]) -> bool {
+        plan.windows(2).any(|w| {
+            w[0].contains("legacy_order_token_idx")
+                && w[1].trim_start().starts_with("Index Cond: ")
+                && [
+                    "(contract_address)::text = ",
+                    "(token_id >= ",
+                    "(token_id < ",
+                ]
+                .iter()
+                .all(|bound| w[1].contains(bound))
+        })
+    }
+
+    /// Whether `plan` reads the item's range in token ID order and stops at
+    /// the page: its sort takes the tokens presorted.
+    fn walks_in_token_order(plan: &[String]) -> bool {
+        plan.iter()
+            .any(|line| line.trim_start().starts_with("Presorted Key: o.token_id"))
+    }
+
+    /// An item's page seeks its range of `legacy_order_token_idx` at any
+    /// page size and sort, with a status or without one: with a network,
+    /// with a composite `itemId` on the network of its contract
+    /// ([`legacy_scope`]) and, without a status, with both networks as
+    /// legs. Item 0 holds a tenth of the book, so a planner that could walk
+    /// the sort's index for a page of 1 would choose that walk. On one
+    /// network, a page of 1 in token ID order walks the range in that order,
+    /// for the first item of the contract and for a later one.
+    #[tokio::test]
+    async fn an_item_page_seeks_its_token_range_at_any_size() {
+        let Some(own) = crate::market::tests::support::OwnDb::create("orders_item_plan").await
+        else {
+            return;
+        };
+        let (polygon, _) = seed_item_book(&own.pool, 50).await;
+        let served = bench_served();
+        let mut conn = own.pool.acquire().await.unwrap();
+        for item in ["0", "7"] {
+            let composite = format!("{polygon}-{item}");
+            for (arm, scoped) in [
+                (
+                    vec![
+                        ("network", "MATIC"),
+                        ("contractAddress", polygon.as_str()),
+                        ("itemId", item),
+                    ],
+                    false,
+                ),
+                (vec![("itemId", composite.as_str())], true),
+                (vec![("itemId", composite.as_str())], false),
+            ] {
+                for sort in [
+                    "recently_listed",
+                    "oldest",
+                    "recently_updated",
+                    "cheapest",
+                    "issued_id_asc",
+                    "issued_id_desc",
+                ] {
+                    let mut query = arm.clone();
+                    query.push(("sortBy", sort));
+                    let mut f = parse_filters(&pairs(&query)).unwrap();
+                    if scoped {
+                        f = legacy_scope(&mut conn, &served, f, Utc::now())
+                            .await
+                            .unwrap();
+                        assert_eq!(f.network, Some(Network::Matic), "{query:?}");
+                    }
+                    let in_token_order = f.network.is_some() && sort.starts_with("issued_id");
+                    for first in [1, 5, 24, 1000] {
+                        let (sql, binds) = book_rows_sql(&served, &f, first, false, 0).unwrap();
+                        let (plan, _, indexes) = explain(&mut conn, &sql, &binds).await;
+                        assert!(
+                            seeks_item_range(&plan) && indexes == ["legacy_order_token_idx"],
+                            "{query:?} scoped={scoped} first={first}: {}",
+                            plan.join("\n")
+                        );
+                        assert!(
+                            !(in_token_order && first == 1) || walks_in_token_order(&plan),
+                            "{query:?} scoped={scoped} first={first}: {}",
+                            plan.join("\n")
+                        );
+                    }
+                }
+            }
+        }
+        // With a status the page seeks the range too: a later item of the
+        // contract with each status, and the first item with a status that
+        // no index of the book holds.
+        for (item, statuses) in [
+            ("7", vec!["open", "sold", "transferred"]),
+            ("0", vec!["sold"]),
+        ] {
+            let composite = format!("{polygon}-{item}");
+            for status in statuses {
+                for (arm, scoped) in [
+                    (
+                        vec![
+                            ("network", "MATIC"),
+                            ("contractAddress", polygon.as_str()),
+                            ("itemId", item),
+                        ],
+                        false,
+                    ),
+                    (vec![("itemId", composite.as_str())], true),
+                ] {
+                    for sort in ["recently_listed", "cheapest", "issued_id_asc"] {
+                        let mut query = arm.clone();
+                        query.push(("status", status));
+                        query.push(("sortBy", sort));
+                        let mut f = parse_filters(&pairs(&query)).unwrap();
+                        if scoped {
+                            f = legacy_scope(&mut conn, &served, f, Utc::now())
+                                .await
+                                .unwrap();
+                        }
+                        for first in [1, 1000] {
+                            let (sql, binds) = book_rows_sql(&served, &f, first, false, 0).unwrap();
+                            let (plan, _, _) = explain(&mut conn, &sql, &binds).await;
+                            assert!(
+                                seeks_item_range(&plan),
+                                "{query:?} scoped={scoped} first={first}: {}",
+                                plan.join("\n")
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        drop(conn);
+        own.drop().await;
+    }
+
+    /// The rows of `sql`, each as JSON, in the statement's order.
+    async fn json_rows(
+        conn: &mut PgConnection,
+        sql: &str,
+        binds: &[String],
+    ) -> Vec<serde_json::Value> {
+        let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT to_jsonb(r) FROM ({sql}) r"
+        )));
+        for b in binds {
+            q = q.bind(b);
+        }
+        q.fetch_all(conn).await.unwrap()
+    }
+
+    /// The item filter this module emitted before, which only the tests
+    /// keep: one predicate over both networks, with `div()` on the token of
+    /// a Polygon order. It follows the read's other filters, and the
+    /// contract and the item are the binds `contract` and `item`.
+    fn old_item_filter(contract: usize, item: usize) -> String {
+        format!(
+            " AND o.contract_address = ${contract} AND ((o.network = 'matic' AND div(o.token_id, {ITEM_ID_SHIFT}::numeric) = ${item}::numeric) \
+             OR (o.network = 'ethereum' AND EXISTS (SELECT 1 FROM shop.collections c \
+             JOIN shop.items i ON i.network = c.network AND i.contract_address = c.contract_address AND i.urn = c.urn || ':' || n.wearable_id \
+             WHERE c.network = 'ethereum' AND c.contract_address = o.contract_address \
+             AND ((c.network = 'ethereum' AND c.chain_id = 1) OR (c.network = 'matic' AND c.chain_id = 137)) \
+             AND i.chain_id = 1 AND i.item_id = ${item}::numeric)))"
+        )
+    }
+
+    /// The rows statement this module emitted before for `query`, whose last
+    /// pair is the item filter, and its binds: [`old_item_filter`] after the
+    /// other filters, the plain sort keys, and the land joins with `land`.
+    fn old_rows_sql(
+        served: &Served,
+        query: &[(String, String)],
+        first: i64,
+        land: bool,
+    ) -> (String, Vec<String>) {
+        let f = parse_filters(query).unwrap();
+        let rest = parse_filters(&query[..query.len() - 1]).unwrap();
+        let (rest_from, rest_binds) = book_from(served, &rest, 0, land).unwrap();
+        // Its binds: those of the other filters, then the contract and the
+        // item.
+        let (_, binds) = book_from(served, &f, 0, false).unwrap();
+        assert_eq!(rest_binds[..], binds[..binds.len() - 2], "{query:?}");
+        let sql = format!(
+            "SELECT {} {rest_from}{} ORDER BY {} LIMIT {first}",
+            book_order_columns(land),
+            old_item_filter(binds.len() - 1, binds.len()),
+            book_order_by(f.sort_by, false)
+        );
+        (sql, binds)
+    }
+
+    /// An item read returns the rows of the predicate it replaces
+    /// ([`old_rows_sql`]), in the same order, on every arm: with a network,
+    /// with a composite `itemId` on the network of its contract
+    /// ([`legacy_scope`]) and with both networks as legs. The contracts are a
+    /// Polygon collection, an Ethereum collection and an address with no
+    /// catalogue row, and each network is also asked for the collection of
+    /// the other. Half of the open orders read `transferred`.
+    #[tokio::test]
+    async fn an_item_read_returns_the_rows_of_the_old_predicate() {
+        use crate::market::chain_walk::ChainNet;
+        let Some(own) = crate::market::tests::support::OwnDb::create("orders_item_rows").await
+        else {
+            return;
+        };
+        let (polygon, ethereum) = seed_item_book(&own.pool, 8).await;
+        crate::market::owned_items::test_support::publish(
+            &own.pool,
+            &[ChainNet::Matic, ChainNet::Ethereum],
+            false,
+            std::time::Duration::ZERO,
+        )
+        .await;
+        // The seller holds every token of an order at the published fold,
+        // except each eighth one. On Polygon those are open orders.
+        sqlx::query("UPDATE shop.nft SET owner = '0x00000000000000000000000000000000000000bb' WHERE mod(token_id, 8) = 0")
+            .execute(&own.pool)
+            .await
+            .unwrap();
+        let served = bench_served();
+        let unplaced = format!("0x{:040x}", 999);
+        let mut conn = own.pool.acquire().await.unwrap();
+        const ALL: i64 = 1_000_000;
+        let mut found_by_status = std::collections::BTreeMap::new();
+        for (contract, items) in [
+            (&polygon, [("0", 80), ("7", 8), ("40", 0)]),
+            (&ethereum, [("0", 4), ("1", 4), ("40", 0)]),
+            (&unplaced, [("0", 0), ("1", 0), ("40", 0)]),
+        ] {
+            for (item, orders) in items {
+                let composite = format!("{contract}-{item}");
+                // (the filters before the item, the item, whether the
+                // legacy leg takes the network of the contract)
+                for (filters, item_id, scoped) in [
+                    (
+                        vec![("network", "MATIC"), ("contractAddress", contract.as_str())],
+                        item,
+                        false,
+                    ),
+                    (
+                        vec![
+                            ("network", "ETHEREUM"),
+                            ("contractAddress", contract.as_str()),
+                        ],
+                        item,
+                        false,
+                    ),
+                    (vec![("contractAddress", contract.as_str())], item, false),
+                    (vec![], composite.as_str(), false),
+                    (vec![], composite.as_str(), true),
+                ] {
+                    for status in [None, Some("open"), Some("sold"), Some("transferred")] {
+                        for sort in ["recently_listed", "issued_id_asc"] {
+                            let mut query = filters.clone();
+                            query.extend(status.map(|s| ("status", s)));
+                            query.push(("sortBy", sort));
+                            query.push(("itemId", item_id));
+                            let query = pairs(&query);
+                            let mut f = parse_filters(&query).unwrap();
+                            // The land joins of the statement before: a
+                            // read that could answer an open LAND order.
+                            let old_land = f.contract_address.is_none()
+                                && f.network != Some(Network::Matic)
+                                && status != Some("sold");
+                            if scoped {
+                                f = legacy_scope(&mut conn, &served, f, Utc::now())
+                                    .await
+                                    .unwrap();
+                            }
+                            let (new, binds) = book_rows_sql(&served, &f, ALL, false, 0).unwrap();
+                            let (old, old_binds) = old_rows_sql(&served, &query, ALL, old_land);
+                            let found = json_rows(&mut conn, &new, &binds).await;
+                            assert_eq!(
+                                found,
+                                json_rows(&mut conn, &old, &old_binds).await,
+                                "{query:?} scoped={scoped}"
+                            );
+                            // An order is on the network of its collection.
+                            let on_network = match f.network {
+                                Some(Network::Matic) => contract == &polygon,
+                                Some(Network::Ethereum) => contract == &ethereum,
+                                None => true,
+                            };
+                            if status.is_none() {
+                                assert_eq!(
+                                    found.len(),
+                                    if on_network { orders } else { 0 },
+                                    "{query:?} scoped={scoped}"
+                                );
+                            }
+                            *found_by_status.entry(status).or_insert(0) += found.len();
+                        }
+                    }
+                }
+            }
+        }
+        // No status of the comparison is empty.
+        assert!(
+            found_by_status.len() == 4 && found_by_status.values().all(|rows| *rows > 0),
+            "{found_by_status:?}"
+        );
+        drop(conn);
+        own.drop().await;
+    }
+
+    /// The count of an item read on one network is the read's own `FROM`,
+    /// with no second network condition: a constant network brings the
+    /// bitmap of every Ethereum order back. A read on both networks counts
+    /// each network with the constant, which removes the other leg. The
+    /// statements are those the connection prepared for [`book_total`].
+    #[tokio::test]
+    async fn the_count_of_an_item_read_on_one_network_does_not_repeat_the_network() {
+        let Some(own) = crate::market::tests::support::OwnDb::create("orders_item_count").await
+        else {
+            return;
+        };
+        use sqlx::{ConnectOptions as _, Connection as _};
+        let (polygon, ethereum) = seed_item_book(&own.pool, 8).await;
+        let mut settings = super::super::Settings::for_tests();
+        settings.market.indexes.chain_id_ethereum = ChainNet::Ethereum.chain_id();
+        settings.market.indexes.chain_id_matic = ChainNet::Matic.chain_id();
+        let state = MarketplaceState::new(
+            own.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            settings,
+        );
+        let book = served(&state);
+        let unplaced = format!("0x{:040x}-0", 999);
+        let on_polygon = format!("{polygon}-7");
+        for (query, scoped, orders, constants) in [
+            (
+                vec![
+                    ("network", "MATIC"),
+                    ("contractAddress", polygon.as_str()),
+                    ("itemId", "7"),
+                ],
+                false,
+                8,
+                vec![],
+            ),
+            (
+                vec![
+                    ("network", "ETHEREUM"),
+                    ("contractAddress", ethereum.as_str()),
+                    ("itemId", "0"),
+                ],
+                false,
+                4,
+                vec![],
+            ),
+            (vec![("itemId", on_polygon.as_str())], true, 8, vec![]),
+            (
+                vec![("itemId", unplaced.as_str())],
+                true,
+                0,
+                vec!["ethereum", "matic"],
+            ),
+        ] {
+            // A connection of its own: it has prepared no other count.
+            let mut conn = own.pool.connect_options().connect().await.unwrap();
+            let mut f = parse_filters(&pairs(&query)).unwrap();
+            if scoped {
+                f = legacy_scope(&mut conn, &book, f, Utc::now()).await.unwrap();
+            }
+            assert_eq!(f.network.is_none(), !constants.is_empty(), "{query:?}");
+            let total = book_total(&mut conn, &state, &f, 1000, false, 0)
+                .await
+                .unwrap();
+            assert_eq!(total, orders, "{query:?}");
+            let mut counts: Vec<String> = sqlx::query_scalar(
+                "SELECT statement FROM pg_prepared_statements WHERE statement LIKE 'SELECT count(*) FROM (SELECT 1 FROM %'",
+            )
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+            counts.sort();
+            let (from, _) = book_from(&book, &f, 0, false).unwrap();
+            let mut expected: Vec<String> = if constants.is_empty() {
+                vec![format!(
+                    "SELECT count(*) FROM (SELECT 1 {from} LIMIT 1000) x"
+                )]
+            } else {
+                constants
+                    .iter()
+                    .map(|network| {
+                        format!(
+                            "SELECT count(*) FROM (SELECT 1 {from} AND o.network = '{network}' LIMIT 1000) x"
+                        )
+                    })
+                    .collect()
+            };
+            expected.sort();
+            assert_eq!(counts, expected, "{query:?}");
+            conn.close().await.unwrap();
+        }
+        own.drop().await;
+    }
+
+    /// The trade leg's item filter, `u.item_id = $p::numeric` for a
+    /// canonical ID, returns the rows of the comparison it replaces,
+    /// `u.item_id::text = $p`, which only this test keeps. The listings are
+    /// tokens of three items, one of them stored with a leading zero, and
+    /// the requests name the items as plain and composite IDs, canonical or
+    /// not.
+    #[tokio::test]
+    async fn the_trade_item_filter_returns_the_rows_of_the_text_comparison() {
+        use crate::market::chain_walk::ChainNet;
+        let Some(own) = crate::market::tests::support::OwnDb::create("orders_item_trades").await
+        else {
+            return;
+        };
+        let pool = own.pool.clone();
+        crate::market::trade_events::tests::publish_cursors(&pool).await;
+        crate::market::owned_items::test_support::publish(
+            &pool,
+            &[ChainNet::Matic],
+            false,
+            std::time::Duration::ZERO,
+        )
+        .await;
+        let c = "0x00000000000000000000000000000000000000c1";
+        let a = "0x00000000000000000000000000000000000000aa";
+        let marketplace = crate::market::trade_events::marketplaces(ChainNet::Matic)[0].0;
+        // (n, item, issued ID, a zero before the stored token ID)
+        for (n, item, issued, zero) in [
+            (1, 7, 1, ""),
+            (2, 7, 2, ""),
+            (3, 0, 3, ""),
+            (4, 70, 4, ""),
+            (5, 7, 5, "0"),
+        ] {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO shop.trades (id, network, chain_id, signature, hashed_signature, checks, signer, type, expires_at, effective_since, contract, created_at) \
+                 VALUES (md5('t{n}')::uuid, 'MATIC', 137, 's{n}', 'h{n}', '{{}}', '{a}', 'public_nft_order', '2100-01-01', '2000-01-01', '{marketplace}', \
+                         timestamp '2023-01-01' + make_interval(days => {n})); \
+                 INSERT INTO shop.trade_assets (id, trade_id, direction, asset_type, contract_address, extra) \
+                 VALUES (md5('sent{n}')::uuid, md5('t{n}')::uuid, 'sent', 3, '{c}', '0x'), \
+                        (md5('received{n}')::uuid, md5('t{n}')::uuid, 'received', 1, '0xmana', '0x'); \
+                 INSERT INTO shop.trade_assets_erc721 (asset_id, token_id) \
+                 VALUES (md5('sent{n}')::uuid, '{zero}' || ({item}::numeric * {ITEM_ID_SHIFT}::numeric + {issued})::text); \
+                 INSERT INTO shop.trade_assets_erc20 (asset_id, amount) VALUES (md5('received{n}')::uuid, {n}); \
+                 INSERT INTO shop.trade_chain_state (trade_id, network, status, folded_block) VALUES (md5('t{n}')::uuid, 'matic', 'open', 0); \
+                 INSERT INTO shop.nft (network, contract_address, token_id, owner, minted_block, minted_at, transferred_block, transferred_log, transferred_at) \
+                 VALUES ('matic', '{c}', {item}::numeric * {ITEM_ID_SHIFT}::numeric + {issued}, '{a}', 1, 1, 1, 0, 1)"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let now = Utc::now().naive_utc();
+        let rows = async |sql: String, binds: &[String]| -> Vec<serde_json::Value> {
+            let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT to_jsonb(r) FROM ({sql}) r"
+            )))
+            .bind(now)
+            .bind(None::<chrono::NaiveDateTime>);
+            for b in binds {
+                q = q.bind(b);
+            }
+            q.fetch_all(&pool).await.unwrap()
+        };
+        let composite = |item: &str| format!("{c}-{item}");
+        for (item_id, listings) in [
+            ("7".to_string(), 2),
+            ("0".to_string(), 1),
+            ("70".to_string(), 1),
+            ("9".to_string(), 0),
+            ("07".to_string(), 0),
+            ("00".to_string(), 0),
+            ("7.0".to_string(), 0),
+            (composite("7"), 2),
+            (composite("07"), 0),
+        ] {
+            for contract in [None, Some(c)] {
+                let filters: Vec<(&str, &str)> = contract
+                    .map(|c| ("contractAddress", c))
+                    .into_iter()
+                    .collect();
+                let mut query = filters.clone();
+                query.push(("itemId", item_id.as_str()));
+                let new = match trades_filters(&parse_filters(&pairs(&query)).unwrap()) {
+                    Some((extra, binds, network)) => {
+                        assert!(extra.ends_with("::numeric"), "{extra}");
+                        rows(trades_leg_sql(&extra, network.as_deref()), &binds).await
+                    }
+                    None => Vec::new(),
+                };
+                // The comparison before: the text of the item ID against
+                // the ID as the request wrote it, after the other filters.
+                let (extra, mut binds, _) =
+                    trades_filters(&parse_filters(&pairs(&filters)).unwrap()).unwrap();
+                let bare = item_id
+                    .rsplit_once('-')
+                    .map_or(item_id.as_str(), |(_, id)| id);
+                binds.push(bare.to_string());
+                let extra = format!("{extra} AND u.item_id::text = ${}", binds.len() + 2);
+                let old = rows(trades_leg_sql(&extra, None), &binds).await;
+                assert_eq!(new, old, "{item_id} {contract:?}");
+                assert_eq!(new.len(), listings, "{item_id} {contract:?}");
+            }
+        }
+        own.drop().await;
+    }
+
+    /// A composite `itemId` returns its orders in the order of the sort: on
+    /// the one network of its contract, where the statement is that
+    /// network's arm, and for a contract on both networks, where each
+    /// network is a leg and the orders of the two legs interleave on every
+    /// sort key. The pages are 1, 5 and 1,000 orders, at the start and past
+    /// a skip of 3 (the route reads `skip + first` rows and skips itself).
+    #[tokio::test]
+    async fn a_composite_item_read_keeps_the_order_of_the_sort() {
+        let Some(own) = crate::market::tests::support::OwnDb::create("orders_item_order").await
+        else {
+            return;
+        };
+        let (polygon, both) = seed_item_book(&own.pool, 8).await;
+        // The seeded Ethereum collection becomes a Polygon collection too.
+        // Its Ethereum orders of item 0 hold the even tokens 2 to 8, and the
+        // Polygon orders of item 0 the odd tokens 1 to 9, with the times and
+        // prices in the same alternation. Item 1 holds orders on both
+        // networks too.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO shop.collections (network, contract_address, chain_id, name, creator, owner, urn, is_completed, \
+                 is_approved, is_editable, created_at, updated_at, reviewed_at, mirrored_at) \
+             VALUES ('matic', '{both}', 137, 'Both', '0xaa', '0xaa', 'urn:decentraland:matic:collections-v2:{both}', \
+                     true, true, false, 0, 0, 0, now()); \
+             INSERT INTO shop.legacy_order (network, marketplace_address, order_id, contract_address, token_id, seller, price, \
+                 expires_at, status, created_block, created_log, created_at, updated_block, updated_log, updated_at) \
+             SELECT 'matic', '0xdd', 'both-' || item || '-' || g, '{both}', item::numeric * {ITEM_ID_SHIFT}::numeric + g, '0xaa', \
+                    1000 + g, 4102444800000, 'open', g, 0, 1600000000 + g, g, 0, 1600000000 + g \
+             FROM generate_series(0, 1) item, generate_series(1, 9, 2) g; \
+             INSERT INTO shop.nft (network, contract_address, token_id, owner, minted_block, minted_at, \
+                 transferred_block, transferred_log, transferred_at) \
+             SELECT network, contract_address, token_id, seller, 1, 1, 1, 0, 1 \
+             FROM shop.legacy_order WHERE network = 'matic' AND contract_address = '{both}'"
+        )))
+        .execute(&own.pool)
+        .await
+        .unwrap();
+        let served = bench_served();
+        let mut conn = own.pool.acquire().await.unwrap();
+        let number = |row: &serde_json::Value, column: &str| {
+            let value = &row[column];
+            let text = value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+            alloy_primitives::U256::from_str_radix(&text, 10).unwrap()
+        };
+        for (contract, networks, orders) in [
+            (&polygon, vec!["MATIC"], 80),
+            (&both, vec!["ETHEREUM", "MATIC"], 9),
+        ] {
+            for (sort, column, descending) in [
+                ("recently_listed", "created_at", true),
+                ("oldest", "created_at", false),
+                ("recently_updated", "updated_at", true),
+                ("cheapest", "price", false),
+                ("issued_id_asc", "token_id", false),
+                ("issued_id_desc", "token_id", true),
+            ] {
+                // The orders of each network's arm, sorted here.
+                let mut expected = Vec::new();
+                for network in &networks {
+                    let f = parse_filters(&pairs(&[
+                        ("network", *network),
+                        ("contractAddress", contract.as_str()),
+                        ("itemId", "0"),
+                        ("sortBy", sort),
+                    ]))
+                    .unwrap();
+                    let (sql, binds) = book_rows_sql(&served, &f, 1_000_000, false, 0).unwrap();
+                    expected.extend(json_rows(&mut conn, &sql, &binds).await);
+                }
+                expected.sort_by(|a, b| {
+                    let (x, y) = (number(a, column), number(b, column));
+                    let key = if descending { y.cmp(&x) } else { x.cmp(&y) };
+                    key.then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+                });
+                assert_eq!(expected.len(), orders, "{contract} {sort}");
+                let composite = format!("{contract}-0");
+                let f = parse_filters(&pairs(&[("itemId", composite.as_str()), ("sortBy", sort)]))
+                    .unwrap();
+                let f = legacy_scope(&mut conn, &served, f, Utc::now())
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    f.network,
+                    (networks.len() == 1).then_some(Network::Matic),
+                    "{contract}"
+                );
+                for skip in [0_usize, 3] {
+                    for first in [1_usize, 5, 1000] {
+                        let window = i64::try_from(skip + first).unwrap();
+                        let (sql, binds) = book_rows_sql(&served, &f, window, false, 0).unwrap();
+                        let found = json_rows(&mut conn, &sql, &binds).await;
+                        let page = |rows: &[serde_json::Value]| -> Vec<serde_json::Value> {
+                            rows.iter().skip(skip).take(first).cloned().collect()
+                        };
+                        assert_eq!(
+                            page(&found),
+                            page(&expected),
+                            "{contract} {sort} skip={skip} first={first}"
+                        );
+                    }
+                }
+            }
+        }
+        drop(conn);
+        own.drop().await;
+    }
+
+    /// The plans of the item filter over a seeded book: the statement this
+    /// module emits against the statement it emitted before (one predicate
+    /// over both networks, `div()` on the token, the land joins). It prints
+    /// the shared buffers and the indexes of both plans. A composite
+    /// `itemId` is read as the route reads it, on the network of its
+    /// contract ([`legacy_scope`]). It fails unless both statements return
+    /// the same rows in the same order, and unless a Polygon read seeks the
+    /// item's `token_id` range of `legacy_order_token_idx` alone and reads
+    /// fewer buffers (in token ID order: not more, and a page of 1 walks
+    /// the range), and an Ethereum read scans no `legacy_order_pkey`. For a
+    /// small page in a time or price order it also prints the plan with the
+    /// plain sort keys.
+    ///
+    /// Run it from `services/catalyst`, with `CATALYST_TEST_DATABASE_URL`
+    /// set as for `make catalyst-test`:
+    /// `cargo test -p catalyst-shop --lib -- --ignored --nocapture market::orders::tests::item_filter_plans_benchmark`
+    #[tokio::test]
+    #[ignore = "benchmark"]
+    async fn item_filter_plans_benchmark() {
+        let own = crate::market::tests::support::OwnDb::create("orders_item_bench")
+            .await
+            .expect("the benchmark needs a database: set CATALYST_TEST_DATABASE_URL");
+        let (polygon, ethereum) = seed_item_book(&own.pool, 1000).await;
+        let served = bench_served();
+        let composite = |contract: &str, item: u32| vec![("itemId", format!("{contract}-{item}"))];
+        let on_network = |network: &'static str, contract: &str, item: u32| {
+            vec![
+                ("network", network.to_string()),
+                ("contractAddress", contract.to_string()),
+                ("itemId", item.to_string()),
+            ]
+        };
+        let sorted = |mut query: Vec<(&'static str, String)>, sort: &str| {
+            query.insert(0, ("sortBy", sort.to_string()));
+            query
+        };
+        const ALL: i64 = 1_000_000;
+        let mut conn = own.pool.acquire().await.unwrap();
+        // (case, query with the item filter last, page size, orders of the
+        // item, whether the read is a Polygon range)
+        for (case, query, first, orders, range) in [
+            (
+                "composite itemId, no network, item with no order",
+                composite(&polygon, 40),
+                1000,
+                0,
+                true,
+            ),
+            (
+                "composite itemId, no network, item with 1,000 orders",
+                composite(&polygon, 7),
+                1000,
+                1000,
+                true,
+            ),
+            (
+                "composite itemId, no network, item with 10,000 orders",
+                composite(&polygon, 0),
+                1000,
+                10_000,
+                true,
+            ),
+            (
+                "Polygon network, item with no order",
+                on_network("MATIC", &polygon, 40),
+                1000,
+                0,
+                true,
+            ),
+            (
+                "Polygon network, item with 1,000 orders",
+                on_network("MATIC", &polygon, 7),
+                1000,
+                1000,
+                true,
+            ),
+            (
+                "Polygon network, item with 10,000 orders",
+                on_network("MATIC", &polygon, 0),
+                1000,
+                10_000,
+                true,
+            ),
+            (
+                "Polygon network, item with 10,000 orders, oldest first, page of 1",
+                sorted(on_network("MATIC", &polygon, 0), "oldest"),
+                1,
+                10_000,
+                true,
+            ),
+            (
+                "Polygon network, item with 10,000 orders, newest first, page of 1",
+                on_network("MATIC", &polygon, 0),
+                1,
+                10_000,
+                true,
+            ),
+            (
+                "Polygon network, item with 10,000 orders, newest first, page of 5",
+                on_network("MATIC", &polygon, 0),
+                5,
+                10_000,
+                true,
+            ),
+            (
+                "composite itemId, no network, item with 10,000 orders, oldest first, page of 1",
+                sorted(composite(&polygon, 0), "oldest"),
+                1,
+                10_000,
+                true,
+            ),
+            (
+                "composite itemId, no network, first item (10,000 orders), token ID order, page of 1",
+                sorted(composite(&polygon, 0), "issued_id_asc"),
+                1,
+                10_000,
+                true,
+            ),
+            (
+                "composite itemId, no network, later item (1,000 orders), token ID order, page of 1",
+                sorted(composite(&polygon, 7), "issued_id_asc"),
+                1,
+                1000,
+                true,
+            ),
+            (
+                "composite itemId, no network, later item (1,000 orders), highest token ID first, page of 1",
+                sorted(composite(&polygon, 7), "issued_id_desc"),
+                1,
+                1000,
+                true,
+            ),
+            (
+                "Polygon network, first item (10,000 orders), token ID order, page of 1",
+                sorted(on_network("MATIC", &polygon, 0), "issued_id_asc"),
+                1,
+                10_000,
+                true,
+            ),
+            (
+                "Polygon network, later item (1,000 orders), token ID order, page of 1",
+                sorted(on_network("MATIC", &polygon, 7), "issued_id_asc"),
+                1,
+                1000,
+                true,
+            ),
+            (
+                "composite itemId, no network, Ethereum collection, item with 500 orders",
+                composite(&ethereum, 0),
+                1000,
+                500,
+                false,
+            ),
+            (
+                "Ethereum network, item with 500 orders",
+                on_network("ETHEREUM", &ethereum, 0),
+                1000,
+                500,
+                false,
+            ),
+        ] {
+            let query: Vec<(String, String)> = query
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect();
+            let f = parse_filters(&query).unwrap();
+            // The route joined the land rights unless the network was
+            // Polygon. An item read joins none now.
+            let old_land = f.network != Some(Network::Matic);
+            // The legacy leg of a composite read is on the network of its
+            // contract.
+            let scoped = legacy_scope(&mut conn, &served, f.clone(), Utc::now())
+                .await
+                .unwrap();
+            let statements = |first: i64| {
+                let (new, binds) = book_rows_sql(&served, &scoped, first, false, 0).unwrap();
+                let (old, old_binds) = old_rows_sql(&served, &query, first, old_land);
+                (old, old_binds, new, binds)
+            };
+            let (old, old_binds, new, binds) = statements(first);
+            let (old_plan, old_buffers, old_indexes) = explain(&mut conn, &old, &old_binds).await;
+            let (new_plan, new_buffers, new_indexes) = explain(&mut conn, &new, &binds).await;
+            let tenths = (old_buffers * 10 + new_buffers / 2) / new_buffers.max(1);
+            println!(
+                "{case}: old {old_buffers} buffers {old_indexes:?}, new {new_buffers} buffers {new_indexes:?}, ratio {}.{}",
+                tenths / 10,
+                tenths % 10
+            );
+            // The token ID order keeps its column: the item's range holds it.
+            let token_order = book_order_by(f.sort_by, true) == book_order_by(f.sort_by, false);
+            if first < 1000 && !token_order {
+                let plain = new.replace(
+                    &book_order_by(f.sort_by, true),
+                    &book_order_by(f.sort_by, false),
+                );
+                assert_ne!(plain, new, "{case}");
+                let (_, buffers, indexes) = explain(&mut conn, &plain, &binds).await;
+                println!("    with the plain sort keys: {buffers} buffers {indexes:?}");
+            }
+            if range {
+                assert!(
+                    seeks_item_range(&new_plan) && new_indexes == ["legacy_order_token_idx"],
+                    "{case}: {}",
+                    new_plan.join("\n")
+                );
+                // In token ID order the old statement walked the contract
+                // and stopped at the page, which the first item fills at
+                // once: there the new read is not a gain, and not a loss.
+                assert!(
+                    new_buffers < old_buffers || (token_order && new_buffers == old_buffers),
+                    "{case}: old plan\n{}\nnew plan\n{}",
+                    old_plan.join("\n"),
+                    new_plan.join("\n")
+                );
+                assert!(
+                    !(token_order && first == 1) || walks_in_token_order(&new_plan),
+                    "{case}: {}",
+                    new_plan.join("\n")
+                );
+            } else {
+                // An Ethereum read finds its orders by the contract alone.
+                assert!(
+                    !new_indexes.iter().any(|index| index == "legacy_order_pkey"),
+                    "{case}: {}",
+                    new_plan.join("\n")
+                );
+            }
+            let (old, old_binds, new, binds) = statements(ALL);
+            let found = json_rows(&mut conn, &new, &binds).await;
+            assert_eq!(found.len(), orders, "{case}");
+            assert_eq!(
+                found,
+                json_rows(&mut conn, &old, &old_binds).await,
+                "{case}"
+            );
+        }
+        drop(conn);
+        own.drop().await;
+    }
+
+    /// A read joins the land rights only when it can answer an open LAND or
+    /// Estate order. An item read cannot.
+    #[tokio::test]
+    async fn an_item_read_joins_no_land_rights() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://postgres@127.0.0.1:1/unused")
+            .unwrap();
+        let mut settings = super::super::Settings::for_tests();
+        settings.market.indexes.chain_id_ethereum = ChainNet::Ethereum.chain_id();
+        settings.market.indexes.chain_id_matic = ChainNet::Matic.chain_id();
+        let state = MarketplaceState::new(pool, crate::http::Outbound::for_tests(), settings);
+        let land = served(&state).land;
+        assert!(!land.is_empty());
+        for (query, joins) in [
+            (vec![], true),
+            (vec![("contractAddress", land.as_str())], true),
+            (vec![("network", "ETHEREUM")], true),
+            (vec![("network", "MATIC")], false),
+            (vec![("status", "sold")], false),
+            (vec![("itemId", "0xc-1")], false),
+            (vec![("network", "ETHEREUM"), ("itemId", "0xc-1")], false),
+            (
+                vec![("contractAddress", land.as_str()), ("itemId", "1")],
+                false,
+            ),
+        ] {
+            let f = parse_filters(&pairs(&query)).unwrap();
+            assert_eq!(reads_land(&state, &f), joins, "{query:?}");
         }
     }
 

@@ -1,0 +1,31 @@
+[package]
+name = "dcl-satellite-tiles"
+version = "0.1.0"
+edition = "2021"
+description = "Satellite map tiles: the tile paths taken and the Basis KTX2 to JPEG conversion, shared by the Explorer engine and the catalyst node"
+publish = false
+# A member of the catalyst workspace that inherits nothing from it: the Explorer workspace builds it too, from library/
+# alone. Its dependencies and lints are spelled out here; tooling/dev-regressions.py checks the basisu pin.
+workspace = "../../services/catalyst"
+
+[dependencies]
+basisu = { path = "../vendor/basisu", version = "=0.1.0" }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+
+# The catalyst workspace's lints.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"

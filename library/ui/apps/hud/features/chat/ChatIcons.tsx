@@ -11,6 +11,17 @@ export function KebabDots(): React.JSX.Element {
   )
 }
 
+/** A message's options button. */
+export function MessageDots(): React.JSX.Element {
+  return (
+    <svg viewBox="0 0 13 48" width="4" height="14.8" aria-hidden="true" fill="currentColor">
+      <circle cx="6.5" cy="6.5" r="6.5" />
+      <circle cx="6.5" cy="24" r="6.5" />
+      <circle cx="6.5" cy="41.5" r="6.5" />
+    </svg>
+  )
+}
+
 /** Wider than tall: about 19x17 drawn. */
 export function HeartIcon(): React.JSX.Element {
   return (

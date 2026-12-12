@@ -39,6 +39,28 @@
     margin-inline-start: auto;
   }
 
+  @media (max-width: 767px) {
+    .trigger[data-icon-on-mobile] {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding-inline: var(--dcl-space-8);
+    }
+
+    .trigger[data-icon-on-mobile] .triggerChevron {
+      display: none;
+    }
+
+    .trigger[data-icon-on-mobile] > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
   .trigger:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 3px;
@@ -46,8 +68,11 @@
 
   .popover {
     position: absolute;
-    z-index: 1;
-    inset: calc(100% + var(--dcl-space-8)) auto auto 0;
+    /* The Dropdown list's layer: above the page's positioned content, such as card actions below the trigger. */
+    z-index: 10;
+    /* The shift, set on open, moves the picker back inside the viewport when the trigger is too close to an edge
+       for it. An offset rather than a transform, so that the page's scrollable width follows the moved box. */
+    inset: calc(100% + var(--dcl-space-8)) auto auto var(--date-range-shift, 0px);
   }
 
   .picker {
@@ -133,6 +158,12 @@
     row-gap: var(--dcl-space-8);
   }
 
+  /* The grid's rows and cells are for assistive technology; the days stay the grid's items. */
+  .week,
+  .cell {
+    display: contents;
+  }
+
   .weekday {
     display: grid;
     min-height: var(--dcl-space-32);
@@ -210,6 +241,10 @@
 
   .picker[data-compact] .footer > span {
     flex-basis: 100%;
+  }
+
+  .picker[data-compact] .footer {
+    padding-inline: var(--dcl-space-16);
   }
 
   .picker[data-compact] .footer > button {

@@ -1,0 +1,13 @@
+/* An address keeps its case: the shared Button sets its label in capitals. */
+.address {
+  text-transform: none;
+}
+
+/* The connected wallet's dot. */
+.dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--dcl-radius-full);
+  background: var(--dcl-system-green);
+}

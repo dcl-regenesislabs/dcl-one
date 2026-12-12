@@ -81,6 +81,29 @@
       row-gap: 2px;
     }
   }
+  /* Figma `price` (4731:86210) sizes: the mark and the figure 4px apart in Text/Primary, the figure in body/sm-strong,
+     body/md-strong or heading/4. */
+  .credits[data-size],
+  .mana[data-size] {
+    gap: var(--dcl-space-4);
+    color: var(--dcl-text-primary);
+    font-family: 'Inter', sans-serif;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+  .credits[data-size='sm'],
+  .mana[data-size='sm'] {
+    font-size: var(--dcl-font-size-body-sm-strong);
+  }
+  .credits[data-size='md'],
+  .mana[data-size='md'] {
+    font-size: var(--dcl-font-size-body-md-strong);
+  }
+  .credits[data-size='lg'],
+  .mana[data-size='lg'] {
+    font-size: var(--dcl-font-size-heading-4);
+    line-height: 1.25;
+  }
   .unit {
     position: absolute;
     width: 1px;

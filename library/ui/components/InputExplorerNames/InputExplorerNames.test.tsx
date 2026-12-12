@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -29,6 +29,13 @@ describe('when InputExplorerNames takes the hud appearance', () => {
   it('should prefer an aria-label the caller passes', () => {
     render(<InputExplorerNames appearance="hud" label="Name" aria-label="Find debug controls" />)
     expect(screen.getByRole('textbox', { name: 'Find debug controls' })).toBeInTheDocument()
+  })
+
+  it('should mark the control size, the box and type of the Dropdown control', () => {
+    render(<InputExplorerNames appearance="hud" label="Profession" variant="light" fieldSize="control" />)
+    const field = screen.getByRole('textbox', { name: 'Profession' })
+    expect(field.className).toMatch(/hudControl/)
+    expect(field.className).not.toMatch(/hudLarge/)
   })
 
   it('should mark the light variant, the large size and an invalid value', () => {
@@ -108,7 +115,82 @@ describe('when InputExplorerNames names the default appearance', () => {
   })
 })
 
+describe('when InputExplorerNames is the input-white field', () => {
+  it('should show its title above the field, inside the outline that draws its rings', () => {
+    const { container } = render(<InputExplorerNames label="Community name" placeholder="Write here" />)
+    const title = screen.getByText('Community name')
+    expect(title).not.toHaveAttribute('data-hidden')
+    const field = screen.getByRole('textbox', { name: 'Community name' })
+    expect(field).toHaveAttribute('placeholder', 'Write here')
+    expect(field.parentElement?.parentElement?.className).toMatch(/outline/)
+    expect(container.firstElementChild).toHaveAttribute('data-surface', 'explorer')
+  })
+
+  it('should hide the title when the caller asks, keeping it as the name', () => {
+    render(<InputExplorerNames label="Name" labelHidden />)
+    expect(screen.getByText('Name')).toHaveAttribute('data-hidden', 'true')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeInTheDocument()
+  })
+})
+
+describe('when InputExplorerNames is the textarea-white field', () => {
+  it('should render a labelled, described textarea four rows tall with its grip', () => {
+    const { container } = render(
+      <InputExplorerNames multiline label="Description" description="Tell everyone" placeholder="Write here" />
+    )
+    const area = screen.getByRole('textbox', { name: 'Description' })
+    expect(area.tagName).toBe('TEXTAREA')
+    expect(area).toHaveAttribute('rows', '4')
+    expect(area).toHaveAccessibleDescription('Tell everyone')
+    expect(container.querySelector('[class*="grip"]')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('should take elements as its subtitle and describe the field with them', () => {
+    render(
+      <InputExplorerNames
+        multiline
+        label="Description"
+        description={
+          <span>
+            Tell <b>everyone</b>
+          </span>
+        }
+      />
+    )
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveAccessibleDescription('Tell everyone')
+  })
+
+  it('should pass native props and its ref, and describe an error', async () => {
+    const ref = createRef<HTMLTextAreaElement>()
+    const onChange = vi.fn()
+    render(<InputExplorerNames multiline label="About" maxLength={3} ref={ref} onChange={onChange} error="Add a description" />)
+    const area = screen.getByRole('textbox', { name: 'About' })
+    expect(ref.current).toBe(area)
+    await userEvent.type(area, 'abcd')
+    expect(area).toHaveValue('abc')
+    expect(onChange).toHaveBeenCalledTimes(3)
+    expect(area).toHaveAttribute('aria-invalid', 'true')
+    expect(area).toHaveAccessibleDescription('Add a description')
+  })
+
+  it('should drag the field taller from its grip', () => {
+    const { container } = render(<InputExplorerNames multiline label="About" />)
+    const area = screen.getByRole('textbox', { name: 'About' }) as HTMLTextAreaElement
+    const grip = container.querySelector('[class*="grip"]') as HTMLElement
+    Object.defineProperty(area, 'offsetHeight', { configurable: true, value: 96 })
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientY: 100 })
+    fireEvent.pointerMove(grip, { pointerId: 1, clientY: 140 })
+    fireEvent.pointerUp(grip, { pointerId: 1 })
+    expect(area.style.height).toBe('136px')
+  })
+})
+
 describe('when the hud InputExplorerNames is multiline', () => {
+  it('should mark the control size on the textarea', () => {
+    render(<InputExplorerNames appearance="hud" multiline label="About me" variant="light" fieldSize="control" />)
+    expect(screen.getByRole('textbox', { name: 'About me' }).className).toMatch(/hudAreaControl/)
+  })
+
   it('should render a textarea alone, four rows tall by default, with its variant and class', () => {
     const { container } = render(
       <InputExplorerNames appearance="hud" multiline label="About me" variant="light" className="mine" />

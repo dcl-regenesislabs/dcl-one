@@ -122,6 +122,8 @@ pub struct States {
     pub signatures: Arc<rentals::State>,
     /// The MANA purchase quotes, actions and executions (`mana`).
     pub mana: Arc<mana::State>,
+    /// The campaign banners' images in the blob store (`campaigns::images`).
+    pub campaign_images: Arc<campaigns::images::ImageState>,
 }
 
 /// The canonical `/shop-api` tree ([`paths`]; `library/shop/api/endpoints.ts`
@@ -144,6 +146,7 @@ pub fn router(states: States) -> Router {
         .merge(mana::shop_router(states.mana))
         .merge(outfits::shop_router(states.outfits))
         .merge(subscriptions::shop_router(states.subscriptions))
+        .merge(campaigns::images::shop_router(states.campaign_images))
         .merge(pending_router())
 }
 

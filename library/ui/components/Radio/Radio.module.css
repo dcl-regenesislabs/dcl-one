@@ -129,8 +129,111 @@
     outline-offset: 2px;
   }
 
+  /* look=check: Checkbox's box and check, bound to the same tokens as Checkbox.module.css (its style=outline and
+     style=filled boxes, each size and state), worn by the radio. The halo and the focus ring stay the radio's.
+     PaymentOption.module.css sets --radio-target, --radio-box, --radio-glyph and --radio-radius on its control below
+     600px, for the design's mobile checkbox, and resets the control's coarse-pointer min-width and min-height: a
+     rename of any of these changes that row's checkbox. */
+  .root[data-look='check'] {
+    --radio-box: 20px;
+    --radio-glyph: 16px;
+    --radio-radius: var(--dcl-radius-xs);
+    --radio-box-fill: transparent;
+    --radio-box-border: var(--dcl-transparencies-white-40);
+    --radio-mark: var(--dcl-icon-default);
+  }
+
+  .root[data-look='check'][data-size='sm'] {
+    --radio-box: 16px;
+    --radio-glyph: 12px;
+    --radio-radius: 4px;
+  }
+
+  .root[data-look='check'][data-size='lg'] {
+    --radio-box: 24px;
+    --radio-glyph: 20px;
+  }
+
+  .box {
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--radio-box);
+    height: var(--radio-box);
+    border-radius: var(--radio-radius);
+    box-shadow: inset 0 0 0 1.5px var(--radio-box-border);
+    background: var(--radio-box-fill);
+    color: var(--radio-mark);
+    pointer-events: none;
+  }
+
+  .check {
+    display: none;
+    flex: none;
+    width: var(--radio-glyph);
+    height: var(--radio-glyph);
+  }
+
+  .input:checked ~ .box .check {
+    display: block;
+  }
+
+  .input:checked ~ .box {
+    --radio-box-fill: var(--dcl-action-primary);
+    --radio-box-border: var(--dcl-action-primary);
+  }
+
+  .root[data-look='check'][data-variant='filled'] {
+    --radio-box-fill: var(--dcl-neutrals-snow);
+    --radio-box-border: var(--dcl-neutrals-gray);
+    --radio-mark: var(--dcl-action-primary);
+  }
+
+  .root[data-look='check'][data-variant='filled'] .input:checked ~ .box {
+    --radio-box-fill: var(--dcl-neutrals-snow);
+    --radio-box-border: var(--dcl-neutrals-gray);
+  }
+
+  @media (hover: hover) {
+    .root[data-look='check']:not([data-variant='filled']):hover .input:not(:disabled, :checked) ~ .box {
+      --radio-box-border: var(--dcl-transparencies-white-60);
+    }
+
+    .root[data-look='check']:not([data-variant='filled']):hover .input:checked:not(:disabled) ~ .box {
+      --radio-box-fill: var(--dcl-action-primary-hover);
+      --radio-box-border: var(--dcl-action-primary-hover);
+    }
+  }
+
+  .root[data-look='check']:not([data-variant='filled']) .input:active:checked:not(:disabled) ~ .box {
+    --radio-box-fill: var(--dcl-action-primary-pressed);
+    --radio-box-border: var(--dcl-action-primary-pressed);
+  }
+
+  .root[data-look='check'][data-variant='filled'] .input:active:not(:disabled) ~ .box {
+    --radio-box-fill: var(--dcl-neutrals-gray);
+    --radio-box-border: var(--dcl-neutrals-gray);
+  }
+
+  .root[data-look='check'] .input:disabled ~ .box {
+    --radio-box-border: var(--dcl-action-disabled);
+    --radio-mark: var(--dcl-text-disabled);
+  }
+
+  .root[data-look='check'] .input:disabled:checked ~ .box {
+    --radio-box-fill: var(--dcl-action-disabled);
+  }
+
+  .root[data-look='check'][data-variant='filled'] .input:disabled ~ .box {
+    --radio-box-fill: var(--dcl-action-disabled);
+    --radio-box-border: var(--dcl-neutrals-gray);
+  }
+
   @media (forced-colors: active) {
     .ring,
+    .box,
     .halo {
       display: none;
     }

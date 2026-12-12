@@ -1,4 +1,6 @@
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, fireEvent, render } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -242,5 +244,22 @@ describe('ScrollThumb', () => {
     scroller.scrollTop = 300
     expect(() => fireEvent.scroll(scroller)).not.toThrow()
     expect(thumb.style.transform).toBe('translateY(0px)')
+  })
+})
+
+describe('ScrollThumb stylesheet', () => {
+  // A bundle can carry this stylesheet again after a host's, so its default inset must lose to any host class.
+  const css = readFileSync(join(process.cwd(), 'components/ScrollThumb/ScrollThumb.module.css'), 'utf8')
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {`)
+    return start < 0 ? '' : css.slice(start, css.indexOf('}', start))
+  }
+
+  it('should keep the default top and bottom inset out of the class selector', () => {
+    expect(block('.root')).not.toMatch(/\b(top|bottom)\s*:/)
+  })
+
+  it('should give the default inset no specificity', () => {
+    expect(block(':where(.root)')).toMatch(/top: 0;[\s\S]*bottom: 0;/)
   })
 })

@@ -1,10 +1,42 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { baseMeshHidden, computeHiding, fetchEntities, representationHashes } from "./outfit";
+import { baseMeshHidden, computeHiding, fetchEntities, representationHashes, resolveOutfit } from "./outfit";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+const baseAvatar = "urn:decentraland:off-chain:base-avatars:";
+
+test("a legacy profile resolves the same outfit as a profile with current content pointers", async () => {
+  const names = ["green_hoodie", "brown_pants", "sneakers", "casual_hair_01", "eyes_00", "eyebrows_00", "mouth_00", "beard"];
+  const canonical = names.map(name => baseAvatar + name);
+  const profile = (wearables: string[]) => ({
+    ok: true,
+    json: async () => ({ avatars: [{ avatar: { bodyShape: baseAvatar + "BaseMale", wearables } }] }),
+  });
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(profile([...names.map(name => "dcl://base-avatars/" + name), canonical[0]!]))
+    .mockResolvedValueOnce(profile(canonical)));
+  const invite = await resolveOutfit("https://profile.test", { profile: "legacy" });
+  const download = await resolveOutfit("https://profile.test", { profile: "current" });
+  expect(invite.wearables).toEqual(canonical);
+  expect(invite).toEqual(download);
+});
+
+test("a missing saved outfit falls back to its profile and leaves unknown pointers unresolved", async () => {
+  const invalid = ["dcl://base-avatars/", "dcl://base-avatars/bad/path", "dcl://base-avatars/%ZZ"];
+  const token = "urn:decentraland:matic:collections-v2:0xabc:1";
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce({ ok: false, status: 404 })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ avatars: [{ avatar: { wearables: ["dcl://base-avatars/eyes_00", token + ":123", ...invalid] } }] }),
+    }));
+  const result = await resolveOutfit("https://profile.test", { outfit: { address: "missing" }, profile: "fallback" });
+  expect(result.bodyShape).toBe(baseAvatar + "BaseMale");
+  expect(result.wearables).toEqual([baseAvatar + "eyes_00", token, ...invalid]);
 });
 
 test("a stalled entity request times out and is evicted so retry fetches fresh metadata", async () => {

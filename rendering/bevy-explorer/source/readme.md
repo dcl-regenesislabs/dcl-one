@@ -152,7 +152,7 @@ cargo build --release --bin headless --no-default-features --features headless,l
 
 `cargo run --release --bin decentra-bevy -- --help` lists every flag with its description.
 
-The launch parameters shared with the web build — realm, spawn parcel, ui scene, portables, preview, editor, content server, pulse server, imposter source, base domain, fps logging, gpu bytes per frame — are declared once, in `crates/system_api_types/src/launch_options.rs`: each field is the native `--flag`, the `engine_run` options key and the entry-url query param, and the react page's parameter table is generated from it. Which of those a link may set without a warning is the page's own policy (`react-web/src/lib/launchGate.ts`). Native-only flags (rendering, imposters, debug, the `--builtin-*` ui pieces) live on `DecentralandArguments` in `src/lib.rs`.
+The launch parameters shared with the web build — realm, spawn parcel, ui scene, portables, preview, editor, content server, pulse server, imposter source, base domain, fps logging, gpu bytes per frame — are declared once, in `crates/system_api_types/src/launch_options.rs`: each field is the native `--flag`, the `engine_run` options key and the entry-url query param, and the react page's parameter table is generated from it. Which of those a link may set without a warning is the page's own policy (`react-web/src/lib/launchGate.ts`), less the exact values the player told the gate to always allow (`library/explorer-core/lib/launchAllowed.ts`). The realm is one of them: a realm that is not Decentraland's or the deployment's own stops on the launch gate, on web before the engine loads and natively with the world held on the home realm (`crates/common/src/trusted_realm.rs`, `library/explorer-core/lib/trustedRealm.ts`; [Running](../docs/guidelines/running.md#native)). Native-only flags (rendering, imposters, debug, the `--builtin-*` ui pieces) live on `DecentralandArguments` in `src/lib.rs`.
 
 ### Bevy variants (prototype)
 
@@ -385,9 +385,10 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   short by `--timeout-frames`. `/debug_pointer [true|false]` (preview only) shows or hides the
   pointer target in the debug overlay and replies JSON with what the pointer targets now: its
   `kind`, `container`, `inPlayerScene`, distances, entries and the `ray`.
-- Scene logs: `/scene_logs [count] [--since seq] [--severity level] [--client]` reads the scene's
-  log lines after a header `latestSeq=N dropped=N source=scene`: pass the last `latestSeq` as
-  `--since` to get only newer lines, `--client` adds the engine's warnings and errors as
+- Scene logs: `/scene_logs [count] [--since seq] [--severity level] [--client] [--all-scenes]`
+  reads the scene's (or every loaded scene's with `--all-scenes`) log lines after a header
+  `latestSeq=N dropped=N source=scene`: pass the last `latestSeq` as `--since` to get only newer
+  lines, `--client` adds the engine's warnings and errors (plus info with `--all-scenes`) as
   `[client:<target>]` (`docs/guidelines/running.md`).
 - Scenes: `/teleport x y [realm] --wait [--timeout-seconds S]` and `/reload --current --wait`
   answer once the parcel's scene runs, shows its content (past tick 5, nothing blocking it) and a
@@ -410,8 +411,9 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   the finished clips reported to scenes; and up to 32 `clips`, each with its `scene` (the base
   parcel), `entity`, `clip`, `state`, `weight`, `speed`, `seekSeconds`, `durationSeconds` and
   `looping`).
-- Movement: `/movement_state` reads the locomotion settings, the last movement step and the
-  height over the ground. `/move_player_to <x> <y> <z> [duration] [--camera-target x y z]
+- Movement: `/movement_state` reads the locomotion settings, the last movement step, the
+  height over the ground and whether walking is toggled on.
+  `/move_player_to <x> <y> <z> [duration] [--camera-target x y z]
   [--avatar-target x y z] [--wait [--timeout-seconds S]]` moves the player as a scene's
   `movePlayerTo` does, aiming the camera and turning the avatar the same way; with `--wait` it
   replies JSON (`position`, `parcel`, `settled`, `settleMs`, `warning`) once the player has landed and is still,

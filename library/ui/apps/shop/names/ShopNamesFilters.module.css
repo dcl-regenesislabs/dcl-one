@@ -1,7 +1,7 @@
-/* filter-names (291px): the categories and the price as ShopFilterSection's filterSection variant, a 1px White 20
-   divider after each, then More filters (the On Sale row with an sm switch, 28x18). In the categories, Wearables and
+/* filter-names (291px), on the shared ShopFilters: the categories and the price as ShopFilterSection's filterSection
+   variant, each closed by its divider, then More filters (the On Sale FilterSwitchRow). In the categories, Wearables and
    Emotes are closed filter-sections that lead to their pages, and the NAMEs row (bold/menu-item, 36px, a 20px icon) is
-   the checked one, on the pressed fill. The price is ShopPriceRange, in MANA. */
+   the checked one, on the pressed fill. The price is PriceRange, in MANA. */
 @layer dcl.components {
   .filters {
     display: flex;
@@ -49,10 +49,11 @@
     margin: var(--dcl-space-8) 0;
   }
 
+  /* The 16px icon space/12 before the label, so Wearables and Emotes start their labels where NAMEs and Lands do. */
   .collapsedTitle {
     display: inline-flex;
     align-items: center;
-    gap: var(--dcl-space-8);
+    gap: var(--dcl-space-12);
   }
 
   .content {
@@ -60,8 +61,6 @@
     flex-direction: column;
     gap: var(--dcl-space-4);
   }
-
-
 
   .item {
     display: flex;
@@ -112,48 +111,11 @@
     outline-offset: -2px;
   }
 
-  /* Each divider ends its section: space/8 under it, then the next section's own space/8. */
-  .divider {
-    width: 100%;
-    height: 1px;
-    margin: 0 0 var(--dcl-space-8);
-    border: 0;
-    background: var(--dcl-transparencies-white-20);
-  }
-
+  /* Between the section's space/12 insets, under its title. */
   .price {
     display: flex;
     flex-direction: column;
     gap: 2px;
-  }
-
-
-
-
-
-
-
-  .problem {
-    margin: var(--dcl-space-4) 0 0;
-    color: var(--dcl-feedback-error);
-    font-size: var(--dcl-font-size-body-xs);
-    line-height: 1.5;
-  }
-
-
-
-
-
-
-
-  /* switch, size sm: a 28x18 track of White 10 (action/primary when on) and a 14px Snow knob. */
-  .switch {
-    --toggle-w: 28px;
-    --toggle-h: 18px;
-    --toggle-pad: 2px;
-    --toggle-off: var(--dcl-transparencies-white-10);
-    --toggle-on: var(--dcl-action-primary);
-    --toggle-knob: var(--dcl-neutrals-snow);
-    --toggle-knob-shadow: none;
+    padding: 0 var(--dcl-space-12);
   }
 }

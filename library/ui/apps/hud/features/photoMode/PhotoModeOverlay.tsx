@@ -3,9 +3,10 @@
 // panel, the storage-full notice, and the capture effect (a white flash, then the photo flying
 // into the Gallery button). The engine owns the camera and the capture; this reads its stream
 // and sends it the buttons. Sizes are reference pixels (1080p canvas) scaled by --ui-scale.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Close, ControlButton, MouseIcon, ScrollIcon } from '../../design'
-import { keyHintFor, useBindingsSnapshot, type BindingsSnapshot } from '../../lib/bindingLabels'
+import { bindingsForAction, isKeyWire, keyHintFor, useBindingsSnapshot, type BindingsSnapshot } from '../../lib/bindingLabels'
+import { releasePointerFocus } from '../../lib/pressedWith'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import type { ActionWire } from '@explorer-core/engine/protocol'
 import type { PhotoModeState } from '../session/useEngineSession'
@@ -25,6 +26,11 @@ const FLY_MS = 500
 
 function key(snap: BindingsSnapshot, action: string | ActionWire, fallback: string): string {
   return keyHintFor(snap, action) ?? fallback
+}
+
+function shootKey(snap: BindingsSnapshot): string {
+  const bound = bindingsForAction(snap, { System: 'TakePhoto' }).find(isKeyWire)
+  return bound === 'Space' ? 'Space bar' : key(snap, 'TakePhoto', 'Space bar')
 }
 
 type Row = { keys?: string[]; icon?: 'mouse' | 'scroll'; text: string }
@@ -73,6 +79,8 @@ export function PhotoModeOverlay({ photoMode, onOpenGallery }: Props): React.JSX
     height: frame.y * viewport.h
   }
   const s = viewport.s
+  const edgeFilter = useId()
+  const iconStyle = { filter: `url(#${CSS.escape(edgeFilter)})` }
 
   // Escape: the dispatcher peels this layer, so nothing underneath closes on the same press.
   useEffect(() => registerCancelLayer(() => setPhotoMode(false, 'shortcut')), [setPhotoMode])
@@ -133,6 +141,13 @@ export function PhotoModeOverlay({ photoMode, onOpenGallery }: Props): React.JSX
       data-hidden={hidden || undefined}
       style={{ '--s': s } as React.CSSProperties}
     >
+      <svg className={styles.filters} width="0" height="0" aria-hidden="true">
+        <filter id={edgeFilter}>
+          <feComponentTransfer>
+            <feFuncA type="gamma" exponent="0.4545" />
+          </feComponentTransfer>
+        </filter>
+      </svg>
       {!hidden && (
         <div className={styles.hud}>
           <div className={styles.mask} style={{ left: 0, top: 0, right: 0, height: frameRect.top }} />
@@ -150,15 +165,15 @@ export function PhotoModeOverlay({ photoMode, onOpenGallery }: Props): React.JSX
           </div>
 
           <ControlButton variant="dark" className={styles.close} aria-label="Close camera" onClick={close}>
-            <Close size={18 * s} strokeWidth={3} />
+            <Close size={20.5 * s} strokeWidth={3} />
           </ControlButton>
 
           <div className={styles.row} style={{ left: frameRect.left, width: frameRect.width, top: bottom }}>
             <button type="button" className={`${styles.button} ${styles.gallery}`} aria-label="Gallery" onClick={openGallery}>
-              <span ref={galleryIcon} className={styles.galleryIcon}>
-                <MaskIcon src={galleryArt} size={28 * s} />
+              <span ref={galleryIcon} className={styles.galleryIcon} style={iconStyle}>
+                <MaskIcon src={galleryArt} width={28 * s} height={29 * s} />
               </span>
-              <span className={styles.label}>
+              <span className={styles.galleryLabel}>
                 Gallery <span className={styles.key}>[{key(snap, 'Gallery', 'K')}]</span>
               </span>
             </button>
@@ -171,14 +186,17 @@ export function PhotoModeOverlay({ photoMode, onOpenGallery }: Props): React.JSX
                 type="button"
                 className={`${styles.button} ${styles.shoot}`}
                 aria-label="Shoot"
-                disabled={!canShoot}
-                onClick={photoMode.take}
+                aria-disabled={!canShoot || undefined}
+                onClick={(e) => {
+                  releasePointerFocus(e)
+                  if (canShoot) photoMode.take()
+                }}
               >
-                <MaskIcon src={shootArt} size={25 * s} />
-                <span className={styles.shootText}>
-                  <span className={styles.label}>Shoot</span>
-                  <span className={styles.shootKey}>[{key(snap, 'TakePhoto', 'Space')}]</span>
+                <span className={styles.shootIcon} style={iconStyle}>
+                  <img src={shootArt} alt="" width={25 * s} height={25 * s} />
                 </span>
+                <span className={styles.shootLabel}>Shoot</span>
+                <span className={styles.shootKey}>[{shootKey(snap)}]</span>
               </button>
             )}
             <div ref={controlsRef} className={styles.controlsAnchor}>
@@ -188,7 +206,9 @@ export function PhotoModeOverlay({ photoMode, onOpenGallery }: Props): React.JSX
                 aria-expanded={controlsOpen}
                 onClick={() => setControlsOpen((open) => !open)}
               >
-                <MaskIcon src={keyboardArt} size={24 * s} />
+                <span className={styles.controlsIcon} style={iconStyle}>
+                  <MaskIcon src={keyboardArt} size={24 * s} />
+                </span>
                 <span className={styles.controlsLabel}>camera controls</span>
               </button>
             </div>

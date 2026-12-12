@@ -51,7 +51,7 @@ const onMac: ComponentProps<typeof CreatorHubDownloadPage> = {
 
 const assign = vi.fn();
 const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-const main = () => screen.getByRole("link", { name: "Download Creator Hub" });
+const main = () => screen.getByRole("link", { name: /^Download Creator Hub/ });
 const tooltips = () => screen.getAllByRole("tooltip").map((tip) => tip.textContent);
 
 beforeEach(() => {
@@ -68,6 +68,7 @@ afterEach(() => {
 it("offers the installer for this system and every other build, Mac builds named by their chip", () => {
   render(<CreatorHubDownloadPage {...onMac} />);
   expect(main()).toHaveProperty("href", appleSilicon.url);
+  expect(screen.getByRole("link", { name: "Download Creator Hub macOS" })).toBe(main());
   expect(screen.getByRole("link", { name: "Download for macOS (Intel)" })).toHaveProperty("href", intel.url);
   expect(screen.getByRole("link", { name: "Download for Windows" })).toHaveProperty("href", windows.url);
 });
@@ -98,7 +99,7 @@ it("keeps the build a link names first, and checks no chip on a computer that is
 it("offers no installer on an iPad, which names itself a Mac", () => {
   vi.stubGlobal("navigator", { ...window.navigator, maxTouchPoints: 5 });
   render(<CreatorHubDownloadPage {...onMac} />);
-  expect(screen.queryByRole("link", { name: "Download Creator Hub" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Download Creator Hub/ })).toBeNull();
 });
 
 it("leaves the releases page to load when no release could be read", async () => {
@@ -137,7 +138,7 @@ it("does not move to the install steps once the page was left for another", asyn
 it("offers the creator docs instead of a download on a system without an installer", () => {
   render(<CreatorHubDownloadPage {...onMac} detectedOs="macos" primary={null} secondary={[]} />);
   expect(screen.getByRole("heading", { name: "Decentraland Creator Hub" })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "Download Creator Hub" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Download Creator Hub/ })).toBeNull();
   expect(screen.getByRole("link", { name: "Explore the Creator Docs" }).getAttribute("href")).toMatch(/\/docs\/creator\/?$/);
 });
 

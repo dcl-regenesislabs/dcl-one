@@ -6,6 +6,15 @@ import type { AssetsHttpResponse } from "@catalyst-api/market/AssetsHttpResponse
 import type { Bid } from "@catalyst-api/market/Bid";
 import type { BidsEnvelope } from "@catalyst-api/market/BidsEnvelope";
 import type { BidsPage } from "@catalyst-api/market/BidsPage";
+import type { Campaign } from "@catalyst-api/market/Campaign";
+import type { CampaignAccent } from "@catalyst-api/market/CampaignAccent";
+import type { CampaignBanner } from "@catalyst-api/market/CampaignBanner";
+import type { CampaignBannerArt } from "@catalyst-api/market/CampaignBannerArt";
+import type { CampaignCollection } from "@catalyst-api/market/CampaignCollection";
+import type { CampaignCta } from "@catalyst-api/market/CampaignCta";
+import type { CampaignCtaSide } from "@catalyst-api/market/CampaignCtaSide";
+import type { CampaignItem } from "@catalyst-api/market/CampaignItem";
+import type { CampaignText } from "@catalyst-api/market/CampaignText";
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import type { Collection } from "@catalyst-api/market/Collection";
 import type { Contract } from "@catalyst-api/market/Contract";
@@ -138,6 +147,65 @@ export const BidsPageSchema = z.object({
 export const BidsEnvelopeSchema = z.object({
   ok: z.boolean(),
   data: BidsPageSchema,
+});
+
+export const CampaignAccentSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+});
+
+export const CampaignBannerArtSchema = z.object({
+  desktop: z.string(),
+  mobile: z.string().nullable().optional(),
+  inWorld: z.string().nullable().optional(),
+});
+
+export const CampaignTextSchema = z.record(z.string(), z.string());
+
+export const CampaignCtaSchema = z.object({
+  label: CampaignTextSchema,
+  target: z.string(),
+});
+
+export const CampaignCtaSideSchema = z.enum(["left", "right"]);
+
+export const CampaignBannerSchema = z.object({
+  images: z.record(z.string(), CampaignBannerArtSchema),
+  alt: CampaignTextSchema,
+  cta: CampaignCtaSchema.nullable(),
+  ctaSide: CampaignCtaSideSchema,
+  background: z.string().nullable(),
+});
+
+export const CampaignCollectionSchema = z.object({
+  tag: z.string(),
+  network: z.string(),
+  contractAddress: z.string(),
+});
+
+export const CampaignItemSchema = z.object({
+  network: z.string(),
+  contractAddress: z.string(),
+  itemId: z.string(),
+});
+
+export const CampaignSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  label: CampaignTextSchema,
+  tabName: z.string().nullable(),
+  theme: z.string().nullable(),
+  mainTag: z.string(),
+  tags: z.array(z.string()),
+  startsAt: z.number().nullable(),
+  endsAt: z.number().nullable(),
+  enabled: z.boolean(),
+  active: z.boolean(),
+  banner: CampaignBannerSchema.nullable(),
+  accent: CampaignAccentSchema.nullable(),
+  collections: z.array(CampaignCollectionSchema),
+  items: z.array(CampaignItemSchema),
+  updatedAt: z.number(),
 });
 
 export const PickStatsSchema = z.object({
@@ -910,6 +978,15 @@ export type _AssertAssetsHttpResponse = Assert<Mutual<AssetsHttpResponse<unknown
 export type _AssertBid = Assert<Mutual<Bid, z.infer<typeof BidSchema>>>;
 export type _AssertBidsEnvelope = Assert<Mutual<BidsEnvelope, z.infer<typeof BidsEnvelopeSchema>>>;
 export type _AssertBidsPage = Assert<Mutual<BidsPage, z.infer<typeof BidsPageSchema>>>;
+export type _AssertCampaign = Assert<Mutual<Campaign, z.infer<typeof CampaignSchema>>>;
+export type _AssertCampaignAccent = Assert<Mutual<CampaignAccent, z.infer<typeof CampaignAccentSchema>>>;
+export type _AssertCampaignBanner = Assert<Mutual<CampaignBanner, z.infer<typeof CampaignBannerSchema>>>;
+export type _AssertCampaignBannerArt = Assert<Mutual<CampaignBannerArt, z.infer<typeof CampaignBannerArtSchema>>>;
+export type _AssertCampaignCollection = Assert<Mutual<CampaignCollection, z.infer<typeof CampaignCollectionSchema>>>;
+export type _AssertCampaignCta = Assert<Mutual<CampaignCta, z.infer<typeof CampaignCtaSchema>>>;
+export type _AssertCampaignCtaSide = Assert<Mutual<CampaignCtaSide, z.infer<typeof CampaignCtaSideSchema>>>;
+export type _AssertCampaignItem = Assert<Mutual<CampaignItem, z.infer<typeof CampaignItemSchema>>>;
+export type _AssertCampaignText = Assert<Mutual<CampaignText, z.infer<typeof CampaignTextSchema>>>;
 export type _AssertCatalogItem = Assert<Mutual<CatalogItem, z.infer<typeof CatalogItemSchema>>>;
 export type _AssertCollection = Assert<Mutual<Collection, z.infer<typeof CollectionSchema>>>;
 export type _AssertContract = Assert<Mutual<Contract, z.infer<typeof ContractSchema>>>;

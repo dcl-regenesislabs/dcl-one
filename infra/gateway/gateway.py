@@ -170,6 +170,9 @@ def settings(env, resolv_conf="/etc/resolv.conf"):
     storage = env.get("GATEWAY_STORAGE_ROOT", "")
     if storage and not re.fullmatch(r"/[a-zA-Z0-9_./-]+", storage):
         raise ValueError("GATEWAY_STORAGE_ROOT must be an absolute path without whitespace")
+    content_dir = env.get("GATEWAY_CONTENT_DIR", "")
+    if content_dir and not re.fullmatch(r"/[a-zA-Z0-9_./-]+", content_dir):
+        raise ValueError("GATEWAY_CONTENT_DIR must be an absolute path without whitespace")
     trusted = networks(env.get("GATEWAY_TRUSTED_PROXY_CIDRS", ""))
     storage_trusted = networks(env.get("GATEWAY_STORAGE_TRUSTED_CIDRS", ""))
     if any(ipaddress.ip_network(proxy).overlaps(ipaddress.ip_network(caller))
@@ -204,6 +207,7 @@ def settings(env, resolv_conf="/etc/resolv.conf"):
         "storage_trusted": storage_trusted,
         "sync_peers": networks(env.get("GATEWAY_TRUSTED_SYNC_PEER_IPS", "")),
         "storage": storage.rstrip("/"),
+        "content_dir": content_dir.rstrip("/") if content_dir else (storage.rstrip("/") + "/contents" if storage else ""),
     }
 
 
@@ -236,6 +240,40 @@ SCENE_INSIGHTS_PREFIX = "/multiplayer-scenes-insights-service"
 # exact page and the alias keeps the one prefix location. /cast is the Cast not-found
 # page; /cast/... is the gatekeeper's, except the stream and watch links below.
 SITES_EXACT_PAGES = ("/cast",)
+
+# Bare Catalyst API mounts which also accept browser navigation on the apex.
+# Service suffixes, versioned routes and file requests are matched separately.
+APEX_API_ROOTS = """
+    _gateway _scene about accounts address admin api archipelago-ea-stats
+    archipelago-ea-ws-connector asset-bundle-registry assets-cdn audit available-content badges
+    banned-names bans bvimposters camera-reel captcha cast challenge comms comms-gatekeeper
+    community-voice-chat config confirm-email content contents contracts core-status credits
+    dcl-lists denylist deployments entities events events-assets-099ac00 events-notifier explorer failed-deployments
+    feature-flags federation flags forwarding get-comms-adapter get-scene-adapter
+    get-server-scene-adapter health hot-scenes identities images internal ipfs islands lamb2 lambdas
+    livekit-webhook market media metrics mirrors notifications onboarding opensea outfits parcels
+    peers ping places pointer-changes pois poster poster-vertical presence price profile-images
+    profiles queries realm-provider-ea realms rental-listings rentals-index rentals-listings
+    report-user rpc satellite satellite-maps scene-admin scene-bans scene-participants scene-state scenes set-email
+    snapshot snapshots social-rpc stats status subscription translate twirp unsubscribe usage-index
+    voice-calls wallet wallets world world-storage worlds writes ws
+""".split()
+
+
+# nginx's `combined` format plus how long the request took and how long the upstream took to answer
+# (`-` when none was asked, a comma-separated list after a retry). `combined` has no timing, so a
+# slow path could only be found by timing requests by hand. The scene storage server keeps the
+# same columns without the request headers and with the connection's own address, the only client
+# variables its configuration may name.
+def access_log(client, referer, agent):
+    return f"""    log_format timed '{client} - $remote_user [$time_local] "$request" $status $body_bytes_sent '
+                     '"{referer}" "{agent}" $request_time $upstream_response_time';
+    access_log /dev/stdout timed;
+"""
+
+
+ACCESS_LOG = access_log("$remote_addr", "$http_referer", "$http_user_agent")
+STORAGE_ACCESS_LOG = access_log("$realip_remote_addr", "-", "-")
 
 
 def render(table, cfg, mime):
@@ -509,7 +547,7 @@ def render(table, cfg, mime):
                           "internal;\n" + proxy("apis$storage_raw_uri", storage_limits))
     locations += location("@storage_too_large", json_error + f"return 413 '{json.dumps(STORAGE_TOO_LARGE, separators=(',', ':'))}';")
     storage = 'return 404;'
-    if cfg["storage"]:
+    if cfg["content_dir"]:
         # A host rewrite also marks a request internal in nginx. Require an
         # upstream response header as well; client headers cannot supply it.
         # nginx keeps the app's Content-Type, Accept-Ranges and Cache-Control on
@@ -517,7 +555,7 @@ def render(table, cfg, mime):
         # the Content-Security-Policy are copied back. The app answers every
         # Range it supports itself; one it does not (multi-range, `bytes=-`)
         # gets the whole file, as upstream.
-        storage = (f'internal; alias {cfg["storage"]}/contents/; sendfile on; etag off;\n'
+        storage = (f'internal; alias {cfg["content_dir"]}/; sendfile on; etag off;\n'
                    'max_ranges 0;\n'
                    'if ($upstream_http_x_accel_redirect = "") { return 404; }\n'
                    'add_header ETag $upstream_http_etag always;\n'
@@ -527,7 +565,16 @@ def render(table, cfg, mime):
                    + security_headers)
     locations += location("= /__protected_storage", "return 404;")
     locations += location("^~ /__protected_storage/", storage)
-    locations += location("/", proxy("apis"))
+    # Request the ordinary HTML representation only on the apex document catch-all.
+    locations += location("/", proxy("apis", "set $site_error_document $apex_document;"))
+    reserved = set(APEX_API_ROOTS)
+    for route in table["node"]:
+        reserved.add(route["path"].split("/")[1])
+    for alias in table["aliases"]:
+        literal = re.match(r"^(?:= |\^~ )?/([\w-]+)(?:/|$)", alias["key"])
+        if literal:
+            reserved.add(literal[1])
+    api_roots = "|".join(re.escape(root) for root in sorted(reserved))
     # $uri is normalized by nginx (percent decoding, dot segments and repeated
     # slashes). Case-insensitive gates also cover React Router's matching rules.
     return f"""
@@ -538,8 +585,7 @@ events {{ worker_connections 1024; }}
 http {{
     include {mime};
     server_tokens off;
-    access_log /dev/stdout;
-    client_body_temp_path /tmp/gateway/client;
+{ACCESS_LOG}    client_body_temp_path /tmp/gateway/client;
     proxy_temp_path /tmp/gateway/proxy;
     fastcgi_temp_path /tmp/gateway/fastcgi;
     uwsgi_temp_path /tmp/gateway/uwsgi;
@@ -576,6 +622,17 @@ http {{
         default "";
         {apex_hosts}
         "~^(?<gateway_sub>[a-z0-9-]+)\\.{domain}$" $gateway_sub;
+    }}
+    map $uri $document_path {{
+        default 1;
+        "~*^/({api_roots}|v[0-9]+|[^/]+-(api|server|service|service-ea|cdn))(/|$)" 0;
+        "~*[.]html?$" 1;
+        "~[.][^/]+$" 0;
+    }}
+    map "$gateway_subdomain:$request_method:$http_sec_fetch_mode:$http_sec_fetch_dest:$document_path" $apex_document {{
+        default "";
+        ":GET:navigate:document:1" 1;
+        ":HEAD:navigate:document:1" 1;
     }}
     map $gateway_subdomain $content_root {{
         default apis;
@@ -698,6 +755,7 @@ http {{
     proxy_set_header True-Client-IP "";
     proxy_set_header Forwarded "";
     proxy_set_header X-Catalyst-Admin-Gate $admin_gate;
+    proxy_set_header X-Dcl-Site-Error-Document $site_error_document;
     proxy_set_header x-original-path $original_path;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_keepalive;
@@ -712,6 +770,7 @@ http {{
     server {{
         listen 8080;
         server_name {domain_names};
+        set $site_error_document "";
         if ($storage_raw_uri) {{ rewrite ^ /__gateway_storage_raw last; }}
         if ($ambiguous_path) {{ return 400; }}
         if ($gateway_uri) {{ rewrite ^ $gateway_uri; }}
@@ -743,8 +802,7 @@ events {{ worker_connections 1024; }}
 http {{
     include {mime};
     server_tokens off;
-    access_log /dev/stdout;
-    client_body_temp_path /tmp/gateway/client;
+{STORAGE_ACCESS_LOG}    client_body_temp_path /tmp/gateway/client;
     proxy_temp_path /tmp/gateway/proxy;
     fastcgi_temp_path /tmp/gateway/fastcgi;
     uwsgi_temp_path /tmp/gateway/uwsgi;
@@ -810,6 +868,7 @@ http {{
             proxy_set_header True-Client-IP "";
             proxy_set_header Forwarded "";
             proxy_set_header X-Catalyst-Admin-Gate "";
+            proxy_set_header X-Dcl-Site-Error-Document "";
             proxy_set_header x-original-path $request_uri;
             proxy_set_header Upgrade "";
             proxy_set_header Connection "";

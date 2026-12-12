@@ -20,6 +20,7 @@ type LiveNowLabels = {
 type LiveNowProps = {
   title: string
   cards: readonly PlaceCardData[]
+  skeletons?: number
   labels: LiveNowLabels
   cardLabels: PlaceCardLabels
 } & PlaceCardHandlers
@@ -115,6 +116,7 @@ function useRailEdges(count: number) {
 function LiveNow({
   title,
   cards,
+  skeletons = 0,
   labels,
   cardLabels,
   onOpen,
@@ -143,24 +145,29 @@ function LiveNow({
     nudge(event.key === 'ArrowLeft' ? -1 : 1)
   }
 
-  if (!cards.length) return null
+  const loading = skeletons > 0
+  if (!cards.length && !loading) return null
   return (
-    <section className={styles.root} aria-labelledby={titleId}>
+    <section className={styles.root} aria-labelledby={titleId} aria-busy={loading}>
       <h2 id={titleId} className={styles.heading}>
         <LiveHeadingGlyph className={styles.headingIcon} />
         {title}
       </h2>
       <div
         className={styles.layer}
+        aria-hidden={loading || undefined}
         role="group"
         aria-roledescription="carousel"
         aria-labelledby={titleId}
         onKeyDown={onKeyDown}
       >
         {/* Both stay mounted and go disabled at the ends, so the pressed one keeps the focus. */}
-        {edges.left || edges.right ? (
+        {!loading && (edges.left || edges.right) ? (
           <>
-            <div className={`${styles.arrow} ${styles.arrowStart}`}>
+            <div
+              className={`${styles.arrow} ${styles.arrowStart}`}
+              data-disabled={!edges.left || undefined}
+            >
               <Button
                 size="lg"
                 variant="quaternary"
@@ -171,7 +178,10 @@ function LiveNow({
                 <GeneralLeftArrow size={24} aria-hidden="true" />
               </Button>
             </div>
-            <div className={`${styles.arrow} ${styles.arrowEnd}`}>
+            <div
+              className={`${styles.arrow} ${styles.arrowEnd}`}
+              data-disabled={!edges.right || undefined}
+            >
               <Button
                 size="lg"
                 variant="quaternary"
@@ -185,6 +195,13 @@ function LiveNow({
           </>
         ) : null}
         <ul ref={rail} className={styles.rail}>
+          {Array.from({ length: skeletons }, (_, index) => (
+            <PlaceCardSlot
+              key={`skeleton-${index}`}
+              listItemClassName={styles.slide}
+              skeleton="with-actions"
+            />
+          ))}
           {cards.map((card) => (
             <PlaceCardSlot
               key={card.id}

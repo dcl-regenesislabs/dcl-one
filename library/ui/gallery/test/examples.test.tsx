@@ -215,3 +215,29 @@ describe('when the examples pass pictures', () => {
     expect(imageSource('data:image/svg+xml,%3Csvg%3E%3C/svg%3E')).toBeUndefined()
   })
 })
+
+describe('when the FriendEntry page shows both of its hosts', () => {
+  const friendEntry = entries.find((entry) => entry.name === 'FriendEntry')!
+  const example = (id: string) => {
+    const found = friendEntry.examples.find((candidate) => candidate.id === id)
+    expect(found, `FriendEntry example ${id}`).toBeDefined()
+    return found!
+  }
+
+  it('should render the Sites row as one link to the profile that names the player and the address', () => {
+    const { container } = mount(example('web'))
+    const links = container.querySelectorAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0]!.getAttribute('href')).toBe('#profile')
+    expect(links[0]!.textContent).toMatch(/PlayerName 0x0{39}1$/)
+    expect(container.querySelector('button')).toBeNull()
+  })
+
+  it('should render a HUD request with its message, its date and its actions', () => {
+    const view = mount(example('hud-request'))
+    expect(view.getByText('Hi! Do you want to explore?')).toBeTruthy()
+    expect(view.getByText('JAN 12')).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Delete' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Accept' })).toBeTruthy()
+  })
+})

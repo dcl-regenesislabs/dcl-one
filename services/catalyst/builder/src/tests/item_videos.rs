@@ -1535,22 +1535,37 @@ async fn the_node_reads_at_most_its_places_of_videos_and_refuses_the_next_at_onc
     collections.push(collection);
 }
 
+/// The first upload after a crash removes the spool file the crashed upload
+/// left once it has aged; a live upload's spool file stays however old it
+/// grows, and so do a young leftover and entries no upload named.
 #[tokio::test]
 async fn a_spool_left_by_a_crash_is_removed_by_the_first_upload_after_it_ages() {
+    use crate::storage::upload_spool::{ClaimKind, ScratchClaim};
     let Some(node) = node().await else { return };
     let root = video::spool_root(&node.storage);
     std::fs::create_dir_all(&root).unwrap();
-    let (old, fresh) = (root.join("old-crash"), root.join("live-upload"));
-    std::fs::write(&old, b"left over").unwrap();
-    std::fs::write(&fresh, b"in flight").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(
-            std::time::SystemTime::now() - video::SPOOL_ORPHAN_AGE - Duration::from_secs(1),
-        )
+    let crashed = |n: u32| root.join(format!("{n}-{}", Uuid::new_v4().simple()));
+    let (old, fresh) = (crashed(1), crashed(2));
+    let (unknown, unknown_dir) = (root.join("old-crash"), root.join("operator-files"));
+    for file in [&old, &fresh, &unknown] {
+        std::fs::write(file, b"left over").unwrap();
+    }
+    std::fs::create_dir_all(&unknown_dir).unwrap();
+    // An upload paused past the orphan age, still holding its spool file.
+    let live = ScratchClaim::create(&root, "", ClaimKind::File, "test")
+        .await
         .unwrap();
+    let age = |path: &std::path::Path| {
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::now() - video::SPOOL_ORPHAN_AGE - Duration::from_secs(1),
+            )
+            .unwrap();
+    };
+    for path in [&old, &unknown, &unknown_dir, &live.path().to_path_buf()] {
+        age(path);
+    }
     let video = mp4("sweep");
     let (collection, item) = smart_wearable(&node, &video).await;
     assert_eq!(
@@ -1560,17 +1575,18 @@ async fn a_spool_left_by_a_crash_is_removed_by_the_first_upload_after_it_ages() 
         200
     );
     assert!(!old.exists(), "the orphan stays");
-    assert!(fresh.exists(), "a live upload's spool was removed");
+    assert!(fresh.exists(), "a young leftover was removed");
+    assert!(
+        live.path().exists(),
+        "a live upload's aged spool was removed"
+    );
+    assert!(
+        unknown.exists() && unknown_dir.exists(),
+        "an unknown entry was removed"
+    );
     assert!(node.state.videos.deadline < video::SPOOL_ORPHAN_AGE);
 
-    std::fs::File::options()
-        .write(true)
-        .open(&fresh)
-        .unwrap()
-        .set_modified(
-            std::time::SystemTime::now() - video::SPOOL_ORPHAN_AGE - Duration::from_secs(1),
-        )
-        .unwrap();
+    age(&fresh);
     let later = mp4("a later upload");
     name_video(&node, collection, item, &later).await;
     assert_eq!(
@@ -1583,6 +1599,8 @@ async fn a_spool_left_by_a_crash_is_removed_by_the_first_upload_after_it_ages() 
         !fresh.exists(),
         "a leftover too young at the first sweep stays once it has aged"
     );
+    assert!(live.path().exists() && unknown.exists() && unknown_dir.exists());
+    drop(live);
 }
 
 #[tokio::test]

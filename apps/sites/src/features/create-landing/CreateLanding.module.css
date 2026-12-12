@@ -295,7 +295,7 @@
   cursor: pointer;
   transition: transform 0.35s ease-in-out;
 }
-.scene:focus-visible, .blogCard:focus-visible, .viewAll:focus-visible { outline: 2px solid var(--dcl-neutrals-snow); outline-offset: 2px; }
+.scene:focus-visible, .blogCard:focus-visible { outline: 2px solid var(--dcl-neutrals-snow); outline-offset: 2px; }
 @media (hover: hover) {
   .scene:hover, .blogCard:hover { transform: scale(1.03); }
 }
@@ -329,17 +329,9 @@
 .sceneCoords { color: var(--dcl-neutrals-silver); font-size: var(--dcl-font-size-body-sm); font-weight: 600; }
 .viewAll {
   display: flex;
-  align-items: center;
-  justify-content: center;
   width: fit-content;
   margin: 40px auto 0;
-  color: var(--dcl-neutrals-snow);
-  font-size: var(--dcl-font-size-body-lg);
-  font-weight: 600;
 }
-.landing .viewAll { color: var(--dcl-neutrals-snow); }
-.viewAll:hover { text-decoration: underline; }
-.chevronRight { width: 1em; height: 1em; flex-shrink: 0; font-size: var(--dcl-font-size-heading-2); fill: currentColor; }
 
 .connect {
   position: relative;

@@ -30,6 +30,7 @@ pub mod structs;
 pub mod sync;
 pub mod terrain;
 pub mod token_bucket;
+pub mod trusted_realm;
 pub mod util;
 
 /// Panics on debug builds but only logs an error on release builds

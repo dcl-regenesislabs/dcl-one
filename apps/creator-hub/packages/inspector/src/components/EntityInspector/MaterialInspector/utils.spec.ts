@@ -508,6 +508,95 @@ describe('toMaterial alphaTest gating', () => {
   });
 });
 
+describe('uiTexture pass-through', () => {
+  const uiTexture = {
+    tex: { $case: 'uiTexture' as const, uiTexture: { uiCanvasEntity: 513 } },
+  };
+
+  it('should read the uiTexture of a material as a uiTexture', () => {
+    const result = fromMaterial({
+      material: { $case: 'pbr' as const, pbr: { texture: uiTexture } },
+    });
+
+    expect(result.texture).toEqual({
+      type: Texture.TT_UI_TEXTURE,
+      uiCanvasEntity: '513',
+      wrapMode: '',
+      filterMode: '',
+    });
+  });
+
+  it('should keep the uiTexture of a pbr material when another field changes', () => {
+    const input = fromMaterial({
+      material: {
+        $case: 'pbr' as const,
+        pbr: { texture: uiTexture, emissiveTexture: uiTexture, metallic: 0.5 },
+      },
+    });
+
+    const result = toMaterial({ ...input, metallic: '0.9' }) as {
+      material: { $case: 'pbr'; pbr: PBMaterial_PbrMaterial };
+    };
+
+    expect(result.material.pbr.metallic).toBe(0.9);
+    expect(result.material.pbr.texture).toStrictEqual(uiTexture);
+    expect(result.material.pbr.emissiveTexture).toStrictEqual(uiTexture);
+  });
+
+  it('should keep the uiTexture of an unlit material on a save', () => {
+    const input = fromMaterial({
+      material: { $case: 'unlit' as const, unlit: { texture: uiTexture } },
+    });
+
+    const result = toMaterial(input) as {
+      material: { $case: 'unlit'; unlit: PBMaterial_UnlitMaterial };
+    };
+
+    expect(result.material.unlit.texture).toStrictEqual(uiTexture);
+  });
+});
+
+describe('gltf material pass-through', () => {
+  const gltf = { gltfSrc: 'models/shapes.glb', name: 'Glass' };
+
+  it('should keep the gltf of a pbr material when another field changes', () => {
+    const input = fromMaterial({ material: { $case: 'pbr', pbr: { metallic: 0.5 } }, gltf });
+
+    const result = toMaterial({ ...input, metallic: '0.9' });
+
+    expect(result.gltf).toStrictEqual(gltf);
+    expect(result.material).toMatchObject({ $case: 'pbr', pbr: { metallic: 0.9 } });
+  });
+
+  it('should keep the gltf of an unlit material on a save', () => {
+    const input = fromMaterial({ material: { $case: 'unlit', unlit: { alphaTest: 0.3 } }, gltf });
+
+    const result = toMaterial(input);
+
+    expect(result.gltf).toStrictEqual(gltf);
+    expect(result.material?.$case).toBe('unlit');
+  });
+
+  it('should keep the gltf when the material type changes', () => {
+    const input = fromMaterial({ material: { $case: 'pbr', pbr: {} }, gltf });
+
+    const result = toMaterial({ ...input, type: MaterialType.MT_UNLIT });
+
+    expect(result.gltf).toStrictEqual(gltf);
+    expect(result.material?.$case).toBe('unlit');
+  });
+
+  it('should keep the gltf of a material with no unlit or pbr part', () => {
+    expect(toMaterial(fromMaterial({ gltf })).gltf).toStrictEqual(gltf);
+  });
+
+  it('should write no gltf key for a material that has none', () => {
+    const result = toMaterial(fromMaterial({ material: { $case: 'pbr', pbr: {} } }));
+
+    expect('gltf' in result).toBe(false);
+  });
+});
+
 describe('isValidMaterial', () => {
   it('should return true', () => {
     const result = isValidMaterial();

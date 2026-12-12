@@ -151,10 +151,26 @@
     border: none;
   }
 
-  /* Not in Figma, which draws no focused white field: the Places field's ring, so the light field shows focus. */
-  :where(.hud)[data-variant='light']:has(.hudInput:focus-visible) {
+  /* Not in Figma, which draws no focused white field: the Places field's ring, only for a keyboard focus. A focus a
+     pointer press gave looks as the filled field, as the web search does. */
+  :where(.hud)[data-variant='light']:not([data-pointer-focus]):has(.hudInput:focus-visible) {
     outline: 2px solid var(--dcl-brand-ruby);
     outline-offset: 2px;
+  }
+
+  /* Forced colours drop the fill that draws the field's edge, so an outline draws it, and focus however it came. */
+  @media (forced-colors: active) {
+    :where(.hud)[data-variant='light'] {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
+    /* The second selector matches the keyboard ring's, so the forced-colours outline also wins over it. */
+    :where(.hud)[data-variant='light']:focus-within,
+    :where(.hud)[data-variant='light']:not([data-pointer-focus]):has(.hudInput:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 0;
+    }
   }
 
   :where(.hud)[data-variant='light'] .hudLeading {

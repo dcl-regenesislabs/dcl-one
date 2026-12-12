@@ -33,6 +33,8 @@ export type DemoScenario = {
   offers?: "live" | "outage" | "failing" | "repriced" | "sold";
   balanceCents?: number;
   held?: { cents: number; credits: number; releasesAtSeconds: number | null; purchases?: unknown[] };
+  /** The node's card switch (`cardPurchases`); unset, the answer has none, as a node without the switch. */
+  cardPurchases?: "open" | "paused";
   authorize?: "ok" | "insufficient" | "disabled";
   relay?: "ok" | "refuse" | "down";
   confirm?: "success" | "reverted" | "none";
@@ -100,7 +102,13 @@ export function createDemo(s: DemoScenario) {
   const relay = createFakeRelay({ mode: s.relay ?? "ok", chain, confirm: s.confirm ?? "success" });
   const balanceCents = s.balanceCents ?? 100_000;
   const shop = createFakeShop({
-    userCredits: () => ({ credits: [], totalCredits: 0, totals: { expiring: 0, nonExpiring: 0 }, usd: { balanceCents, credits: Math.floor(balanceCents / 10), ...(s.held ? { held: s.held } : {}) } }),
+    userCredits: () => ({
+      credits: [],
+      totalCredits: 0,
+      totals: { expiring: 0, nonExpiring: 0 },
+      usd: { balanceCents, credits: Math.floor(balanceCents / 10), ...(s.held ? { held: s.held } : {}) },
+      ...(s.cardPurchases ? { cardPurchases: s.cardPurchases } : {}),
+    }),
     authorizeCreditBatch: ({ body }) => {
       if (s.authorize === "insufficient") return { status: 402, body: { error: "Insufficient USD credits", balanceCents, requiredCents: balanceCents + 250 } };
       if (s.authorize === "disabled") return { status: 404, body: { error: "USD credits are not enabled" } };
@@ -149,7 +157,8 @@ export function createDemo(s: DemoScenario) {
 
   const resolvers: SettlementResolvers = {
     trade: async (line) => (line.listing.tradeId === "trade-resale-1" ? resaleTrade() : line.listing.tradeId ? creatorTrade({ id: line.listing.tradeId }) : null),
-    store: async () => ({ priceWei: (2_300n * 10n ** 15n).toString(), available: 10 }),
+    // A store item re-priced (`bump`) asks its new price: settlement holds the mint to the MANA quote the buyer accepted.
+    store: async () => ({ priceWei: ((offersMode === "repriced" ? 2_400n : 2_300n) * 10n ** 15n).toString(), available: 10 }),
     coupon: async () => undefined,
     ...s.resolvers,
   };

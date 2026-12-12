@@ -26,25 +26,9 @@
   flex: 1 0 240px;
   max-width: 496px;
 }
+/* The design system's credits button (CreditsButton) draws itself; the row only keeps it at its size. */
 .shop-subnav__credits {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
-  gap: 4px;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 12px;
-  background: var(--shop-buy-btn);
-  color: #fff;
-  font-weight: 600;
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.46px;
-  white-space: nowrap;
-  text-decoration: none;
-  transition: filter 0.15s ease;
 }
 
 .shop-subnav__icon {
@@ -149,6 +133,18 @@ button.shop-subnav__icon {
 [data-site-layout-content] > .cs.shop-chrome > .cs__tools {
   position: sticky;
   top: var(--site-header-h);
+}
+
+/* The Shop's two pinned bars (the site's top bar and the Shop's tools row) keep their backdrop blur. On a desktop each
+   gets its own compositing layer: without it Chrome drops a blurred bar for a frame now and then while the page scrolls
+   under it, a flash. Not under 1024px, where a transform would make the top bar the containing block of the phone
+   menu's fixed drawer. */
+@media (min-width: 1024px) {
+  [data-site-layout]:has(.shop-chrome) > [data-site-layout-navigation],
+  [data-site-layout-content] > .cs.shop-chrome > .cs__tools {
+    will-change: transform;
+    transform: translateZ(0);
+  }
 }
 
 .shop-chrome .page-loading {

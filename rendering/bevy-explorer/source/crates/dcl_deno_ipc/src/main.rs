@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bevy::{
     log::{
         debug, error, info,
@@ -14,8 +14,8 @@ use common::{
     structs::{GlobalCrdtStateUpdate, SceneJsFile},
 };
 use dcl_deno_ipc::{
-    write_frame, write_msg, EngineToScene, NewSceneInfo, SceneToEngine, KILL_GRACE_PERIOD,
-    MAX_FRAME_BYTES,
+    write_frame, write_msg, EngineToScene, NewSceneInfo, SandboxMode, SceneToEngine, EXIT_CONFIG,
+    KILL_GRACE_PERIOD, MAX_FRAME_BYTES,
 };
 use dcl_types::{
     RendererResponse, SceneId, SceneResponse, SceneResponseReceiver, SceneResponseSender,
@@ -118,7 +118,51 @@ impl ReplyChannels {
     }
 }
 
+fn parse_host_options(mut args: impl Iterator<Item = String>) -> Result<(SandboxMode, bool, bool)> {
+    let mut asked_for_v8 = false;
+    let mut sandbox = SandboxMode::Off;
+    let mut saw_sandbox = false;
+    let mut prewarm = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            dcl_deno_ipc::V8_ARGUMENT if !asked_for_v8 => asked_for_v8 = true,
+            dcl_deno_ipc::PREWARM_ARGUMENT if !prewarm => prewarm = true,
+            "--sandbox" if !saw_sandbox => {
+                saw_sandbox = true;
+                sandbox = args
+                    .next()
+                    .context("--sandbox takes off, on or require")?
+                    .parse()?;
+            }
+            _ => anyhow::bail!("unknown argument {arg}"),
+        }
+    }
+
+    anyhow::ensure!(
+        !prewarm || (sandbox == SandboxMode::Require && !asked_for_v8),
+        "capture prewarming requires a confined Wasmtime host"
+    );
+    Ok((sandbox, asked_for_v8, prewarm))
+}
+
 fn main() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let name_str = args.next().context("No socket name provided")?;
+    if name_str == "--sandbox-self-test" {
+        let mode = match args.next().as_deref() {
+            None => SandboxMode::On,
+            Some("--require") => SandboxMode::Require,
+            Some(arg) => anyhow::bail!("unknown argument {arg}"),
+        };
+        if let Some(arg) = args.next() {
+            anyhow::bail!("unknown argument {arg}");
+        }
+        std::process::exit(sandbox_self_test(mode));
+    }
+    let (sandbox, asked_for_v8, prewarm) = parse_host_options(args)?;
+
+    let name = name_str.to_fs_name::<GenericFilePath>()?;
+
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or(EnvFilter::new("info")))
         .with_ansi(false)
@@ -138,11 +182,39 @@ fn main() -> Result<()> {
         .build()
         .unwrap();
 
-    // get the socket name from args
-    let name_str = env::args().nth(1).expect("No socket name provided");
-    let name = name_str.to_fs_name::<GenericFilePath>()?;
+    if sandbox != SandboxMode::Off {
+        dcl_wasmtime::prepare_runtime_files();
+    }
 
-    let asked_for_v8 = env::args().nth(2).as_deref() == Some(dcl_deno_ipc::V8_ARGUMENT);
+    // connect ipc stream
+    let stream = rt.block_on(Stream::connect(name))?;
+
+    let (recv_half, mut send_half) = stream.split();
+
+    // Apply the policy after connecting and before the runtime can start additional threads.
+    // Check required mode here so a refused host can still send its status.
+    let required = sandbox;
+    let applied = match required {
+        SandboxMode::Require => SandboxMode::On,
+        mode => mode,
+    };
+    let sandbox = match scene_host_sandbox::apply(applied) {
+        Ok(status) => status,
+        Err(e) => {
+            error!("scene host sandbox not applied: {e:#}");
+            std::process::exit(EXIT_CONFIG);
+        }
+    };
+    if !sandbox.satisfies(required) {
+        error!(
+            "scene host sandbox {sandbox:?} does not meet {}",
+            required.as_str()
+        );
+        let report = SceneToEngine::HostReady { sandbox };
+        let _ = rt.block_on(write_msg(&mut send_half, &report));
+        std::process::exit(EXIT_CONFIG);
+    }
+
     let in_v8 = asked_for_v8 && cfg!(feature = "v8");
     if asked_for_v8 && !in_v8 {
         warn!("this scene host was built without V8 (`--features v8`): scenes run in the wasm container");
@@ -153,8 +225,18 @@ fn main() -> Result<()> {
         dcl_deno::init_runtime();
     }
 
-    let stream = rt.block_on(Stream::connect(name))?;
-    let (recv_half, send_half) = stream.split();
+    // Compilation can start threads. They must inherit the policy, and capture
+    // must not start a scene's first-tick deadline until the interpreter is ready.
+    if prewarm {
+        anyhow::ensure!(
+            dcl_wasmtime::prewarm_interpreter(),
+            "could not prepare the scene interpreter"
+        );
+    }
+    rt.block_on(write_msg(
+        &mut send_half,
+        &SceneToEngine::HostReady { sandbox },
+    ))?;
 
     // init context
     let (close_sx, close_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -166,7 +248,14 @@ fn main() -> Result<()> {
         next_id: 1,
     }));
 
-    let mut f_in = rt.spawn(scene_ipc_in(recv_half, scene_sx, system_api_sx, in_v8));
+    let inspector_allowed = required == SandboxMode::Off;
+    let mut f_in = rt.spawn(scene_ipc_in(
+        recv_half,
+        scene_sx,
+        system_api_sx,
+        in_v8,
+        inspector_allowed,
+    ));
     let mut f_out = rt.spawn(scene_ipc_out(
         send_half,
         scene_rx,
@@ -190,6 +279,39 @@ fn main() -> Result<()> {
     });
 
     Ok(())
+}
+
+// Applies the sandbox to this process and tries what it must deny and allow. Prints the report as
+// one JSON line; the exit code is 0 only when every check holds.
+fn sandbox_self_test(mode: SandboxMode) -> i32 {
+    let prepared = scene_host_sandbox::Probe::prepare()
+        .context("prepare the sandbox probe")
+        .and_then(|probe| scene_host_sandbox::apply(mode).map(|status| (probe, status)));
+    match prepared {
+        Ok((probe, status)) => {
+            let report = probe.run();
+            let ubuntu_ca_bundle_readable =
+                std::fs::File::open("/etc/ssl/certs/ca-certificates.crt").is_ok();
+            let holds =
+                report.all_hold() && (mode != SandboxMode::Require || ubuntu_ca_bundle_readable);
+            let output = serde_json::json!({
+                "status": status,
+                "report": report,
+                "ubuntuCaBundleReadable": ubuntu_ca_bundle_readable,
+                "holds": holds,
+            });
+            println!("{output}");
+            if holds {
+                0
+            } else {
+                1
+            }
+        }
+        Err(e) => {
+            println!("{}", serde_json::json!({ "error": format!("{e:#}") }));
+            1
+        }
+    }
 }
 
 fn unregister_reply(id: u64) -> bool {
@@ -378,6 +500,7 @@ async fn scene_ipc_in(
     scene_sx: TaggedSceneResponseSender,
     system_api_sx: UnboundedSender<SystemMessage>,
     in_v8: bool,
+    inspector_allowed: bool,
 ) {
     // one broadcast channel per presence context; scenes subscribe to their own
     let mut global_senders: HashMap<u64, tokio::sync::broadcast::Sender<_>> = HashMap::new();
@@ -397,7 +520,11 @@ async fn scene_ipc_in(
         };
 
         match msg {
-            EngineToScene::NewScene(id, new_scene_info) => {
+            EngineToScene::NewScene(id, mut new_scene_info) => {
+                if new_scene_info.inspect && !inspector_allowed {
+                    warn!("the V8 inspector is disabled in a sandboxed scene host");
+                    new_scene_info.inspect = false;
+                }
                 let scene = SceneId(bevy::ecs::entity::Entity::from_bits(id));
                 let failed = Arc::new(AtomicBool::new(false));
                 let system_api = new_scene_info.is_super.then(|| {

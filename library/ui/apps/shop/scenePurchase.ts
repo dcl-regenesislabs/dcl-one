@@ -7,10 +7,12 @@
 // the first. When the shell answers with an earlier purchase of the item that is still settling, not one
 // this request opened, the request is `dismissed` at once: following it would hold every scene's next
 // request until that purchase settles, with its view already closed.
+// openItemPurchase opens the same dialog for a HUD surface (the passport's BUY), and follows it only to its Go to backpack.
 
 import { onShellMessage, shellRequest } from '@explorer-core/lib/shell'
+import { isShellError, ShellError } from '@explorer-core/lib/shellReply'
 import type { ItemPurchaseState } from '@explorer-core/engine/generated'
-import { parseOperationEvent, SHOP_EVENT, SHOP_METHODS, SHOP_PROTOCOL, type ShopBuyRequest, type ShopOperation, type ShopOperationState } from './shopProtocol'
+import { LEGACY_SHOP_BUSY_MESSAGE, parseOperationEvent, SHOP_BUSY, SHOP_EVENT, SHOP_METHODS, SHOP_PROTOCOL, type ShopBuyRequest, type ShopOperation, type ShopOperationState } from './shopProtocol'
 
 /** What the scene is told, in the engine's own words for it. */
 export type SceneItemOutcome = Extract<ItemPurchaseState, 'purchased' | 'dismissed' | 'failed'>
@@ -96,4 +98,60 @@ export function purchaseSceneItem(item: { contract: string; itemId: string }, sh
       }
     )
   })
+}
+
+/** How opening a purchase for a HUD surface went: the shell's dialog took it (`opened`), another purchase holds the
+ *  dialog (`busy`), or the shell would not take it or did not answer (`unavailable`). */
+export type ItemPurchaseOpening = 'opened' | 'busy' | 'unavailable'
+
+/** The operation a HUD surface opened and follows to its Go to backpack, until it opens the next one. */
+let followed: { operation: string; stop: () => void } | null = null
+
+/** Whether a HUD surface follows `operation`'s Go to backpack itself (openItemPurchase), so the Shop's page leaves it. */
+export function followedByHud(operation: string): boolean {
+  return followed?.operation === operation
+}
+
+/**
+ * Opens the shell's purchase dialog for one unit of `item`, paid in Credits, over whatever the player is looking at (the
+ * passport's BUY), as the in-world Shop's BUY opens it. Resolves once the shell answers: the dialog takes it from there.
+ * `input` is how BUY was pressed: the dialog rings its first focus only for the keyboard. `onBackpack` runs on the
+ * purchase's Go to backpack, which the Shop's page (mounted only once the Shop has opened) then leaves alone.
+ */
+export async function openItemPurchase(
+  item: { contract: string; itemId: string },
+  input?: 'pointer' | 'keyboard',
+  onBackpack?: () => void,
+  shell: SceneShell = { request: shellRequest, listen: onShellMessage }
+): Promise<ItemPurchaseOpening> {
+  const request: ShopBuyRequest = {
+    v: SHOP_PROTOCOL,
+    items: [{ contract: item.contract.toLowerCase(), itemId: item.itemId, quantity: 1 }],
+    method: 'credits',
+    ...(input ? { input } : {})
+  }
+  try {
+    const answer = await shell.request<ShopOperation>(SHOP_METHODS.buy, request, BUY_TIMEOUT_MS)
+    if (answer?.v !== SHOP_PROTOCOL) throw new Error(`the shell answered shop protocol ${String(answer?.v)}`)
+    if (onBackpack != null && typeof answer.operation === 'string') follow(answer.operation, onBackpack, shell)
+    return 'opened'
+  } catch (e) {
+    // A shell from before coded refusals says busy in words only.
+    if (isShellError(e, SHOP_BUSY) || (e instanceof Error && !(e instanceof ShellError) && e.message === LEGACY_SHOP_BUSY_MESSAGE)) return 'busy'
+    console.warn('[shop] the purchase could not open', e)
+    return 'unavailable'
+  }
+}
+
+/** Hears `operation`'s Go to backpack once. It stays followed after that, so a later event repeating the step is still
+ *  not the Shop's; the next purchase a HUD surface opens takes its place. */
+function follow(operation: string, onBackpack: () => void, shell: SceneShell): void {
+  followed?.stop()
+  const stop = shell.listen(SHOP_EVENT, (message) => {
+    const event = parseOperationEvent(message)
+    if (event?.operation !== operation || event.next !== 'backpack') return
+    stop()
+    onBackpack()
+  })
+  followed = { operation, stop }
 }

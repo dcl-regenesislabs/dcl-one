@@ -47,24 +47,37 @@ export const fromTexture = (value: TextureUnion): TextureInput => {
         wrapMode: toString(value.tex.videoTexture.wrapMode, DEFAULT_WRAP_MODE),
         filterMode: toString(value.tex.videoTexture.filterMode, DEFAULT_FILTER_MODE),
       };
-    case 'texture':
-    default: {
-      const src = value?.tex?.texture.src ?? '';
+    case 'texture': {
+      const src = value.tex.texture.src ?? '';
       return {
         src,
         type: Texture.TT_TEXTURE,
-        wrapMode: toString(value?.tex?.texture.wrapMode, DEFAULT_WRAP_MODE),
-        filterMode: toString(value?.tex?.texture.filterMode, DEFAULT_FILTER_MODE),
+        wrapMode: toString(value.tex.texture.wrapMode, DEFAULT_WRAP_MODE),
+        filterMode: toString(value.tex.texture.filterMode, DEFAULT_FILTER_MODE),
         offset: {
-          x: value?.tex?.texture.offset?.x?.toFixed(2) ?? '0',
-          y: value?.tex?.texture.offset?.y?.toFixed(2) ?? '0',
+          x: value.tex.texture.offset?.x?.toFixed(2) ?? '0',
+          y: value.tex.texture.offset?.y?.toFixed(2) ?? '0',
         },
         tiling: {
-          x: value?.tex?.texture.tiling?.x?.toFixed(2) ?? '1',
-          y: value?.tex?.texture.tiling?.y?.toFixed(2) ?? '1',
+          x: value.tex.texture.tiling?.x?.toFixed(2) ?? '1',
+          y: value.tex.texture.tiling?.y?.toFixed(2) ?? '1',
         },
       };
     }
+    case 'uiTexture':
+      // No editor: an unset mode stays unset, so a save writes the texture back as it was.
+      return {
+        type: Texture.TT_UI_TEXTURE,
+        uiCanvasEntity: toString(value.tex.uiTexture.uiCanvasEntity),
+        wrapMode: toString(value.tex.uiTexture.wrapMode, ''),
+        filterMode: toString(value.tex.uiTexture.filterMode, ''),
+      };
+    default:
+      return {
+        type: Texture.TT_NONE,
+        wrapMode: toString(DEFAULT_WRAP_MODE),
+        filterMode: toString(DEFAULT_FILTER_MODE),
+      };
   }
 };
 
@@ -91,6 +104,17 @@ export const toTexture = (value?: TextureInput): TextureUnion | undefined => {
             videoPlayerEntity: toNumber(value.videoPlayerEntity ?? '')!,
             wrapMode: toNumberOrDefault(value.wrapMode, DEFAULT_WRAP_MODE),
             filterMode: toNumberOrDefault(value.filterMode, DEFAULT_FILTER_MODE),
+          },
+        },
+      };
+    case Texture.TT_UI_TEXTURE:
+      return {
+        tex: {
+          $case: 'uiTexture',
+          uiTexture: {
+            uiCanvasEntity: toNumber(value.uiCanvasEntity ?? '')!,
+            ...(value.wrapMode !== '' && { wrapMode: toNumber(value.wrapMode) }),
+            ...(value.filterMode !== '' && { filterMode: toNumber(value.filterMode) }),
           },
         },
       };

@@ -33,6 +33,8 @@ impl Plugin for SegmentMetricPlugin {
             query: "/debug_analytics",
             fields: &[
                 ("Service", "service"),
+                ("Environment", "environment"),
+                ("Deployment", "deployment"),
                 ("Terms accepted", "consent"),
                 ("Events queued", "queued"),
                 ("Pointer summaries pending", "pointerSummaries"),
@@ -42,14 +44,12 @@ impl Plugin for SegmentMetricPlugin {
             actions: &[("Flush queued events", "/debug_analytics flush")],
             inputs: &[],
         })
+        // Realm resolution and preview changes run in PostUpdate. Capture the next frame's
+        // classification before the Update producers can enqueue an event.
+        .add_systems(PreUpdate, mark_local_scene)
         .add_systems(
             Update,
-            (
-                subscribe_analytics_listeners,
-                mark_local_scene,
-                send_segment_metric_event,
-            )
-                .chain(),
+            (subscribe_analytics_listeners, send_segment_metric_event).chain(),
         );
     }
 }
@@ -81,6 +81,7 @@ fn analytics_debug(
     mut cmd: ConsoleCommand<AnalyticsDebug>,
     events: Res<SegmentMetricsEvents>,
     config: Res<AppConfig>,
+    segment: Res<SegmentConfig>,
     mut timer: ResMut<SegmentMetricTimer>,
 ) {
     let Some(Ok(args)) = cmd.take() else { return };
@@ -93,11 +94,23 @@ fn analytics_debug(
         timer.0.set_elapsed(duration);
         cmd.reply_ok("Flush requested");
     } else {
-        cmd.reply_ok(serde_json::json!({
+        let common = segment.common();
+        let deployment = common.deployment();
+        let mut status = serde_json::json!({
             "service": "Segment", "consent": config.terms_accepted(), "queued": events.events.len(),
+            "environment": common.environment, "deployment": deployment,
             "pointerSummaries": events.pointer_requests.iter().flatten().count(),
             "inFlight": events.in_flight.is_some(), "rejections": events.rejections
-        }).to_string());
+        });
+        if deployment.is_none() {
+            let reason = if common.dcl_dev_deployment {
+                "The current scene is local or in preview."
+            } else {
+                "This launch is outside the standard hosted dcl.dev configuration."
+            };
+            status["unavailable"] = serde_json::json!({ "deployment": reason });
+        }
+        cmd.reply_ok(status.to_string());
     }
 }
 
@@ -240,32 +253,47 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 /// Rejections per error line after the first.
 const REJECTIONS_PER_LOG: u32 = 30;
 
-/// `prod` or `dev`, on every event: prod only against Decentraland's production site, unless the
-/// build was made with `BEVY_ANALYTICS_DEV=1` (CI does for a desktop build of a ref other than main
-/// or a tag). Natively the site is the resolved base domain (`--base-domain`, `decentraland.org` by
-/// default) in a release build, so a debug run and a build pointed at the zone staging domain are
-/// dev. The web engine is always a release build and one npm version serves every site, so there
-/// the page's host decides.
-pub fn environment() -> &'static str {
-    #[cfg(not(target_arch = "wasm32"))]
-    let production = !cfg!(debug_assertions) && is_production_site(common::base_domain::get());
-    #[cfg(target_arch = "wasm32")]
-    let production = page_host().is_some_and(|host| is_production_site(&host));
-    resolved_environment(DEV_BUILD, production)
+struct AnalyticsLaunch {
+    environment: &'static str,
+    dcl_dev_deployment: bool,
 }
 
-fn resolved_environment(dev_build: Option<&str>, production: bool) -> &'static str {
-    if production && dev_build != Some("1") {
-        "prod"
-    } else {
-        "dev"
+fn analytics_launch(boot_local: bool) -> AnalyticsLaunch {
+    let dev_build = DEV_BUILD;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let release_domain = (!cfg!(debug_assertions)).then(common::base_domain::get);
+        resolved_launch(release_domain, false, dev_build, boot_local)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let host = page_host();
+        resolved_launch(host.as_deref(), true, dev_build, boot_local)
     }
 }
 
-/// Only `decentraland.org` itself: its subdomains (the CDN, which serves every published version
-/// and PR preview, among them) are not where players play.
-fn is_production_site(host: &str) -> bool {
-    host == "decentraland.org"
+/// Classifies the analytics environment and whether the launch is eligible for the dcl.dev label.
+/// The exact production host is `decentraland.org`. Subdomains, including the CDN and PR previews,
+/// use `dev`. Native release builds use the resolved `--base-domain`, which defaults to
+/// `decentraland.org`. Native debug builds use `dev`. The web engine uses the page's host
+/// because one release serves every site. `BEVY_ANALYTICS_DEV=1` forces `dev`. Desktop CI sets it
+/// for builds of refs other than main and tags. An event from a standard launch on the exact
+/// `dcl.dev` host remains `dev` and is eligible for the label on web if the boot was non-local.
+fn resolved_launch(
+    host: Option<&str>,
+    hosted_web: bool,
+    dev_build: Option<&str>,
+    boot_local: bool,
+) -> AnalyticsLaunch {
+    let (environment, dcl_dev_deployment) = match (dev_build == Some("1"), host) {
+        (false, Some("decentraland.org")) => ("prod", false),
+        (false, Some("dcl.dev")) if hosted_web && !boot_local => ("dev", true),
+        _ => ("dev", false),
+    };
+    AnalyticsLaunch {
+        environment,
+        dcl_dev_deployment,
+    }
 }
 
 /// The host of the page running the engine, from the engine worker's own location.
@@ -533,9 +561,15 @@ impl SegmentConfig {
         campaign_anon_user_id: Option<String>,
         boot_local: bool,
     ) -> Self {
-        let mut common =
-            SegmentEventCommonExplorerFields::new(session_id, version, campaign_anon_user_id);
+        let launch = analytics_launch(boot_local);
+        let mut common = SegmentEventCommonExplorerFields::new(
+            session_id,
+            version,
+            campaign_anon_user_id,
+            launch.environment,
+        );
         common.is_local_scene = boot_local;
+        common.dcl_dev_deployment = launch.dcl_dev_deployment;
         Self {
             user_id,
             common,
@@ -845,7 +879,7 @@ pub(crate) mod tests {
     }
 
     fn common() -> SegmentEventCommonExplorerFields {
-        SegmentEventCommonExplorerFields::new("s".into(), "1.0".into(), None)
+        SegmentEventCommonExplorerFields::new("s".into(), "1.0".into(), None, "dev")
     }
 
     fn batch_items(
@@ -893,6 +927,69 @@ pub(crate) mod tests {
         assert_ne!(batch[0]["messageId"], batch[1]["messageId"]);
         metrics.sent();
         assert!(metrics.next_batch("user", Utc::now()).is_empty());
+    }
+
+    #[test]
+    fn dcl_dev_does_not_label_local_events_flushed_after_leaving_the_scene() {
+        let mut common = common();
+        common.environment = "dev".into();
+        common.dcl_dev_deployment = true;
+        common.is_local_scene = true;
+        let mut metrics = SegmentMetricsEvents::default();
+        first_move(&mut metrics, &common);
+        common.is_local_scene = false;
+        first_move(&mut metrics, &common);
+
+        let batch = batch_items(&mut metrics, Utc::now());
+        assert_eq!(batch[0]["properties"]["is_local_scene"], true);
+        assert!(batch[0]["properties"].get("deployment").is_none());
+        assert_eq!(batch[1]["properties"]["deployment"], "dcl_dev");
+    }
+
+    #[test]
+    fn update_events_use_the_local_realm_resolved_in_the_previous_frame() {
+        let mut app = App::new();
+        let mut config = SegmentConfig::new("user".into(), "s".into(), "1.0".into(), None, false);
+        config.common.environment = "dev".into();
+        config.common.dcl_dev_deployment = true;
+        app.insert_resource(config)
+            .init_resource::<AppConfig>()
+            .init_resource::<Time>()
+            .init_resource::<PreviewMode>()
+            .init_resource::<CurrentRealm>()
+            .init_resource::<bevy_console::ConsoleConfiguration>()
+            .add_event::<bevy_console::ConsoleCommandEntered>()
+            .add_event::<bevy_console::PrintConsoleLine>()
+            .add_event::<SystemApi>()
+            .add_plugins(SegmentMetricPlugin)
+            .add_systems(
+                PostUpdate,
+                |mut realm: ResMut<CurrentRealm>, mut resolved: Local<bool>| {
+                    if !*resolved {
+                        realm.about_url = "http://127.0.0.1:8000/about".into();
+                        *resolved = true;
+                    }
+                },
+            )
+            .add_systems(
+                Update,
+                (|mut metrics: ResMut<SegmentMetricsEvents>, config: Res<SegmentConfig>| {
+                    first_move(&mut metrics, config.common());
+                })
+                // Force the stale order if the local-scene reader moves back to Update.
+                .before(mark_local_scene),
+            );
+
+        app.update();
+        app.update();
+        let batch = batch_items(
+            &mut app.world_mut().resource_mut::<SegmentMetricsEvents>(),
+            Utc::now(),
+        );
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0]["properties"]["deployment"], "dcl_dev");
+        assert_eq!(batch[1]["properties"]["is_local_scene"], true);
+        assert!(batch[1]["properties"].get("deployment").is_none());
     }
 
     // After a sign-out the events are nobody's again, as before the sign-in.
@@ -978,7 +1075,7 @@ pub(crate) mod tests {
                 None,
                 true,
             ))
-            .add_systems(Update, mark_local_scene);
+            .add_systems(PreUpdate, mark_local_scene);
         let local = |app: &App| {
             app.world()
                 .resource::<SegmentConfig>()
@@ -1010,23 +1107,55 @@ pub(crate) mod tests {
     // an unset CI variable leaves a release build prod.
     #[test]
     fn a_dev_build_is_dev_everywhere() {
-        assert_eq!(resolved_environment(Some("1"), true), "dev");
-        assert_eq!(resolved_environment(Some(""), true), "prod");
-        assert_eq!(resolved_environment(Some("0"), true), "prod");
-        assert_eq!(resolved_environment(None, true), "prod");
-        assert_eq!(resolved_environment(None, false), "dev");
+        for hosted_web in [true, false] {
+            let launch = resolved_launch(Some("decentraland.org"), hosted_web, Some("1"), false);
+            assert_eq!(launch.environment, "dev");
+            assert!(!launch.dcl_dev_deployment);
+
+            for dev_build in [None, Some(""), Some("0")] {
+                let launch =
+                    resolved_launch(Some("decentraland.org"), hosted_web, dev_build, false);
+                assert_eq!(launch.environment, "prod");
+                assert!(!launch.dcl_dev_deployment);
+            }
+        }
     }
 
-    // Only Decentraland's production site is prod: the page's host on the web, the resolved base
-    // domain natively.
     #[test]
-    fn only_the_production_site_is_prod() {
-        assert!(is_production_site("decentraland.org"));
-        assert!(!is_production_site("play.decentraland.org"));
-        assert!(!is_production_site("play.decentraland.zone"));
-        assert!(!is_production_site("localhost"));
-        assert!(!is_production_site("decentraland.org.example.com"));
-        assert!(!is_production_site("cdn.decentraland.org"));
+    fn dcl_dev_launch_requires_the_exact_host_and_a_regular_web_launch() {
+        for (hosted_web, dev_build, boot_local, eligible) in [
+            (true, None, false, true),
+            (true, Some("0"), false, true),
+            (true, Some(""), false, true),
+            (true, Some("1"), false, false),
+            (true, None, true, false),
+            (false, None, false, false),
+        ] {
+            let launch = resolved_launch(Some("dcl.dev"), hosted_web, dev_build, boot_local);
+            assert_eq!(launch.environment, "dev");
+            assert_eq!(launch.dcl_dev_deployment, eligible);
+        }
+    }
+
+    #[test]
+    fn other_hosts_are_unlabelled_dev_launches() {
+        for host in [
+            None,
+            Some("localhost"),
+            Some("127.0.0.1"),
+            Some("play.decentraland.org"),
+            Some("play.decentraland.zone"),
+            Some("decentraland.org.example.com"),
+            Some("preview.dcl.dev"),
+            Some("dcl.dev.example.org"),
+            Some("abgen-cdn.decentraland.org"),
+        ] {
+            for hosted_web in [true, false] {
+                let launch = resolved_launch(host, hosted_web, None, false);
+                assert_eq!(launch.environment, "dev", "{host:?}");
+                assert!(!launch.dcl_dev_deployment, "{host:?}");
+            }
+        }
     }
 
     // A batch Segment refused is dropped, and the next one is not held behind it.

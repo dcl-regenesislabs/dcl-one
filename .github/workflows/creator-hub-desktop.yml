@@ -226,7 +226,9 @@ jobs:
         with:
           tag_prefix: "creator-hub@"
           version_format: ${major}.${minor}.${patch}
-          major_pattern: "/^(major|breaking).+/"
+          # A `major(asset-packs):` or `major(inspector):` commit raises only that npm package's
+          # major version, so the prefix must end at `:` or carry the app's own scope.
+          major_pattern: "/^(major|breaking)(\\((creator-hub|desktop)\\))?:/"
           minor_pattern: "/^(minor|feat).+/"
           bump_each_commit: false
           bump_each_commit_patch_pattern: "/^(patch|fix).+/"

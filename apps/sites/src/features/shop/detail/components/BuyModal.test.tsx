@@ -442,6 +442,25 @@ describe("Buy now's dialog", () => {
     expect(authorizations(demo)).toHaveLength(0);
   });
 
+  it("short on Credits with the node's card switch off: the shortfall and why, no packs and no Buy", async () => {
+    const { demo } = renderBuy({ session: "web2", balanceCents: 30, cardPurchases: "paused" });
+    const dialog = await settledDialog();
+    expect(within(dialog).getByTestId("buy-modal-insufficient")).toHaveTextContent("Insufficient Funds. You will need to buy 9 Credits to purchase this item. Buying Credits by card is paused for now.");
+    expect(within(dialog).getByTestId("buy-modal-card-closed")).toHaveAttribute("data-card", "paused");
+    expect(within(dialog).queryAllByTestId("credit-pack")).toHaveLength(0);
+    expect(within(dialog).queryByTestId("buy-modal-topup")).toBeNull();
+    expect(demo.shop.log.some((r) => r.name === "createPackOrder")).toBe(false);
+  });
+
+  it("short on Credits, the switch closed after the dialog read it: the node's refusal says why", async () => {
+    const refused = { status: 403, body: { ok: false, message: "card purchases are paused", code: "CARD_PURCHASES_PAUSED" } };
+    const { demo } = renderBuy({ session: "web2", balanceCents: 30, handlers: { createPackOrder: () => refused } });
+    const dialog = await settledDialog();
+    fireEvent.click(within(dialog).getByTestId("buy-modal-topup"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Buying Credits by card is paused for now.");
+    expect(demo.shop.log.filter((r) => r.name === "createPackOrder")).toHaveLength(1);
+  });
+
   it("short on Credits by the page's offer: no pack is bought until the check confirms the shortfall", async () => {
     const check = heldOffers();
     const { demo, line, lineId } = renderBuy({ session: "web2", balanceCents: 30 }, { seenAt: Date.now(), tweak: (d) => void (d.services.fetchOffers = check.fetchOffers) });

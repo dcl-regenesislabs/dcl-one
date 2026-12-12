@@ -38,7 +38,19 @@ export const CLIPS: Record<UiSound, Clip> = {
   emoteWheelClose: clip('emotes_close.wav', 0.6),
   friendsOpen: clip('toggle_enable.wav', 1, 0),
   friendsClose: clip('toggle_disable.wav', 1, 0),
-  giftPopup: clip('gift_popup.mp3', 1, 0)
+  giftPopup: clip('gift_popup.mp3', 1, 0),
+  searchInput: clip('chat_input_text.wav'),
+  backpackEquip: clip('backpack_equip.wav', 1, 0),
+  backpackUnequip: clip('menu_widget_close.wav', 1, 0),
+  mapHover: clip('map_hover.wav', 1, 0),
+  mapClick: clip('button_close.wav', 1, 0),
+  mapZoomIn: clip('chat_swish_in.wav', 0.5, 0.1),
+  mapZoomOut: clip('chat_swish_out.wav', 0.5, 0.1),
+  toastFriendRequest: clip('friend_request.wav', 1, 0),
+  toastFriendAccepted: clip('jingle_add_favorite.wav', 1, 0),
+  toastReward: clip('jingle_like.wav', 1, 0),
+  toastGift: clip('gift_notification.mp3', 1, 0),
+  toastFriendOnline: clip('emotes_highlight.wav')
 }
 
 export function registerUiSound(ctx: Ctx): void {

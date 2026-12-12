@@ -4,10 +4,13 @@
 //! [`MediaSourceMsg`]s for [`update`], [`execute`] carries out the [`MediaSourceCmd`] it returns,
 //! and changes to its [`view`] are reported to the engine.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use bevy::{
-    log::{debug, error, warn},
+    log::{debug, error, info, warn},
     platform::collections::HashMap,
 };
 use common::util::ReportErr;
@@ -143,6 +146,67 @@ pub fn adopt_video_element(id: MediaId, element: HtmlVideoElement) {
         id,
         HostMedia::from_element(id, element, None, true, events, render_worker),
     );
+    // No scene command plays an adopted element, and the `autoplay` attribute alone does not
+    // start every detached element: play it here, so a refusal is retried on the next gesture.
+    dispatch(id, MediaSourceMsg::ScenePlayRequested);
+    let callback = Closure::once_into_js(move || report_missing_first_frame(id));
+    if let Some(window) = web_sys::window() {
+        window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                callback.unchecked_ref(),
+                ADOPTED_FIRST_FRAME_CHECK_MS,
+            )
+            .report();
+    }
+}
+
+/// How long after its adoption an element that drew no frame has its state logged.
+const ADOPTED_FIRST_FRAME_CHECK_MS: i32 = 5_000;
+
+/// Logs why the adopted media `id` may have drawn no frame yet: the element's and its stream
+/// track's state. A muted track sends no frames (a camera turned off), so that is no warning.
+fn report_missing_first_frame(id: MediaId) {
+    let Some((media, video)) = MEDIA.with(|m| {
+        m.borrow()
+            .get(&id)
+            .filter(|m| m.frames.get() == 0)
+            .map(|m| (m.media.clone(), m.video.clone()))
+    }) else {
+        return;
+    };
+    let track = Reflect::get(&media, &"srcObject".into())
+        .ok()
+        .and_then(|stream| {
+            let tracks = Reflect::get(&stream, &"getVideoTracks".into())
+                .ok()?
+                .dyn_into::<Function>()
+                .ok()?
+                .call0(&stream)
+                .ok()?;
+            Reflect::get_u32(&tracks, 0).ok().filter(|t| t.is_object())
+        });
+    let field = |name: &str| {
+        track
+            .as_ref()
+            .and_then(|track| Reflect::get(track, &name.into()).ok())
+    };
+    let track_muted = field("muted").and_then(|muted| muted.as_bool());
+    let track_state = field("readyState").and_then(|state| state.as_string());
+    let message = format!(
+        "media {id}: no video frame {}s after it was adopted (paused={}, ready_state={}, network_state={}, size={}x{}, error={:?}, track_muted={track_muted:?}, track_state={track_state:?})",
+        ADOPTED_FIRST_FRAME_CHECK_MS / 1000,
+        media.paused(),
+        media.ready_state(),
+        media.network_state(),
+        video.video_width(),
+        video.video_height(),
+        media.error().map(|error| error.code()),
+    );
+    if track_muted == Some(true) {
+        debug!("{message}");
+    } else {
+        warn!("{message}");
+    }
 }
 
 /// Adds `media` to [`MEDIA`] and carries out its first command.
@@ -263,14 +327,13 @@ enum PlayRefusal {
     NotRefused,
 }
 
-fn set_play_refusal(id: MediaId, play_refusal: PlayRefusal) {
+/// Sets media `id`'s refusal and returns the previous one, if the media is on the page.
+fn set_play_refusal(id: MediaId, play_refusal: PlayRefusal) -> Option<PlayRefusal> {
     MEDIA.with(|media| {
-        if let Ok(mut media) = media.try_borrow_mut()
-            && let Some(m) = media.get_mut(&id)
-        {
-            m.play_refusal = play_refusal;
-        }
-    });
+        let mut media = media.try_borrow_mut().ok()?;
+        let m = media.get_mut(&id)?;
+        Some(std::mem::replace(&mut m.play_refusal, play_refusal))
+    })
 }
 
 /// Calls `play()`; a rejection by the autoplay policy (`NotAllowedError`) sets
@@ -285,8 +348,11 @@ fn try_play(id: MediaId, media: &HtmlMediaElement) {
                 .ok()
                 .and_then(|name| name.as_string());
             debug!("play rejected: {e:?}");
-            if name.as_deref() == Some("NotAllowedError") {
-                set_play_refusal(id, PlayRefusal::Refused);
+            if name.as_deref() == Some("NotAllowedError")
+                && set_play_refusal(id, PlayRefusal::Refused) == Some(PlayRefusal::NotRefused)
+            {
+                // expected before the first gesture, so no warning
+                info!("media {id}: the browser refused to play it; retrying on the next gesture");
             }
         }
     });
@@ -332,6 +398,8 @@ struct HostMedia {
     listeners: Vec<(&'static str, Closure<dyn FnMut()>)>,
     frame_closure: RcClosure,
     frame_callback_handle: Rc<RefCell<Option<u32>>>,
+    /// Frames sent to the render worker.
+    frames: Rc<Cell<u32>>,
 }
 
 impl HostMedia {
@@ -410,6 +478,7 @@ impl HostMedia {
             listeners,
             frame_closure: Default::default(),
             frame_callback_handle: Default::default(),
+            frames: Default::default(),
         };
 
         // only a video's frames are read, which needs a CORS load: an audio stream from a server
@@ -476,6 +545,9 @@ impl HostMedia {
         let handle_clone = callback_handle.clone();
         let rvc_clone = rvc_fn.clone();
 
+        let frames = self.frames.clone();
+        // a frame that cannot be read or sent is warned about once per element
+        let mut warned = false;
         *callback.borrow_mut() = Some(Closure::wrap(Box::new({
             let video = video.clone();
             move |_now: f64, metadata: JsValue| {
@@ -497,6 +569,7 @@ impl HostMedia {
                             .post_message_with_transfer(&message, &transfer)
                             .is_ok()
                         {
+                            frames.set(frames.get().saturating_add(1));
                             let _ = events.unbounded_send(MediaEvent::Frame {
                                 id,
                                 media_time,
@@ -505,7 +578,13 @@ impl HostMedia {
                             });
                         } else {
                             frame.close();
+                            if !std::mem::replace(&mut warned, true) {
+                                warn!("media {id}: a frame could not be sent to the render worker");
+                            }
                         }
+                    }
+                    Err(e) if !std::mem::replace(&mut warned, true) => {
+                        warn!("media {id}: no frame: {e:?}")
                     }
                     Err(e) => debug!("media {id}: no frame: {e:?}"),
                 }
@@ -554,6 +633,9 @@ impl Drop for HostMedia {
         let _ = self.media.pause();
         if self.url.is_some() {
             detach(&self.media);
+        } else {
+            // an adopted element: stop being a sink of its stream, which outlives it
+            let _ = Reflect::set(&self.media, &"srcObject".into(), &JsValue::NULL);
         }
         self.media.remove();
     }

@@ -106,8 +106,8 @@ export function ShopItemPanel({
       <div className={styles.info}>
         <div className={styles.title}>
           <span className={styles.name}>
-            {icon}
-            <span>{name}</span>
+            {icon != null && <span className={styles.nameIcon}>{icon}</span>}
+            <span className={styles.nameText} title={name}>{name}</span>
           </span>
           <span className={styles.prices}>
             <span className={styles.price}>

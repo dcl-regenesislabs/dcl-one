@@ -52,7 +52,16 @@ jobs:
         with:
           node-version: 24.16.0
       - run: corepack enable
+      - name: Restore the pnpm store
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: sdk-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('library/js-sdk-toolchain/pnpm-lock.yaml', 'library/hashing/pnpm-lock.yaml', 'library/protocol/pnpm-lock.yaml') }}
+          restore-keys: sdk-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Install (builds library/protocol's out-ts and library/hashing first)
+        env:
+          pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
         run: make install
       - name: Lint
         run: make lint
@@ -122,8 +131,23 @@ jobs:
         with:
           node-version: 24.16.0
       - run: corepack enable
+      - name: Restore the pnpm store
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: sdk-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('library/js-sdk-toolchain/pnpm-lock.yaml', 'library/hashing/pnpm-lock.yaml', 'library/protocol/pnpm-lock.yaml') }}
+          restore-keys: sdk-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Install (builds library/protocol's out-ts and library/hashing first)
+        env:
+          pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
         run: make install
+      - name: Save the pnpm store
+        if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true' && github.run_attempt == '1'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
       - name: Test the embedded CLI SDK contracts and declarations
         run: node --test ../../apps/dcl-scene-cli/scripts/environment-sdk.test.mjs
       - name: Build

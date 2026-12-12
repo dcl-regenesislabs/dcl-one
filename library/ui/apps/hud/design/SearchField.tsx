@@ -28,6 +28,9 @@ interface SearchFieldProps {
   /** The cancel key empties a field with text and takes that press, so the field keeps focus; on an empty field the
    *  press reaches the session, which blurs it. */
   clearOnCancel?: boolean
+  /** The field drives a listbox under it (a search's suggestions), as an ARIA combobox: the listbox's id, whether it
+   *  shows, and its active option's id. The keys stay with the field's host. */
+  combobox?: { controls: string; expanded: boolean; activeDescendant?: string }
 }
 
 export function SearchField({
@@ -42,7 +45,8 @@ export function SearchField({
   onSubmit,
   clearable = false,
   onClear,
-  clearOnCancel = false
+  clearOnCancel = false,
+  combobox
 }: SearchFieldProps): React.JSX.Element {
   const [internal, setInternal] = useState(defaultValue)
   const isControlled = value !== undefined
@@ -59,8 +63,14 @@ export function SearchField({
       variant={variant}
       fieldSize={size}
       label={label}
-      role={role}
+      role={combobox ? 'combobox' : role}
+      aria-controls={combobox?.controls}
+      aria-expanded={combobox?.expanded}
+      aria-activedescendant={combobox?.activeDescendant}
+      aria-autocomplete={combobox ? 'list' : undefined}
+      aria-haspopup={combobox ? 'listbox' : undefined}
       placeholder={placeholder}
+      data-ui-sound="typing"
       autoComplete={undefined}
       value={v}
       onValueChange={setValue}

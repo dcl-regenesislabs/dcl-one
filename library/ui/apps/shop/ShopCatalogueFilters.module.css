@@ -1,28 +1,5 @@
 @layer dcl.components {
   /* from: shop@2d3bf62:app/src/components/Filters/Filters.styles.ts, app/src/components/CategoryFilter/CategoryFilter.styles.ts */
-  .filters {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: 100%;
-    font-family: var(--shop-sans, 'Inter', system-ui, sans-serif);
-  }
-  /* The filter-section's divider: Transparencies/White 20. */
-  .filter_divider {
-    width: 100%;
-    height: 1px;
-    margin: 0;
-    border: 0;
-    background: var(--dcl-transparencies-white-20);
-  }
-  /* shop-filters (ShopCatalogueFilters, ShopFilterSidebar): the sections stack with no gap; each divider ends its
-     section, space/8 under its content and space/8 over the next section's own space/8. */
-  .filters[data-layout='shop-filters'] {
-    gap: 0;
-  }
-  .filters[data-layout='shop-filters'] .filter_divider {
-    margin-bottom: var(--dcl-space-8);
-  }
   .filter_section {
     display: flex;
     flex-direction: column;
@@ -88,21 +65,6 @@
       transition: none;
     }
   }
-  @media (min-width: 901px) {
-    .filter_section[data-static] .filter_collapse {
-      grid-template-rows: 1fr;
-    }
-    .filter_section[data-static] .filter_head {
-      cursor: default;
-    }
-    .filter_section[data-static] .filter_head:hover {
-      background: transparent;
-    }
-    .filter_section[data-static] .filter_head > svg,
-    .filter_section[data-static] .filter_summary {
-      display: none;
-    }
-  }
   @media (max-width: 900px) {
     .filter_head {
       height: 52px;
@@ -111,42 +73,16 @@
       font-size: 16px;
     }
   }
-  /* ShopFilterSection variant="filterSection": the design system's filter-section, space/8 above and below. Its
-     content starts space/8 under the header, inside the collapse, so a closed section keeps no gap. */
-  .filter_section[data-variant='filterSection'] {
-    gap: 0;
-    padding: var(--dcl-space-8) 0;
-  }
-  .filter_section[data-variant='filterSection'] > .filter_collapse > .filter_inner > :first-child {
-    margin-top: var(--dcl-space-8);
-  }
-  .filter_section[data-variant='filterSection'] > .filter_summary {
-    padding: 0 var(--dcl-space-12);
-  }
-  .filter_section[data-variant='filterSection'] > .filter_head {
-    height: auto;
-    padding: var(--dcl-space-8) var(--dcl-space-12);
-    border-radius: var(--dcl-radius-sm);
-  }
-  .filter_section[data-variant='filterSection'] > .filter_head:hover {
-    background: var(--dcl-bg-hover);
-  }
-  .filter_section[data-variant='filterSection'] .filter_title {
-    font-size: var(--dcl-font-size-body-sm-strong);
-    line-height: 1.5;
-  }
-  .filter_section[data-variant='filterSection'] > .filter_head > .category_chev__open {
-    transform: none;
-  }
   .filter_content {
     padding: 4px 0 8px;
   }
 
+  /* The chips start space/12 in, under the section's title, and wrap space/12 before its right edge. */
   .filter_rarities {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
-    padding: 9px 4px 9px 8px;
+    padding: 9px var(--dcl-space-12);
   }
   .filter_rarity {
     display: inline-flex;
@@ -207,6 +143,12 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--dcl-space-4);
+    /* The ring on the section title's line, space/12 in: the radio's 32px box holds its 20px ring 6px in. */
+    padding-inline-start: calc(var(--dcl-space-12) - 6px);
+  }
+  /* The price range's fields, slider and ends between the section's space/12 insets, under its title. */
+  .filter_price {
+    padding: 0 var(--dcl-space-12);
   }
   /* The row around the shared md radio (its 32px box, 20px ring and Ruby dot) and its body/sm label. */
   .filter_radio {
@@ -226,10 +168,16 @@
   .category_chev__open {
     transform: rotate(180deg);
   }
+  @media (prefers-reduced-motion: reduce) {
+    .category_chev {
+      transition: none;
+    }
+  }
 
   /* ShopCategoryFilter: the shop-filters categories. filter-wearables and filter-emotes (and
      Head and Accessories inside Wearables) are filter-sections of their own: the header with a 16px icon, its rows
-     space/16 in. The other rows are bold/menu-item: 36px, space/12 in, a 20px icon space/8 before the label. */
+     space/16 in. The other rows are bold/menu-item: 36px, space/12 in, a 20px icon space/8 before the label. Every
+     icon starts on the section title's line, space/12 in, and every label after an icon on one line too. */
   .fs_content {
     display: flex;
     flex-direction: column;
@@ -292,10 +240,12 @@
     outline: 2px solid var(--dcl-neutrals-snow);
     outline-offset: -2px;
   }
+  /* The header's 16px icon space/12 before its label, so the label starts where a row's does after its 20px icon and
+     space/8: Head's and Upper Body's labels on one line. */
   .fs_title {
     display: inline-flex;
     align-items: center;
-    gap: var(--dcl-space-8);
+    gap: var(--dcl-space-12);
   }
   .fs_title > *,
   .fs_item > svg {
@@ -316,47 +266,5 @@
     width: 20px;
     height: 20px;
     padding: 3.28px 4.29px 3.02px 4.72px;
-  }
-
-  /* The on/off filters after the sections: bold/menu-item rows with a trailing switch, size sm (28x18: a White 10
-     track, action/primary when on, and a 14px Snow knob). */
-  .filter_switches {
-    display: flex;
-    flex-direction: column;
-  }
-  .filter_switchrow {
-    display: flex;
-    box-sizing: border-box;
-    align-items: center;
-    gap: var(--dcl-space-8);
-    width: 100%;
-    height: 36px;
-    padding: 0 var(--dcl-space-12);
-    color: var(--dcl-text-primary);
-    font-size: var(--dcl-font-size-body-sm-strong);
-    font-weight: 600;
-    line-height: 1.5;
-  }
-  .filter_switchrow > svg {
-    flex: none;
-  }
-  .filter_switchlabel {
-    flex: 1 1 0;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .filter_switchlabel[data-upper] {
-    text-transform: uppercase;
-  }
-  .filter_switch {
-    --toggle-w: 28px;
-    --toggle-h: 18px;
-    --toggle-pad: 2px;
-    --toggle-off: var(--dcl-transparencies-white-10);
-    --toggle-on: var(--dcl-action-primary);
-    --toggle-knob: var(--dcl-neutrals-snow);
-    --toggle-knob-shadow: none;
   }
 }

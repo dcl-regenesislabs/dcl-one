@@ -57,8 +57,8 @@ describe('the Shop tab over the startup lobby', () => {
     expect(menuPageRoute('world', 'shop', false)).toBe('toggle')
   })
 
-  it('opens the Shop again after another page was opened from it', () => {
-    const { result } = renderHook(() => useEngineSession(() => new FakeDriver()))
+  it('opens the Shop again after another page was opened from it', async () => {
+    const { result } = await act(async () => renderHook(() => useEngineSession(() => new FakeDriver())))
     // Shop, then Map from its top navigation, then Shop again: each a toggle the startup lobby lets through.
     for (const page of ['shop', 'map', 'shop']) expect(menuPageRoute('lobby', page, true)).toBe('toggle')
     act(() => result.current.shop.toggle())

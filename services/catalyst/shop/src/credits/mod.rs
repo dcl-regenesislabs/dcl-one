@@ -1039,6 +1039,16 @@ impl State {
             .is_some_and(|flags| flags.credits_mana_split())
     }
 
+    /// Whether a card purchase of Credits may start (`market::features::CREDITS_CARD`); paused without the market's
+    /// flags.
+    pub fn card_purchases(&self) -> crate::market::features::CardAccess {
+        self.dapps_flags
+            .as_ref()
+            .map_or(crate::market::features::CardAccess::Paused, |flags| {
+                flags.card_purchases()
+            })
+    }
+
     /// The tests' `dapps` flags in place of the market's.
     pub fn with_dapps_flags(mut self, flags: Arc<crate::market::features::DappsFlags>) -> Self {
         self.dapps_flags = Some(flags);

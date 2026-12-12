@@ -139,6 +139,10 @@ export const ENDPOINTS = {
   deleteOutfit: e("DELETE", "/v1/outfits/{id}", null, "signed"),
   uploadOutfitThumbnail: e("POST", "/v1/outfits/thumbnails", null, "signed"),
   outfitThumbnail: e("GET", "/v1/outfits/thumbnails/{hash}", null),
+  campaignActive: mk("GET", "/v1/campaigns/active"),
+  campaign: mk("GET", "/v1/campaigns/{id}"),
+  campaignCollections: mk("GET", "/v1/campaign-collections"),
+  campaignImage: e("GET", "/v1/campaign-images/{hash}", null),
 
   notifyRequests: e("GET", "/v1/notify-requests", null, "signed"),
   createNotifyRequest: e("POST", "/v1/notify-requests", null, "signed"),

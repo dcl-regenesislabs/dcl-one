@@ -33,7 +33,7 @@ These are cross-cutting differences. Endpoint sections refer back to them as C1�
 | C6 | JSON key order | Insertion order (JS object) | `serde_json` without `preserve_order` (services/catalyst/Cargo.toml:21-23), so `json!` objects serialize with keys sorted alphabetically | DIVERGENT (P2, semantic JSON equal) |
 | C7 | Query parsing | WHATWG `URLSearchParams`: `get` returns the first value, `getAll` all values, `has` tests presence. Integers come from `parseInt(x,10)`, so `"10abc"`→10, `"1.5"`→1 and `"abc"`→`NaN` | `parse_query_string` (services/catalyst/shared/src/query_params.rs:20-38) also folds `key[0]=` into `key` (line 227-237). The routes in this area read `pageNum`, `pageSize` and the catalog `limit` with `parse_int_js` (`parse_pagination_js`), so `"10abc"`→10, `"1.5"`→1 and `"abc"` is a `NaN` that pages nothing and echoes `null` (LI-26). Other integers come from `str::parse::<i64>` | MATCH for this area's pagination (LI-26) |
 | C8 | Trailing slash | `@dcl/http-server` router (path-to-regexp). Not determined from the pinned tree | `NormalizePath::trim_trailing_slash` (services/catalyst/src/serve.rs:1301-1304) | Not determined |
-| C9 | CORS preflight max-age | `cors: { maxAge: 36000 }` (decentraland/lamb2:src/components.ts:65-67) | `Access-Control-Max-Age: 86400` (services/catalyst/shared/src/cors.rs:18) | DIVERGENT (P2; shared layer, also covered by the CORS area) |
+| C9 | CORS preflight max-age | `cors: { maxAge: 36000 }` with `Access-Control-Allow-Origin: *` (decentraland/lamb2:src/components.ts:65-67) | `cors::lambdas_cors` (`Access-Control-Allow-Origin: *`, `Access-Control-Max-Age: 36000`) on `/lambdas/*`, `/explorer/*`, `/outfits/*` and `/lamb2/status` (services/catalyst/shop/src/market/lambdas_http.rs) | MATCH |
 
 Notes:
 
@@ -62,8 +62,8 @@ Notes:
 | GET | `/users/:address/third-party-wearables` | `/lambdas` | mod.rs:924-927 → `third_party::user_third_party_wearables` (services/catalyst/shop/src/market/third_party.rs:1224-1269) | DIVERGENT |
 | GET | `/users/:address/third-party-wearables/:collectionId` | `/lambdas` | mod.rs:928-931 → `third_party::user_third_party_collection_wearables` (third_party.rs:1272-1304) | DIVERGENT |
 | GET | `/third-party-integrations` | `/lambdas` | mod.rs:920-923 → `third_party::third_party_integrations` (third_party.rs:1378-1401) | DIVERGENT |
-| GET | `/explorer/:address/wearables` | `/lambdas` | `/lambdas/explorer/{address}/wearables` and `/explorer/{address}/wearables`, mod.rs:959-970 → `lambdas_explorer::explorer_wearables` (services/catalyst/shop/src/market/lambdas_explorer.rs:790-804) | DIVERGENT |
-| GET | `/explorer/:address/emotes` | `/lambdas` | `/lambdas/explorer/{address}/emotes` and `/explorer/{address}/emotes`, mod.rs:963-974 → `lambdas_explorer::explorer_emotes` (lambdas_explorer.rs:807-814) | DIVERGENT |
+| GET | `/explorer/:address/wearables` | `/` (root on `peer.decentraland.org`; `/lambdas/explorer/*` 404s there) | `/explorer/{address}/wearables` and `/lambdas/explorer/{address}/wearables`, `mod.rs` → `lambdas_explorer::explorer_wearables` (services/catalyst/shop/src/market/lambdas_explorer.rs) | DIVERGENT |
+| GET | `/explorer/:address/emotes` | `/` (root on `peer.decentraland.org`; `/lambdas/explorer/*` 404s there) | `/explorer/{address}/emotes` and `/lambdas/explorer/{address}/emotes`, `mod.rs` → `lambdas_explorer::explorer_emotes` (lambdas_explorer.rs) | DIVERGENT |
 | GET | `/nfts/collections` | `/lambdas` | `/lambdas/nfts/collections` (+ `/lambdas/collections`), mod.rs:941-948 → `lambdas_catalog::nfts_collections` (services/catalyst/shop/src/market/lambdas_catalog.rs:1072-1097) | DIVERGENT |
 | GET | `/collections/wearables-by-owner/:owner` | `/lambdas` | mod.rs:903-906 → `user_items::wearables_by_owner` (user_items.rs:527-543) | DIVERGENT |
 | GET | `/collections/wearables` | `/lambdas` | mod.rs:949-952 → `lambdas_catalog::collections_wearables_catalog` (lambdas_catalog.rs:1017-1025) | DIVERGENT |
@@ -734,8 +734,8 @@ Data dependency: the `shop.items` mirror (or the collections subgraphs) and emot
 
 ## dcl-one extras in this area (no upstream counterpart)
 
-- `GET /lambdas/collections`: alias of `/lambdas/nfts/collections` (services/catalyst/shop/src/market/mod.rs:941-944).
-- `GET /explorer/{address}/wearables` and `GET /explorer/{address}/emotes` at the root, besides the `/lambdas` paths (mod.rs:967-974).
+- `GET /lambdas/collections`: alias of `/lambdas/nfts/collections` (services/catalyst/shop/src/market/mod.rs).
+- `GET /lambdas/explorer/{address}/wearables` and `GET /lambdas/explorer/{address}/emotes`: `/lambdas`-prefixed aliases alongside the root `/explorer/{address}/*` paths that `peer.decentraland.org` serves (mod.rs).
 - `/collections/wearables` extended filters, where `LAMBDAS_CATALOG_EXTENSIONS_ENABLED` is enabled explicitly: `collectionType`, `category`, `rarity`, `name`, `orderBy`, `direction`, with their 400 messages and `filters` echo keys `collectionTypes`, `categories`, `rarity`, `name`, `orderBy`, `direction` (services/catalyst/shop/src/market/lambdas_catalog.rs:161-264).
 - `x-as-of` and `x-stale-after-secs` headers on mirror-backed answers (services/catalyst/shop/src/market/mirrors/mod.rs `stamp_copies`).
 - The unavailable envelope (`source`, `configure`, `Retry-After: 60`) when a reader or mirror is not configured or not ready (services/catalyst/chain-index/src/source.rs:88-103).

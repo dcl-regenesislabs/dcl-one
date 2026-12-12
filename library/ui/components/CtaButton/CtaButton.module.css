@@ -1,0 +1,101 @@
+/* Internal, not exported: the call-to-action button face that JumpInCTA, ButtonDownload and ButtonCredits share.
+   Figma gives them one metric scale (xl 56, lg 48, md 40, sm 32 px); a component sets only its colours and
+   the deviations it names. Variables:
+   --cta-height, --cta-gap, --cta-padding, --cta-radius  the face's box, set by the size classes
+   --cta-icon                                             the end mark's box, and the spinner that replaces it
+   --cta-spinner-head                                     the spinner's moving arc, the text colour by default
+   A size class also sets the face's Figma button text style; `<size>Text` sets only that style, for a face
+   that is not the element carrying the size class (ButtonDownload's, inside ButtonFrame).
+   The 4px ringed frame around a face is ../ButtonFrame. */
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .face {
+    display: flex;
+    box-sizing: border-box;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: var(--cta-gap);
+    height: var(--cta-height);
+    padding: var(--dcl-space-0) var(--cta-padding);
+    border-radius: var(--cta-radius);
+    white-space: nowrap;
+  }
+
+  .xlText {
+    composes: text627574746f6e2f786c from '../../foundations/typography/text-styles.module.css';
+  }
+
+  .xl {
+    composes: xlText;
+    --cta-height: 56px;
+    --cta-gap: var(--dcl-space-12);
+    --cta-padding: var(--dcl-space-48);
+    --cta-radius: var(--dcl-radius-lg);
+    --cta-icon: 32px;
+  }
+
+  .lgText {
+    composes: text627574746f6e2f6c67 from '../../foundations/typography/text-styles.module.css';
+  }
+
+  .lg {
+    composes: lgText;
+    --cta-height: 48px;
+    --cta-gap: var(--dcl-space-8);
+    --cta-padding: var(--dcl-space-32);
+    --cta-radius: var(--dcl-radius-md);
+    --cta-icon: 20px;
+  }
+
+  .mdText {
+    composes: text627574746f6e2f6d64 from '../../foundations/typography/text-styles.module.css';
+  }
+
+  .md {
+    composes: mdText;
+    --cta-height: 40px;
+    --cta-gap: var(--dcl-space-8);
+    --cta-padding: var(--dcl-space-24);
+    --cta-radius: var(--dcl-radius-md);
+    --cta-icon: 20px;
+  }
+
+  .smText {
+    composes: text627574746f6e2f736d from '../../foundations/typography/text-styles.module.css';
+  }
+
+  .sm {
+    composes: smText;
+    --cta-height: 32px;
+    --cta-gap: var(--dcl-space-4);
+    --cta-padding: var(--dcl-space-16);
+    --cta-radius: var(--dcl-radius-sm);
+    --cta-icon: 16px;
+  }
+
+  /* Button's loading ring (800 ms a turn, still under reduced motion), sized to the mark it replaces. */
+  .spinner {
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: var(--cta-icon);
+    height: var(--cta-icon);
+    border: calc(var(--cta-icon) * 0.133) solid var(--dcl-transparencies-black-20);
+    border-top-color: var(--cta-spinner-head, currentColor);
+    border-radius: var(--dcl-radius-full);
+    animation: dcl-cta-spin 0.8s linear infinite;
+  }
+
+  @keyframes dcl-cta-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
+  }
+}

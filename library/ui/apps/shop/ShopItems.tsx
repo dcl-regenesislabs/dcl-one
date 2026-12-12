@@ -1,7 +1,7 @@
 // The page's cards and item panel: the public ShopCard and the Shop UI (./ui) fed from the HUD — the creator's profile, the item's
 // entity (description, hides), its price as the web Shop's card rule sets it and its category glyph.
 
-import { useEffect, useReducer } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { cardPrice, type CardPrice } from '@shop/discovery/cardPrice'
 import { catalogNetwork, type CatalogItem } from '@shop/discovery/lib/catalogItem'
 import { MAX_SUPPLY } from '@shop/discovery/lib/rarity'
@@ -16,7 +16,8 @@ import { useProfile } from '@hud/features/session/profileStore'
 import { useItemEntity } from './itemEntity'
 import type { ShopLand } from './landsQuery'
 import { tryOnUrn, webShopUrl } from './itemLinks'
-import { buyableInWorld, PriceTag, ShopCardActions, ShopItemPanel, type PressedWith } from './ui'
+import { buyableInWorld, PriceTag, ShopCardActions, ShopItemPanel, ShopLandActions, type PressedWith } from './ui'
+import styles from './ShopItems.module.css'
 
 const CATEGORY_NAMES: Record<string, string> = { hands_wear: 'Handwear', body_shape: 'Body shape', upper_body: 'Upper body', lower_body: 'Lower body', top_head: 'Top head', facial_hair: 'Facial hair' }
 const categoryName = (c: string): string => CATEGORY_NAMES[c] ?? c.replace(/[_-]+/g, ' ')
@@ -104,9 +105,15 @@ export function ShopCard({
       rarity={item.rarity ?? 'base'}
       creator={{ name: creatorName, picture: creator?.picture }}
       price={<PriceTag price={price} size={16} network={manaNetwork(item)} />}
+      // Not for sale, sold out or unpriced: a status, not an amount (MANA at checkout keeps its mark, as an amount does).
+      priceStatus={price.kind === 'notForSale' || price.kind === 'soldOut' || price.kind === 'creditsUnavailable'}
       discount={tag}
-      categoryIcon={item.category === 'emote' || item.wearableCategory != null ? itemIcon(item, 16) : undefined}
-      selected={selected || triedOn}
+      // The design's large flap (explorer-shop-card), its glyph 26px.
+      categoryIcon={item.category === 'emote' || item.wearableCategory != null ? itemIcon(item, 26) : undefined}
+      flapSize="large"
+      // The ring and aria-pressed are the panel's selection alone: a wearable tried on and an emote playing can both be on
+      // while one card is open. Being tried on shows in the action (TAKE OFF, STOP).
+      selected={selected}
       onSelect={onSelect}
       actions={
         <ShopCardActions
@@ -131,21 +138,30 @@ export function ShopCard({
 }
 
 /**
- * A LAND on sale (Figma explorer-shop-card, type=land): its map, a pin in the corner, "Parcel x,y" or the estate's name,
- * its owner and its MANA price, with no rarity tag. Selecting it offers its page on the web Shop, where LAND is bought.
+ * A LAND on sale (Figma explorer-shop-card, type=land): its map filling the thumbnail, a pin in the corner, "Parcel x,y"
+ * or the estate's name, its owner and its MANA price, with no rarity tag. On hover JUMP IN (to its parcel) and BUY take
+ * the price row's place; selecting it, or BUY, offers its page on the web Shop, where LAND is bought.
  */
-export function LandCard({ land, onSelect }: { land: ShopLand; onSelect: () => void }): React.JSX.Element {
+export function LandCard({ land, onSelect, onJumpIn }: { land: ShopLand; onSelect: () => void; onJumpIn?: () => void }): React.JSX.Element {
   const owner = useProfile(land.owner)
   return (
     <CatalogueCard
       name={land.name}
-      image={land.image ?? undefined}
+      artwork={land.image != null ? <LandMap key={land.image} src={land.image} /> : undefined}
       creator={{ name: owner?.name || shortAddr(land.owner), picture: owner?.picture }}
       price={land.priceWei != null ? <PriceTag price={{ kind: 'mana', mana: land.priceWei, reasons: [] }} size={16} network={land.network} /> : undefined}
-      categoryIcon={<GeneralMapPin size={16} aria-hidden="true" />}
+      categoryIcon={<GeneralMapPin size={26} aria-hidden="true" />}
+      flapSize="large"
       onSelect={onSelect}
+      actions={<ShopLandActions onJumpIn={onJumpIn} onBuy={onSelect} onSale={land.priceWei != null} />}
     />
   )
+}
+
+/** A LAND's map, edge to edge in the card's thumbnail (the item card's art sits inset; a map has no edge to keep). Gone if it fails. */
+function LandMap({ src }: { src: string }): React.JSX.Element | null {
+  const [failed, setFailed] = useState(false)
+  return failed ? null : <img className={styles.landMap} src={src} alt="" loading="lazy" onError={() => setFailed(true)} />
 }
 
 /** A creator's name, from their profile (their short address without one). */
@@ -175,8 +191,8 @@ export function SelectedItemPanel({
   showMana?: boolean
   onClose: () => void
   onOpenOnWeb: () => void
-  /** BUY ITEM. */
-  onBuy: (input: PressedWith) => void
+  /** BUY ITEM; absent while its price is still being read. */
+  onBuy?: (input: PressedWith) => void
   /** ADD TO CART; absent while the cart can't take it (or nothing is bought here). */
   onAddToCart?: () => void
   /** Whether the item is in the buyer's favourites. */

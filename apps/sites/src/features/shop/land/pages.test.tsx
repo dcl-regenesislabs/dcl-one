@@ -760,6 +760,63 @@ describe("/shop/token/:contract/:tokenId/manage", () => {
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Latest rentals" })).getAllByRole("row")).toHaveLength(13));
   });
 
+  it("goes back a page, with its pager, when a page the total still covers comes back empty", async () => {
+    const reads: string[] = [];
+    const rentals = Array.from({ length: 25 }, (_, i) => rentalListing({ id: `rental-${i}`, status: "executed", tenant: TENANT }));
+    renderManage(
+      "web3",
+      parcelResult(),
+      {
+        "GET /shop-api/v1/rentals-listings": (_req, url) => {
+          const offset = url.searchParams.get("offset") ?? "0";
+          reads.push(offset);
+          // the count says 25 throughout, yet the second page answers with no rows for a moment
+          return { body: { ok: true, data: { results: offset === "12" ? [] : rentals.slice(Number(offset), Number(offset) + 12), total: rentals.length } } };
+        },
+      },
+      fakeWallet({ account: OWNER, chainId: 1 }),
+    );
+    const history = await screen.findByRole("region", { name: "Latest rentals" });
+    expect(within(history).getAllByRole("row")).toHaveLength(13);
+    fireEvent.click(within(history).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(reads.filter((offset) => offset === "0")).toHaveLength(2));
+    const back = await screen.findByRole("region", { name: "Latest rentals" });
+    await waitFor(() => expect(within(back).getAllByRole("row")).toHaveLength(13));
+    expect(within(back).getByRole("button", { name: "Next" })).toBeInTheDocument();
+  });
+
+  it("steps back one page from an empty last page, and stops on the page before it once its rows answer", async () => {
+    const reads: string[] = [];
+    const rentals = Array.from({ length: 25 }, (_, i) => rentalListing({ id: `rental-${i}`, status: "executed", tenant: TENANT }));
+    renderManage(
+      "web3",
+      parcelResult(),
+      {
+        "GET /shop-api/v1/rentals-listings": (_req, url) => {
+          const offset = url.searchParams.get("offset") ?? "0";
+          reads.push(offset);
+          // pages 1 and 2 hold 12 each; the third, which the total of 25 still covers, answers empty
+          return { body: { ok: true, data: { results: offset === "24" ? [] : rentals.slice(Number(offset), Number(offset) + 12), total: rentals.length } } };
+        },
+      },
+      fakeWallet({ account: OWNER, chainId: 1 }),
+    );
+    let history = await screen.findByRole("region", { name: "Latest rentals" });
+    fireEvent.click(within(history).getByRole("button", { name: "Next" }));
+    history = await screen.findByRole("region", { name: "Latest rentals" });
+    await waitFor(() => expect(reads).toEqual(["0", "12"]));
+    fireEvent.click(within(await screen.findByRole("region", { name: "Latest rentals" })).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(reads).toEqual(["0", "12", "24", "12"]));
+    history = await screen.findByRole("region", { name: "Latest rentals" });
+    expect(within(history).getAllByRole("row")).toHaveLength(13);
+    expect(within(history).getByRole("button", { name: "Previous" })).toBeEnabled();
+    // and it stays there: no second step back to the first page
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(reads).toEqual(["0", "12", "24", "12"]);
+  });
+
   it("shows the owner's sell and rent boxes, the Builder boundary and the highlights", async () => {
     const result = parcelResult({ order: saleOrder((4000n * MANA).toString()) });
     renderManage("web3", result, {}, fakeWallet({ account: OWNER, chainId: 1 }));

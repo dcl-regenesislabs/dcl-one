@@ -59,7 +59,7 @@ async function guarded<T>(
 }
 
 /** The categories the tabs show (the CMS's menu flag), in CMS order. */
-const menu = (categories: BlogCmsCategory[]): BlogCategory[] =>
+export const menu = (categories: BlogCmsCategory[]): BlogCategory[] =>
   categories.filter((c) => c.isShownInMenu).map(({ slug, title }) => ({ slug, title }));
 
 function nextHref(path: string, page: number, total: number, window: (n: number) => { skip: number; limit: number }, extra: Record<string, string> = {}, maxPages = MAX_PAGES): string | null {
@@ -189,12 +189,11 @@ export function loadBlogSearchSuggestions(request: Request, env?: BaseEnv): Prom
       payload: {
         query,
         total: found.total,
-        posts: found.posts.slice(0, BLOG_SEARCH_SUGGESTIONS_LIMIT).map(({ slug, title, description, image, hue, category }) => ({
+        posts: found.posts.slice(0, BLOG_SEARCH_SUGGESTIONS_LIMIT).map(({ slug, title, description, image, category }) => ({
           slug,
           title,
           description,
           image,
-          hue,
           href: blogPostHref(category.slug, slug),
         })),
       },

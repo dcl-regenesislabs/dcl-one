@@ -9,7 +9,7 @@ import {
   useFocusNewRows,
   type CategoryOption,
   type CollectiblesState,
-  EmptyMessage,
+  EmptyState,
   PhotoViewer,
   Photo,
   PrivatePhotosNotice,
@@ -199,11 +199,13 @@ export function ProfilePhotosScreen({ profile, own, tabs, onTab }: ProfilePhotos
           kind: "empty",
           label: "No photos yet",
           children: (
-            <EmptyMessage
-              icon={<GeneralImage size={56} />}
+            <EmptyState
+              size="lg"
+              iconWash
+              icon={<GeneralImage size={48} />}
               title="No photos yet"
               subtitle="Jump in and start collecting memories! Press 'C' to open the Camera and 'Space bar' to snap a photo."
-              action={<JumpInCTA href={playUrl()} size="md" />}
+              actions={<JumpInCTA href={playUrl()} size="lg" />}
             />
           ),
         }

@@ -1,10 +1,10 @@
-/* data-variant: round (a creator's face) / icon (a facet, or a collection with nothing to show yet). */
+/* The facet and creator thumbs. data-variant: round (a creator's face) / icon (a facet). */
 .shop-search__thumb {
   display: block;
   width: 40px;
   height: 40px;
   border-radius: 8px;
-  background: var(--shop-raised);
+  background: var(--dcl-bg-pressed);
   overflow: hidden;
 }
 .shop-search__thumb img {
@@ -20,19 +20,11 @@
 .shop-search__thumb[data-variant="icon"] {
   display: grid;
   place-items: center;
-  color: var(--shop-glass-text);
+  color: var(--dcl-text-secondary);
 }
 .shop-search__dot {
   display: block;
   width: 14px;
   height: 14px;
   border-radius: 50%;
-}
-/* The collection mosaic as a 40px rounded tile. */
-.shop-search__coll {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  overflow: hidden;
-  flex: none;
 }

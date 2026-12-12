@@ -5924,6 +5924,334 @@ async fn the_publication_check_reads_only_the_newest_event() {
     db.drop().await;
 }
 
+/// Step 0132 adds the rights' time columns without rewriting the table: the
+/// relation keeps its file, the rows written before it keep their rights and
+/// read NULLs, and a second migrate applies nothing.
+#[tokio::test]
+async fn the_token_time_step_adds_its_columns_without_a_rewrite() {
+    use crate::db::scratch::{OwnedDatabase, Schema};
+    let Some(db) = OwnedDatabase::new("land_time_step", Schema::Full, 4).await else {
+        return;
+    };
+    let pool = &db.pool;
+    sqlx::raw_sql(
+        "ALTER TABLE land_authz.token_right DROP COLUMN updated_time, DROP COLUMN updated_time_block; \
+         DELETE FROM meta.schema_steps WHERE step = '0132_land_authz_token_right_time';",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.token_right (token_address, token_id, owner, updated_block, updated_log) \
+         SELECT $1, g, $2, 100 + g, 0 FROM generate_series(1, 50) g",
+    )
+    .bind(LAND)
+    .bind(ALICE)
+    .execute(pool)
+    .await
+    .unwrap();
+    let file = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT pg_relation_filenode('land_authz.token_right')::bigint",
+        )
+        .fetch_one(pool)
+    };
+    let before = file().await.unwrap();
+    let done =
+        crate::db::schema_migrate::migrate(pool, crate::db::SCHEMA_SQL, crate::db::MIGRATIONS_SQL)
+            .await
+            .unwrap();
+    assert_eq!(done.steps, ["0132_land_authz_token_right_time"]);
+    assert_eq!(file().await.unwrap(), before, "the step rewrites no row");
+    let rows: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(updated_time), count(updated_time_block) FROM land_authz.token_right \
+         WHERE owner = $1 AND updated_block = 100 + token_id",
+    )
+    .bind(ALICE)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, (50, 0, 0));
+    let again =
+        crate::db::schema_migrate::migrate(pool, crate::db::SCHEMA_SQL, crate::db::MIGRATIONS_SQL)
+            .await
+            .unwrap();
+    assert!(again.steps.is_empty(), "{:?}", again.steps);
+    assert_eq!(file().await.unwrap(), before);
+    db.drop().await;
+}
+
+/// The fold stores each right's event time with its position. The fill walks
+/// the table in batches of [`indexer::TOKEN_TIME_FILL_BATCH`] keys and stores
+/// the time of the rows that lack their position's: the rows written before
+/// step 0132 and a row an older binary moved. It leaves a row whose event has
+/// no time, resumes from its last key, stops at its deadline, and once it has
+/// reached the end runs no batch in the same process. A new process walks
+/// again and writes nothing.
+#[tokio::test]
+async fn token_times_are_stored_by_the_fold_and_filled_in_batches() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    const TOKENS: i64 = 2_500;
+    // One mint a token, block 100 + token, time 12 per block; token 7's
+    // event has no time yet.
+    sqlx::query(
+        "INSERT INTO land_authz.authz_event (block_number, log_index, block_time, token_address, kind, token_id, account) \
+         SELECT 100 + g, 0, CASE WHEN g = 7 THEN 0 ELSE (100 + g) * 12 END, $1, 'transfer', g, $2 \
+         FROM generate_series(1, $3) g",
+    )
+    .bind(LAND)
+    .bind(ALICE)
+    .bind(TOKENS)
+    .execute(pool)
+    .await
+    .unwrap();
+    fold_all(pool).await;
+    let stored = || {
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT count(*) FILTER (WHERE updated_time_block = updated_block AND updated_time = updated_block * 12), \
+                    count(*) FILTER (WHERE updated_time_block = updated_block AND updated_time = 0), \
+                    count(*) FILTER (WHERE updated_time_block IS DISTINCT FROM updated_block) \
+             FROM land_authz.token_right",
+        )
+        .fetch_one(pool)
+    };
+    assert_eq!(
+        stored().await.unwrap(),
+        (TOKENS - 1, 1, 0),
+        "the fold stores each event's time, 0 included"
+    );
+    // A later transfer moves token 1: the fold's update stores the new
+    // event's time with the new position.
+    insert(
+        pool,
+        &[ev(
+            3_000,
+            0,
+            KIND_TRANSFER,
+            Some("1"),
+            Some(BOB),
+            None,
+            None,
+        )],
+    )
+    .await;
+    fold(pool, &Settings::for_tests(), Some(2_600))
+        .await
+        .unwrap();
+    let moved: (i64, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT updated_block, updated_time, updated_time_block FROM land_authz.token_right WHERE token_id = 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(moved, (3_000, Some(36_000), Some(3_000)));
+    assert_eq!(stored().await.unwrap(), (TOKENS - 1, 1, 0));
+
+    // As the step leaves the rows, and token 9 moved by an older binary past
+    // its stored time.
+    sqlx::query("UPDATE land_authz.token_right SET updated_time = NULL, updated_time_block = NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE land_authz.token_right SET updated_time = 5, updated_time_block = 50 WHERE token_id = 9")
+        .execute(pool)
+        .await
+        .unwrap();
+    let state = state_over(pool.clone(), Settings::for_tests());
+    let far = || tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+
+    // A spent deadline runs no batch.
+    let none = indexer::fill_token_times(&state, tokio::time::Instant::now())
+        .await
+        .unwrap();
+    assert_eq!(none, indexer::TokenTimeFillPass::default());
+
+    // Resumed past token 1,000: only the keys after it.
+    state.token_time_fill.lock().after = Some((LAND.to_owned(), "1000".to_owned()));
+    let rest = indexer::fill_token_times(&state, far()).await.unwrap();
+    assert_eq!((rest.batches, rest.filled, rest.done), (2, 1_500, true));
+    assert_eq!(stored().await.unwrap(), (TOKENS - 1_000, 0, 1_000));
+
+    // Done in this process: no batch. A new process walks from the start,
+    // fills the first 1,000 but token 7, and leaves token 7 to its event.
+    assert_eq!(
+        indexer::fill_token_times(&state, far()).await.unwrap(),
+        indexer::TokenTimeFillPass::default()
+    );
+    let restarted = state_over(pool.clone(), Settings::for_tests());
+    let walk = indexer::fill_token_times(&restarted, far()).await.unwrap();
+    assert_eq!((walk.batches, walk.filled, walk.done), (3, 999, true));
+    assert_eq!(stored().await.unwrap(), (TOKENS - 1, 0, 1));
+    let unfilled: (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT updated_time, updated_time_block FROM land_authz.token_right WHERE token_id = 7",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        unfilled,
+        (None, None),
+        "an event without a time fills nothing"
+    );
+
+    // Once the repair sets the event's time, a new process fills it; the
+    // others match nothing.
+    sqlx::query("UPDATE land_authz.authz_event SET block_time = 107 * 12 WHERE token_id = 7")
+        .execute(pool)
+        .await
+        .unwrap();
+    let again = state_over(pool.clone(), Settings::for_tests());
+    let walk = indexer::fill_token_times(&again, far()).await.unwrap();
+    assert_eq!((walk.batches, walk.filled, walk.done), (3, 1, true));
+    assert_eq!(stored().await.unwrap(), (TOKENS, 0, 0));
+    db.drop().await;
+}
+
+/// `tokens` LAND rights, each minted at block 100 + token with time 12 per
+/// block (`untimed`'s event with none), folded.
+async fn folded_rights(pool: &PgPool, tokens: i64, untimed: Option<i64>) {
+    sqlx::query(
+        "INSERT INTO land_authz.authz_event (block_number, log_index, block_time, token_address, kind, token_id, account) \
+         SELECT 100 + g, 0, CASE WHEN g = $4 THEN 0 ELSE (100 + g) * 12 END, $1, 'transfer', g, $2 \
+         FROM generate_series(1, $3) g",
+    )
+    .bind(LAND)
+    .bind(ALICE)
+    .bind(tokens)
+    .bind(untimed.unwrap_or(0))
+    .execute(pool)
+    .await
+    .unwrap();
+    fold_all(pool).await;
+}
+
+/// The rights' stored times as step 0132 leaves them: none.
+async fn unfilled_rights(pool: &PgPool) {
+    sqlx::query("UPDATE land_authz.token_right SET updated_time = NULL, updated_time_block = NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// A right the fold stored while its event had no time (`0` with its
+/// position) is filled by a walk once the block-time repair sets the time.
+#[tokio::test]
+async fn a_right_folded_before_its_event_had_a_time_is_filled_once_it_has_one() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    folded_rights(pool, 3, Some(2)).await;
+    let token_2 = || {
+        sqlx::query_as::<_, (Option<i64>, Option<i64>)>(
+            "SELECT updated_time, updated_time_block FROM land_authz.token_right WHERE token_id = 2",
+        )
+        .fetch_one(pool)
+    };
+    assert_eq!(token_2().await.unwrap(), (Some(0), Some(102)));
+    let far = || tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    let walk = indexer::fill_token_times(&state_over(pool.clone(), Settings::for_tests()), far())
+        .await
+        .unwrap();
+    assert_eq!((walk.filled, walk.done), (0, true), "no time to store yet");
+    sqlx::query("UPDATE land_authz.authz_event SET block_time = 102 * 12 WHERE token_id = 2")
+        .execute(pool)
+        .await
+        .unwrap();
+    let walk = indexer::fill_token_times(&state_over(pool.clone(), Settings::for_tests()), far())
+        .await
+        .unwrap();
+    assert_eq!((walk.filled, walk.done), (1, true));
+    assert_eq!(token_2().await.unwrap(), (Some(1_224), Some(102)));
+    db.drop().await;
+}
+
+/// A batch that waits past [`indexer::TOKEN_TIME_FILL_LOCK_TIMEOUT`] for a
+/// row lock commits nothing and defers the walk, which the next pass resumes
+/// from the same key.
+#[tokio::test]
+async fn a_token_time_batch_behind_a_held_row_lock_defers_the_walk() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    folded_rights(pool, 3, None).await;
+    unfilled_rights(pool).await;
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM land_authz.token_right WHERE token_id = 2 FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let state = state_over(pool.clone(), Settings::for_tests());
+    let far = || tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    let started = std::time::Instant::now();
+    let pass = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        indexer::fill_token_times(&state, far()),
+    )
+    .await
+    .expect("the batch's lock timeout ends the wait")
+    .unwrap();
+    assert_eq!(
+        pass,
+        indexer::TokenTimeFillPass {
+            deferred: true,
+            ..Default::default()
+        }
+    );
+    assert!(started.elapsed() >= indexer::TOKEN_TIME_FILL_LOCK_TIMEOUT);
+    {
+        let fill = state.token_time_fill.lock();
+        assert_eq!((fill.after.clone(), fill.done), (None, false));
+    }
+    let filled: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM land_authz.token_right WHERE updated_time IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(filled, 0, "the deferred batch committed nothing");
+    holder.rollback().await.unwrap();
+    let pass = indexer::fill_token_times(&state, far()).await.unwrap();
+    assert_eq!(
+        (pass.batches, pass.filled, pass.done, pass.deferred),
+        (1, 3, true, false)
+    );
+    db.drop().await;
+}
+
+/// A walk its deadline stops between two batches resumes, in the next pass,
+/// from the last key it read.
+#[tokio::test]
+async fn a_token_time_walk_stopped_between_batches_resumes_from_its_last_key() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    folded_rights(pool, 2 * indexer::TOKEN_TIME_FILL_BATCH + 1, None).await;
+    unfilled_rights(pool).await;
+    let state = state_over(pool.clone(), Settings::for_tests());
+    let mut starts = 0;
+    let first = indexer::fill_token_times_while(&state, || {
+        starts += 1;
+        starts == 1
+    })
+    .await
+    .unwrap();
+    assert_eq!((first.batches, first.filled, first.done), (1, 1_000, false));
+    assert_eq!(
+        state.token_time_fill.lock().after,
+        Some((LAND.to_owned(), "1000".to_owned()))
+    );
+    let far = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    let rest = indexer::fill_token_times(&state, far).await.unwrap();
+    assert_eq!((rest.batches, rest.filled, rest.done), (2, 1_001, true));
+    db.drop().await;
+}
+
 /// An installation published before the rank: the migration backfills each
 /// right's first transfer and each active estate's size (0 with no member),
 /// builds the rank indexes, and seeds the rank row with the cursor's

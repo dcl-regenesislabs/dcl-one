@@ -3,7 +3,7 @@
 //! without a render, and what becomes of an avatar the renderer refused or
 //! crashed on.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use bytes::Bytes;
@@ -140,13 +140,18 @@ impl Drop for Fixture {
 /// store of its own and a worker over `stub` that takes at most `batch`
 /// avatars to a run.
 pub(crate) async fn fixture(stub: Stub, batch: usize) -> Option<Fixture> {
+    fixture_with(stub, batch, None).await
+}
+
+/// [`fixture`], the worker leaving what `peers` hold to an origin.
+async fn fixture_with(stub: Stub, batch: usize, peers: Option<Peers>) -> Option<Fixture> {
     let pool = crate::db::scratch::isolated_pool(8).await?;
     jobs::worker_seen(&pool).await.unwrap();
     let dir = std::env::temp_dir().join(format!("cpi-worker-{}", uuid::Uuid::new_v4().simple()));
     let storage = Arc::new(Storage::from_config(&dir).await.unwrap());
     let cache = ImageCache::new(pool.clone(), storage.clone(), 0, None);
     let stub = Arc::new(stub);
-    let worker = Arc::new(Worker::new(
+    let mut worker = Worker::new(
         pool.clone(),
         storage.clone(),
         cache.clone(),
@@ -158,7 +163,11 @@ pub(crate) async fn fixture(stub: Stub, batch: usize) -> Option<Fixture> {
             stop_grace: Duration::from_millis(200),
             fault_pause: Duration::from_millis(800),
         },
-    ));
+    );
+    if let Some(peers) = peers {
+        worker = worker.with_peers(peers);
+    }
+    let worker = Arc::new(worker);
     Some(Fixture {
         pool,
         worker,
@@ -611,6 +620,214 @@ async fn what_needs_no_render_is_closed_without_one() {
         f.cache.get(&stored, ImageKind::Face).await.unwrap(),
         "from the origin"
     );
+}
+
+/// A synced profile's entity id and entity file: the id is the file's CIDv1,
+/// as a source's answer has to show.
+fn synced() -> (String, String) {
+    let file = format!(
+        r#"{{"type":"profile","nonce":"{}"}}"#,
+        uuid::Uuid::new_v4().simple()
+    );
+    (crate::auth::hash_bytes_v1(file.as_bytes()), file)
+}
+
+/// What a peer content server on loopback answers; 404 for any other entity.
+#[derive(Default)]
+struct Holds {
+    /// Entity id to entity file, answered 200.
+    files: HashMap<String, String>,
+    /// Of `files`, the ones answered through a redirect to the file.
+    moved: Vec<String>,
+    /// Answered 200 with a page that is not their file.
+    lies: Vec<String>,
+    /// Answered 503.
+    down: Vec<String>,
+    /// Every entity asked for, in order.
+    asked: Mutex<Vec<String>>,
+}
+
+async fn peer(holds: std::sync::Arc<Holds>) -> String {
+    use axum::extract::Path;
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let files = holds.clone();
+    let app = axum::Router::new()
+        .route(
+            "/content/contents/{entity}",
+            axum::routing::get(move |Path(entity): Path<String>| {
+                holds.asked.lock().push(entity.clone());
+                let resp = if holds.moved.contains(&entity) {
+                    let to = format!("/content/files/{entity}");
+                    (StatusCode::FOUND, [(header::LOCATION, to)]).into_response()
+                } else if let Some(file) = holds.files.get(&entity) {
+                    (StatusCode::OK, file.clone()).into_response()
+                } else if holds.lies.contains(&entity) {
+                    (StatusCode::OK, "<html>a page for every path</html>").into_response()
+                } else if holds.down.contains(&entity) {
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
+                } else {
+                    StatusCode::NOT_FOUND.into_response()
+                };
+                async move { resp }
+            }),
+        )
+        .route(
+            "/content/files/{entity}",
+            axum::routing::get(move |Path(entity): Path<String>| {
+                let resp = match files.files.get(&entity) {
+                    Some(file) => (StatusCode::OK, file.clone()).into_response(),
+                    None => StatusCode::NOT_FOUND.into_response(),
+                };
+                async move { resp }
+            }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("http://{addr}/content")
+}
+
+#[tokio::test]
+async fn a_profile_the_claim_had_no_time_to_ask_about_goes_back_uncounted() {
+    // A source that takes connections and never answers: each question waits
+    // out the request limit (1 s in tests), so the claim's 2.5 s wait fits two
+    // waves of four, and the rest of a batch of sixteen is not asked.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            open.push(socket);
+        }
+    });
+    let sources = vec![format!("http://{addr}/content")];
+    let http = crate::content::sync::sources_http_client(&sources).unwrap();
+    let Some(f) = fixture_with(Stub::default(), 16, Some(Peers::new(http, sources))).await else {
+        return;
+    };
+    let ids: Vec<String> = (0..16).map(|_| entity("n")).collect();
+    for (at, id) in (1..).zip(&ids) {
+        deploy(&f.pool, id, Some(&avatar()), at).await;
+    }
+    let mut runs = JoinSet::new();
+    f.worker.fill(&mut runs).await.unwrap();
+    while runs.join_next().await.is_some() {}
+    let (mut unsure, mut unasked) = (0, 0);
+    for id in &ids {
+        let (state, attempts, alone, error) = job(&f.pool, id).await;
+        let error = error.unwrap();
+        assert_eq!((state.as_str(), attempts), ("queued", 0), "{error}");
+        if error.contains("not asked before the claim's wait ran out") {
+            // Uncounted and not alone: nothing failed.
+            assert!(!alone);
+            unasked += 1;
+        } else {
+            assert!(alone && error.contains("no answer in 1000 ms"), "{error}");
+            unsure += 1;
+        }
+    }
+    assert!(
+        unsure >= 4 && unasked >= 4,
+        "{unsure} unsure, {unasked} not asked"
+    );
+    assert!(f.stub.runs.lock().is_empty());
+}
+
+#[tokio::test]
+async fn with_an_origin_a_profile_the_sync_sources_hold_is_left_to_it() {
+    let ((first, first_file), (moved, moved_file)) = (synced(), synced());
+    let ((second, second_file), (reused, reused_file)) = (synced(), synced());
+    let (here, partly, fooled, unsure) = (entity("h"), entity("p"), entity("f"), entity("u"));
+    // The first source redirects `moved` to its file and does not answer for
+    // `second`, which the second holds, nor for `partly`, which the second
+    // does not hold. For `fooled` it answers 200 with a page that is not the
+    // entity's file. Neither answers for `unsure`.
+    let holds = [
+        std::sync::Arc::new(Holds {
+            files: HashMap::from([
+                (first.clone(), first_file),
+                (moved.clone(), moved_file),
+                (reused.clone(), reused_file),
+            ]),
+            moved: vec![moved.clone()],
+            lies: vec![fooled.clone()],
+            down: vec![second.clone(), partly.clone(), unsure.clone()],
+            ..Holds::default()
+        }),
+        std::sync::Arc::new(Holds {
+            files: HashMap::from([(second.clone(), second_file)]),
+            down: vec![unsure.clone()],
+            ..Holds::default()
+        }),
+    ];
+    let sources = vec![peer(holds[0].clone()).await, peer(holds[1].clone()).await];
+    let asked = |entity: &str| -> usize {
+        holds
+            .iter()
+            .map(|h| h.asked.lock().iter().filter(|e| *e == entity).count())
+            .sum()
+    };
+    // The sync client, as the worker's: it trusts these loopback sources.
+    let http = crate::content::sync::sources_http_client(&sources).unwrap();
+    let peers = Peers::new(http, sources);
+    let Some(f) = fixture_with(Stub::default(), 8, Some(peers)).await else {
+        return;
+    };
+    let shared = avatar();
+    deploy(&f.pool, &first, Some(&avatar()), 1).await;
+    deploy(&f.pool, &moved, Some(&avatar()), 2).await;
+    deploy(&f.pool, &second, Some(&avatar()), 3).await;
+    deploy(&f.pool, &unsure, Some(&avatar()), 4).await;
+    // Deployed here: the second source's 404 is enough while the first does
+    // not answer, or answers without the entity's file.
+    deploy(&f.pool, &partly, Some(&avatar()), 5).await;
+    deploy(&f.pool, &fooled, Some(&avatar()), 6).await;
+    // Deployed here, and drawn with the avatar a profile the origin draws
+    // wears as well.
+    deploy(&f.pool, &here, Some(&shared), 7).await;
+    drain(&f).await;
+    deploy(&f.pool, &reused, Some(&shared), 8).await;
+    // A reader's job too.
+    ask(&f.pool, &reused).await;
+    drain(&f).await;
+
+    let rendered: HashSet<String> = f.stub.runs.lock().iter().flatten().cloned().collect();
+    assert_eq!(
+        rendered,
+        HashSet::from([here.clone(), partly.clone(), fooled.clone()])
+    );
+    for drawn in [&here, &partly, &fooled] {
+        assert_eq!(status(&f.pool, drawn).await, "done");
+    }
+    for held in [&first, &moved, &second, &reused] {
+        assert_eq!(status(&f.pool, held).await, "skipped");
+        assert!(f.cache.get(held, ImageKind::Face).await.is_none());
+    }
+    // No source answered: back uncounted, as after a failed download, and
+    // not due at once.
+    let (state, attempts, alone, error) = job(&f.pool, &unsure).await;
+    assert_eq!((state.as_str(), attempts, alone), ("queued", 0, true));
+    assert!(error.unwrap().contains("503"));
+
+    // A reader's request reopens a job left to the origin; the worker closes
+    // it again without asking any source.
+    let before = asked(&first);
+    ask(&f.pool, &first).await;
+    drain(&f).await;
+    assert_eq!(status(&f.pool, &first).await, "skipped");
+    assert_eq!(asked(&first), before);
+
+    // One drawn here, asked for again, closes on its stored pictures with no
+    // question to the sources.
+    let before = asked(&here);
+    ask(&f.pool, &here).await;
+    assert_eq!(status(&f.pool, &here).await, "queued");
+    drain(&f).await;
+    assert_eq!(status(&f.pool, &here).await, "skipped");
+    assert_eq!(asked(&here), before);
 }
 
 #[tokio::test]

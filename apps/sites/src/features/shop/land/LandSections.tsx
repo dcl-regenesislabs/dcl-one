@@ -156,24 +156,28 @@ const HISTORY_PAGE = 12;
 export function RentalHistory({ contractAddress, tokenId, client }: { contractAddress: string; tokenId: string; client?: ShopClient }) {
   const [page, setPage] = useState(1);
   const history = useResource(
-    // every rental of this LAND (`history`), newest first, paged by offset as the rentals service reads it
+    // every rental of this LAND (`history`), newest first, paged by offset as the rentals service reads it; each
+    // answer carries the page it was asked for
     (signal) =>
       fetchRentalListings(
         { contractAddresses: [contractAddress], tokenId, status: ["executed", "claimed"], history: true, sortDirection: "desc", limit: HISTORY_PAGE, offset: (page - 1) * HISTORY_PAGE },
         { client: client ?? shopClient(), signal },
-      ),
+      ).then((answer) => ({ page, answer })),
     [contractAddress, tokenId, page, client],
   );
-  const rows = history.data?.results ?? [];
-  const total = history.data?.total ?? 0;
+  // the answer for the page asked for: right after a page change, the last page's answer still reads as ready for a render
+  const current = history.status === "ready" && history.data?.page === page ? history.data.answer : null;
+  const rows = current?.results ?? [];
+  const total = current?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / HISTORY_PAGE));
-  // A later page that came back empty while rentals remain (the total shrank under it): back to the last page with
-  // rows, which reads afresh.
-  const outOfRange = history.status === "ready" && rows.length === 0 && total > 0 && page > pages;
+  // A later page that came back empty while rentals remain: back to the last page the total still covers when it
+  // shrank under this one, else one page back (the count and the rows disagreeing for a moment), so the pager never
+  // goes with the rows. Each step waits for its own page's answer, and each lowers the page.
+  const emptyLater = !!current && rows.length === 0 && total > 0 && page > 1;
   useEffect(() => {
-    if (outOfRange) setPage(pages);
-  }, [outOfRange, pages]);
-  if (history.status !== "ready" || rows.length === 0) return null;
+    if (emptyLater) setPage(Math.min(pages, page - 1));
+  }, [emptyLater, pages, page]);
+  if (!current || rows.length === 0) return null;
   return (
     <section className="shop-land-box" aria-labelledby="shop-land-rentals">
       <h3 id="shop-land-rentals">Latest rentals</h3>

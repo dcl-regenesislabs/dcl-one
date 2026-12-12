@@ -1,13 +1,14 @@
 // The HUD's navigation column: loose 42px circles down the left edge, as unity-explorer's sidebar.
-// The top group holds the "..." handle, Me, Backpack, Map, Discover, Shop, System and the
-// notifications bell; the bottom group holds the world tools (scene permissions, portable
-// experiences), Volume, Emotes, Friends, Camera, Nearby Voice and Chat. Me, Discover, System, Volume
-// and Camera each open a panel beside the column, one at a time; Map shows and hides the minimap
-// (whose footer holds the skybox time), and Backpack and Shop open their pages.
+// The top group holds the "..." handle, Me, Backpack, Map, Discover, Shop, System, the
+// notifications bell and, where this build offers the scene editor, Create; the bottom group holds
+// the world tools (scene permissions, portable experiences), Volume, Emotes, Friends, Camera, Nearby
+// Voice and Chat. Me, Discover, System, Volume and Camera each open a panel beside the column, one
+// at a time; Map shows and hides the minimap (whose footer holds the skybox time), and Backpack,
+// Shop and Create open their pages.
 
-import { MaskIcon, MenuList, MenuPanel, MenuRow, Panel, Switch } from '@dcl/one-ui'
+import { GeneralCollapseExpandHorizontally, GeneralDebug, MaskIcon, MenuList, MenuPanel, MenuRow } from '@dcl/one-ui'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { ControlButton, IconButton } from '../../design'
+import { ContextMenu, ControlButton, IconButton } from '../../design'
 import { openSettingsTab } from '../settings/SettingsPanel'
 import { toggleDebugPanel, useDebugPanelState } from '../debug/useDebugPanel'
 import { debugPanelLauncherEnabled } from '@explorer-core/lib/debugPanelLauncher'
@@ -25,7 +26,7 @@ import { useAutoHide } from './useAutoHide'
 import { useRailPopover } from './useRailPopover'
 import { hudInsetRef } from '../../lib/hudInset'
 import styles from './Sidebar.module.css'
-import { boltArt } from './railIcons'
+import { boltArt, createArt } from './railIcons'
 import { MePanel } from './panels/MePanel'
 import { inviteLink } from './inviteLink'
 import { MapPanel } from './panels/MapPanel'
@@ -178,6 +179,11 @@ export function Sidebar({
     setPanel(null)
     session.shop.toggle()
   }
+  // The Create page opens over everything too.
+  const openCreate = (): void => {
+    setPanel(null)
+    session.create.toggle()
+  }
   // The minimap gives its place to a panel that opens over it, and to the notifications.
   const mapVisible = mapShown && !(panel != null && OVER_MAP.has(panel.id)) && !session.notifications.open
   const toggleMap = (): void => {
@@ -297,6 +303,15 @@ export function Sidebar({
             quiet={session.notifications.open}
             onClick={session.notifications.toggle}
           />
+          {/* the scene editor, only where this build offers it: without it the rail is unity-explorer's */}
+          {EDITOR_BUILD && create && (
+            <IconButton
+              icon="create"
+              art={glyph(createArt)}
+              label="Create"
+              onClick={openCreate}
+            />
+          )}
         </div>
         <div className={styles.group}>
           {/* the badge counts refusals a stored rule decided that the player has not looked at */}
@@ -444,7 +459,6 @@ export function Sidebar({
                 openSettingsTab('Controls')
                 if (!session.settings.open) session.settings.toggle()
               }}
-              onCreate={EDITOR_BUILD && create ? session.create.toggle : undefined}
               onClose={closePanel}
             />
           )}
@@ -520,17 +534,31 @@ export function Sidebar({
       )}
       {configOpen && <div className={styles.configBackdrop} aria-hidden="true" />}
       {configOpen && (
-        <Panel className={styles.config} role="dialog" aria-label="Sidebar settings">
-          <div className={styles.configRow}>
-            <span>Hide Sidebar Automatically</span>
-            <Switch appearance="hud" size="sm" checked={autoHide.enabled} onCheckedChange={autoHide.setEnabled} label="Hide Sidebar Automatically" labelHidden />
-          </div>
-          {/* `/debug` in the chat opens the same panel. */}
-          <button type="button" className={styles.configExtra} onClick={() => {
-            setConfigOpen(false)
-            toggleDebugPanel()
-          }}>Debug panel</button>
-        </Panel>
+        <div className={styles.config} role="dialog" aria-label="Sidebar settings">
+          <ContextMenu
+            aria-label="Sidebar settings"
+            width={320}
+            items={[
+              {
+                kind: 'toggle',
+                label: 'Hide Sidebar Automatically',
+                icon: <GeneralCollapseExpandHorizontally size={20} />,
+                checked: autoHide.enabled,
+                onChange: autoHide.setEnabled
+              },
+              { kind: 'separator' },
+              {
+                // `/debug` in the chat opens the same panel.
+                label: 'Open Debug Panel',
+                icon: <GeneralDebug size={20} />,
+                onClick: () => {
+                  setConfigOpen(false)
+                  toggleDebugPanel()
+                }
+              }
+            ]}
+          />
+        </div>
       )}
     </>
   )

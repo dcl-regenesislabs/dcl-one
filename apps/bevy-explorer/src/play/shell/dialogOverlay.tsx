@@ -37,10 +37,13 @@ export interface ShellDialogProps {
   quiet: boolean
   /** Escape's action; none while the dialog may not be closed. */
   onEscape?: () => void
+  /** A press outside the dialog's own box, for the step that closes that way (the Shop's Insufficient Funds); none
+   *  elsewhere, so a stray press never ends a checkout under way. */
+  onOutside?: () => void
   children: ReactNode
 }
 
-export function ShellDialog({ step, view, quiet, onEscape, children }: ShellDialogProps): React.JSX.Element {
+export function ShellDialog({ step, view, quiet, onEscape, onOutside, children }: ShellDialogProps): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const first = useRef(true)
   const shownStep = useRef<string | null>(null)
@@ -72,10 +75,33 @@ export function ShellDialog({ step, view, quiet, onEscape, children }: ShellDial
     const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : at === items.length - 1 ? 0 : at + 1
     items[next].focus()
   }
+  // A press on the dimmed page around the dialog, where the step allows it: the stage spans the screen to centre the
+  // dialog, so a press that lands on it, not inside the dialog, is outside. Both its ends must: a drag between the
+  // dialog and the page, either way, clicks on their common parent (the stage) too, and isn't a press outside. A
+  // cancelled press counts as neither.
+  const downOutside = useRef(false)
+  const upOutside = useRef(false)
+  const pointerDown = (e: React.PointerEvent): void => {
+    downOutside.current = e.target === e.currentTarget
+    upOutside.current = false
+  }
+  const pointerUp = (e: React.PointerEvent): void => {
+    upOutside.current = downOutside.current && e.target === e.currentTarget
+  }
+  const pointerCancel = (): void => {
+    downOutside.current = false
+    upOutside.current = false
+  }
+  const pressOutside = (e: React.MouseEvent): void => {
+    if (e.target === e.currentTarget && downOutside.current && upOutside.current) onOutside?.()
+    pointerCancel()
+  }
   return (
     <div ref={ref} className={styles.overlay} tabIndex={-1} onKeyDown={onKeyDown}>
-      <div className={styles.scrim} aria-hidden="true" />
-      <div className={styles.stage}>{children}</div>
+      <div className={styles.scrim} aria-hidden="true" onPointerDown={pointerDown} onPointerUp={pointerUp} onPointerCancel={pointerCancel} onClick={pressOutside} />
+      <div className={styles.stage} onPointerDown={pointerDown} onPointerUp={pointerUp} onPointerCancel={pointerCancel} onClick={pressOutside}>
+        {children}
+      </div>
     </div>
   )
 }

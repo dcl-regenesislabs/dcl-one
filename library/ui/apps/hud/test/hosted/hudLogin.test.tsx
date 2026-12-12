@@ -3,11 +3,12 @@
 // command answers once the sign-in has landed and the welcome page is done, in the lobby or on
 // the way to its destination, or with what ended it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, waitFor } from '@testing-library/react'
+import { act, getConfig, waitFor } from '@testing-library/react'
 import type { NewAccountPick } from '@explorer-core/engine/driver'
 import type { PageToScene } from '@explorer-core/engine/protocol'
 import type { AuthIdentity, StoredLogin } from '@explorer-core/features/auth/sso'
 import { LOGIN_COMMANDS, loginThroughHud, parseLoginArgs, provideHudLogin, provideHudLogout } from '@explorer-core/lib/hudAutomation'
+import { expectConsoleOutput } from '@explorer-core/test/console'
 import { FakeDriver, renderSession } from '../harness'
 
 // The page's stored sign-in as the session reads it at startup, held back when a test sets
@@ -32,6 +33,8 @@ function identityOf(address: string): AuthIdentity {
 const IDENTITY = identityOf(ADDRESS)
 const ENCODED = btoa(JSON.stringify(IDENTITY))
 const REALM = 'https://realm.example.test'
+/** What the session logs when the engine refuses a sign-in. */
+const REFUSAL_LOG = ['[login] post-launch login failed:', 'profile fetch failed: 503']
 
 /** A driver whose welcome page's accept is answered, whose sign-in can be held until `release`,
  *  and can fail the way the engine driver's does: with a raw string. */
@@ -115,8 +118,26 @@ interface Reply {
 
 const runnerWindow = window as Window & { __dclTrustedInput?: (request: string) => void }
 
+/** Takes a `/hud_login` and hands back its reply, still to come. The session sets state as it
+ *  takes the command, so that runs inside act. */
+function startLogin(rest: string): Promise<Reply> {
+  let reply!: Promise<string>
+  act(() => {
+    reply = (async () => LOGIN_COMMANDS['/hud_login'].run(rest))()
+  })
+  return reply.then((text) => JSON.parse(text) as Reply)
+}
+
+/** Waits for a reply the session is still working on. It gets there over its own timers and
+ *  renders, which an open act scope would hold back until it closes, so the wait is the one
+ *  `waitFor` does, with the test's own deadline. */
+async function answered<T>(reply: Promise<T>): Promise<T> {
+  await getConfig().asyncWrapper(() => reply.then(() => undefined, () => undefined))
+  return reply
+}
+
 async function login(rest: string): Promise<Reply> {
-  return JSON.parse(await LOGIN_COMMANDS['/hud_login'].run(rest)) as Reply
+  return answered(startLogin(rest))
 }
 
 async function logout(rest = ''): Promise<string> {
@@ -276,6 +297,7 @@ describe('/hud_login through the session', () => {
     const driver = new IdentityDriver()
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
+    expectConsoleOutput('error', [REFUSAL_LOG])
     await expect(login(`${ENCODED} --realm ${REALM}`)).rejects.toThrow('profile fetch failed: 503')
     await waitFor(() => expect(h.session().phase).toBe('login'))
     expect(h.session().login.error).toBe('profile fetch failed: 503')
@@ -294,6 +316,7 @@ describe('/hud_login through the session', () => {
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
     await waitFor(() => expect(h.session().login.account).toBe(previous))
+    expectConsoleOutput('error', [REFUSAL_LOG])
     await expect(login(ENCODED)).rejects.toThrow('profile fetch failed: 503')
     // the stored sign-in goes back with the failure's state update, which lands on the next render
     await waitFor(() => expect(h.session().login.account).toBe(previous))
@@ -310,6 +333,7 @@ describe('/hud_login through the session', () => {
       const h = renderSession({ userId: '0x' + 'cd'.repeat(20) }, driver)
       await waitFor(() => expect(h.session().login.status).toBe('reuse-login-or-new'))
       await waitFor(() => expect(h.session().login.engineReady).toBe(true))
+      expectConsoleOutput('error', [REFUSAL_LOG])
       await expect(login(ENCODED)).rejects.toThrow('profile fetch failed: 503')
       await waitFor(() => expect(h.session().phase).toBe('login'))
       // the failure leaves the first screen, and the profile arriving after it doesn't jump the
@@ -339,7 +363,7 @@ describe('/hud_login through the session', () => {
     let refused: Promise<Reply> | undefined
     act(() => {
       h.session().login.exploreAsGuest()
-      refused = login(ENCODED)
+      refused = startLogin(ENCODED)
     })
     await expect(refused).rejects.toThrow('already signed in')
     await waitFor(() => expect(h.session().phase).toBe('lobby'))
@@ -351,11 +375,11 @@ describe('/hud_login through the session', () => {
     const driver = new IdentityDriver()
     driver.hold = true
     await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await expect(login(ENCODED)).rejects.toThrow('a /hud_login is already under way')
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     driver.release()
-    await expect(first).resolves.toMatchObject({ phase: 'lobby' })
+    await expect(answered(first)).resolves.toMatchObject({ phase: 'lobby' })
   })
 
   it('Sign Out drops the sign-in the engine keeps; a cancelled sign-in keeps it', async () => {
@@ -371,7 +395,7 @@ describe('/hud_login through the session', () => {
     const driver = new IdentityDriver()
     driver.hold = true
     const h = await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     act(() => h.session().logout())
     await expect(first).rejects.toThrow('signed out')
@@ -388,7 +412,7 @@ describe('/hud_login through the session', () => {
     const driver = new IdentityDriver()
     driver.hold = true
     const h = await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     h.unmount()
     await expect(first).rejects.toThrow('the HUD unmounted')
@@ -402,6 +426,7 @@ describe('/hud_login through the session', () => {
       driver.welcome = { terms: true, newProfile: false }
       driver.failWith = 'profile fetch failed: 503'
       const h = await ready(driver)
+      expectConsoleOutput('error', [REFUSAL_LOG])
       await expect(login(ENCODED)).rejects.toThrow('profile fetch failed: 503')
       expect(driver.identityLogins).toHaveLength(1)
       await waitFor(() => expect(h.session().phase).toBe('login'))
@@ -454,7 +479,7 @@ describe('/hud_login through the session', () => {
     driver.hold = true
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     // the same-document engine: boot.js's crash watchdog calls window.__onEngineCrash directly
     act(() => {
@@ -463,6 +488,7 @@ describe('/hud_login through the session', () => {
     await expect(first).rejects.toThrow('engine stalled')
     // a stall may pass: the engine still holds the sign-in, and its answer decides
     expect(h.session().login.account).toBe(ADDRESS)
+    expectConsoleOutput('error', [REFUSAL_LOG])
     driver.release()
     await waitFor(() => expect(h.session().login.account).toBeNull())
   })
@@ -474,7 +500,7 @@ describe('/hud_login through the session', () => {
     driver.hold = true
     const h = await ready(driver)
     await waitFor(() => expect(h.session().login.account).toBe(previous))
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     // the bridge scene never answered: a dialog, with the world still running
     act(() => driver.emit({ kind: 'bridgeUnavailable' }))
@@ -497,11 +523,12 @@ describe('/hud_login through the session', () => {
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
     await waitFor(() => expect(h.session().login.account).toBe(previous))
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     act(() => driver.emit({ kind: 'bridgeUnavailable' }))
     await expect(first).rejects.toThrow('The HUD could not reach the explorer bridge')
     expect(h.session().login.account).toBe(ADDRESS)
+    expectConsoleOutput('error', [REFUSAL_LOG])
     driver.release()
     await waitFor(() => expect(h.session().login.account).toBe(previous))
   })
@@ -515,13 +542,14 @@ describe('/hud_login through the session', () => {
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
     expect(h.session().login.account).toBeNull()
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     // the page's own stored sign-in arrives while the runner's is in flight
     await act(async () => readArrives(storedOf(previous)))
     expect(h.session().login.account).toBe(ADDRESS)
+    expectConsoleOutput('error', [REFUSAL_LOG])
     driver.release()
-    await expect(first).rejects.toThrow('profile fetch failed: 503')
+    await expect(answered(first)).rejects.toThrow('profile fetch failed: 503')
     await waitFor(() => expect(h.session().login.account).toBe(previous))
   })
 
@@ -614,14 +642,14 @@ describe('/hud_login through the session', () => {
       driver.hold = true
       const h = await ready(driver)
       await waitFor(() => expect(h.session().login.account).toBe(previous))
-      const ended = expect(login(ENCODED)).rejects.toThrow('boom')
+      const ended = expect(startLogin(ENCODED)).rejects.toThrow('boom')
       await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
       expect(h.session().login.account).toBe(ADDRESS)
       driver.panic = 'boom'
-      await ended
+      await answered(ended)
       expect(h.session().fatalError).toMatchObject({ source: 'launch' })
       await waitFor(() => expect(h.session().login.account).toBe(previous))
-      driver.release()
+      await act(async () => driver.release())
     } finally {
       leave()
     }
@@ -689,7 +717,7 @@ describe('/hud_logout', () => {
     const driver = new IdentityDriver()
     driver.hold = true
     const h = await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     await expect(login(ENCODED)).rejects.toThrow('a /hud_login is already under way: /hud_logout ends it')
     const ended = expect(first).rejects.toThrow('signed out')
@@ -710,9 +738,9 @@ describe('/hud_logout', () => {
     let again!: Promise<Reply>
     await act(async () => {
       expect(await logout()).toBe('signed out')
-      again = login(ENCODED)
+      again = startLogin(ENCODED)
     })
-    await expect(again).resolves.toMatchObject({ phase: 'lobby' })
+    await expect(answered(again)).resolves.toMatchObject({ phase: 'lobby' })
     expect(driver.identityLogins).toHaveLength(2)
   })
 
@@ -723,12 +751,13 @@ describe('/hud_logout', () => {
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
     await waitFor(() => expect(h.session().login.account).toBe(previous))
+    expectConsoleOutput('error', [REFUSAL_LOG])
     let refused!: Promise<void>
     await act(async () => {
       expect(await logout()).toBe('signed out')
-      refused = expect(login(ENCODED)).rejects.toThrow('profile fetch failed: 503')
+      refused = expect(startLogin(ENCODED)).rejects.toThrow('profile fetch failed: 503')
     })
-    await refused
+    await answered(refused)
     await waitFor(() => expect(h.session().login.busy).toBe(false))
     expect(h.session().login.account).toBeNull()
   })
@@ -741,7 +770,7 @@ describe('/hud_logout', () => {
     let ended!: Promise<void>
     // in one task: the sign-in waits a paint before it runs, and the sign-out comes first
     await act(async () => {
-      ended = expect(login(ENCODED)).rejects.toThrow('signed out')
+      ended = expect(startLogin(ENCODED)).rejects.toThrow('signed out')
       expect(await logout()).toBe('signed out')
     })
     await ended
@@ -759,18 +788,18 @@ describe('/hud_logout', () => {
     try {
       const driver = new LaunchingDriver()
       const h = await ready(driver)
-      const ended = expect(login(ENCODED)).rejects.toThrow('signed out')
+      const ended = expect(startLogin(ENCODED)).rejects.toThrow('signed out')
       await waitFor(() => expect(answers).toHaveLength(1))
       await act(async () => expect(await logout()).toBe('signed out'))
       await ended
       // signed in again while the first check is still out: it starts its own
-      const second = login(ENCODED)
+      const second = startLogin(ENCODED)
       await waitFor(() => expect(answers).toHaveLength(2))
       await act(async () => answers[0](new Response('', { status: 404 })))
       // no "World not found" from the dropped check
       expect(h.session().fatalError).toBeNull()
       await act(async () => answers[1](new Response('{}', { status: 200 })))
-      await expect(second).resolves.toMatchObject({ address: ADDRESS.toLowerCase() })
+      await expect(answered(second)).resolves.toMatchObject({ address: ADDRESS.toLowerCase() })
       expect(driver.identityLogins).toHaveLength(1)
     } finally {
       fetchSpy.mockRestore()
@@ -783,7 +812,7 @@ describe('/hud_logout', () => {
     driver.hold = true
     driver.welcome = { terms: true, newProfile: false }
     const h = await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     const ended = expect(first).rejects.toThrow('signed out')
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     await act(async () => expect(await logout()).toBe('signed out'))
@@ -802,19 +831,19 @@ describe('/hud_logout', () => {
     const driver = new HeldWelcomeDriver()
     driver.welcome = { terms: true, newProfile: false }
     const h = await ready(driver)
-    const ended = expect(login(ENCODED)).rejects.toThrow('signed out')
+    const ended = expect(startLogin(ENCODED)).rejects.toThrow('signed out')
     await waitFor(() => expect(driver.sentOf('getWelcome')).toHaveLength(1))
     await act(async () => expect(await logout()).toBe('signed out'))
     await ended
     // the signed-out account's answer arrives late
     await act(async () => driver.answerWelcome())
-    const next = login(ENCODED)
+    const next = startLogin(ENCODED)
     await waitFor(() => expect(driver.sentOf('getWelcome')).toHaveLength(2))
     // waiting for its own answer, with no page from the last one meanwhile
     expect(h.session().welcome.pending).toBe(true)
     expect(driver.sentOf('acceptWelcome')).toEqual([])
     await act(async () => driver.answerWelcome())
-    await expect(next).resolves.toMatchObject({ phase: 'lobby' })
+    await expect(answered(next)).resolves.toMatchObject({ phase: 'lobby' })
     expect(driver.sentOf('acceptWelcome')).toEqual([{ kind: 'acceptWelcome' }])
   })
 
@@ -822,12 +851,12 @@ describe('/hud_logout', () => {
     const driver = new HeldWelcomeDriver()
     driver.welcome = { terms: true, newProfile: true }
     const h = await ready(driver)
-    const first = expect(login(`${ENCODED} --name first --look 1`)).rejects.toThrow('signed out')
+    const first = expect(startLogin(`${ENCODED} --name first --look 1`)).rejects.toThrow('signed out')
     await waitFor(() => expect(driver.sentOf('getWelcome')).toHaveLength(1))
     let next!: Promise<Reply>
     await act(async () => {
       expect(await logout()).toBe('signed out')
-      next = login(`${ENCODED} --name second --look 2`)
+      next = startLogin(`${ENCODED} --name second --look 2`)
     })
     await first
     // the signed-out sign-in's answer arrives while the next one is under way
@@ -835,7 +864,7 @@ describe('/hud_logout', () => {
     expect(driver.sentOf('acceptWelcome')).toEqual([])
     await waitFor(() => expect(driver.sentOf('getWelcome')).toHaveLength(2))
     await act(async () => driver.answerWelcome())
-    await expect(next).resolves.toMatchObject({ phase: 'lobby' })
+    await expect(answered(next)).resolves.toMatchObject({ phase: 'lobby' })
     expect(driver.sentOf('acceptWelcome')).toEqual([{ kind: 'acceptWelcome', name: 'second' }])
     expect(h.session().phase).toBe('lobby')
   })
@@ -844,15 +873,15 @@ describe('/hud_logout', () => {
     const driver = new HeldWelcomeDriver()
     driver.welcome = { terms: true, newProfile: false }
     await ready(driver)
-    const first = expect(login(ENCODED)).rejects.toThrow('signed out')
+    const first = expect(startLogin(ENCODED)).rejects.toThrow('signed out')
     await waitFor(() => expect(driver.sentOf('getWelcome')).toHaveLength(1))
     driver.loseWelcome()
     await act(async () => expect(await logout()).toBe('signed out'))
     await first
-    const next = login(ENCODED)
+    const next = startLogin(ENCODED)
     await waitFor(() => expect(driver.sentOf('getWelcome')).toHaveLength(2))
     await act(async () => driver.answerWelcome())
-    await expect(next).resolves.toMatchObject({ phase: 'lobby' })
+    await expect(answered(next)).resolves.toMatchObject({ phase: 'lobby' })
   })
 
   it('a sign-in the engine refuses after /hud_logout puts no error on the start page', async () => {
@@ -860,11 +889,12 @@ describe('/hud_logout', () => {
     driver.hold = true
     driver.failWith = 'profile fetch failed: 503'
     const h = await ready(driver)
-    const first = login(ENCODED)
+    const first = startLogin(ENCODED)
     const ended = expect(first).rejects.toThrow('signed out')
     await waitFor(() => expect(driver.identityLogins).toHaveLength(1))
     await act(async () => expect(await logout()).toBe('signed out'))
     await ended
+    expectConsoleOutput('error', [REFUSAL_LOG])
     driver.release()
     await waitFor(() => expect(h.session().login.busy).toBe(false))
     expect(h.session().login.error).toBeNull()

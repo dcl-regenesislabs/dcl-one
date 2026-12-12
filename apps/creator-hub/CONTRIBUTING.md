@@ -253,7 +253,7 @@ We follow **semantic commit messages** to automatically generate changelogs and 
 - **major**: A new major version, such as `major: release Creator Hub 1.0` (triggers major version bump)
 - **minor**: Triggers a minor version bump without a new feature
 
-A message triggers a bump when its subject or its body starts with the lowercase type, so `feat!:` triggers a minor bump and a `BREAKING CHANGE:` footer triggers none. See [Versioning](README.md#versioning).
+A message triggers a bump when its subject or its body starts with the lowercase type, so `feat!:` triggers a minor bump and a `BREAKING CHANGE:` footer triggers none. `breaking:` and `major:` raise the major version of the Creator Hub app only; for the npm packages, only `major(inspector):` and `major(asset-packs):` do. See [Versioning](README.md#versioning).
 
 ### Examples
 

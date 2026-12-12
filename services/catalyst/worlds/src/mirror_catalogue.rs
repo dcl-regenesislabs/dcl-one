@@ -177,19 +177,26 @@ pub(super) async fn catalogue_pass(
     Ok(outcome)
 }
 
-/// The scope of a pass: listed worlds, optionally only `names`, optionally
+/// The scope of a pass: listed worlds within both name filters, optionally
 /// only the first `limit` in name order (a bounded, restart-stable run).
-pub(super) async fn due_total(pool: &PgPool, settings: &MirrorSettings) -> Result<i64> {
+pub(super) async fn due_total(
+    pool: &PgPool,
+    settings: &MirrorSettings,
+    cursor: &str,
+) -> Result<i64> {
     let n: i64 = sqlx::query_scalar(
         r#"SELECT count(*) FROM (
              SELECT world_name FROM worlds.remote_worlds
              WHERE unlisted_at IS NULL
                AND (cardinality($1::text[]) = 0 OR world_name = ANY($1))
+               AND (cardinality($2::text[]) = 0 OR world_name = ANY($2))
              ORDER BY world_name
-             LIMIT $2) s"#,
+             LIMIT $3) s WHERE world_name > $4"#,
     )
     .bind(&settings.names)
+    .bind(&settings.scheduled_names)
     .bind(settings.limit.map_or(i64::MAX, len_i64))
+    .bind(cursor)
     .fetch_one(pool)
     .await?;
     Ok(n)
@@ -207,10 +214,12 @@ pub(super) async fn due_batch(
             r#"SELECT world_name, scene_ids FROM worlds.remote_worlds
                WHERE unlisted_at IS NULL
                  AND (cardinality($1::text[]) = 0 OR world_name = ANY($1))
-                 AND world_name > $2
-               ORDER BY world_name LIMIT $3"#,
+                 AND (cardinality($2::text[]) = 0 OR world_name = ANY($2))
+                 AND world_name > $3
+               ORDER BY world_name LIMIT $4"#,
         )
         .bind(&settings.names)
+        .bind(&settings.scheduled_names)
         .bind(cursor)
         .bind(len_i64(settings.concurrency))
         .fetch_all(pool)
@@ -221,13 +230,15 @@ pub(super) async fn due_batch(
              SELECT world_name, scene_ids FROM worlds.remote_worlds
              WHERE unlisted_at IS NULL
                AND (cardinality($1::text[]) = 0 OR world_name = ANY($1))
+               AND (cardinality($2::text[]) = 0 OR world_name = ANY($2))
              ORDER BY world_name
-             LIMIT $2) s
-           WHERE world_name > $3
+             LIMIT $3) s
+           WHERE world_name > $4
            ORDER BY world_name
-           LIMIT $4"#,
+           LIMIT $5"#,
     )
     .bind(&settings.names)
+    .bind(&settings.scheduled_names)
     .bind(settings.limit.map_or(i64::MAX, len_i64))
     .bind(cursor)
     .bind(len_i64(settings.concurrency))

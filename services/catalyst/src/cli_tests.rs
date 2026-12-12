@@ -382,3 +382,157 @@ async fn storage_gc_refuses_while_another_run_holds_the_run_lock() {
     assert!(report.dry_run);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The storage settings of the command `argv` parses to, for each command that opens the blob
+/// store; `None` for any other.
+fn storage_settings_of(argv: &[&str]) -> Option<catalyst::config::StorageConfig> {
+    let cli = <crate::Cli as clap::Parser>::try_parse_from(argv).unwrap();
+    match cli.command {
+        crate::Command::Serve(config) => Some(config.node.storage),
+        crate::Command::Storage {
+            command:
+                crate::StorageCommand::Gc { storage, .. }
+                | crate::StorageCommand::MigrateReportEvidence { storage, .. },
+        }
+        | crate::Command::CameraReel {
+            command: crate::CameraReelCommand::Import { storage, .. },
+        }
+        | crate::Command::Content {
+            command: crate::ContentCommand::RepairProfileSnapshots { storage, .. },
+        } => Some(storage),
+        _ => None,
+    }
+}
+
+/// The command lines of every command that opens the blob store, each followed by `extra`.
+fn storage_commands(extra: &[&'static str]) -> Vec<Vec<&'static str>> {
+    let db = ["--database-url", "postgres:///catalyst"];
+    [
+        vec!["catalyst", "serve"],
+        vec!["catalyst", "storage", "gc"],
+        vec!["catalyst", "storage", "migrate-report-evidence"],
+        vec![
+            "catalyst",
+            "camera-reel",
+            "import",
+            "--source-database-url",
+            "postgres:///camera_reel",
+            "--bucket-url",
+            "https://bucket.example",
+        ],
+        vec![
+            "catalyst",
+            "content",
+            "repair-profile-snapshots",
+            "--sync-source",
+            "https://peer.example/content",
+        ],
+    ]
+    .into_iter()
+    .map(|mut argv| {
+        argv.extend(db);
+        argv.extend(extra);
+        argv
+    })
+    .collect()
+}
+
+/// `serve` and every maintenance command read the same storage settings and open the same
+/// directories, so a collection or repair never opens a tree `serve` does not.
+#[test]
+fn every_command_opening_the_store_binds_the_same_directories() {
+    on_a_wide_stack(|| {
+        let explicit = [
+            "--storage-root-folder",
+            "/srv/node",
+            "--storage-content-dir",
+            "/shared/content",
+            "--storage-item-files-dir",
+            "/shared/item-files",
+            "--storage-report-evidence-dir",
+            "/shared/report-evidence",
+            "--storage-scratch-dir",
+            "/local/scratch",
+        ];
+        for (extra, want) in [
+            (
+                &[][..],
+                catalyst::storage::StorageLayout::legacy(std::path::Path::new(
+                    "/var/lib/catalyst/content",
+                )),
+            ),
+            (
+                &explicit[..],
+                catalyst::storage::StorageLayout::legacy(std::path::Path::new("/srv/node"))
+                    .with_directories(
+                        Some("/shared/content".into()),
+                        Some("/shared/item-files".into()),
+                        Some("/local/scratch".into()),
+                    )
+                    .with_report_evidence(Some(catalyst::storage::TreeBinding::any(
+                        "/shared/report-evidence",
+                    ))),
+            ),
+        ] {
+            for argv in storage_commands(extra) {
+                let settings = storage_settings_of(&argv).expect("a command opening the store");
+                let layout = catalyst::settings::storage_layout(&settings).unwrap();
+                assert_eq!(layout, want, "{argv:?}");
+            }
+        }
+    });
+}
+
+/// Each command declares the storage settings under the same variables, so one environment
+/// file drives `serve` and its maintenance alike.
+#[test]
+fn every_command_opening_the_store_reads_the_same_variables() {
+    on_a_wide_stack(|| {
+        let cli = crate::Cli::command();
+        let wanted = [
+            "STORAGE_ROOT_FOLDER",
+            "STORAGE_CONTENT_DIR",
+            "STORAGE_ITEM_FILES_DIR",
+            "STORAGE_REPORT_EVIDENCE_DIR",
+            "STORAGE_SCRATCH_DIR",
+        ];
+        for path in [
+            &["serve"][..],
+            &["storage", "gc"],
+            &["storage", "migrate-report-evidence"],
+            &["camera-reel", "import"],
+            &["content", "repair-profile-snapshots"],
+        ] {
+            let cmd = path.iter().fold(&cli, |cmd, name| {
+                cmd.find_subcommand(name)
+                    .unwrap_or_else(|| panic!("{path:?}"))
+            });
+            let envs: Vec<_> = cmd
+                .get_arguments()
+                .filter_map(|a| a.get_env()?.to_str())
+                .collect();
+            for env in wanted {
+                assert!(envs.contains(&env), "catalyst {path:?} does not read {env}");
+            }
+        }
+    });
+}
+
+/// A relative directory override is refused by every command, before anything opens.
+#[test]
+fn every_command_refuses_a_relative_directory_override() {
+    on_a_wide_stack(|| {
+        for flag in [
+            "--storage-content-dir",
+            "--storage-item-files-dir",
+            "--storage-scratch-dir",
+        ] {
+            for argv in storage_commands(&[flag, "relative/dir"]) {
+                let err = <crate::Cli as clap::Parser>::try_parse_from(&argv)
+                    .err()
+                    .unwrap_or_else(|| panic!("{argv:?} parses"));
+                assert!(err.to_string().contains("not an absolute path"), "{err}");
+            }
+        }
+    });
+}

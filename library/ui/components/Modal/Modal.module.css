@@ -91,6 +91,8 @@
     text-align: start;
   }
 
+  /* Figma's shop-filters-sheet: bg/surface-brand with radius/lg on top. The title and the action stay in place and
+     the content between them scrolls, edge to edge, its space/16 inset kept inside the scroll. */
   .root[data-layout='sheet'] {
     inset: auto 0 0;
     box-sizing: border-box;
@@ -99,10 +101,24 @@
     max-height: 85dvh;
     margin: 0;
     padding: var(--dcl-space-16);
-    overflow-y: auto;
+    overflow: hidden;
     border-radius: var(--dcl-radius-lg) var(--dcl-radius-lg) 0 0;
-    background: var(--dcl-bg-surface);
+    background: var(--dcl-bg-surface-brand);
     text-align: start;
+  }
+
+  .root[data-layout='sheet'] .content {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0 calc(-1 * var(--dcl-space-16));
+    padding: 0 var(--dcl-space-16);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* The footer: space/16 over the action, as under it. */
+  .root[data-layout='sheet'] > .actions {
+    padding-top: var(--dcl-space-16);
   }
 
   .root:is([data-layout='drawer'], [data-layout='sheet'])[open] {
@@ -126,6 +142,25 @@
     min-height: var(--dcl-space-32);
     padding: 0 calc(var(--dcl-space-32) + var(--dcl-space-8)) 0 0;
     font-size: var(--dcl-font-size-heading-4);
+  }
+
+  /* The header: a heading/3 title on the close button's 48px row, centred on it, and the content space/8 under it. */
+  .root[data-layout='sheet'] > .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: var(--dcl-space-8);
+  }
+
+  .root[data-layout='sheet'] .title:not([data-hidden]) {
+    min-height: var(--dcl-space-48);
+    padding-right: calc(var(--dcl-space-48) + var(--dcl-space-8));
+    font-size: var(--dcl-font-size-heading-3);
+  }
+
+  /* Figma's close: 48px, 16px from the top and the edge, so it centres on the title's 48px row. */
+  .root[data-layout='sheet'] > .close {
+    top: var(--dcl-space-16);
+    right: var(--dcl-space-16);
   }
 
   .root[data-layout='list'] {
@@ -239,6 +274,10 @@
     display: block;
   }
 
+  .root > .mobileBack {
+    display: none;
+  }
+
   /* A phone keeps the site header in view above a full-height sheet. */
   @media (max-width: 767px) {
     .root[data-layout='detail'] {
@@ -247,6 +286,28 @@
       max-height: none;
       margin: var(--dcl-space-64) 0 0;
       border-radius: 0;
+    }
+
+    .root[data-layout='detail'][data-mobile-navigation] {
+      height: 100dvh;
+      margin: 0;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      background: radial-gradient(
+        ellipse at top,
+        var(--dcl-brand-purple),
+        var(--dcl-background-web-dark)
+      );
+    }
+
+    .root[data-mobile-navigation] > .close {
+      display: none;
+    }
+
+    .root[data-mobile-navigation] > .mobileBack {
+      display: inline-flex;
+      align-self: flex-start;
+      margin: var(--dcl-space-8) var(--dcl-space-16);
     }
   }
 
@@ -274,6 +335,11 @@
   .root[data-layout='titled'] {
     padding: 0;
     border-top: 1px solid var(--dcl-transparencies-white-10);
+    text-align: start;
+  }
+
+  /* The Modal Glow surface, shared by the titled and the purchase layouts. */
+  .root:is([data-layout='titled'], [data-layout='purchase']) {
     background:
       radial-gradient(
         62% 45% at 92% -12%,
@@ -286,11 +352,77 @@
         transparent 100%
       ),
       var(--dcl-bg-surface-brand);
-    text-align: start;
   }
 
   .root[data-layout='titled'][open] {
     align-items: stretch;
+  }
+
+  /* Figma `shop-purchase-modal` (4766:228150) and its `shop-modal-header` (4766:228130): the card is 560px wide, the
+   * screen less 32px on a phone (358px at 390), with 12px of padding on top and 16px at the sides and under the
+   * actions; a card without actions keeps 32px under its children, as the component's description asks. The top edge
+   * and the header's line are 1px and 2px of White 20, the variable the instances bind (the descriptions say White
+   * 10). The header, the children and the actions are 32px apart. */
+  .root[data-layout='purchase'] {
+    padding: var(--dcl-space-12) var(--dcl-space-16) var(--dcl-space-32);
+    border-top: 1px solid var(--dcl-transparencies-white-20);
+    text-align: start;
+  }
+
+  .root[data-layout='purchase'][data-actions] {
+    padding-bottom: var(--dcl-space-16);
+  }
+
+  .root[data-layout='purchase'][open] {
+    align-items: stretch;
+    gap: var(--dcl-space-32);
+  }
+
+  /* The header is 60px high in Figma, with 16px of padding the balance line runs into: its line sits 1px above the
+   * divider. Drawn as a 60px minimum with that 1px, so a title that wraps still grows the header. */
+  .purchaseHeader {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    box-sizing: border-box;
+    min-height: 60px;
+    padding-bottom: 1px;
+    border-bottom: 2px solid var(--dcl-transparencies-white-20);
+  }
+
+  /* The title row: the optional 32px icon, the heading/4 title and the 32px close button, 8px apart. */
+  /* As tall as the close button, so the title stays put while a busy step hides it. */
+  .titleRow {
+    display: flex;
+    gap: var(--dcl-space-8);
+    align-items: center;
+    min-width: 0;
+    min-height: 32px;
+  }
+
+  .titleRow > .title:not([data-hidden]) {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .titleIcon {
+    display: inline-flex;
+    flex: none;
+    width: var(--dcl-space-32);
+    height: var(--dcl-space-32);
+  }
+
+  .titleIcon > svg,
+  .titleIcon > img {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* The purchase header's balance line is body/sm-strong. */
+  .purchaseHeader > .subtitle {
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
   }
 
   .titleBar {
@@ -298,7 +430,7 @@
     gap: var(--dcl-space-16);
     align-items: center;
     box-sizing: border-box;
-    min-height: 64px;
+    min-height: var(--dcl-space-64);
     padding: var(--dcl-space-12) var(--dcl-space-16);
     border-bottom: 2px solid var(--dcl-transparencies-white-10);
   }
@@ -446,6 +578,11 @@
 
     .title {
       font-size: var(--dcl-font-size-heading-5);
+    }
+
+    /* The purchase header keeps heading/4 on a phone, as its mobile frames draw it. */
+    .titleRow > .title {
+      font-size: var(--dcl-font-size-heading-4);
     }
 
     .description {

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import "../test-setup";
 
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 
@@ -12,7 +13,9 @@ vi.mock("@/data/lib/auth/shop-client", () => ({
   sitesShopClient: () => clients.signed,
 }));
 
-import BuyManaModal from "./BuyManaModal";
+import BuyManaModal, { type BuyManaResume } from "./BuyManaModal";
+import { advance, fakeTimers } from "./buyManaTestkit";
+import { claimManaFollow, manaFollowerKey, readPendingManaOrder } from "./pendingManaOrder";
 
 const ACCOUNT = "0x4e9c4a2502fdf71e93ed8ed6ca9ddbd891d6f295";
 const WIDGET = "https://global-stg.transak.com/?sessionId=s-1";
@@ -23,8 +26,8 @@ type Answer = { status: number; body: unknown };
 /** The node's order read: Transak's order two envelopes down (`order` in services/catalyst/shop/src/market/transak.rs). */
 const nodeOrder = (order: { id: string } & Record<string, unknown>) => ({ ok: true, data: { meta: { orderId: order.id }, data: order } });
 
-/** A Shop client answering the Transak routes from `answers`, recording what it was sent. */
-function stub(answers: { widget?: Answer; orders?: Answer[] }) {
+/** A Shop client answering the Transak routes from `answers`, recording what it was sent. An order read waits on `gate`. */
+function stub(answers: { widget?: Answer; orders?: Answer[]; gate?: () => Promise<void> }) {
   const sent: { path: string; body: unknown }[] = [];
   const orders = [...(answers.orders ?? [])];
   const client = createShopClient({
@@ -41,6 +44,7 @@ function stub(answers: { widget?: Answer; orders?: Answer[] }) {
             ? (orders.length > 1 ? orders.shift() : orders[0])
             : undefined;
       if (!answer) throw new Error(`Unexpected request: ${path}`);
+      if (path.startsWith("/shop-api/v1/transak/orders/")) await answers.gate?.();
       // Status 0: the request never reached the node.
       if (answer.status === 0) throw new TypeError("Failed to fetch");
       return { status: answer.status, body: JSON.stringify(answer.body) };
@@ -49,10 +53,10 @@ function stub(answers: { widget?: Answer; orders?: Answer[] }) {
   return { client, sent };
 }
 
-const opened = (answers: { orders?: Answer[] } = {}) => stub({ widget: { status: 200, body: { ok: true, data: WIDGET } }, ...answers });
+const opened = (answers: { orders?: Answer[]; gate?: () => Promise<void> } = {}) => stub({ widget: { status: 200, body: { ok: true, data: WIDGET } }, ...answers });
 const reads = (sent: { path: string }[], id: string) => sent.filter((r) => r.path === `/shop-api/v1/transak/orders/${id}`);
 
-function show(props: { network?: "ethereum" | "polygon"; onClose?: () => void; onViewBalance?: () => void; followMs?: number } = {}) {
+function show(props: { network?: "ethereum" | "polygon"; onClose?: () => void; onViewBalance?: () => void; followMs?: number; pollMs?: number } = {}) {
   const queryClient = new QueryClient();
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   render(
@@ -60,7 +64,7 @@ function show(props: { network?: "ethereum" | "polygon"; onClose?: () => void; o
       <BuyManaModal
         account={ACCOUNT}
         network={props.network ?? "polygon"}
-        pollMs={10}
+        pollMs={props.pollMs ?? 10}
         followMs={props.followMs}
         onClose={props.onClose ?? (() => undefined)}
         onViewBalance={props.onViewBalance}
@@ -83,6 +87,10 @@ async function openWidget() {
   fireEvent.click(screen.getByRole("button", { name: "Continue to Transak" }));
   await screen.findByTitle("Transak checkout");
 }
+
+afterEach(() => {
+  localStorage.clear();
+});
 
 describe("BuyManaModal", () => {
   describe("when it opens", () => {
@@ -117,6 +125,8 @@ describe("BuyManaModal", () => {
   });
 
   describe("when the widget reports an order", () => {
+    beforeEach(fakeTimers);
+
     it("follows a paid order to its delivery with the node's amount, then refreshes the balances that show it", async () => {
       const { client, sent } = opened({
         orders: [
@@ -207,7 +217,7 @@ describe("BuyManaModal", () => {
       widgetSays("TRANSAK_ORDER_CANCELLED", { id: "o-6c", status: "CANCELLED" });
       expect(await screen.findByRole("heading", { name: "The purchase was cancelled" })).toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Your MANA is on its way!" })).toBeNull();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await advance(50);
       expect(reads(sent, "o-6c")).toHaveLength(1);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(screen.getByRole("button", { name: "Continue to Transak" })).toBeInTheDocument();
@@ -220,7 +230,7 @@ describe("BuyManaModal", () => {
       await openWidget();
       widgetSays("TRANSAK_ORDER_FAILED", { id: "o-6f", status: "FAILED" });
       expect(await screen.findByRole("heading", { name: "The payment didn't go through" })).toBeInTheDocument();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await advance(50);
       expect(reads(sent, "o-6f")).toHaveLength(1);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(screen.getByRole("button", { name: "Continue to Transak" })).toBeInTheDocument();
@@ -281,6 +291,8 @@ describe("BuyManaModal", () => {
   });
 
   describe("when it follows an order", () => {
+    beforeEach(fakeTimers);
+
     it("stops on an order the node won't read, says the MANA still arrives, and offers no second purchase", async () => {
       const { client, sent } = opened({ orders: [{ status: 401, body: { error: "Unauthorized" } }] });
       clients.signed = client;
@@ -289,7 +301,7 @@ describe("BuyManaModal", () => {
       widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-8", status: "PROCESSING" });
       expect(await screen.findByRole("heading", { name: "We stopped checking this order" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await advance(50);
       expect(reads(sent, "o-8")).toHaveLength(1);
     });
 
@@ -308,6 +320,67 @@ describe("BuyManaModal", () => {
       expect(reads(sent, "o-9")).toHaveLength(2);
     });
 
+    it("acts on an end it read after another window's notice took its lease meanwhile, taking the lease back", async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const { client, sent } = opened({
+        orders: [{ status: 200, body: nodeOrder({ id: "o-15", status: "COMPLETED", transactionHash: HASH, cryptoAmount: 40 }) }],
+        gate: () => gate,
+      });
+      clients.signed = client;
+      show();
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-15", status: "PROCESSING" });
+      await waitFor(() => expect(reads(sent, "o-15")).toHaveLength(1));
+      // The read outlasted the dialog's lease, and another window's notice took it.
+      localStorage.setItem(manaFollowerKey(ACCOUNT), JSON.stringify({ orderId: "o-15", tab: "another-window", by: "notice", until: Date.now() + 60_000 }));
+      release();
+      expect(await screen.findByRole("heading", { name: "You're all set!" })).toBeInTheDocument();
+      expect(reads(sent, "o-15")).toHaveLength(1);
+      expect(JSON.parse(localStorage.getItem(manaFollowerKey(ACCOUNT)) ?? "null")?.tab).not.toBe("another-window");
+    });
+
+    it("keeps other windows' notices off the order through a slow read and the longest backoff wait after it", async () => {
+      const failure = { status: 503, body: { error: "Service Unavailable" } };
+      let read = 0;
+      const { client, sent } = opened({
+        orders: [failure, failure, failure, failure, { status: 200, body: nodeOrder({ id: "o-16", status: "COMPLETED", transactionHash: HASH }) }],
+        // The fourth read takes 5 s.
+        gate: () => (++read === 4 ? new Promise<void>((resolve) => setTimeout(resolve, 5_000)) : Promise.resolve()),
+      });
+      clients.signed = client;
+      show({ pollMs: 1_000 });
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-16", status: "PROCESSING" });
+      await waitFor(() => expect(reads(sent, "o-16")).toHaveLength(1));
+      await advance(2_000);
+      await advance(4_000);
+      await advance(8_000);
+      expect(reads(sent, "o-16")).toHaveLength(4);
+      // That read fails at 19 s and the next waits 12 polls, to 31 s. Its claim at 14 s held to 27 s: past that, only
+      // the renewal as it scheduled the wait keeps another window's notice off.
+      await advance(5_000);
+      await advance(10_000);
+      expect(claimManaFollow(ACCOUNT, "o-16", "notice", 1_000, { tab: "another-window" })).toBe(false);
+      await advance(3_000);
+      expect(await screen.findByRole("heading", { name: "You're all set!" })).toBeInTheDocument();
+      expect(reads(sent, "o-16")).toHaveLength(5);
+    });
+
+    it("keeps other windows' notices off through a read that hangs for as long as its longest backoff, and not past it", async () => {
+      const { client, sent } = opened({ orders: [{ status: 200, body: nodeOrder({ id: "o-17", status: "PROCESSING" }) }], gate: () => new Promise<void>(() => undefined) });
+      clients.signed = client;
+      show({ pollMs: 1_000 });
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-17", status: "PROCESSING" });
+      await waitFor(() => expect(reads(sent, "o-17")).toHaveLength(1));
+      // 13 polls: the claim outlasts a node read slowed by Transak, so no notice announces an end this dialog shows too.
+      await advance(12_000);
+      expect(claimManaFollow(ACCOUNT, "o-17", "notice", 1_000, { tab: "another-window" })).toBe(false);
+      await advance(1_500);
+      expect(claimManaFollow(ACCOUNT, "o-17", "notice", 1_000, { tab: "another-window" })).toBe(true);
+    });
+
     it("stops checking an order still on its way once it has followed it long enough", async () => {
       const { client, sent } = opened({ orders: [{ status: 200, body: nodeOrder({ id: "o-10", status: "PROCESSING", network: "polygon" }) }] });
       clients.signed = client;
@@ -315,12 +388,14 @@ describe("BuyManaModal", () => {
       await openWidget();
       widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-10", status: "PROCESSING" });
       expect(await screen.findByRole("heading", { name: "We stopped checking this order" })).toBeInTheDocument();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await advance(50);
       expect(reads(sent, "o-10")).toHaveLength(1);
     });
   });
 
   describe("when the widget closes", () => {
+    beforeEach(fakeTimers);
+
     it("closes the dialog when no order was made, as the old marketplace did", async () => {
       const onClose = vi.fn();
       const { client } = opened();
@@ -389,6 +464,172 @@ describe("BuyManaModal", () => {
       widgetSays("TRANSAK_WIDGET_CLOSE");
       expect(await screen.findByRole("heading", { name: "We stopped checking this order" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Continue to Transak" })).toBeNull();
+    });
+
+    it("ignores the read of a dialog closed while it ran, so it can't close a dialog opened since", async () => {
+      // The node's answer to the close check is held until the test releases it.
+      let release: (answer: Answer) => void = () => undefined;
+      const held = new Promise<Answer>((resolve) => {
+        release = resolve;
+      });
+      clients.signed = createShopClient({
+        base: "http://shop.test",
+        mode: "canonical",
+        signer: null,
+        transport: async (request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/shop-api/v1/transak/widget-url") return { status: 200, body: JSON.stringify({ ok: true, data: WIDGET }) };
+          if (path.startsWith("/shop-api/v1/transak/orders/")) {
+            const answer = await held;
+            return { status: answer.status, body: JSON.stringify(answer.body) };
+          }
+          throw new Error(`Unexpected request: ${path}`);
+        },
+      });
+      // The entries' shape: the dialog is mounted only while it is open, and its close is the entry's own state.
+      const closes = vi.fn();
+      function Entry() {
+        const [open, setOpen] = useState(true);
+        const [round, setRound] = useState(1);
+        const close = () => {
+          closes();
+          setOpen(false);
+        };
+        return (
+          <>
+            <button onClick={() => (setRound((n) => n + 1), setOpen(true))}>Buy MANA again</button>
+            {open ? <BuyManaModal key={round} account={ACCOUNT} network="polygon" pollMs={10} onClose={close} /> : null}
+          </>
+        );
+      }
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Entry />
+        </QueryClientProvider>,
+      );
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_CREATED", { id: "o-16", status: "AWAITING_PAYMENT_FROM_USER" });
+      widgetSays("TRANSAK_WIDGET_CLOSE");
+      expect(screen.getByRole("progressbar", { name: "Checking your order" })).toBeInTheDocument();
+      // The buyer closes the dialog while the check runs, then opens Buy MANA again.
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(closes).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "Buy MANA again" }));
+      expect(screen.getByRole("button", { name: "Continue to Transak" })).toBeInTheDocument();
+      // The old check answers "no purchase": the new dialog stays open.
+      release({ status: 200, body: nodeOrder({ id: "o-16", status: "AWAITING_PAYMENT_FROM_USER" }) });
+      await advance(20);
+      expect(closes).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Continue to Transak" })).toBeInTheDocument();
+    });
+  });
+
+  describe("when it keeps the order for the page", () => {
+    it("keeps the order from the moment it follows it, with the network it opened on, and forgets it when it ends", async () => {
+      const { client } = opened({
+        orders: [
+          { status: 200, body: nodeOrder({ id: "o-20", status: "PROCESSING" }) },
+          { status: 200, body: nodeOrder({ id: "o-20", status: "PROCESSING" }) },
+          { status: 200, body: nodeOrder({ id: "o-20", status: "COMPLETED", cryptoAmount: 10 }) },
+        ],
+      });
+      clients.signed = client;
+      show({ network: "ethereum" });
+      await openWidget();
+      const before = Date.now();
+      widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-20", status: "PROCESSING" });
+      await waitFor(() => expect(readPendingManaOrder(ACCOUNT)).not.toBeNull());
+      const kept = readPendingManaOrder(ACCOUNT.toUpperCase().replace("0X", "0x"))!;
+      expect(kept).toMatchObject({ orderId: "o-20", network: "ethereum", hint: null });
+      expect(kept.startedAt).toBeGreaterThanOrEqual(before);
+      await screen.findByRole("heading", { name: "You're all set!" });
+      expect(readPendingManaOrder(ACCOUNT)).toBeNull();
+    });
+
+    it("keeps the widget's failure with the order, so whoever reads it next ends it the same way", async () => {
+      // The first read never reaches the node, so the dialog is still on its way when the buyer closes it.
+      const { client } = opened({ orders: [{ status: 0, body: null }] });
+      clients.signed = client;
+      const onClose = vi.fn();
+      const view = render(
+        <QueryClientProvider client={new QueryClient()}>
+          <BuyManaModal account={ACCOUNT} network="polygon" pollMs={10_000} onClose={onClose} />
+        </QueryClientProvider>,
+      );
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_FAILED", { id: "o-21", status: "AWAITING_PAYMENT_FROM_USER" });
+      await waitFor(() => expect(readPendingManaOrder(ACCOUNT)).toMatchObject({ orderId: "o-21", hint: "failed" }));
+      view.unmount();
+      // A plain close hands the order over: it stays kept.
+      expect(readPendingManaOrder(ACCOUNT)).toMatchObject({ orderId: "o-21", hint: "failed" });
+    });
+
+    it("forgets the order when the node refuses to read it", async () => {
+      const refused = opened({ orders: [{ status: 404, body: { error: "Not Found" } }] });
+      clients.signed = refused.client;
+      show();
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-22", status: "PROCESSING" });
+      await screen.findByRole("heading", { name: "We stopped checking this order" });
+      expect(readPendingManaOrder(ACCOUNT)).toBeNull();
+    });
+
+    it("forgets the order when its window passes", async () => {
+      const { client } = opened({ orders: [{ status: 200, body: nodeOrder({ id: "o-23", status: "PROCESSING" }) }] });
+      clients.signed = client;
+      show({ followMs: 5 });
+      await openWidget();
+      widgetSays("TRANSAK_ORDER_SUCCESSFUL", { id: "o-23", status: "PROCESSING" });
+      await screen.findByRole("heading", { name: "We stopped checking this order" });
+      expect(readPendingManaOrder(ACCOUNT)).toBeNull();
+    });
+  });
+
+  describe("when it resumes an order", () => {
+    beforeEach(fakeTimers);
+
+    const resumed = (resume: BuyManaResume, followMs?: number) =>
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <BuyManaModal account={ACCOUNT} network={resume.network} resume={resume} pollMs={10} followMs={followMs} onClose={() => undefined} />
+        </QueryClientProvider>,
+      );
+
+    it("opens on the order's status with no introduction or widget, and follows it only to the end of its own window", async () => {
+      const { client, sent } = stub({ orders: [{ status: 200, body: nodeOrder({ id: "o-24", status: "PROCESSING" }) }] });
+      clients.signed = client;
+      // Started a full window ago: the window has passed, so one read decides and nothing restarts it.
+      resumed({ orderId: "o-24", network: "polygon", startedAt: Date.now() - 1_000, hint: null }, 1_000);
+      expect(screen.getByRole("heading", { name: "Your MANA is on its way!" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Continue to Transak" })).toBeNull();
+      await screen.findByRole("heading", { name: "We stopped checking this order" });
+      await advance(50);
+      expect(reads(sent, "o-24")).toHaveLength(1);
+      expect(sent.filter((r) => r.path === "/shop-api/v1/transak/widget-url")).toEqual([]);
+    });
+
+    it("ends a resumed order the widget said failed, when the node still awaits its payment", async () => {
+      const { client } = stub({ orders: [{ status: 200, body: nodeOrder({ id: "o-25", status: "AWAITING_PAYMENT_FROM_USER" }) }] });
+      clients.signed = client;
+      resumed({ orderId: "o-25", network: "polygon", startedAt: Date.now(), hint: "failed" });
+      expect(await screen.findByRole("heading", { name: "The payment didn't go through" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    });
+
+    it("shows an end it was handed, reading nothing", async () => {
+      const { client, sent } = stub({});
+      clients.signed = client;
+      resumed({
+        orderId: "o-26",
+        network: "polygon",
+        startedAt: Date.now(),
+        hint: null,
+        end: { outcome: "completed", read: { cryptoAmount: 75, network: "polygon" }, reason: null },
+      });
+      expect(screen.getByRole("heading", { name: "You're all set!" })).toBeInTheDocument();
+      expect(screen.getByText("+75")).toBeInTheDocument();
+      await advance(30);
+      expect(sent).toEqual([]);
     });
   });
 });

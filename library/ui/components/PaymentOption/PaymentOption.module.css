@@ -1,0 +1,240 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+/* Figma `payment-option` (4500:476644), as the shop purchase modal draws it. Desktop: 12px of padding and gaps, radius/md,
+ * Transparencies/White 10 (White 20 on hover and once picked), the picked one ringed by a 2px Gradients/Button Primary
+ * stroke inside its edge, which adds 2px to its padding as the design's does; the checkbox (filled, md), the 32px
+ * currency icon, the body/md-strong name over the balance line (body/xs Text/Secondary with a 12px mark, 4px apart),
+ * and at the end the 20px mark and the heading/4 figure over the body/xs rate. viewport=mobile (up to 599.95px): 8px by
+ * 12px of padding and 8px gaps, the checkbox sm, a 24px icon, a body/sm-strong name with the balance and the rate right
+ * under it, and a 16px mark with a body/md-strong figure. Disabled (a balance that can't pay): the
+ * texts in Text/Disabled and the icons dimmed, with why under the balance. The design's checkbox is worn by a radio:
+ * the rows are one choice. */
+@layer dcl.components {
+  .root {
+    --payment-option-pad-block: var(--dcl-space-12);
+    --payment-option-pad-inline: var(--dcl-space-12);
+    --payment-option-ring: 0px;
+
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--dcl-space-12);
+    align-items: center;
+    width: 100%;
+    padding: calc(var(--payment-option-pad-block) + var(--payment-option-ring))
+      calc(var(--payment-option-pad-inline) + var(--payment-option-ring));
+    border-radius: var(--dcl-radius-md);
+    background: var(--dcl-transparencies-white-10);
+    color: var(--dcl-text-primary);
+    text-align: start;
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+
+  .root[data-checked] {
+    --payment-option-ring: 2px;
+
+    background: var(--dcl-transparencies-white-20);
+  }
+
+  @media (hover: hover) {
+    .root:hover:not([data-disabled]) {
+      background: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  /* Gradients/Button Primary (#ff7439 to #ff2d55, top to bottom), drawn as a 2px ring over the row's edge. */
+  .root[data-checked]::after {
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: linear-gradient(
+      180.67deg,
+      var(--dcl-primary-alt-primary-alt) 2.82%,
+      var(--dcl-brand-ruby) 97.47%
+    );
+    content: '';
+    -webkit-mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .root[data-disabled] {
+    cursor: not-allowed;
+  }
+
+  .control {
+    flex: none;
+  }
+
+  .currency {
+    display: block;
+    flex: none;
+    width: 32px;
+    height: 32px;
+  }
+
+  .info {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    min-width: 0;
+  }
+
+  .label {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+  }
+
+  .balance,
+  .rate,
+  .unavailable {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary);
+  }
+
+  .balance {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dcl-space-4);
+    align-items: center;
+  }
+
+  .balance > svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+  }
+
+  .price {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    align-items: flex-end;
+  }
+
+  .amount {
+    composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
+    display: flex;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  .amount > svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+
+  .rateUnderBalance {
+    display: none;
+  }
+
+  .rate {
+    white-space: nowrap;
+  }
+
+  .root[data-disabled] :is(.label, .balance, .amount, .rate) {
+    color: var(--dcl-text-disabled);
+  }
+
+  .root[data-disabled] :is(.currency, .balance > svg, .amount > svg) {
+    opacity: 0.4;
+  }
+
+  .unit {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* viewport=mobile. The checkbox takes its sm box (16px in a 28px target) through the look's own sizes. */
+  @media (max-width: 599.95px) {
+    .root {
+      --payment-option-pad-block: var(--dcl-space-8);
+
+      gap: var(--dcl-space-8);
+    }
+
+    .info {
+      gap: 0;
+    }
+
+    .root .control[data-size] {
+      --radio-target: 28px;
+      --radio-box: 16px;
+      --radio-glyph: 12px;
+      --radio-radius: 4px;
+    }
+
+    /* The row is the hit area, so the checkbox keeps its drawn size on a coarse pointer too, as the design's mobile
+       checkbox does (its 44px target takes no layout space). */
+    .root .control {
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .currency {
+      width: 24px;
+      height: 24px;
+    }
+
+    .label {
+      font-size: var(--dcl-font-size-body-sm-strong);
+    }
+
+    .amount {
+      font-size: var(--dcl-font-size-body-md-strong);
+      line-height: 1.5;
+    }
+
+    .amount > svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    .rateUnderBalance {
+      display: block;
+    }
+
+    .rateUnderPrice {
+      display: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .root {
+      border: 1px solid CanvasText;
+    }
+
+    /* The border takes the ring's 2px, so the padding drops back. */
+    .root[data-checked] {
+      --payment-option-ring: 0px;
+
+      border: 2px solid Highlight;
+    }
+
+    .root[data-checked]::after {
+      display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .root {
+      transition: none;
+    }
+  }
+}

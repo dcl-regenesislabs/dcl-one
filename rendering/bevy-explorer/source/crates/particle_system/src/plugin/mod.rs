@@ -469,14 +469,18 @@ mod tests {
         time::TimeUpdateStrategy,
     };
     use dcl_component::proto_components::{
-        common::{FloatRange, Vector3},
+        common::{FloatRange, Quaternion, Vector3},
         sdk::components::pb_particle_system::{self, Shape, SimulationSpace},
     };
     use pipeline_test::{
         compile_pipelines, fragment_pipelines, gpu_errors, headless_app, render_target,
+        spawn_prepass_cameras, web_limited_app,
     };
 
     use super::*;
+
+    const RENDER_SHADER: &str = "embedded://particle_system/shaders/render.wgsl";
+    const SIMULATE_SHADER: &str = "embedded://particle_system/shaders/simulate.wgsl";
 
     const RATE: f32 = 140.;
     const SPEED: f32 = 15.;
@@ -628,10 +632,25 @@ mod tests {
         assert_eq!((step.spawn_count, step.spread_count), (1, 1));
     }
 
-    /// The renderer with the particle material and simulation as `ParticleSystemPlugin` adds
-    /// them, `tick_emitters`, and a camera. Each frame lasts what `TimeUpdateStrategy` says.
+    /// `gpu_renderer` on `headless_app`, with a camera.
     fn gpu_app() -> App {
-        let mut app = headless_app();
+        let mut app = gpu_renderer(headless_app());
+        let target = render_target(&mut app);
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera {
+                target: RenderTarget::Image(target.into()),
+                ..default()
+            },
+            Transform::from_xyz(0., 0., 5.).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        app
+    }
+
+    /// `app`, a `pipeline_test` app, with the particle material and simulation as
+    /// `ParticleSystemPlugin` adds them and `tick_emitters`, finished, with no camera. Each
+    /// frame lasts what `TimeUpdateStrategy` says.
+    fn gpu_renderer(mut app: App) -> App {
         crate::embed_shaders(&mut app);
         app.add_plugins((
             MaterialPlugin::<ParticleMaterial> {
@@ -652,15 +671,6 @@ mod tests {
         );
         app.finish();
         app.cleanup();
-        let target = render_target(&mut app);
-        app.world_mut().spawn((
-            Camera3d::default(),
-            Camera {
-                target: RenderTarget::Image(target.into()),
-                ..default()
-            },
-            Transform::from_xyz(0., 0., 5.).looking_at(Vec3::ZERO, Vec3::Y),
-        ));
         app
     }
 
@@ -701,17 +711,27 @@ mod tests {
             .id()
     }
 
-    /// How many compiled compute pipelines run simulate.wgsl.
-    fn simulate_pipelines(app: &App) -> usize {
+    /// A turn of `degrees` about the proto's Z axis.
+    fn turn_z(degrees: f32) -> Option<Quaternion> {
+        let half = degrees.to_radians() * 0.5;
+        Some(Quaternion {
+            x: 0.,
+            y: 0.,
+            z: half.sin(),
+            w: half.cos(),
+        })
+    }
+
+    /// How many compiled compute pipelines run the shader at `path`.
+    fn compute_pipelines(app: &App, path: &str) -> usize {
         let shader = app
             .world()
             .resource::<AssetServer>()
-            .get_handle::<Shader>("embedded://particle_system/shaders/simulate.wgsl")
-            .expect("simulate.wgsl never loaded")
+            .get_handle::<Shader>(path)
+            .unwrap_or_else(|| panic!("{path} never loaded"))
             .id();
-        app.sub_app(RenderApp)
-            .world()
-            .resource::<PipelineCache>()
+        let cache = app.sub_app(RenderApp).world().resource::<PipelineCache>();
+        cache
             .pipelines()
             .filter(|pipeline| {
                 matches!(
@@ -721,6 +741,88 @@ mod tests {
                 ) && matches!(pipeline.state, CachedPipelineState::Ok(_))
             })
             .count()
+    }
+
+    /// One emitter per orientation path, seen by both cameras of `spawn_prepass_cameras` so
+    /// its simulate and render pipelines are queued, and frames that run the simulation on them.
+    fn compile_orientation_variants(app: App) {
+        let mut app = gpu_renderer(app);
+        let errors = gpu_errors(&app);
+        spawn_prepass_cameras(&mut app, Vec3::new(0., 0., 5.), Vec3::ZERO);
+        // the sky cube uploads in one frame and reaches the first camera's view key in the
+        // next, so the emitters below are specialized for each camera's final key only
+        for _ in 0..3 {
+            app.update();
+        }
+
+        let variants = [
+            // camera-facing, no rotation
+            PbParticleSystem::default(),
+            // camera-facing with a start roll and a roll rate (ROTATE_OVER_TIME)
+            PbParticleSystem {
+                initial_rotation: turn_z(45.),
+                rotation_over_time: turn_z(90.),
+                ..default()
+            },
+            // along the velocity, which ignores the roll
+            PbParticleSystem {
+                face_travel_direction: Some(true),
+                rotation_over_time: turn_z(90.),
+                ..default()
+            },
+            // oriented by the particle's own rotation, local and world space
+            PbParticleSystem {
+                billboard: Some(false),
+                rotation_over_time: turn_z(90.),
+                ..default()
+            },
+            PbParticleSystem {
+                billboard: Some(false),
+                rotation_over_time: turn_z(90.),
+                simulation_space: Some(SimulationSpace::PssWorld as i32),
+                ..default()
+            },
+        ];
+        for proto in variants {
+            let config = EmitterConfig::from_proto(&PbParticleSystem {
+                rate: Some(RATE),
+                max_particles: Some(64),
+                ..proto
+            });
+            gpu_emitter(&mut app, config, false);
+        }
+
+        compile_pipelines(&mut app);
+        for _ in 0..3 {
+            app.update();
+        }
+        let errors = errors.lock().unwrap();
+        assert!(errors.is_empty(), "GPU errors:\n{}", errors.join("\n\n"));
+        // render keys: BILLBOARD, BILLBOARD | FACE_TRAVEL, none, WORLD_SPACE, each for the two
+        // cameras' view keys
+        assert_eq!(fragment_pipelines(&app, RENDER_SHADER), 8);
+        // simulate keys: none, ROTATE_OVER_TIME, ROTATE_OVER_TIME | WORLD_SPACE
+        assert_eq!(compute_pipelines(&app, SIMULATE_SHADER), 3);
+    }
+
+    /// The simulate and render variants of every orientation path compile, and the simulation
+    /// runs on them without a GPU error. Needs a GPU, so `#[ignore]`d; CI runs it on Linux with
+    /// Mesa's Vulkan driver:
+    ///
+    /// ```text
+    /// cargo test -p particle_system orientation_variants_compile -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "needs a GPU; run with --ignored"]
+    fn orientation_variants_compile() {
+        compile_orientation_variants(headless_app());
+    }
+
+    /// The same held to WebGPU's default limits, with meshes batched on the CPU as on the web.
+    #[test]
+    #[ignore = "needs a GPU; run with --ignored"]
+    fn orientation_variants_compile_on_web_limits() {
+        compile_orientation_variants(web_limited_app());
     }
 
     /// Compiles the simulate pipeline for every set of the feature bits it varies on (each
@@ -754,8 +856,8 @@ mod tests {
             app.update();
         }
 
-        assert_eq!(simulate_pipelines(&app), variants.len());
-        let render = fragment_pipelines(&app, "embedded://particle_system/shaders/render.wgsl");
+        assert_eq!(compute_pipelines(&app, SIMULATE_SHADER), variants.len());
+        let render = fragment_pipelines(&app, RENDER_SHADER);
         assert!(render >= 2, "{render} render pipelines");
         let errors = errors.lock().unwrap();
         assert!(errors.is_empty(), "GPU errors:\n{}", errors.join("\n"));

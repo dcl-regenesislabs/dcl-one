@@ -118,6 +118,15 @@ CREATE TABLE land_authz.token_right (
     -- NULL on parcels; recomputed for every estate of the active registry by
     -- each fold that changes rights or memberships.
     estate_size integer,
+    -- The time of the event at the position (its log's `block_time`), and
+    -- the block that time is for. Readers take it only while that block is
+    -- the row's `updated_block` and the time is positive, and read the log
+    -- otherwise (the explorer map's `LANDS_SQL`). The fold writes both with
+    -- the position; the land-authz pass fills, in batches, a row whose pair
+    -- is not its position's or whose time is not positive
+    -- (`indexer::fill_token_times`).
+    updated_time bigint,
+    updated_time_block bigint,
     PRIMARY KEY (token_address, token_id)
 );
 

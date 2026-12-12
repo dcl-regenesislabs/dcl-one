@@ -154,11 +154,25 @@ pub(super) fn build_routes(
     let blobs = content.clone();
     let report_storage = blobs.storage.clone();
     let max_deploy_body = content::create_entity::max_deployment_body_bytes(&content.settings);
+    let mut content_routes = content::build_router(content);
+    match std::fs::read("/share/dcl-one/sites/404.html") {
+        Ok(bytes) if !bytes.is_empty() => {
+            content_routes =
+                content_routes.layer(axum::Extension(content::SiteNotFoundDocument(bytes.into())));
+        }
+        Ok(_) => tracing::warn!("The packaged Sites 404 document is empty"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(%error, "Cannot read the packaged Sites 404 document"),
+    }
     let app = component(health, "shared")
-        .merge(component(content::build_router(content), "content"))
+        .merge(component(content_routes, "content"))
         .merge(component(shop::market::router(market.clone()), "shop"))
         .merge(component(
             shop_routes(shop::States {
+                campaign_images: Arc::new(shop::campaigns::images::ImageState {
+                    market: market.clone(),
+                    storage: outfits.storage.clone(),
+                }),
                 market: market.clone(),
                 credits: stage5_ops.credits.clone(),
                 economy: economy_state,

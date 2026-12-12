@@ -9,6 +9,7 @@ import io
 import shlex
 import json
 import os
+import sys
 from pathlib import Path
 import plistlib
 import shutil
@@ -529,6 +530,22 @@ class DevTest(unittest.TestCase):
             config = {**self.config, 'public_origin': dev.public_origin(origin)}
             self.assertEqual(dev.message_router_identity_prefix(config), prefix, origin)
 
+    def test_a_stack_sets_how_many_presentations_run_at_once(self):
+        self.assertNotIn('MAX_CONCURRENT_PRESENTATIONS', dev.runtime_env(self.config))
+        env = dev.runtime_env({**self.config, 'cast_presentations': 20})
+        self.assertEqual(env['MAX_CONCURRENT_PRESENTATIONS'], '20')
+        unlimited = dev.runtime_env({**self.config, 'cast_presentations': 0})
+        self.assertEqual(unlimited['MAX_CONCURRENT_PRESENTATIONS'], '0')
+        max_permits = (sys.maxsize * 2 + 1) >> 3
+        at_limit = dev.runtime_env({**self.config, 'cast_presentations': max_permits})
+        self.assertEqual(at_limit['MAX_CONCURRENT_PRESENTATIONS'], str(max_permits))
+        for bad in (-1, 1.5, True, False, '20', max_permits + 1, 1 << 64):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                ignored = dev.runtime_env({**self.config, 'cast_presentations': bad})
+            self.assertNotIn('MAX_CONCURRENT_PRESENTATIONS', ignored, bad)
+            self.assertIn('cast_presentations', stderr.getvalue(), bad)
+
     def test_profile_images_render_here_once_the_avatar_renderer_is_built(self):
         with patch.dict(os.environ, {}, clear=False), patch.object(dev, 'AVATAR_RENDER_BIN', self.state / 'missing'):
             os.environ.pop('FOUNDATION_DEV_AVATAR_RENDER_BIN', None)
@@ -548,7 +565,7 @@ class DevTest(unittest.TestCase):
         self.assertEqual(processes['profile-images']['depends_on']['api-build'],
                          {'condition': 'process_completed_successfully'})
         probe = processes['profile-images']['readiness_probe']['http_get']
-        self.assertEqual(probe['path'], '/health/ready')
+        self.assertEqual(probe['path'], '/health')
         self.assertEqual(f"127.0.0.1:{probe['port']}", env['PROFILE_IMAGES_METRICS_BIND'])
         self.assertEqual(env['PROFILE_IMAGES_RENDER_ENABLED'], 'true')
         self.assertEqual(env['PROFILE_IMAGES_RENDERER'], 'bevy')
@@ -1098,8 +1115,8 @@ class DevTest(unittest.TestCase):
     def test_the_builder_reads_its_profiles_polygon_rpc(self):
         testnet = dev.runtime_env({**self.config, 'profile': 'testnet'})
         mirror = dev.runtime_env({**self.config, 'profile': 'mirror'})
-        self.assertTrue(testnet['BUILDER_POLYGON_RPC_URL'].startswith('https://rpc.decentraland.org/amoy'))
-        self.assertTrue(mirror['BUILDER_POLYGON_RPC_URL'].startswith('https://rpc.decentraland.org/polygon'))
+        self.assertTrue(testnet['RPC_ENDPOINT_POLYGON'].startswith('https://rpc.decentraland.org/amoy'))
+        self.assertTrue(mirror['RPC_ENDPOINT_POLYGON'].startswith('https://rpc.decentraland.org/polygon'))
 
     def test_the_base_wearables_are_read_once_from_the_node_after_listing_them_at_the_sync_peer(self):
         requests = []

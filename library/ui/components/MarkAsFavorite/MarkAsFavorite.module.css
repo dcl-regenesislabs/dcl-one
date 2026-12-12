@@ -1,0 +1,136 @@
+/* Figma `mark-as-favorite`: a bare heart, no container. */
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    --fav-box: 26px;
+    --fav-glyph: 26px;
+
+    position: relative;
+    display: inline-flex;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    justify-content: center;
+    align-items: center;
+    width: var(--fav-box);
+    height: var(--fav-box);
+    margin: 0;
+    padding: var(--dcl-space-0);
+    border: none;
+    border-radius: var(--dcl-radius-sm);
+    background: none;
+    color: var(--dcl-neutrals-snow);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:focus-visible {
+      outline: 2px solid var(--dcl-neutrals-white);
+      outline-offset: 2px;
+    }
+
+    &[data-state='blocked'] {
+      color: var(--dcl-neutrals-cloudy-sky);
+      cursor: not-allowed;
+    }
+
+    &[aria-busy='true'] {
+      cursor: progress;
+    }
+  }
+
+  .root[data-size='xl'] {
+    --fav-box: 32px;
+    --fav-glyph: 32px;
+  }
+
+  .root[data-size='md'] {
+    --fav-box: 20px;
+    --fav-glyph: 20px;
+  }
+
+  .root[data-size='sm'] {
+    --fav-box: 16px;
+    --fav-glyph: 16px;
+  }
+
+  /* Figma Hover: the outline heart takes a 10% white fill, on hover-capable pointers and desktop only. */
+  @media (hover: hover) {
+    .root[data-viewport='desktop']:hover:not([aria-disabled='true'])[data-state='default'] .glyph path {
+      fill: var(--dcl-transparencies-white-10);
+    }
+  }
+
+  @media (hover: hover) and (min-width: 768px) and (pointer: fine) {
+    .root[data-viewport='responsive']:hover:not([aria-disabled='true'])[data-state='default'] .glyph path {
+      fill: var(--dcl-transparencies-white-10);
+    }
+  }
+
+  .root[data-viewport='mobile'] {
+    --fav-box: 52px;
+
+    &[data-size='xl'] {
+      --fav-box: 56px;
+    }
+
+    &[data-size='md'] {
+      --fav-box: 48px;
+    }
+
+    &[data-size='sm'] {
+      --fav-box: 16px;
+    }
+  }
+
+  /* The sm mobile heart keeps its visual size; an invisible 44px hit area (`--fav-hit`) surrounds it, above later
+     positioned siblings. */
+  .root[data-viewport='mobile'][data-size='sm'] {
+    --fav-hit: 44px;
+  }
+
+  .root::before {
+    position: absolute;
+    z-index: 1;
+    inset: 50% auto auto 50%;
+    width: var(--fav-hit, 0);
+    height: var(--fav-hit, 0);
+    transform: translate(-50%, -50%);
+    content: '';
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    .root[data-viewport='responsive'] {
+      --fav-box: 52px;
+
+      &[data-size='xl'] {
+        --fav-box: 56px;
+      }
+
+      &[data-size='md'] {
+        --fav-box: 48px;
+      }
+
+      &[data-size='sm'] {
+        --fav-box: 16px;
+        --fav-hit: 44px;
+      }
+    }
+  }
+
+  .root[data-state='selected'] .glyph path {
+    fill: var(--dcl-primary-primary);
+  }
+
+  .glyph {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+
+    & > svg {
+      display: block;
+      flex-shrink: 0;
+      width: var(--fav-glyph);
+      height: var(--fav-glyph);
+    }
+  }
+}

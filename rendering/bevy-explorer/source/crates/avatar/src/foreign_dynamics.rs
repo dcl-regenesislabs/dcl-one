@@ -233,7 +233,7 @@ fn foreign_movement(
 }
 
 #[derive(Component)]
-struct PlayerTargetPosition {
+pub(crate) struct PlayerTargetPosition {
     time: f64,
     /// The source clock of the last applied update, seconds (see `PlayerPositionEvent`).
     timestamp: Option<f64>,
@@ -262,7 +262,7 @@ struct PlayerTargetPosition {
 /// whose motion it belongs to, so the clip starts/stops with the visible avatar. Ordering/dedup is
 /// already done in `global_crdt` (by the sender's sequence), so events arrive here in order.
 #[derive(Component, Default)]
-struct PendingSceneAnim {
+pub(crate) struct PendingSceneAnim {
     /// The animation awaiting its movement trigger (`None` = clear). Fired in sync with the position
     /// packet whose motion it belongs to: the next packet arms it ([`fire_on_next_movement`]) and the
     /// one after fires it, delaying the clip by ~one packet interval so it lands with the interpolated
@@ -279,7 +279,7 @@ struct PendingSceneAnim {
     tilt: Quat,
 }
 
-fn update_foreign_user_target_position(
+pub(crate) fn update_foreign_user_target_position(
     mut commands: Commands,
     mut move_events: EventReader<PlayerPositionEvent>,
     mut players: Query<
@@ -399,7 +399,7 @@ fn update_foreign_user_target_position(
 /// the movement trigger (see [`PendingSceneAnim`]). Events arrive in order; if a newer one lands
 /// before the previous has fired, the previous is applied first (apply-before-overwrite) so it
 /// isn't silently dropped.
-fn update_foreign_scene_anim(
+pub(crate) fn update_foreign_scene_anim(
     mut commands: Commands,
     mut anim_events: EventReader<PlayerSceneAnimEvent>,
     mut players: Query<&mut PendingSceneAnim>,
@@ -477,7 +477,7 @@ fn apply_remote_move_kind(
     }
 }
 
-fn update_foreign_user_actual_position(
+pub(crate) fn update_foreign_user_actual_position(
     mut commands: Commands,
     mut avatars: Query<(
         Entity,

@@ -109,10 +109,18 @@ pub(super) async fn ops_states(
             mem_cache_bytes: Some(config.imposters.bvimposters_mem_cache_bytes),
             upstream_url: imposters_upstream,
             upstream_realm: non_empty(&Some(config.imposters.bvimposters_upstream_realm.clone())),
+            publication_dir: config.imposters.imposters_dir.clone(),
+            bake_dir: config.imposters.imposter_bakes_dir.clone(),
+            realms: config.imposters.bvimposters_realms.0.clone(),
+            // Only a set PUBLIC_URL: the bind address is no name requests use.
+            public_url: non_empty(&config.node.public_url),
+            bake_realm: non_empty(&config.imposters.bvimposters_bake_realm),
             bake: imposters_bake_settings(config),
         })
         .context("BVIMPOSTERS_* configuration")?,
         http_client.clone(),
+        Arc::new(explore::publication::PgLedger::new(pool.clone())),
+        Arc::new(explore::imposters::bake_rows::PgBakeRows::new(pool.clone())),
     )
     .await
     .context("opening the imposter store")?;
@@ -511,7 +519,12 @@ pub(super) async fn comms_states(
         Some(market.index.clone()),
         eip1654,
         policy.clone() as Arc<dyn AccessPolicy>,
-        Arc::new(worlds::rooms::SceneResolver::new(pool.clone())),
+        Arc::new(
+            worlds::rooms::SceneResolver::new(pool.clone()).with_avatar_realm_settings(
+                &worlds::node_realm_name(config),
+                config.worlds_content.worlds_realm_name_strip_ens,
+            ),
+        ),
         presence,
         social_directory,
     )
@@ -555,7 +568,16 @@ pub(super) async fn comms_states(
     gatekeeper
         .presence
         .attach_topology(archipelago.feed.topology.clone());
-    if primary {
+    if primary && config.node.connector_role_leased {
+        // No term is open until this process takes the role's lease.
+        archipelago.restart.close_term();
+        gatekeeper.start_island_feed_leased(
+            jobs,
+            archipelago.clone(),
+            archipelago::CONNECTOR_ROLE_JOB,
+            archipelago.clone(),
+        );
+    } else if primary {
         gatekeeper.start_island_feed(jobs, archipelago.clone());
     }
     archipelago::spawn_jobs(&archipelago, jobs);
@@ -638,7 +660,6 @@ pub(super) fn social_states(
     comms: comms::gatekeeper::SharedState,
     eip1654: Option<Arc<dyn crate::auth::eip1654::Eip1654Validator>>,
     explore: &explore::SharedState,
-    onboarding: Arc<explore::api::onboarding::OnboardingState>,
     analytics: Option<social::analytics::Analytics>,
     referral: Arc<communities::referral::Referral>,
 ) -> anyhow::Result<social::States> {
@@ -804,11 +825,21 @@ pub(super) fn social_states(
     }
     communities.referral.set_mailer(notifications.email.clone());
 
+    let badge_asset_base = config.badges_asset_base_url();
+    let badge_asset_risks = config.badges_derived_asset_base_risks();
+    if !badge_asset_risks.is_empty() {
+        tracing::warn!(
+            base = %badge_asset_base,
+            reasons = %badge_asset_risks.join("; "),
+            "badge textures link this node's /badges/assets but may not load: \
+             mirror the art with `migrate.py blobs badges` or set BADGES_PUBLIC_ASSET_BASE_URL"
+        );
+    }
     let badges = Arc::new(badges::State::new(
         pool.clone(),
         badges::Settings {
             admin_token: non_empty(&config.social.catalyrst_badges_admin_token),
-            public_asset_base_url: config.social.badges_public_asset_base_url.clone(),
+            public_asset_base_url: badge_asset_base,
             assets_dir: non_empty(&config.social.badges_assets_dir).map(std::path::PathBuf::from),
             commit_hash: config.commit_hash(),
             processor: badges::jobs::ProcessorSettings {
@@ -840,7 +871,6 @@ pub(super) fn social_states(
                 u64::from(config.social.client_events_retention_days.max(1)) * 24 * 3600,
             ),
         },
-        onboarding,
     ));
 
     let media = Arc::new(
@@ -975,8 +1005,63 @@ pub(super) fn social_states(
 }
 
 #[cfg(test)]
-mod event_notice_configuration_tests {
+mod social_configuration_tests {
     use super::*;
+
+    /// `social_states` for `config`, with stub comms and the other areas'
+    /// test settings.
+    fn social_for_tests(
+        config: &Config,
+        pool: &sqlx::PgPool,
+        storage: &Arc<storage::Storage>,
+        http: &http::Outbound,
+    ) -> social::States {
+        let content = Arc::new(content::ContentState::new(
+            pool.clone(),
+            content::Settings::for_tests(),
+            storage.clone(),
+        ));
+        let market = Arc::new(shop::market::MarketplaceState::new(
+            pool.clone(),
+            http.clone(),
+            shop::market::Settings::for_tests(),
+        ));
+        let comms = Arc::new(comms::gatekeeper::CommsState::new(
+            pool.clone(),
+            http.clone(),
+            comms::gatekeeper::Settings::for_tests(),
+            None,
+            None,
+            Arc::new(comms::interfaces::test_support::StubPolicy::default()),
+            Arc::new(comms::interfaces::test_support::StubScenes::default()),
+            Arc::new(comms::presence::Presence::new()),
+            Arc::new(comms::interfaces::test_support::StubDirectory::default()),
+        ));
+        let mut settings = explore::Settings::for_tests();
+        settings.events_base_url = config.explore.events_base_url.clone();
+        settings.configured_public_base = config.node.public_url.clone();
+        settings.events_asset_base_url = "https://node.example.org/events".into();
+        settings.jump_in_site_url = config.explore.jump_in_site_url.clone();
+        let explore = Arc::new(explore::ExploreState::new(pool.clone(), settings, None));
+        social_states(
+            config,
+            pool,
+            storage,
+            http,
+            &content,
+            &market,
+            comms,
+            None,
+            &explore,
+            None,
+            Arc::new(communities::referral::Referral::new(
+                pool.clone(),
+                http.clone(),
+                referral_settings(config),
+            )),
+        )
+        .unwrap()
+    }
 
     #[tokio::test]
     async fn event_email_origins_follow_the_public_site_and_keep_images_and_jump_links() {
@@ -998,53 +1083,7 @@ mod event_notice_configuration_tests {
                 ]);
             }
             let config = Config::parse_env_for_tests(vars).unwrap();
-            let content = Arc::new(content::ContentState::new(
-                pool.clone(),
-                content::Settings::for_tests(),
-                storage.clone(),
-            ));
-            let market = Arc::new(shop::market::MarketplaceState::new(
-                pool.clone(),
-                http.clone(),
-                shop::market::Settings::for_tests(),
-            ));
-            let comms = Arc::new(comms::gatekeeper::CommsState::new(
-                pool.clone(),
-                http.clone(),
-                comms::gatekeeper::Settings::for_tests(),
-                None,
-                None,
-                Arc::new(comms::interfaces::test_support::StubPolicy::default()),
-                Arc::new(comms::interfaces::test_support::StubScenes::default()),
-                Arc::new(comms::presence::Presence::new()),
-                Arc::new(comms::interfaces::test_support::StubDirectory::default()),
-            ));
-            let mut settings = explore::Settings::for_tests();
-            settings.events_base_url = config.explore.events_base_url.clone();
-            settings.configured_public_base = config.node.public_url.clone();
-            settings.events_asset_base_url = "https://node.example.org/events".into();
-            settings.jump_in_site_url = config.explore.jump_in_site_url.clone();
-            let explore = Arc::new(explore::ExploreState::new(pool.clone(), settings, None));
-            let onboarding = Arc::new(explore::api::onboarding::OnboardingState::new(pool.clone()));
-            let social = social_states(
-                &config,
-                &pool,
-                &storage,
-                &http,
-                &content,
-                &market,
-                comms,
-                None,
-                &explore,
-                onboarding,
-                None,
-                Arc::new(communities::referral::Referral::new(
-                    pool.clone(),
-                    http.clone(),
-                    referral_settings(&config),
-                )),
-            )
-            .unwrap();
+            let social = social_for_tests(&config, &pool, &storage, &http);
             let settings = &social.notifications.settings;
             assert_eq!(
                 settings.events_base_url,
@@ -1055,7 +1094,7 @@ mod event_notice_configuration_tests {
                 }
             );
             assert_eq!(
-                explore.settings.events_base_url,
+                config.explore.events_base_url,
                 if custom {
                     "https://legacy-events.example.org"
                 } else {
@@ -1077,6 +1116,78 @@ mod event_notice_configuration_tests {
             );
             drop(social);
         }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A node holding badge art with no explicit base links the catalogue's
+    /// textures from its own `/badges/assets`, which serves them.
+    #[tokio::test]
+    async fn badge_textures_link_the_nodes_own_art_route_when_it_holds_the_art() {
+        use tower::ServiceExt;
+
+        let pool = crate::db::scratch::isolated_pool(4)
+            .await
+            .expect("real PostgreSQL required");
+        let directory =
+            std::env::temp_dir().join(format!("badge-art-route-{}", uuid::Uuid::new_v4()));
+        let storage = Arc::new(
+            storage::Storage::from_config(&directory.join("storage"))
+                .await
+                .unwrap(),
+        );
+        let art = directory.join("badge-art");
+        std::fs::create_dir_all(art.join("dclcitizen/2d")).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nart";
+        std::fs::write(art.join("dclcitizen/2d/normal.png"), png).unwrap();
+        let config = Config::parse_env_for_tests([
+            ("DATABASE_URL", "postgres://unused@127.0.0.1:1/postgres"),
+            ("PUBLIC_URL", "https://node.example.org/"),
+            ("BADGES_ASSETS_DIR", art.to_str().unwrap()),
+        ])
+        .unwrap();
+        let social = social_for_tests(&config, &pool, &storage, &http::Outbound::for_tests());
+        assert_eq!(
+            social.badges.badges.asset_base_url(),
+            "https://node.example.org/badges/assets"
+        );
+
+        let app = axum::Router::new().nest("/badges", badges::router(social.badges.clone()));
+        let get = |uri: String| {
+            app.clone().oneshot(
+                axum::http::Request::get(uri)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        };
+        let response = get("/badges/badges/dclcitizen".into()).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let texture = body["data"]["badge"]["assets"]["2d"]["normal"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            texture,
+            "https://node.example.org/badges/assets/dclcitizen/2d/normal.png"
+        );
+        let response = get(texture
+            .trim_start_matches("https://node.example.org")
+            .into())
+        .await
+        .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap()
+                .as_ref(),
+            png
+        );
+        drop(social);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

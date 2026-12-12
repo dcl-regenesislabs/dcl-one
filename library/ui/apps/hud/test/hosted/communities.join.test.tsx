@@ -41,9 +41,9 @@ describe('private community join requests', () => {
     expect(p.onJoin).not.toHaveBeenCalled()
   })
 
-  it('a pending request shows Request Sent (Cancel Request on hover), and clicking it cancels the request', async () => {
+  it('a pending request shows Cancel Request, and clicking it cancels the request', async () => {
     const p = renderModal(community({ pendingRequestId: 'r9' }))
-    expect(screen.getByRole('button', { name: 'Cancel join request' })).toHaveTextContent('Request Sent')
+    expect(screen.getByRole('button', { name: 'Cancel join request' })).toHaveTextContent('Cancel Request')
     expect(screen.queryByRole('button', { name: 'Request to Join' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel join request' }))
     expect(p.onCancelRequest).toHaveBeenCalledWith('c1', 'r9')
@@ -62,7 +62,7 @@ describe('private community join requests', () => {
     expect(h.driver.sentOf('requestToJoinCommunity')).toEqual([{ kind: 'requestToJoinCommunity', id: 'c1' }])
     expect(h.driver.sentOf('cancelJoinRequest')).toEqual([{ kind: 'cancelJoinRequest', id: 'c1', requestId: 'r9' }])
     act(() => h.driver.emit({ kind: 'communityActionFailed', id: 'c1', action: 'requestToJoin', message: 'HTTP 400' }))
-    expect(h.session().communities.error).toEqual({ id: 'c1', message: 'There was an error requesting to join community. Please try again.' })
+    expect(h.session().communities.error).toEqual({ id: 'c1', action: 'requestToJoin', message: 'There was an error requesting to join community. Please try again.' })
     act(() => h.session().communities.join('c2'))
     expect(h.session().communities.error).toBeNull()
   })

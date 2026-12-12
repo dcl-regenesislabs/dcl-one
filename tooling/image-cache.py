@@ -25,7 +25,7 @@ PACKAGES = {
 RUNTIME = ('apis', 'sites-app', 'ui-gallery')
 
 
-def cache_plan(arch, event, ref, derivations):
+def cache_plan(arch, event, ref, derivations, groups=tuple(PACKAGES)):
     if arch not in ('amd64', 'arm64'):
         raise ValueError('Unsupported image architecture')
     pr = re.fullmatch(r'refs/pull/([1-9][0-9]*)/merge', ref)
@@ -33,8 +33,8 @@ def cache_plan(arch, event, ref, derivations):
     scope = f'pr-{pr[1]}' if pr_scope else 'main'
     save = (event == 'push' and ref == 'refs/heads/main') or pr_scope
     result = {'save': str(save).lower()}
-    for group, packages in PACKAGES.items():
-        inputs = [(package, derivations[package]) for package in packages]
+    for group in groups:
+        inputs = [(package, derivations[package]) for package in PACKAGES[group]]
         if any(not re.fullmatch(r'/nix/store/[a-z0-9]+-[^/\n]+\.drv', drv) for _, drv in inputs):
             raise ValueError('Invalid Nix derivation identity')
         digest = hashlib.sha256(json.dumps(inputs, separators=(',', ':')).encode()).hexdigest()
@@ -50,16 +50,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('keys',))
     parser.add_argument('--arch', choices=('amd64', 'arm64'), required=True)
+    # A workflow that reuses some groups' entries plans only those, and evaluates only their
+    # packages: the profile-images image takes the APIs image's `catalyst` and nothing of Sites.
+    parser.add_argument('--group', dest='groups', action='append', choices=tuple(PACKAGES),
+                        help='plan only this group (repeatable); every group by default')
     args = parser.parse_args()
+    groups = tuple(dict.fromkeys(args.groups)) if args.groups else tuple(PACKAGES)
     system = {'amd64': 'x86_64-linux', 'arm64': 'aarch64-linux'}[args.arch]
     # Evaluate the flake once, not once per package. These are fixed package
     # names; no event or branch text is interpolated into the Nix expression.
     fields = ' '.join(f'"{package}" = packages."{package}".drvPath;'
-                      for packages in PACKAGES.values() for package in packages)
+                      for group in groups for package in PACKAGES[group])
     derivations = json.loads(subprocess.check_output(
         ['nix', 'eval', '--json', f'.#packages.{system}', '--apply', f'packages: {{ {fields} }}'],
         text=True))
-    plan = cache_plan(args.arch, os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'], derivations)
+    plan = cache_plan(args.arch, os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'], derivations, groups)
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
         for key, value in plan.items():
             print(f'{key}={value}', file=output)

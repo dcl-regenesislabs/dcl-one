@@ -11,6 +11,7 @@ import { WEB_PARAMS } from '@explorer-core/engine/generated'
 import { DEBUG_PANEL_PARAM } from '@explorer-core/lib/debugPanelLauncher'
 import { MOCK_SWITCHES } from '@explorer-core/engine/mockSwitches'
 import { ANALYTICS_SESSION_PARAM, isAttributionParam } from '@explorer-core/lib/analytics'
+import { REALM_HELD_PARAM } from '@explorer-core/lib/trustedRealm'
 import { BENCHMARK_PARAMS } from './bootMode'
 
 export type { AcceptedParam } from '@explorer-core/hostContract'
@@ -46,6 +47,8 @@ export function entryRealm(q: URLSearchParams): string | null {
 const INTERNAL_PARAMS = [
   'native',
   'nativeProfileImageBase',
+  // the native engine's: it held the world over the launch's realm (lib/launchGate.ts)
+  REALM_HELD_PARAM,
   DEBUG_PANEL_PARAM,
   'hud',
   'mock',

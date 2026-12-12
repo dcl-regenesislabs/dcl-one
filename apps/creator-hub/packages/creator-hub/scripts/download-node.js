@@ -18,6 +18,7 @@ import fs from 'fs';
 import os from 'os';
 import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
+import extractZip from '@dcl/zip-extract';
 
 const NODE_VERSION = 'v22.23.2';
 const DIST_BASE = `https://nodejs.org/dist/${NODE_VERSION}`;
@@ -64,7 +65,7 @@ function expectedHash(shasums, archiveName) {
  * correct by construction, and also lets sdk-commands' own `findNpxCliJs()` resolve npx from the
  * binary the same way it would for any normal Node install.
  */
-function extract(archive, archiveName, destDir, isWindows) {
+async function extract(archive, archiveName, destDir, isWindows) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ch-node-'));
   const archivePath = path.join(tmp, archiveName);
   fs.writeFileSync(archivePath, archive);
@@ -73,8 +74,7 @@ function extract(archive, archiveName, destDir, isWindows) {
     fs.mkdirSync(destDir, { recursive: true });
 
     if (isWindows) {
-      // unzip cannot strip leading path components, so unpack and lift the inner directory.
-      execFileSync('unzip', ['-q', '-o', archivePath, '-d', tmp]);
+      await extractZip(archivePath, { dir: tmp });
       const stripped = path.basename(archiveName, '.zip');
       for (const entry of fs.readdirSync(path.join(tmp, stripped))) {
         fs.cpSync(path.join(tmp, stripped, entry), path.join(destDir, entry), {
@@ -199,7 +199,7 @@ export default async function downloadNode(context) {
     throw new Error(`download-node: checksum mismatch for ${archiveName}`);
   }
 
-  const dest = extract(archive, archiveName, destDir, isWindows);
+  const dest = await extract(archive, archiveName, destDir, isWindows);
   stripLinuxBinary(dest, platform);
   copyVendoredPrebuilds(path.dirname(dest), electronPlatform, arch);
   console.log(`download-node: installed ${NODE_VERSION} ${platform}-${arch} at ${dest}`);

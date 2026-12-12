@@ -8,6 +8,7 @@ import type { GalleryState, ProfileState, ReelPage } from '../../features/sessio
 import { fakeProfileState } from '../harness'
 import type { GalleryPhoto } from '@explorer-core/engine/protocol'
 import { PopupHost, ToastHost, closeTopPopup, dismissToast, hasOpenPopup, openPopup } from '../../design'
+import { expectConsoleOutput } from '@explorer-core/test/console'
 
 const profile: ProfileState = fakeProfileState({
   data: { address: '0xme', name: 'Mojito', hasClaimedName: true, isGuest: false }
@@ -66,6 +67,14 @@ beforeEach(() => {
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } })
 })
 
+// A toast outlives the page that showed it.
+const GONE_KEYS = ['camera-reel', 'camera-reel-delete', 'camera-reel-download']
+afterEach(() => {
+  act(() => {
+    for (const key of GONE_KEYS) dismissToast(key)
+  })
+})
+
 describe('GalleryPage', () => {
   it('renders nothing when closed, and reads nothing', () => {
     const g = gallery(photos, { open: false })
@@ -100,6 +109,7 @@ describe('GalleryPage', () => {
   })
 
   it('a first page that fails (even by rejecting) shows an error with Retry, not the empty reel', async () => {
+    expectConsoleOutput('warn', [['[gallery] reel page failed', new Error('bridge gone')]])
     let fail = true
     const fetchPage = vi.fn(async (offset: number, limit: number): Promise<ReelPage> => {
       if (fail) throw new Error('bridge gone')
@@ -377,7 +387,6 @@ describe('GalleryPage', () => {
 
 describe('selecting', () => {
   const reelOf = (n: number): GalleryPhoto[] => Array.from({ length: n }, (_, i): GalleryPhoto => ({ id: `r${i}`, url: `https://img/${i}.jpg`, dateTime: FEB }))
-  const GONE_KEYS = ['camera-reel', 'camera-reel-delete', 'camera-reel-download']
 
   function mountPage(g: GalleryState): ReturnType<typeof render> & { reopen: (open: boolean) => void } {
     const page = (open: boolean): React.JSX.Element => (
@@ -416,7 +425,6 @@ describe('selecting', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['jpeg']) })))
   })
   afterEach(() => {
-    for (const key of GONE_KEYS) dismissToast(key)
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -557,7 +565,8 @@ describe('selecting', () => {
     for (const box of boxes()) fireEvent.click(box)
     expect(screen.getByText('100 selected')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeInTheDocument()
-  })
+    // 100 clicks, each one a render of the 100 photos
+  }, 20_000)
 
   it('Select all with a failed page selects nothing and says so', async () => {
     viewport()

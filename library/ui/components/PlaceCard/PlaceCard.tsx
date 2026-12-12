@@ -39,8 +39,8 @@ export type PlaceCardProps = {
   accessLabel?: string
   /** Grid only. The action that starts the host's password flow. */
   accessAction?: ReactNode
-  /** Figma "loading": a skeleton in place of the card, marked busy. */
-  loading?: boolean
+  /** A busy skeleton. Grid feeds with action and travel rows can reserve their full footprint. */
+  loading?: boolean | 'with-actions'
   /** The name assistive technology reads for the loading card. */
   loadingLabel?: string
   title?: string
@@ -160,6 +160,26 @@ export function PlaceCard({
         <div className={variant === 'live' ? styles.card : gridClass}>
           {variant === 'live' ? (
             <Skeleton className={styles.liveSkeleton} />
+          ) : loading === 'with-actions' ? (
+            <>
+              <Skeleton className={styles.media} />
+              <div className={styles.body} aria-hidden="true">
+                <div className={`${styles.title} ${styles.loadingHeading}`}>
+                  <Skeleton className={styles.skeletonTitle} />
+                </div>
+                <div className={styles.swap}>
+                  <div className={styles.meta}>
+                    <Skeleton className={styles.skeletonMeta} />
+                  </div>
+                  <div className={styles.reveal}>
+                    <div className={styles.actions}>
+                      <Skeleton className={styles.loadingActions} />
+                    </div>
+                    <Skeleton className={styles.jump} />
+                  </div>
+                </div>
+              </div>
+            </>
           ) : (
             <>
               <Skeleton className={styles.skeleton} />

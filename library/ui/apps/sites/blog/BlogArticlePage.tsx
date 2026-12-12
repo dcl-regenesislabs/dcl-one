@@ -1,6 +1,6 @@
 // TODO(figma-ds): replace with the generated BlogArticle template when the DCL UI library lands
 import { useId } from 'react'
-import { GeneralLeftArrow } from '../../../foundations/icons/general'
+import { TextArrow } from '../../../components/TextArrow/TextArrow'
 import { ProfilePic } from '../../../components/ProfilePic/ProfilePic'
 import { BlogBadge } from './BlogBadge'
 import { BlogCover } from './BlogCover'
@@ -43,10 +43,14 @@ export function BlogArticlePage({ post, shareUrl, related, categories }: BlogArt
         query=""
       />
       <article className={styles.article}>
-        <BlogLink className={styles.back} href={BLOG_HOME}>
-          <GeneralLeftArrow size={20} aria-hidden="true" />
-          Back to blog
-        </BlogLink>
+        <TextArrow
+          as={BlogLink}
+          className={styles.back}
+          href={BLOG_HOME}
+          label="Back to blog"
+          arrow="start"
+          viewport="responsive"
+        />
         <p className={styles.meta}>
           <BlogBadge category={post.category} />
           <span>

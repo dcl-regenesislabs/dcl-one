@@ -35,9 +35,9 @@ use crate::livekit::{
 #[cfg(target_arch = "wasm32")]
 use crate::livekit::{
     track::{
-        handover_step, hands_over, video_recovery, AutomaticVideoWatchdog, HandingOver,
-        HandoverStep, HtmlMediaEntity, SelectedHtmlMediaEntity, StartVideoOutputs, VideoRecovery,
-        FIRST_FRAME_TIMEOUT_SECS, MAX_VIDEO_RECOVERIES,
+        handover_step, hands_over, recovery_timeout, video_recovery, AutomaticVideoWatchdog,
+        HandingOver, HandoverStep, HtmlMediaEntity, SelectedHtmlMediaEntity, StartVideoOutputs,
+        VideoRecovery, MAX_VIDEO_RECOVERIES, SLOW_RECOVERY_SECS,
     },
     web::{RemoteTrack, TrackKind, TrackSource},
 };
@@ -89,13 +89,13 @@ impl Plugin for LivekitTrackPlugin {
         app.add_observer(audio_track_unsubscribed);
         app.add_observer(video_track_is_now_subscribed);
         app.add_observer(video_track_is_now_unsubscribed);
+        app.add_observer(resubscribe_demanded_video_track);
         #[cfg(target_arch = "wasm32")]
         app.add_observer(start_video_outputs);
         app.add_observer(video_output_demanded::<SelectedVideoTransmitter>);
         app.add_observer(selected_transmitter_removed);
         app.add_observer(video_output_demanded::<AutomaticVideoShown>);
         app.add_observer(automatic_video_hidden);
-        app.add_observer(resubscribe_shown_video);
         #[cfg(target_arch = "wasm32")]
         {
             app.add_observer(start_automatic_video_watchdog);
@@ -677,21 +677,45 @@ fn audio_track_unpublished(
     audio_streaming_sound.stop(Default::default());
 }
 
+fn reset_video_error(
+    automatic: Option<&ActiveTransmitter>,
+    selected: Option<&SelectedVideoTransmitter>,
+) {
+    for transmitter in [automatic, selected.map(|selected| &selected.0)]
+        .into_iter()
+        .flatten()
+    {
+        if *transmitter.state.borrow() == VideoState::VsError {
+            transmitter.send_if_modified(VideoState::VsLoading);
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn video_track_is_now_subscribed(
     trigger: Trigger<OnAdd, Subscribed>,
     mut commands: Commands,
-    tracks: Query<(&LivekitTrack, Has<Video>), With<Subscribed>>,
+    tracks: Query<
+        (
+            &LivekitTrack,
+            Has<Video>,
+            Option<&ActiveTransmitter>,
+            Option<&SelectedVideoTransmitter>,
+        ),
+        With<Subscribed>,
+    >,
     livekit_runtime: LivekitRuntimeRes,
 ) {
     let entity = trigger.target();
-    let Ok((track, is_video)) = tracks.get(entity) else {
+    let Ok((track, is_video, automatic, selected)) = tracks.get(entity) else {
         debug_panic!("Subscribed track did not have LivekitTrack.");
     };
     if !is_video {
         trace!("Subscribed track was not a video track.");
         return;
     }
+
+    reset_video_error(automatic, selected);
 
     let runtime = livekit_runtime.clone();
     let publication = track.track.clone();
@@ -706,7 +730,8 @@ fn video_track_is_now_subscribed(
         LivekitTrackTask(handle),
         VideoFrameReceiver {
             receiver,
-            last_received: 0.,
+            last_automatic: None,
+            last_selected: None,
         },
     ));
 }
@@ -754,12 +779,9 @@ fn start_video_outputs(
     let adopt = |output: &ActiveTransmitter| {
         let (command_sender, command_receiver) = tokio::sync::mpsc::unbounded_channel();
         let (video_sender, video_receiver) = tokio::sync::mpsc::channel(10);
-        let media_id = media::adopt_video(
-            command_receiver,
-            video_sender,
-            output.state.clone(),
-            &output.image,
-        );
+        let (state_sender, state_receiver) = tokio::sync::watch::channel(VideoState::VsLoading);
+        let media_id =
+            media::adopt_video(command_receiver, video_sender, state_sender, &output.image);
         info!(
             "cast-switch: attaching video track {} ({entity}) to media {media_id}",
             track.sid()
@@ -768,21 +790,24 @@ fn start_video_outputs(
         HtmlMediaEntity {
             _commands: command_sender,
             video: video_receiver,
+            element_state: state_receiver,
             image: output.image.clone(),
             got_frame: false,
+            last_frame: None,
         }
     };
-    let attach_automatic = automatic.filter(|_| shown && !has_automatic);
-    let attach_selected = selected.filter(|_| !has_selected);
-    if let Some(output) = attach_automatic {
+    let start_automatic = automatic.filter(|_| shown && !has_automatic);
+    let start_selected = selected.filter(|_| !has_selected);
+    reset_video_error(start_automatic, start_selected);
+    if let Some(output) = start_automatic {
         commands.entity(entity).try_insert(adopt(output));
     }
-    if let Some(output) = attach_selected {
+    if let Some(output) = start_selected {
         commands
             .entity(entity)
             .try_insert(SelectedHtmlMediaEntity(adopt(&output.0)));
     }
-    if attach_automatic.is_none() && attach_selected.is_none() {
+    if start_automatic.is_none() && start_selected.is_none() {
         info!(
             "cast-switch: nothing to attach for track {} ({entity}): active={} shown={shown} has_automatic={has_automatic} selected={} has_selected={has_selected}",
             track.sid(),
@@ -795,10 +820,23 @@ fn start_video_outputs(
 fn video_track_is_now_unsubscribed(
     trigger: Trigger<OnRemove, Subscribed>,
     mut commands: Commands,
-    video_tracks: Query<(), With<Video>>,
+    video_tracks: Query<
+        (
+            Option<&ActiveTransmitter>,
+            Option<&SelectedVideoTransmitter>,
+        ),
+        With<Video>,
+    >,
 ) {
-    if !video_tracks.contains(trigger.target()) {
+    let entity = trigger.target();
+    let Ok((automatic, selected)) = video_tracks.get(entity) else {
         return;
+    };
+    if let Some(automatic) = automatic {
+        automatic.send_if_modified(VideoState::VsLoading);
+    }
+    if let Some(selected) = selected {
+        selected.send_if_modified(VideoState::VsLoading);
     }
     info!(
         "cast-switch: video track {} no longer subscribed",
@@ -806,29 +844,87 @@ fn video_track_is_now_unsubscribed(
     );
     #[cfg(target_arch = "wasm32")]
     commands
-        .entity(trigger.target())
+        .entity(entity)
         .try_remove::<(HtmlMediaEntity, SelectedHtmlMediaEntity)>();
     #[cfg(not(target_arch = "wasm32"))]
     commands
-        .entity(trigger.target())
+        .entity(entity)
         .try_remove::<(VideoFrameReceiver, LivekitTrackTask)>();
+}
+
+fn resubscribe_demanded_video_track(
+    trigger: Trigger<OnAdd, Unsubscribed>,
+    mut commands: Commands,
+    tracks: Query<
+        (),
+        (
+            With<Video>,
+            Or<(With<AutomaticVideoShown>, With<SelectedVideoTransmitter>)>,
+        ),
+    >,
+) {
+    let entity = trigger.target();
+    if tracks.contains(entity) {
+        info!("cast-switch: video track {entity} unsubscribed while shown; subscribing again");
+        commands
+            .entity(entity)
+            .queue_handled(entity_command::trigger(SubscribeToTrack), debug);
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn apply_element_state(transmitter: &ActiveTransmitter, element_state: VideoState) {
+    // A late browser `canplay` must not bounce an already-playing stream back to `VsReady`.
+    if element_state == VideoState::VsReady && *transmitter.state.borrow() == VideoState::VsPlaying
+    {
+        return;
+    }
+    transmitter.send_if_modified(element_state);
 }
 
 #[cfg(target_arch = "wasm32")]
 fn queue_frame_copy(
-    mut automatic: Query<(&mut HtmlMediaEntity, Has<HandingOver>), (With<Video>, With<Subscribed>)>,
-    mut selected: Query<&mut SelectedHtmlMediaEntity, (With<Video>, With<Subscribed>)>,
+    mut automatic: Query<
+        (
+            &mut HtmlMediaEntity,
+            Option<&ActiveTransmitter>,
+            Has<AutomaticVideoShown>,
+            Has<HandingOver>,
+        ),
+        (With<Video>, With<Subscribed>),
+    >,
+    mut selected: Query<
+        (
+            &mut SelectedHtmlMediaEntity,
+            Option<&SelectedVideoTransmitter>,
+        ),
+        (With<Video>, With<Subscribed>),
+    >,
     mut images: ResMut<Assets<Image>>,
     mut resized: EventWriter<TransmissionImageResized>,
+    time: Res<Time<Real>>,
 ) {
+    let now = time.elapsed_secs_f64();
     // a track handing over no longer sizes the image the shown track draws into
-    let mut update = |output: &mut HtmlMediaEntity, sizes_image: bool| {
+    let mut update = |output: &mut HtmlMediaEntity,
+                      transmitter: Option<&ActiveTransmitter>,
+                      sizes_image: bool| {
+        if let Some(transmitter) = transmitter {
+            if output.element_state.has_changed().unwrap_or(false) {
+                let element_state = *output.element_state.borrow_and_update();
+                apply_element_state(transmitter, element_state);
+            }
+        }
+        let mut frame = false;
         while let Ok(data) = output.video.try_recv() {
+            // the render world copies the frames into the image itself; only its size is
+            // followed here
             let info = match data {
                 VideoData::Info(info) if sizes_image => info,
                 VideoData::Info(_) => continue,
                 VideoData::Frame(..) => {
                     output.got_frame = true;
+                    frame = true;
                     continue;
                 }
             };
@@ -843,34 +939,44 @@ fn queue_frame_copy(
             };
             resized.write(TransmissionImageResized);
         }
+        // the element can start playing before the page adopts it, and then reports no state
+        if let Some(transmitter) = transmitter {
+            transmitter.report_frames(frame, &mut output.last_frame, now);
+        } else {
+            output.last_frame = None;
+        }
     };
-    for (mut output, handing_over) in &mut automatic {
-        update(&mut output, !handing_over);
+    for (mut output, transmitter, shown, handing_over) in &mut automatic {
+        let active = transmitter.filter(|_| shown);
+        update(&mut output, active, !handing_over);
     }
-    for mut output in &mut selected {
-        update(&mut output.0, true);
+    for (mut output, transmitter) in &mut selected {
+        update(&mut output.0, transmitter.map(|t| &t.0), true);
     }
 }
 
 fn video_output_demanded<T: Component>(
     trigger: Trigger<OnAdd, T>,
     mut commands: Commands,
-    tracks: Query<Has<Subscribed>>,
+    tracks: Query<(Has<Subscribed>, Has<Subscribing>)>,
 ) {
-    let subscribed = tracks.get(trigger.target()).unwrap_or(false);
+    let entity = trigger.target();
+    let Ok((subscribed, subscribing)) = tracks.get(entity) else {
+        return;
+    };
     debug!(
-        "cast-switch: {} demands video output of {} (subscribed={subscribed})",
+        "cast-switch: {} demands video output of {} (subscribed={subscribed}, subscribing={subscribing})",
         std::any::type_name::<T>()
             .rsplit("::")
             .next()
             .unwrap_or_default(),
-        trigger.target()
+        entity
     );
     if subscribed {
         #[cfg(target_arch = "wasm32")]
-        commands.entity(trigger.target()).trigger(StartVideoOutputs);
-    } else {
-        commands.entity(trigger.target()).trigger(SubscribeToTrack);
+        commands.entity(entity).trigger(StartVideoOutputs);
+    } else if !subscribing {
+        commands.entity(entity).trigger(SubscribeToTrack);
     }
 }
 
@@ -1013,9 +1119,10 @@ fn stop_automatic_video_watchdog(
         .try_remove::<AutomaticVideoWatchdog>();
 }
 
-/// A shown automatic track that drew no frame within [`FIRST_FRAME_TIMEOUT_SECS`] gets its
-/// element adopted again, then a new subscription, so the screen does not stay black until a
-/// reload. Once a frame was drawn it is left alone: a camera turned off sends no frames.
+/// A shown automatic track that drew no frame within [`recovery_timeout`] gets its element
+/// adopted again, then a new subscription, so the screen does not stay black until a reload.
+/// After [`MAX_VIDEO_RECOVERIES`] it keeps getting a new element every [`SLOW_RECOVERY_SECS`].
+/// Once a frame was drawn it is left alone: a camera turned off sends no frames.
 #[cfg(target_arch = "wasm32")]
 fn recover_stalled_automatic_video(
     mut commands: Commands,
@@ -1033,66 +1140,39 @@ fn recover_stalled_automatic_video(
 ) {
     let now = time.elapsed_secs_f64();
     for (entity, track, mut watchdog, output, subscribed) in &mut tracks {
+        let waited = now - watchdog.since;
         if output.is_some_and(|output| output.got_frame)
-            || now - watchdog.since < FIRST_FRAME_TIMEOUT_SECS
+            || waited < recovery_timeout(watchdog.attempts)
         {
             continue;
         }
-        match video_recovery(watchdog.attempts, subscribed, output.is_some()) {
-            VideoRecovery::GiveUp => {
-                // warned once per showing
-                if watchdog.attempts == MAX_VIDEO_RECOVERIES {
-                    warn!(
-                        "cast-switch: video track {} ({entity}) drew no frame after {MAX_VIDEO_RECOVERIES} recoveries",
-                        track.sid()
-                    );
-                    watchdog.attempts += 1;
-                }
-            }
-            recovery => {
-                watchdog.attempts += 1;
-                watchdog.since = now;
-                // a camera that is off draws nothing either, so each attempt is only a debug line
-                debug!(
-                    "cast-switch: video track {} ({entity}) drew no frame in {FIRST_FRAME_TIMEOUT_SECS}s (subscribed={subscribed}, attached={}); {recovery:?}",
-                    track.sid(),
-                    output.is_some()
-                );
-                let mut track_commands = commands.entity(entity);
-                track_commands.try_remove::<HtmlMediaEntity>();
-                match recovery {
-                    VideoRecovery::Reattach => track_commands.trigger(StartVideoOutputs),
-                    // still shown, so `resubscribe_shown_video` subscribes again once it lands
-                    _ if subscribed => track_commands.trigger(UnsubscribeToTrack),
-                    _ => track_commands.trigger(SubscribeToTrack),
-                };
-            }
+        let recovery = video_recovery(watchdog.attempts, subscribed, output.is_some());
+        // a camera that is off draws nothing either, so each attempt is only a debug line
+        debug!(
+            "cast-switch: video track {} ({entity}) drew no frame in {waited:.0}s (subscribed={subscribed}, attached={}); {recovery:?}",
+            track.sid(),
+            output.is_some()
+        );
+        // warned once per showing
+        if watchdog.attempts == MAX_VIDEO_RECOVERIES {
+            warn!(
+                "cast-switch: video track {} ({entity}) drew no frame after {MAX_VIDEO_RECOVERIES} recoveries; trying again every {SLOW_RECOVERY_SECS}s",
+                track.sid()
+            );
         }
+        watchdog.attempts = watchdog.attempts.saturating_add(1);
+        watchdog.since = now;
+        let mut track_commands = commands.entity(entity);
+        track_commands.try_remove::<HtmlMediaEntity>();
+        match recovery {
+            VideoRecovery::Reattach => track_commands.trigger(StartVideoOutputs),
+            // still shown, so `resubscribe_demanded_video_track` subscribes again once it lands
+            VideoRecovery::Resubscribe if subscribed => track_commands.trigger(UnsubscribeToTrack),
+            VideoRecovery::Resubscribe => track_commands.trigger(SubscribeToTrack),
+        };
     }
 }
 
-/// A video track whose unsubscription lands while a screen still shows it (shown again while
-/// the unsubscription was in flight, or resubscribed by the watchdog) is subscribed again.
-fn resubscribe_shown_video(
-    trigger: Trigger<OnAdd, Unsubscribed>,
-    mut commands: Commands,
-    tracks: Query<
-        (),
-        (
-            With<Video>,
-            Or<(With<AutomaticVideoShown>, With<SelectedVideoTransmitter>)>,
-        ),
-    >,
-) {
-    let entity = trigger.target();
-    if tracks.contains(entity) {
-        info!("cast-switch: video track {entity} unsubscribed while shown; subscribing again");
-        commands.entity(entity).trigger(SubscribeToTrack);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-const BUFFER_THRESHOLD: f64 = 1.;
 #[cfg(not(target_arch = "wasm32"))]
 fn copy_frame(
     mut commands: Commands,
@@ -1107,23 +1187,29 @@ fn copy_frame(
     time: Res<Time<Real>>,
 ) {
     for (entity, automatic, shown, selected, mut receiver) in &mut tracks {
-        let outputs = [automatic.filter(|_| shown), selected.map(|s| &s.0)];
+        let auto_output = automatic.filter(|_| shown);
+        let sel_output = selected.map(|s| &s.0);
+        if auto_output.is_none() {
+            receiver.last_automatic = None;
+        }
+        if sel_output.is_none() {
+            receiver.last_selected = None;
+        }
+        let outputs = [auto_output, sel_output];
         if outputs.iter().all(Option::is_none) {
             continue;
         }
         let mut frame = None;
         loop {
             match receiver.receiver.try_recv() {
-                Ok(new_frame) => {
-                    frame = Some(new_frame);
-                    receiver.last_received = time.elapsed_secs_f64();
-                }
+                Ok(new_frame) => frame = Some(new_frame),
                 Err(mpsc::error::TryRecvError::Empty) => {
-                    if time.elapsed_secs_f64() > receiver.last_received + BUFFER_THRESHOLD {
-                        for output in outputs.into_iter().flatten() {
-                            output.send_if_modified(VideoState::VsBuffering);
-                        }
-                        receiver.last_received = time.elapsed_secs_f64();
+                    let now = time.elapsed_secs_f64();
+                    if let Some(output) = auto_output {
+                        output.report_frames(frame.is_some(), &mut receiver.last_automatic, now);
+                    }
+                    if let Some(output) = sel_output {
+                        output.report_frames(frame.is_some(), &mut receiver.last_selected, now);
                     }
                     break;
                 }
@@ -1141,7 +1227,6 @@ fn copy_frame(
                 let Some(image) = images.get_mut(output.image.id()) else {
                     continue;
                 };
-                output.send_if_modified(VideoState::VsPlaying);
                 if image.width() != frame.width() || image.height() != frame.height() {
                     image.resize(Extent3d {
                         width: frame.width(),
@@ -1311,6 +1396,13 @@ mod browser_volume_tests {
 mod selected_video_tests {
     use super::*;
 
+    fn transmitter(state: VideoState) -> ActiveTransmitter {
+        ActiveTransmitter {
+            image: Handle::default(),
+            state: tokio::sync::watch::channel(state).0,
+        }
+    }
+
     #[test]
     fn repeated_subscription_keeps_frames_until_actual_unsubscribe() {
         let mut app = App::new();
@@ -1323,7 +1415,8 @@ mod selected_video_tests {
                 Subscribed,
                 VideoFrameReceiver {
                     receiver,
-                    last_received: 0.,
+                    last_automatic: None,
+                    last_selected: None,
                 },
             ))
             .id();
@@ -1331,5 +1424,164 @@ mod selected_video_tests {
         assert!(app.world().get::<VideoFrameReceiver>(track).is_some());
         app.world_mut().entity_mut(track).remove::<Subscribed>();
         assert!(app.world().get::<VideoFrameReceiver>(track).is_none());
+    }
+
+    #[test]
+    fn unsubscribe_resets_playing_transmitters_to_loading() {
+        let mut app = App::new();
+        app.add_observer(video_track_is_now_unsubscribed);
+        let automatic = transmitter(VideoState::VsPlaying);
+        let automatic_state = automatic.state.clone();
+        let selected = SelectedVideoTransmitter(transmitter(VideoState::VsPlaying));
+        let selected_state = selected.state.clone();
+        let track = app
+            .world_mut()
+            .spawn((Video, Subscribed, automatic, selected))
+            .id();
+
+        app.world_mut().entity_mut(track).remove::<Subscribed>();
+        assert_eq!(*automatic_state.borrow(), VideoState::VsLoading);
+        assert_eq!(*selected_state.borrow(), VideoState::VsLoading);
+    }
+
+    #[test]
+    fn reset_video_error_clears_error_so_resumed_frames_play() {
+        let automatic = transmitter(VideoState::VsError);
+        let selected = SelectedVideoTransmitter(transmitter(VideoState::VsError));
+        reset_video_error(Some(&automatic), Some(&selected));
+        assert_eq!(*automatic.state.borrow(), VideoState::VsLoading);
+        assert_eq!(*selected.state.borrow(), VideoState::VsLoading);
+
+        let mut last_frame = None;
+        automatic.report_frames(true, &mut last_frame, 1.0);
+        assert_eq!(*automatic.state.borrow(), VideoState::VsPlaying);
+
+        reset_video_error(Some(&automatic), None);
+        assert_eq!(*automatic.state.borrow(), VideoState::VsPlaying);
+    }
+
+    #[test]
+    fn unsubscribed_while_demanded_resubscribes_without_looping_when_undemanded() {
+        #[derive(Resource, Default)]
+        struct SubscribeCount(usize);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut app = App::new();
+        app.init_resource::<SubscribeCount>();
+        app.add_observer(resubscribe_demanded_video_track);
+        app.add_observer(
+            |_trigger: Trigger<SubscribeToTrack>, mut count: ResMut<SubscribeCount>| {
+                count.0 += 1;
+            },
+        );
+
+        let auto_track = app
+            .world_mut()
+            .spawn((Video, Subscribed, AutomaticVideoShown))
+            .id();
+        app.world_mut().entity_mut(auto_track).insert(Unsubscribed);
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 1);
+        assert!(app.world().get::<Subscribed>(auto_track).is_none());
+
+        let selected_track = app
+            .world_mut()
+            .spawn((
+                Video,
+                Subscribing {
+                    task: runtime.spawn(std::future::pending()),
+                },
+                SelectedVideoTransmitter(transmitter(VideoState::VsLoading)),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(selected_track)
+            .insert(Unsubscribed);
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 2);
+        assert!(app.world().get::<Subscribing>(selected_track).is_none());
+
+        let idle_track = app.world_mut().spawn((Video, Subscribed)).id();
+        app.world_mut().entity_mut(idle_track).insert(Unsubscribed);
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 2);
+
+        let despawning = app
+            .world_mut()
+            .spawn((Video, Subscribed, AutomaticVideoShown))
+            .id();
+        app.world_mut().entity_mut(despawning).despawn();
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 2);
+    }
+
+    #[test]
+    fn demanding_second_output_while_subscribing_does_not_resubscribe() {
+        #[derive(Resource, Default)]
+        struct SubscribeCount(usize);
+
+        #[derive(Resource)]
+        struct TestRuntime(tokio::runtime::Runtime);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut app = App::new();
+        app.init_resource::<SubscribeCount>();
+        app.insert_resource(TestRuntime(runtime));
+        app.add_observer(video_output_demanded::<SelectedVideoTransmitter>);
+        app.add_observer(video_output_demanded::<AutomaticVideoShown>);
+        app.add_observer(
+            |trigger: Trigger<SubscribeToTrack>,
+             mut commands: Commands,
+             runtime: Res<TestRuntime>,
+             mut count: ResMut<SubscribeCount>| {
+                count.0 += 1;
+                commands.entity(trigger.target()).try_insert(Subscribing {
+                    task: runtime.0.spawn(std::future::pending()),
+                });
+            },
+        );
+
+        let track = app.world_mut().spawn((Video, Unsubscribed)).id();
+        app.world_mut()
+            .entity_mut(track)
+            .insert(SelectedVideoTransmitter(transmitter(VideoState::VsLoading)));
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 1);
+        assert!(app.world().get::<Subscribing>(track).is_some());
+
+        app.world_mut()
+            .entity_mut(track)
+            .insert(AutomaticVideoShown);
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 1);
+
+        let subscribed = app.world_mut().spawn((Video, Subscribed)).id();
+        app.world_mut()
+            .entity_mut(subscribed)
+            .insert(AutomaticVideoShown);
+        assert_eq!(app.world().resource::<SubscribeCount>().0, 1);
+    }
+
+    #[test]
+    fn late_canplay_does_not_bounce_playing_state_to_ready() {
+        let active = transmitter(VideoState::VsLoading);
+        apply_element_state(&active, VideoState::VsReady);
+        assert_eq!(*active.state.borrow(), VideoState::VsReady);
+
+        active.report_frames(true, &mut None, 1.0);
+        assert_eq!(*active.state.borrow(), VideoState::VsPlaying);
+
+        apply_element_state(&active, VideoState::VsReady);
+        assert_eq!(*active.state.borrow(), VideoState::VsPlaying);
+
+        apply_element_state(&active, VideoState::VsBuffering);
+        assert_eq!(*active.state.borrow(), VideoState::VsBuffering);
+
+        apply_element_state(&active, VideoState::VsReady);
+        assert_eq!(*active.state.borrow(), VideoState::VsReady);
+
+        active.report_frames(true, &mut None, 2.0);
+        assert_eq!(*active.state.borrow(), VideoState::VsPlaying);
+
+        apply_element_state(&active, VideoState::VsError);
+        assert_eq!(*active.state.borrow(), VideoState::VsError);
     }
 }

@@ -1,11 +1,10 @@
 import type { MouseEvent } from "react";
 
-import { Tooltip } from "@dcl/one-ui";
+import { ButtonDownload, Tooltip } from "@dcl/one-ui";
 
 import type { DownloadOption } from "@/data/lib/download/creator-hub.server";
 
-import OtherBuilds, { downloadFor, OsIcon } from "./OtherBuilds";
-import styles from "./CreatorHubDownload.module.css";
+import OtherBuilds, { downloadFor } from "./OtherBuilds";
 
 const copy = { download: "Download Creator Hub" };
 
@@ -21,16 +20,15 @@ export default function CreatorHubDownload({ primary, others, onDownload, classN
   return (
     <>
       <Tooltip label={downloadFor(primary)} side="top" className={className}>
-        <a
-          className={styles.cta}
+        <ButtonDownload
           href={primary.url}
           data-os={primary.osKey}
           data-arch={primary.arch}
+          label={copy.download}
+          platform={primary.osKey === "macos" ? "apple" : "windows"}
+          platformLabel={primary.os}
           onClick={(event) => onDownload(primary, "primary", event)}
-        >
-          <span className={styles.label}>{copy.download}</span>
-          <OsIcon os={primary.osKey} className={styles.icon} />
-        </a>
+        />
       </Tooltip>
       <OtherBuilds
         options={others}

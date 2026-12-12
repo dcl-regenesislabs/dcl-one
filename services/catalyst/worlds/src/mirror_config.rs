@@ -20,6 +20,10 @@ pub struct MirrorSettings {
     pub limit: Option<usize>,
     /// Only these worlds (lowercased); empty means the whole catalogue.
     pub names: Vec<String>,
+    /// A further name filter for scheduled scene passes.
+    pub scheduled_names: Vec<String>,
+    /// Require an accessible upstream /about and unrestricted access before copying.
+    pub public_only: bool,
     /// This node's own origins: a source or a scene base URL that names one
     /// of them is a mirror loop.
     own_origins: Vec<String>,
@@ -42,6 +46,14 @@ fn origin_of(url: &url::Url) -> Option<String> {
 
 fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+}
+
+fn parse_names(names: &str) -> Vec<String> {
+    names
+        .split(',')
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 impl MirrorSettings {
@@ -72,6 +84,8 @@ impl MirrorSettings {
         )
         .context("WORLDS_CONTENT_MIRROR_* configuration")?;
         settings.scheduled = scheduled;
+        settings.scheduled_names = parse_names(&worlds.worlds_content_mirror_scheduled_names);
+        settings.public_only = worlds.worlds_content_mirror_public_only;
         settings.trust_upstream_grants = worlds.worlds_read_through_trust_upstream_grants;
         Ok(Some(settings))
     }
@@ -121,9 +135,9 @@ impl MirrorSettings {
                 "WORLDS_CONTENT_MIRROR_SOURCE is empty: the mirror has nothing to do without an upstream"
             );
         }
-        let parsed = url::Url::parse(&source).map_err(|e| {
-            anyhow!("WORLDS_CONTENT_MIRROR_SOURCE {source:?} is not a valid URL: {e}")
-        })?;
+        // The value is not echoed: a hosted source may carry a token.
+        let parsed = url::Url::parse(&source)
+            .map_err(|e| anyhow!("WORLDS_CONTENT_MIRROR_SOURCE is not a valid URL: {e}"))?;
         let host = parsed.host_str().unwrap_or("");
         match parsed.scheme() {
             "https" => {}
@@ -148,7 +162,7 @@ impl MirrorSettings {
         let source_origin = origin_of(&parsed).unwrap_or_default();
         if own_origins.contains(&source_origin) {
             bail!(
-                "WORLDS_CONTENT_MIRROR_SOURCE {source} is this node itself; a node cannot mirror worlds from its own routes"
+                "WORLDS_CONTENT_MIRROR_SOURCE {source_origin} is this node itself; a node cannot mirror worlds from its own routes"
             );
         }
         if concurrency == 0 || blob_concurrency == 0 {
@@ -159,18 +173,15 @@ impl MirrorSettings {
         if interval.is_zero() {
             bail!("WORLDS_CONTENT_MIRROR_INTERVAL_SECS must be at least 1");
         }
-        let names: Vec<String> = names
-            .split(',')
-            .map(|n| n.trim().to_ascii_lowercase())
-            .filter(|n| !n.is_empty())
-            .collect();
         Ok(Self {
             source,
             interval,
             concurrency,
             blob_concurrency,
             limit: (limit > 0).then_some(limit),
-            names,
+            names: parse_names(names),
+            scheduled_names: Vec::new(),
+            public_only: false,
             own_origins,
             allow_private_source,
             trust_upstream_grants: false,
@@ -250,5 +261,43 @@ impl MirrorSettings {
             }
         }
         is_safe_http_url(base)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refused source is named by its origin or its host: the rest of the
+    /// value may hold a token.
+    #[test]
+    fn a_refused_source_names_no_userinfo_path_or_query() {
+        let own = ["https://node.example.org".to_string()];
+        for (source, shown) in [
+            (
+                "https://user-example:pw-example@node.example.org/path-token?key=query-token",
+                "https://node.example.org:443 is this node itself",
+            ),
+            (
+                "https://user-example:pw-example@10.0.0.5/path-token?key=query-token",
+                "host 10.0.0.5",
+            ),
+            (
+                "//user-example:pw-example@peer.example.org/path-token?key=query-token",
+                "WORLDS_CONTENT_MIRROR_SOURCE",
+            ),
+        ] {
+            let Err(err) =
+                MirrorSettings::parse(source, &own, Duration::from_secs(60), 2, 4, 0, "")
+            else {
+                panic!("{shown}: accepted");
+            };
+            for text in [format!("{err:#}"), format!("{err:?}")] {
+                assert!(text.contains(shown), "{text}");
+                for secret in ["user-example", "pw-example", "path-token", "query-token"] {
+                    assert!(!text.contains(secret), "{secret} in {text}");
+                }
+            }
+        }
     }
 }

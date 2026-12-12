@@ -818,6 +818,7 @@
   flex-direction: column;
   gap: 28px;
   width: 1308px;
+  pointer-events: auto;
 }
 .outfitNotice,
 .outfitError {
@@ -1216,7 +1217,21 @@
 }
 
 /* Categories <-> Saved Outfits: the incoming section slides in by the card width with an
-   overshoot while it fades in. */
+   overshoot while it fades in. The card clips it for as long as it slides, so its tiles and
+   thumbnails never cross the avatar; once in place nothing is clipped, and the colour picker's
+   popup may hang past the card. */
+.slideMask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: slideMask var(--dur-slide);
+}
+@keyframes slideMask {
+  from,
+  to {
+    clip-path: inset(0 round var(--r-xl));
+  }
+}
 .slideFromLeft,
 .slideFromRight {
   animation:

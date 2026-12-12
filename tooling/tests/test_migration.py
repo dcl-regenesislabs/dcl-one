@@ -135,6 +135,20 @@ class Manifests(unittest.TestCase):
         self.assertTrue(empty.startswith('SELECT ') and empty.endswith(' WHERE false'), empty)
         self.assertIn(empty, migrate.extract_sql(dataclasses.replace(step, extract=None), None, None))
 
+    def test_when_shared_window_is_not_a_boolean_it_should_refuse(self):
+        write_source(self.tmp, {**FILES, 'source.toml': MANIFEST.replace('database_env = "TOY_DATABASE_URL"',
+                                                                         'database_env = "TOY_DATABASE_URL"\nshared_window = 1')})
+        with self.assertRaisesRegex(migrate.MigrationError, '`shared_window` must be a boolean'):
+            migrate.discover(self.tmp)
+
+    def test_when_loading_the_builder_manifest_every_step_but_the_whole_ones_should_walk_by_a_watermark(self):
+        source = migrate.load_source(migrate.SOURCES / 'builder-server')
+        self.assertTrue(source.shared_window)
+        self.assertEqual({s.name: s.watermark for s in source.steps},
+                         {'collection': 'updated_at', 'item': 'changed_at', 'item_content': 'changed_at',
+                          'virtual_third_party': 'updated_at', 'collection_curation': None, 'item_curation': None,
+                          'collection_event': 'changed_at', 'slot_usage_cheque': None})
+
     def test_when_a_cursor_column_is_undeclared_it_should_refuse(self):
         write_source(self.tmp, {**FILES, 'source.toml': MANIFEST.replace('key = ["id"]', 'key = ["uuid"]')})
         with self.assertRaisesRegex(migrate.MigrationError, "cursor column 'uuid'"):
@@ -253,6 +267,70 @@ class CutoverSelection(unittest.TestCase):
                 with self.assertRaisesRegex(migrate.MigrationError, 'worlds-blocked-names'):
                     migrate.cmd_run(args, self.sources)
                 connect.assert_not_called()
+
+    def test_world_blocklist_accepts_the_effective_target_exact_name_set(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'source.json'
+            target = Path(folder) / 'target.json'
+            source.write_text(json.dumps([' blocked.eth ', 'BLOCKED.ETH', 'other.eth']))
+            target.write_text(json.dumps(['BLOCKED.ETH', ' other.eth ', 'target-only.eth']))
+            self.assertIsNone(migrate.validate_worlds_blocked_names(source, target))
+
+    def test_world_blocklist_refuses_target_blocks_with_different_matching_semantics(self):
+        source = self.sources['worlds-content-server']
+        os.environ[source.database_env] = 'postgres://worlds/test'
+        with tempfile.TemporaryDirectory() as folder:
+            origin = Path(folder) / 'source.json'
+            target = Path(folder) / 'target.json'
+            origin.write_text(json.dumps(['blocked.eth']))
+            target.write_text(json.dumps(['blocked', 'block']))
+            args = migrate.parser().parse_args(['run', source.name, '--dry-run',
+                                                 '--worlds-blocked-names', str(origin),
+                                                 '--target-worlds-blocked-names', str(target)])
+            with unittest.mock.patch.object(migrate, 'database_url') as connect:
+                with self.assertRaisesRegex(migrate.MigrationError, 'omits 1 source exact-name block'):
+                    migrate.cmd_run(args, self.sources)
+                connect.assert_not_called()
+
+    def test_world_retention_applies_to_settings_scenes_and_places_extracts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'blocked.json'
+            source.write_text('[]')
+            preserved = Path(folder) / 'preserved.json'
+            preserved.write_text('[" Local.ETH "]')
+            for name in ('worlds-content-server', 'places'):
+                os.environ[self.sources[name].database_env] = 'postgres://upstream/test'
+            args = migrate.parser().parse_args(['run', 'places', 'worlds-content-server', '--dry-run',
+                                                 '--worlds-blocked-names', str(source),
+                                                 '--worlds-preserve-target-names', str(preserved)])
+            with unittest.mock.patch.object(migrate, 'database_url', return_value='postgres://target/test'), \
+                    unittest.mock.patch.object(migrate, 'read_checkpoints', return_value={}), \
+                    unittest.mock.patch.object(migrate, 'dry_run') as dry, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(migrate.cmd_run(args, self.sources), 0)
+            by_name = {(step.source, step.name): step for step, _, _ in dry.call_args.args[0]}
+            for key, column in migrate.PRESERVED_WORLD_COLUMNS.items():
+                self.assertIn(f"""NOT coalesce(lower(btrim(e."{column}")) IN ('local.eth'), false)""",
+                              migrate.extract_sql(by_name[key], None, None))
+            self.assertEqual(by_name['worlds-content-server', 'quota_block'].preserve_worlds, ())
+
+    def test_later_places_walk_requires_a_preserve_file_after_a_scoped_worlds_checkpoint(self):
+        os.environ[self.sources['places'].database_env] = 'postgres://upstream/test'
+        args = migrate.parser().parse_args(['run', 'places', '--step', 'place', '--dry-run'])
+        with unittest.mock.patch.object(migrate, 'database_url', return_value='postgres://target/test'), \
+                unittest.mock.patch.object(migrate, 'read_checkpoints',
+                                           return_value={('worlds-content-server', 'world@abcd'): None}), \
+                unittest.mock.patch.object(migrate, 'dry_run') as dry, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(migrate.MigrationError, 'scoped Places or Worlds checkpoint'):
+                migrate.cmd_run(args, self.sources)
+            dry.assert_not_called()
+            with tempfile.TemporaryDirectory() as folder:
+                preserve = Path(folder) / 'preserve.json'
+                preserve.write_text('[]')
+                args.worlds_preserve_target_names = preserve
+                self.assertEqual(migrate.cmd_run(args, self.sources), 0)
+            dry.assert_called_once()
 
     def test_when_a_cutover_step_is_explicitly_selected_it_should_include_its_guard_first(self):
         for source, step, guard in [('credits-server', 'ledger', 'cutover_guard'),
@@ -405,9 +483,9 @@ class Walks(unittest.TestCase):
         self.watermarked, self.plain = steps
         self.overlap = datetime.timedelta(minutes=10)
 
-    def plan(self, step, checkpoint, since=None, since_last=False, restart=False):
+    def plan(self, step, checkpoint, since=None, since_last=False, restart=False, floor=None):
         return migrate.plan_walk(step, checkpoint, since=since, since_last=since_last, overlap=self.overlap,
-                                 restart=restart)
+                                 restart=restart, floor=floor)
 
     def test_when_a_walk_was_interrupted_it_should_resume_its_cursor(self):
         cp = migrate.Checkpoint(cursor=['2026-01-01 00:00:00+00', '7'], walk_started_at='2026-02-01T00:00:00Z',
@@ -464,6 +542,25 @@ class Walks(unittest.TestCase):
                                 last_completed_walk_started_at='2026-02-01T00:00:00Z')
         walk = self.plan(self.watermarked, cp)
         self.assertEqual((walk.since, walk.cursor, walk.fresh), (None, None, True))
+
+    def test_when_the_source_shares_its_window_it_should_reread_from_the_earliest_step_start(self):
+        cp = migrate.Checkpoint(cursor=['2026-02-01 00:30:00+00', '1'], walk_started_at='2026-02-01T00:20:00Z',
+                                completed_at='2026-02-01T01:00:00Z',
+                                last_completed_walk_started_at='2026-02-01T00:20:00Z')
+        self.assertEqual(self.plan(self.watermarked, cp).since, '2026-02-01T00:10:00Z')
+        self.assertEqual(self.plan(self.watermarked, cp, floor='2026-02-01T00:00:00Z').since, '2026-01-31T23:50:00Z')
+        self.assertEqual(self.plan(self.watermarked, cp, floor='2026-02-01T00:40:00Z').since, '2026-02-01T00:10:00Z')
+
+    def test_when_a_step_gained_a_watermark_its_old_key_cursor_should_catch_up_from_the_last_walk(self):
+        cp = migrate.Checkpoint(cursor=['11111111-1111-4111-8111-111111111111'], walk_started_at='2026-02-01T00:00:00Z',
+                                completed_at='2026-02-01T01:00:00Z',
+                                last_completed_walk_started_at='2026-02-01T00:00:00Z')
+        walk = self.plan(self.watermarked, cp)
+        self.assertEqual((walk.cursor, walk.since, walk.fresh), (None, '2026-01-31T23:50:00Z', True))
+        interrupted = migrate.Checkpoint(cursor=['11111111-1111-4111-8111-111111111111'],
+                                         walk_started_at='2026-02-01T00:00:00Z')
+        with self.assertRaisesRegex(migrate.MigrationError, 'does not match.*--restart'):
+            migrate.extract_sql(self.watermarked, None, self.plan(self.watermarked, interrupted).cursor)
 
     def test_when_a_step_has_no_watermark_it_should_rescan_after_completing(self):
         cp = migrate.Checkpoint(cursor=['T9'], walk_started_at='2026-02-01T00:00:00Z', completed_at='2026-02-01T00:01:00Z')
@@ -664,10 +761,20 @@ class BlobCopy(unittest.TestCase):
         directory = self.tmp / 'node' / 'contents' / blobs.shard(cid)
         directory.mkdir(parents=True)
         seq = next(blobs._seq) + 1
-        (directory / f'{cid}.{os.getpid()}.{seq}.tmp').symlink_to(target)
+        (directory / f'{cid}.{blobs.STAGING_TOKEN}.{seq}.tmp').symlink_to(target)
         with self.assertRaises(FileExistsError):
             self.store.staging(cid)
         self.assertEqual(target.read_bytes(), b'keep')
+
+    def test_when_a_killed_run_left_staging_files_it_should_stage_under_new_names(self):
+        cid = blobs.hash_bytes_v1(b'x')
+        directory = self.tmp / 'node' / 'contents' / blobs.shard(cid)
+        directory.mkdir(parents=True)
+        for seq in range(4):
+            (directory / f'{cid}.{os.getpid()}.{seq}.tmp').write_bytes(b'left by a killed run')
+        path, out = self.store.staging(cid)
+        out.close()
+        self.assertRegex(path.name, rf'^{cid}\.import-[0-9a-f]{{16}}\.[0-9]+\.tmp$')
 
     def test_when_copying_many_keys_it_should_submit_a_bounded_window_in_order(self):
         keys = [blobs.hash_bytes_v1(str(i).encode()) for i in range(200)]
@@ -852,10 +959,173 @@ class ShortResponse(io.BytesIO):
         return self.promised - self.tell()
 
 
+class HeadedResponse(io.BytesIO):
+    """An HTTP body with its headers and the `length` http.client counts down."""
+
+    def __init__(self, data, headers=None, length=True):
+        super().__init__(data)
+        self.headers = headers or {}
+        self.counted = length
+
+    @property
+    def length(self):
+        return len(self.getvalue()) - self.tell() if self.counted else None
+
+
+class FakeHttp:
+    """`urlopen` for `HttpSource`: answers per URL, in order; an int is an HTTP error status."""
+
+    def __init__(self):
+        self.answers, self.requests = {}, []
+
+    def __call__(self, request, timeout):
+        self.requests.append(request)
+        answers = self.answers.get(request.full_url) or [404]
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(request.full_url, answer, 'x', {}, None)
+        if isinstance(answer, Exception):
+            raise answer
+        return HeadedResponse(answer) if isinstance(answer, bytes) else answer
+
+
+class HttpBlobCopy(unittest.TestCase):
+    BASE = 'https://bucket.example.test/contents'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.store = blobs.Store(self.tmp / 'node', tree='item-files')
+        self.http = FakeHttp()
+        self.source = blobs.HttpSource(self.BASE + '/', opener=self.http)
+        retry = unittest.mock.patch.object(blobs, 'RETRY_DELAY', 0)
+        retry.start()
+        self.addCleanup(retry.stop)
+
+    def serve(self, key, *answers):
+        self.http.answers[f'{self.BASE}/{key}'] = list(answers)
+
+    def copy(self, key):
+        return blobs.copy_one(self.source, self.store, key)
+
+    def test_when_the_file_is_served_it_should_store_it_by_hash_asking_with_a_fixed_user_agent(self):
+        data = pattern(blobs.READ_SIZE + 10)
+        key = blobs.hash_bytes_v1(data)
+        self.serve(key, data)
+        self.assertEqual(self.copy(key).status, 'copied')
+        self.assertEqual(self.store.path(key).read_bytes(), data)
+        request = self.http.requests[0]
+        self.assertEqual((request.full_url, request.get_header('User-agent'), request.get_header('Accept-encoding')),
+                         (f'{self.BASE}/{key}', 'dcl-migration', 'identity'))
+
+    def test_when_the_url_answers_404_it_should_record_the_file_missing_as_an_absent_s3_key(self):
+        outcome = self.copy(blobs.hash_bytes_v1(b'gone'))
+        self.assertEqual((outcome.status, outcome.reason), ('missing', 'absent upstream'))
+
+    def test_when_the_url_answers_403_before_any_file_read_it_should_stop_the_copy_and_after_one_record_it_missing(self):
+        key = blobs.hash_bytes_v1(b'hidden')
+        self.serve(key, 403)
+        with self.assertRaises(blobs.Denied):
+            self.copy(key)
+        self.source.readable = True
+        outcome = self.copy(key)
+        self.assertEqual(outcome.status, 'missing')
+        self.assertIn('access denied', outcome.reason)
+
+    def test_when_a_probed_file_reads_it_should_mark_the_source_readable(self):
+        data = b'present'
+        self.serve(blobs.hash_bytes_v1(data), data)
+        result = blobs.probe(self.source, [blobs.hash_bytes_v1(data), blobs.hash_bytes_v1(b'gone')])
+        self.assertEqual((result.readable, self.source.readable), (1, True))
+
+    def test_when_the_server_fails_or_times_out_once_it_should_retry_and_store_the_file(self):
+        for answer in (503, 429, urllib.error.URLError(TimeoutError('timed out'))):
+            data = repr(answer).encode()
+            key = blobs.hash_bytes_v1(data)
+            self.serve(key, answer, data)
+            self.assertEqual(self.copy(key).status, 'copied', answer)
+
+    def test_when_the_server_keeps_failing_it_should_report_the_file_failed(self):
+        key = blobs.hash_bytes_v1(b'x')
+        self.serve(key, 502)
+        outcome = self.copy(key)
+        self.assertEqual(outcome.status, 'failed')
+        self.assertIn('HTTP 502', outcome.reason)
+        self.assertEqual(len(self.http.requests), blobs.READ_ATTEMPTS)
+
+    def test_when_the_server_answers_another_client_error_it_should_stop_the_copy(self):
+        key = blobs.hash_bytes_v1(b'x')
+        self.serve(key, 400)
+        with self.assertRaisesRegex(blobs.SourceError, 'HTTP 400'):
+            self.copy(key)
+
+    def test_when_the_body_ends_before_its_content_length_it_should_retry_rather_than_call_it_corrupt(self):
+        data = pattern(5000)
+        key = blobs.hash_bytes_v1(data)
+        self.serve(key, ShortResponse(data[:100], len(data)), data)
+        self.assertEqual(self.copy(key).status, 'copied')
+        self.serve(key, *(ShortResponse(data[:100], len(data)) for _ in range(blobs.READ_ATTEMPTS)))
+        self.store.path(key).unlink()
+        outcome = self.copy(key)
+        self.assertEqual(outcome.status, 'failed')
+        self.assertIn('cut short', outcome.reason)
+
+    def test_when_the_bytes_do_not_hash_to_the_name_it_should_report_the_file_corrupt(self):
+        key = blobs.hash_bytes_v1(b'expected')
+        self.serve(key, b'something else')
+        self.assertEqual(self.copy(key).status, 'corrupt')
+        self.assertFalse(self.store.path(key).exists())
+
+    def test_when_the_file_is_gzip_encoded_it_should_store_the_inflated_bytes(self):
+        data = pattern(5000)
+        key = blobs.hash_bytes_v1(data)
+        self.serve(key, HeadedResponse(gzip.compress(data), {'Content-Encoding': 'gzip'}))
+        self.assertEqual(self.copy(key).status, 'copied')
+        self.assertEqual(self.store.path(key).read_bytes(), data)
+
+    def test_when_a_file_is_over_the_largest_the_node_keeps_it_should_fail_without_reading_it_again(self):
+        source = blobs.HttpSource(self.BASE, opener=self.http, cap=10)
+        for counted in (True, False):
+            with self.subTest(content_length=counted):
+                self.http.requests.clear()
+                data = pattern(11 + counted)
+                key = blobs.hash_bytes_v1(data)
+                self.serve(key, HeadedResponse(data, length=counted))
+                outcome = blobs.copy_one(source, self.store, key)
+                self.assertEqual(outcome.status, 'failed')
+                self.assertIn('over 10 bytes, the largest file the node keeps', outcome.reason)
+                self.assertEqual(len(self.http.requests), 1)
+                self.assertEqual(list((self.tmp / 'node').rglob('*.tmp')), [])
+                self.assertFalse(self.store.path(key).exists())
+
+    def test_when_the_base_is_not_an_http_url_it_should_refuse_it(self):
+        for base in ('s3://bucket/contents', 'bucket.example.test/contents', 'https://b.example.test/c?x=1', ''):
+            with self.assertRaises(ValueError, msg=base):
+                blobs.HttpSource(base)
+
+    def test_when_the_base_carries_a_query_or_fragment_it_should_refuse_it_without_naming_it(self):
+        for base in ('https://bucket.example.test/contents?X-Amz-Signature=sk-example123',
+                     'https://bucket.example.test/contents#sk-example123'):
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, 'query or fragment') as refused:
+                blobs.HttpSource(base, opener=self.http)
+            self.assertNotIn('sk-example123', str(refused.exception))
+        self.assertEqual(self.http.requests, [])
+
+    def test_when_the_base_carries_credentials_it_should_refuse_it_without_naming_them(self):
+        for base in ('https://jane:sk-example123@bucket.example.test/contents',
+                     'https://sk-example123@bucket.example.test/contents',
+                     'https://:sk-example123@bucket.example.test/contents', 'https://@bucket.example.test/contents'):
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, 'user or password') as refused:
+                blobs.HttpSource(base, opener=self.http)
+            self.assertNotIn('sk-example123', str(refused.exception))
+        self.assertEqual(self.http.requests, [])
+
+
 class BadgeArt(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / 'art').mkdir()
         self.art = blobs.ArtDir(self.tmp / 'art')
         self.calls = []
         self.answers = {}
@@ -907,6 +1177,84 @@ class BadgeArt(unittest.TestCase):
         self.answers['https://cdn.example/a/2d/normal.png'] = [b'<html>']
         self.assertEqual(blobs.copy_art(self.source, self.art, 'a/2d/normal.png').status, 'corrupt')
         self.assertFalse((self.tmp / 'art/a').exists())
+
+    def test_when_the_art_directory_is_missing_it_should_store_nothing_and_not_create_it(self):
+        self.answers['https://cdn.example/a/2d/normal.png'] = [blobs.PNG_MAGIC]
+        missing = blobs.ArtDir(self.tmp / 'unmounted')
+        self.assertEqual(blobs.copy_art(self.source, missing, 'a/2d/normal.png').status, 'failed')
+        self.assertFalse((self.tmp / 'unmounted').exists())
+
+    def test_when_a_directory_on_the_path_is_a_link_it_should_write_nothing_outside(self):
+        outside = self.tmp / 'outside'
+        (outside / '2d').mkdir(parents=True)
+        (outside / '2d/normal.png').write_bytes(b'theirs')
+        (self.tmp / 'art/a').symlink_to(outside)
+        self.answers['https://cdn.example/a/2d/normal.png'] = [blobs.PNG_MAGIC + b'x']
+        self.assertFalse(self.art.has('a/2d/normal.png'))
+        outcome = blobs.copy_art(self.source, self.art, 'a/2d/normal.png')
+        self.assertEqual(outcome.status, 'failed')
+        self.assertEqual((outside / '2d/normal.png').read_bytes(), b'theirs')
+        self.assertEqual(sorted(p.name for p in (outside / '2d').iterdir()), ['normal.png'])
+
+    def test_when_the_texture_is_a_link_it_should_replace_the_link_and_not_its_target(self):
+        (self.tmp / 'art/a/2d').mkdir(parents=True)
+        (self.tmp / 'theirs.png').write_bytes(b'theirs')
+        (self.tmp / 'art/a/2d/normal.png').symlink_to(self.tmp / 'theirs.png')
+        self.assertFalse(self.art.has('a/2d/normal.png'))
+        self.answers['https://cdn.example/a/2d/normal.png'] = [blobs.PNG_MAGIC + b'x']
+        self.assertEqual(blobs.copy_art(self.source, self.art, 'a/2d/normal.png').status, 'copied')
+        self.assertEqual((self.tmp / 'theirs.png').read_bytes(), b'theirs')
+        self.assertFalse((self.tmp / 'art/a/2d/normal.png').is_symlink())
+        self.assertEqual(self.art.read('a/2d/normal.png'), blobs.PNG_MAGIC + b'x')
+
+    def test_when_the_directory_sync_fails_it_should_not_report_the_texture_copied(self):
+        def refuse(directory):
+            raise OSError('sync refused')
+        art = blobs.ArtDir(self.tmp / 'art', refresh=True, sync_dir=refuse)
+        (self.tmp / 'art/a/2d').mkdir(parents=True)
+        self.answers['https://cdn.example/a/2d/normal.png'] = [blobs.PNG_MAGIC + b'x']
+        outcome = blobs.copy_art(self.source, art, 'a/2d/normal.png')
+        self.assertEqual((outcome.status, outcome.reason), ('failed', 'not stored: sync refused'))
+
+    def test_when_refreshing_it_should_replace_the_whole_file_and_leave_no_staging(self):
+        art = blobs.ArtDir(self.tmp / 'art', refresh=True)
+        for body in (blobs.PNG_MAGIC + b'old' * 100, blobs.PNG_MAGIC + b'new'):
+            self.answers['https://cdn.example/a/2d/normal.png'] = [body]
+            self.assertEqual(blobs.copy_art(self.source, art, 'a/2d/normal.png').status, 'copied')
+            self.assertEqual(art.read('a/2d/normal.png'), body)
+        self.assertEqual([p.name for p in (self.tmp / 'art/a/2d').iterdir()], ['normal.png'])
+
+
+class BadgeCutoverRule(unittest.TestCase):
+    """cutover.sql repeats names and bounds the badge processor holds in Rust; a drift would seed a cursor no job
+    reads (the job then starts at the head) or check a different readiness than the sales job's."""
+
+    def test_the_badge_cutover_should_seed_the_cursors_and_check_the_indexes_the_processor_reads(self):
+        jobs = ROOT / 'services/catalyst/social/src/badges/jobs'
+        sources = {re.search(r'pub const SOURCE: &str = "([^"]+)"', (jobs / f'{name}.rs').read_text()).group(1)
+                   for name in ('deployments', 'client_events')}
+        sales = (jobs / 'sales.rs').read_text()
+        logs = re.search(r'fn source\(self\).*?\n    }\n', sales, re.S).group(0)
+        indexers = re.search(r'fn indexer\(self\).*?\n    }\n', sales, re.S).group(0)
+        sources |= set(re.findall(r'=> "([^"]+)"', logs))
+        script = (migrate.SOURCES / 'badges' / 'cutover.sql').read_text()
+        self.assertEqual(len(sources), 5)
+        for name in sources:
+            self.assertIn(f"'{name}'", script)
+        for indexer in re.findall(r'=> "([^"]+)"', indexers):
+            self.assertIn(f"('{indexer}')", script)
+
+    def test_the_badge_cutover_should_use_the_publish_markers_bounds_and_chain(self):
+        catalogue = (ROOT / 'services/catalyst/chain-index/src/catalogue.rs').read_text()
+        window = int(re.search(r'READY_WINDOW: ChronoDuration = ChronoDuration::minutes\((\d+)\)', catalogue).group(1))
+        skew = int(re.search(r'MAX_CLOCK_SKEW: ChronoDuration = ChronoDuration::minutes\((\d+)\)', catalogue).group(1))
+        chain = re.search(r'const POLYGON_CHAIN: i64 = (\d+);',
+                          (ROOT / 'services/catalyst/social/src/badges/jobs/mod.rs').read_text()).group(1)
+        script = (migrate.SOURCES / 'badges' / 'cutover.sql').read_text()
+        self.assertIn(f"interval '{window * 60} seconds'", script)
+        self.assertIn(f"interval '{skew * 60} seconds'", script)
+        self.assertIn(f'c.chain_id = {chain}', script)
+        self.assertIn(f'IS DISTINCT FROM {chain}', script)
 
 
 class CommunityThumbnails(unittest.TestCase):
@@ -1038,6 +1386,333 @@ class EventPosters(unittest.TestCase):
     def test_when_the_path_is_not_a_poster_it_should_read_nothing(self):
         for key in ('poster/../x', 'other/a.png', 'poster/_a.png', 'poster/'):
             self.assertEqual(self.copy(key).status, 'invalid', key)
+
+
+class ItemFilesTreeSelection(unittest.TestCase):
+    """The builder's copy, `--verify` and `run`'s check open the item-files tree the node does: the
+    `STORAGE_ITEM_FILES_DIR` directory itself when set, else `<STORAGE_ROOT_FOLDER>/item-files`."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        env = unittest.mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ('STORAGE_CONTENT_DIR', 'STORAGE_ITEM_FILES_DIR', 'STORAGE_ROOT_FOLDER'):
+            os.environ.pop(name, None)
+        self.item_files = self.tmp / 'shared' / 'item-files'
+        self.item_files.mkdir(parents=True)
+
+    def args(self, **kw):
+        return migrate.argparse.Namespace(**kw)
+
+    def run_cli(self, *argv):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = migrate.main(list(argv))
+        return code, err.getvalue()
+
+    def test_when_storage_item_files_dir_is_set_it_should_win_over_the_storage_root_as_the_node_reads_them(self):
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'local' / 'storage')
+        os.environ['STORAGE_ITEM_FILES_DIR'] = str(self.item_files)
+        for args in (self.args(to=None), self.args(storage_root=None, item_files_dir=None)):
+            store = migrate.blob_store('builder-server', args)
+            self.assertEqual((store.contents, store.direct), (self.item_files, True))
+        self.assertFalse((self.tmp / 'local').exists())
+
+    def test_when_only_a_storage_root_is_named_it_should_keep_the_legacy_item_files_tree(self):
+        store = migrate.blob_store('builder-server', self.args(to=str(self.tmp / 'node')))
+        self.assertEqual((store.contents, store.direct), (self.tmp / 'node' / 'item-files', False))
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'root')
+        self.assertEqual(migrate.blob_store('builder-server', self.args(to=None)).contents,
+                         self.tmp / 'root' / 'item-files')
+
+    def test_when_the_item_files_dir_is_missing_or_relative_it_should_refuse_without_creating_it(self):
+        missing = self.tmp / 'unmounted' / 'item-files'
+        for args in (self.args(item_files_dir=str(missing)), self.args(item_files_dir='shared/item-files')):
+            with self.subTest(args=args), self.assertRaisesRegex(migrate.MigrationError, '--item-files-dir'):
+                migrate.item_files_store(args)
+        os.environ['STORAGE_ITEM_FILES_DIR'] = str(missing)
+        with self.assertRaisesRegex(migrate.MigrationError, 'STORAGE_ITEM_FILES_DIR'):
+            migrate.item_files_store(self.args(to=None))
+        self.assertFalse(missing.parent.exists())
+
+    def test_when_a_root_flag_meets_a_named_item_files_tree_it_should_refuse_both(self):
+        for args, flag in ((self.args(to=str(self.tmp), item_files_dir=str(self.item_files)), '--to'),
+                           (self.args(storage_root=str(self.tmp), item_files_dir=str(self.item_files)), '--storage-root')):
+            with self.subTest(flag=flag), self.assertRaisesRegex(migrate.MigrationError, f'--item-files-dir or {flag}'):
+                migrate.item_files_store(args)
+        os.environ['STORAGE_ITEM_FILES_DIR'] = str(self.item_files)
+        with self.assertRaisesRegex(migrate.MigrationError, 'STORAGE_ITEM_FILES_DIR names'):
+            migrate.item_files_store(self.args(to=str(self.tmp)))
+
+    def test_when_the_item_files_tree_overlaps_the_content_tree_it_should_refuse(self):
+        os.environ['STORAGE_CONTENT_DIR'] = str(self.tmp / 'shared')
+        with self.assertRaisesRegex(migrate.MigrationError, 'overlaps the node\'s content tree'):
+            migrate.item_files_store(self.args(item_files_dir=str(self.item_files)))
+        os.environ['STORAGE_CONTENT_DIR'] = str(self.item_files / 'contents')
+        with self.assertRaisesRegex(migrate.MigrationError, 'overlaps'):
+            migrate.item_files_store(self.args(item_files_dir=str(self.item_files)))
+        os.environ['STORAGE_CONTENT_DIR'] = str(self.tmp / 'shared' / 'content')
+        self.assertEqual(migrate.item_files_store(self.args(item_files_dir=str(self.item_files))).contents,
+                         self.item_files)
+
+    def test_when_a_builder_blobs_command_names_the_wrong_tree_it_should_refuse_before_any_database(self):
+        missing = str(self.tmp / 'missing')
+        with unittest.mock.patch.object(migrate, 'psql', side_effect=AssertionError('no database access')):
+            for argv, message in (
+                    (('blobs', 'builder-server', '--content-dir', str(self.item_files)), 'not --content-dir'),
+                    (('blobs', 'builder-server', '--to', str(self.tmp), '--item-files-dir', str(self.item_files)),
+                     'pass either --item-files-dir or --to'),
+                    (('blobs', 'builder-server', '--item-files-dir', missing), 'does not exist'),
+                    (('blobs', 'builder-server', '--verify', '--item-files-dir', missing), 'does not exist'),
+                    (('blobs', 'worlds-content-server', '--item-files-dir', str(self.item_files)),
+                     'only to `blobs builder-server`')):
+                with self.subTest(argv=argv):
+                    code, err = self.run_cli(*argv)
+                    self.assertEqual((code, message in err), (1, True), err)
+        self.assertFalse(Path(missing).exists())
+
+    def test_when_a_builder_copy_names_no_source_or_more_than_one_it_should_refuse_before_any_database(self):
+        os.environ['TARGET_DATABASE_URL'] = 'postgres://localhost/unused'
+        tree = ('--item-files-dir', str(self.item_files))
+        with unittest.mock.patch.object(migrate, 'psql', side_effect=AssertionError('no database access')):
+            for argv, message in (
+                    (('blobs', 'builder-server', *tree), 'exactly one of --from-dir DIR, --from-s3 BUCKET or --from-url BASE'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'https://b.example.test/contents',
+                      '--from-s3', 'bucket'), 'exactly one of'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'https://b.example.test/contents',
+                      '--from-dir', str(self.tmp)), 'exactly one of'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'https://b.example.test/contents',
+                      '--s3-prefix', 'contents/'), '--s3-prefix applies to --from-s3'),
+                    (('blobs', 'builder-server', *tree, '--from-url', 'ftp://b.example.test/contents'),
+                     'is not an http(s) base URL'),
+                    (('blobs', 'worlds-content-server', '--to', str(self.tmp), '--from-url', 'https://b.example.test'),
+                     '--from-url applies to `blobs badges`, `blobs builder-server`, `blobs events`, '
+                     '`blobs social-service-ea` only'),
+                    (('blobs', 'worlds-content-server', '--to', str(self.tmp), '--refresh'),
+                     '--refresh applies to `blobs badges` and `blobs shop-server` only'),
+                    (('blobs', 'builder-server', *tree, '--verify', '--from-url', 'https://b.example.test/contents'),
+                     '--verify reads only the node'),
+                    (('blobs', 'builder-server', *tree, '--verify', '--from-dir', str(self.tmp)), '--verify reads only the node'),
+                    (('blobs', 'worlds-content-server', '--to', str(self.tmp), '--verify', '--from-s3', 'bucket'),
+                     '--verify reads only the node')):
+                with self.subTest(argv=argv):
+                    code, err = self.run_cli(*argv)
+                    self.assertEqual((code, message in err), (1, True), err)
+
+    def test_when_a_run_checks_builder_and_worlds_blobs_it_should_open_each_tree_from_its_own_setting(self):
+        content = self.tmp / 'shared' / 'content'
+        content.mkdir()
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'local' / 'storage')
+        os.environ['STORAGE_CONTENT_DIR'] = str(content)
+        os.environ['STORAGE_ITEM_FILES_DIR'] = str(self.item_files)
+        args = self.args(storage_root=None, content_dir=None, item_files_dir=None)
+        self.assertEqual({source: migrate.blob_store(source, args).contents
+                          for source in ('builder-server', 'worlds-content-server')},
+                         {'builder-server': self.item_files, 'worlds-content-server': content})
+
+    def test_when_repair_is_asked_of_a_set_copied_by_its_own_command_it_should_refuse_before_any_database(self):
+        with unittest.mock.patch.object(migrate, 'psql', side_effect=AssertionError('no database access')):
+            for source in ('shop-server', migrate.CAMERA):
+                with self.subTest(source=source):
+                    code, err = self.run_cli('blobs', source, '--to', str(self.tmp), '--repair')
+                    self.assertEqual((code, '--repair applies only to a copy of builder-server, worlds-content-server'
+                                      in err), (1, True), err)
+
+    def test_when_checking_presence_it_should_fail_on_a_missing_or_resized_file_without_rehashing(self):
+        store = blobs.Store(content_dir=self.item_files, tree='item-files')
+        data = b'item file'
+        cid = blobs.hash_bytes_v1(data)
+        store.path(cid).parent.mkdir(parents=True)
+        store.path(cid).write_bytes(b'same size')  # bytes are not rehashed: --verify does that
+        inventory = self.tmp / 'inventory.csv'
+        inventory.write_text(f'{cid},{len(data)}\n')
+        check = lambda: subprocess.run([sys.executable, str(migrate.HERE / 'blobs.py'), 'verify-presence',  # noqa: E731
+                                        str(inventory), *store.verify_args()], capture_output=True, text=True)
+        done = check()
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, f'{cid},{len(data)}'), done.stderr)
+        for change in (lambda: store.path(cid).write_bytes(b'shorter'), lambda: store.path(cid).unlink()):
+            change()
+            done = check()
+            self.assertEqual((done.returncode != 0, done.stdout, 'was the storage GC run' in done.stderr),
+                             (True, '', True), done.stderr)
+        lines = migrate.item_files_presence(store, inventory)
+        self.assertEqual(lines[0], f'SELECT pg_advisory_xact_lock_shared({migrate.STORE_LOCK_KEY});')
+        self.assertIn(migrate.shlex.join(['verify-presence', str(inventory), *store.verify_args()]), lines[3])
+
+    def test_when_verifying_a_publication_in_the_legacy_item_files_tree_it_should_open_that_tree(self):
+        store = blobs.Store(self.tmp / 'node', tree='item-files')
+        self.assertEqual(store.verify_args(), [str((self.tmp / 'node').resolve()), '--tree', 'item-files'])
+        data = b'item file'
+        cid = blobs.hash_bytes_v1(data)
+        store.path(cid).parent.mkdir(parents=True)
+        store.path(cid).write_bytes(data)
+        inventory = self.tmp / 'inventory.csv'
+        inventory.write_text(f'{cid},{len(data)}\n')
+        done = subprocess.run([sys.executable, str(migrate.HERE / 'blobs.py'), 'verify-publication',
+                               str(inventory), *store.verify_args()], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, f'{cid},{len(data)}'), done.stderr)
+
+
+class ContentTreeSelection(unittest.TestCase):
+    """Every blob copy, check and publication verification opens the tree the node does: the
+    `STORAGE_CONTENT_DIR` directory itself when set, else `<STORAGE_ROOT_FOLDER>/contents`."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        env = unittest.mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ('STORAGE_CONTENT_DIR', 'STORAGE_ROOT_FOLDER', 'BADGES_ASSETS_DIR'):
+            os.environ.pop(name, None)
+        self.content = self.tmp / 'shared' / 'content'
+        self.content.mkdir(parents=True)
+        self.upstream = self.tmp / 'wcs'
+
+    def args(self, **kw):
+        return migrate.argparse.Namespace(**kw)
+
+    def copy(self, store, data):
+        cid = blobs.hash_bytes_v1(data)
+        put_upstream(self.upstream, cid, data)
+        self.assertEqual(blobs.copy_one(blobs.FolderSource(self.upstream), store, cid).status, 'copied')
+        return cid
+
+    def run_cli(self, *argv):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = migrate.main(list(argv))
+        return code, err.getvalue()
+
+    def test_when_a_content_dir_is_named_it_should_store_shards_directly_in_it_with_the_legacy_keys(self):
+        data = pattern(CHUNK + 10)
+        legacy = blobs.Store(self.tmp / 'node')
+        direct = migrate.content_store(self.args(content_dir=str(self.content)))
+        cid = self.copy(direct, data)
+        self.copy(legacy, data)
+        self.assertEqual((self.content / blobs.shard(cid) / cid).read_bytes(), data)
+        self.assertEqual(direct.path(cid).relative_to(direct.contents), legacy.path(cid).relative_to(legacy.contents))
+        self.assertFalse((self.content / 'contents').exists())
+        self.assertEqual(direct.intact(cid), len(data))
+
+    def test_when_storage_content_dir_is_set_it_should_win_over_the_storage_root_as_the_node_reads_them(self):
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'node')
+        os.environ['STORAGE_CONTENT_DIR'] = str(self.content)
+        for args in (self.args(to=None), self.args(storage_root=None, content_dir=None)):
+            store = migrate.content_store(args)
+            self.assertEqual((store.contents, store.direct), (self.content, True))
+        self.assertEqual(migrate.content_store(self.args(content_dir=str(self.tmp))).contents, self.tmp)
+
+    def test_when_only_a_storage_root_is_named_it_should_keep_the_legacy_layout(self):
+        for args, root in ((self.args(to=str(self.tmp / 'a'), content_dir=None), 'a'),
+                           (self.args(storage_root=str(self.tmp / 'b'), content_dir=None), 'b')):
+            store = migrate.content_store(args)
+            self.assertEqual((store.contents, store.direct), (self.tmp / root / 'contents', False))
+            self.copy(store, root.encode())
+            self.assertTrue(store.contents.is_dir())
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'c')
+        self.assertEqual(migrate.content_store(self.args(to=None)).contents, self.tmp / 'c' / 'contents')
+        os.environ.pop('STORAGE_ROOT_FOLDER')
+        with self.assertRaisesRegex(migrate.MigrationError, 'STORAGE_CONTENT_DIR or STORAGE_ROOT_FOLDER'):
+            migrate.content_store(self.args(to=None))
+
+    def test_when_the_content_dir_is_missing_or_relative_it_should_refuse_without_creating_or_falling_back(self):
+        missing = self.tmp / 'unmounted' / 'content'
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'node')
+        a_file = self.tmp / 'file'
+        a_file.write_bytes(b'')
+        for args in (self.args(content_dir=str(missing)), self.args(content_dir='shared/content'),
+                     self.args(content_dir=str(a_file))):
+            with self.subTest(args=args), self.assertRaisesRegex(migrate.MigrationError, '--content-dir'):
+                migrate.content_store(args)
+        os.environ['STORAGE_CONTENT_DIR'] = str(missing)
+        with self.assertRaisesRegex(migrate.MigrationError, 'STORAGE_CONTENT_DIR'):
+            migrate.content_store(self.args(to=None))
+        self.assertFalse(missing.parent.exists())
+        self.assertFalse((self.tmp / 'node').exists())
+        with self.assertRaises(ValueError):
+            blobs.Store(self.tmp, content_dir=self.content)
+        with self.assertRaises(ValueError):
+            blobs.Store()
+
+    def test_when_the_content_dir_vanishes_after_opening_it_should_fail_the_copy_instead_of_recreating_it(self):
+        store = blobs.Store(content_dir=self.content)
+        self.content.rmdir()
+        data = b'after unmount'
+        put_upstream(self.upstream, blobs.hash_bytes_v1(data), data)
+        with self.assertRaises(FileNotFoundError):
+            blobs.copy_one(blobs.FolderSource(self.upstream), store, blobs.hash_bytes_v1(data))
+        self.assertFalse(self.content.exists())
+
+    def test_when_a_root_flag_meets_a_content_dir_it_should_refuse_both(self):
+        for args, flag in ((self.args(to=str(self.tmp), content_dir=str(self.content)), '--to'),
+                           (self.args(storage_root=str(self.tmp), content_dir=str(self.content)), '--storage-root')):
+            with self.subTest(flag=flag), self.assertRaisesRegex(migrate.MigrationError, f'--content-dir or {flag}'):
+                migrate.content_store(args)
+        os.environ['STORAGE_CONTENT_DIR'] = str(self.content)
+        with self.assertRaisesRegex(migrate.MigrationError, 'STORAGE_CONTENT_DIR names'):
+            migrate.content_store(self.args(to=str(self.tmp)))
+
+    def test_when_a_blobs_command_names_conflicting_trees_it_should_refuse_before_any_database(self):
+        missing = str(self.tmp / 'missing')
+        with unittest.mock.patch.object(migrate, 'psql', side_effect=AssertionError('no database access')):
+            for source in ('worlds-content-server', 'events', 'social-service-ea'):
+                with self.subTest(source=source):
+                    code, err = self.run_cli('blobs', source, '--to', str(self.tmp), '--content-dir', str(self.content))
+                    self.assertEqual((code, 'pass either --content-dir or --to' in err), (1, True), err)
+                    code, err = self.run_cli('blobs', source, '--content-dir', missing)
+                    self.assertEqual((code, 'does not exist' in err), (1, True), err)
+            code, err = self.run_cli('blobs', 'worlds-content-server', '--verify', '--content-dir', missing)
+            self.assertEqual((code, 'does not exist' in err), (1, True), err)
+        self.assertFalse(Path(missing).exists())
+
+    def test_when_badge_art_is_aimed_at_the_content_tree_it_should_refuse(self):
+        code, err = self.run_cli('blobs', 'badges', '--content-dir', str(self.content))
+        self.assertEqual(code, 1)
+        self.assertIn('never to --content-dir', err)
+        os.environ['STORAGE_CONTENT_DIR'] = str(self.content)
+        for art in (self.content, self.content / 'badges', self.content.parent):
+            with self.subTest(art=art):
+                code, err = self.run_cli('blobs', 'badges', '--to', str(art))
+                self.assertEqual(code, 1)
+                self.assertIn('overlaps the node\'s content tree', err)
+        os.environ.pop('STORAGE_CONTENT_DIR')
+        os.environ['STORAGE_ROOT_FOLDER'] = str(self.tmp / 'node')
+        os.environ['BADGES_ASSETS_DIR'] = str(self.tmp / 'node' / 'contents' / 'art')
+        code, err = self.run_cli('blobs', 'badges')
+        self.assertIn('overlaps the node\'s content tree', err)
+        # Art beside the content tree is badge art's own directory: the copy goes ahead.
+        os.environ['BADGES_ASSETS_DIR'] = str(self.tmp / 'node' / 'badges')
+        with unittest.mock.patch.object(migrate, 'cmd_badge_art', return_value=0) as badge_art:
+            self.assertEqual(self.run_cli('blobs', 'badges'), (0, ''))
+        badge_art.assert_called_once()
+
+    def test_when_verifying_a_publication_it_should_open_the_same_tree_as_the_copy(self):
+        os.environ['CAMERA_REEL_IMPORT_API_URL'] = 'https://camera.example.test'
+        data = b'published'
+        inventory = self.tmp / 'inventory.csv'
+        for store in (blobs.Store(content_dir=self.content), blobs.Store(self.tmp / 'node')):
+            with self.subTest(direct=store.direct):
+                cid = self.copy(store, data)
+                inventory.write_text(f'{cid},{len(data)}\n')
+                done = subprocess.run([sys.executable, str(migrate.HERE / 'blobs.py'), 'verify-publication',
+                                       str(inventory), *store.verify_args()], capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, f'{cid},{len(data)}'), done.stderr)
+                command = next(line for line in migrate.camera_publication(store, inventory) if 'FROM PROGRAM' in line)
+                self.assertIn(migrate.shlex.join(store.verify_args()), command)
+                store.path(cid).unlink()
+                done = subprocess.run([sys.executable, str(migrate.HERE / 'blobs.py'), 'verify-publication',
+                                       str(inventory), *store.verify_args()], capture_output=True, text=True)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stdout, '')
+        self.assertEqual(blobs.Store(content_dir=self.content).verify_args(), ['--content-dir', str(self.content.resolve())])
+        self.assertEqual(blobs.Store(self.tmp / 'node').verify_args(), [str((self.tmp / 'node').resolve())])
+        done = subprocess.run([sys.executable, str(migrate.HERE / 'blobs.py'), 'verify-publication', str(inventory),
+                               '--content-dir', str(self.tmp / 'missing')], capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse((self.tmp / 'missing').exists())
 
 
 class MissingThreshold(unittest.TestCase):
@@ -1192,6 +1867,21 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         real = self.db_name(name)
         self.sql('postgres', f'DROP DATABASE IF EXISTS {real};\nCREATE DATABASE {real};\n')
         return name
+
+    def test_when_the_role_holds_no_privilege_on_an_existing_ledger_table_the_setup_should_not_alter_it(self):
+        db = self.fresh_db('ddl_unprivileged')
+        migrate.ensure_checkpoint_table(self.url(db))
+        role = f'ddl_unprivileged{self.suffix}'
+        self.sql(db, f"""CREATE ROLE {role} LOGIN PASSWORD 'test';
+                         GRANT CREATE ON DATABASE {self.db_name(db)} TO {role};
+                         GRANT USAGE, CREATE ON SCHEMA dcl_migration TO {role};\n""")
+        self.addCleanup(self.sql, 'postgres', f'DROP ROLE IF EXISTS {role};\n')
+        self.addCleanup(self.sql, db, f'DROP OWNED BY {role};\n')
+        host = urllib.parse.urlsplit(self.base).netloc.rsplit('@', 1)[-1]
+        migrate.ensure_checkpoint_table(f'postgres://{role}:test@{host}/{self.db_name(db)}')
+        with self.assertRaisesRegex(migrate.MigrationError, 'permission denied'):
+            migrate.psql(f'postgres://{role}:test@{host}/{self.db_name(db)}',
+                         'SELECT count(*) FROM dcl_migration.builder_imported;\n')
 
     def migrate(self, *args, sources_dir, seed_parents=True):
         """Runs the CLI. A `run` of real sources first records the sources they run after as
@@ -1426,6 +2116,244 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
             code, out = self.migrate('check', sources_dir=migrate.SOURCES)
         self.assertEqual(code, 0, out)
 
+    def shop_pictures(self):
+        src, tgt = self.fresh_db('shop_picture_src'), self.catalyst_db('shop_picture_tgt')
+        self.sql(src, """CREATE TABLE outfit_thumbnails (
+            hash text PRIMARY KEY, size integer NOT NULL, bytes bytea NOT NULL,
+            content_type text NOT NULL DEFAULT 'image/png',
+            author_address text NOT NULL DEFAULT '0x0000000000000000000000000000000000000001',
+            created_at bigint NOT NULL DEFAULT 1700000000000);
+        """)
+        node = self.tmp / 'shop-picture-store'
+        self.addCleanup(shutil.rmtree, node, True)
+        patcher = unittest.mock.patch.dict(os.environ, {
+            'SHOP_SERVER_DATABASE_URL': self.url(src), 'TARGET_DATABASE_URL': self.url(tgt),
+            'STORAGE_ROOT_FOLDER': str(node)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return src, tgt, node
+
+    def test_shop_pictures_copy_load_verify_and_repair(self):
+        src, tgt, node = self.shop_pictures()
+        data = blobs.PNG_MAGIC + bytes(range(256))
+        key, cid = hashlib.sha256(data).hexdigest(), blobs.hash_bytes_v1(data)
+        self.sql(src, f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{key}', {len(data)}, decode('{data.hex()}', 'hex'));")
+        def command(*args):
+            return self.migrate(*args, sources_dir=migrate.SOURCES)
+        code, out = command('blobs', 'shop-server')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(blobs.Store(node).path(cid).read_bytes(), data)
+        self.assertEqual(self.sql(tgt, "SELECT object_key, hash, size FROM dcl_migration.blob_inventory WHERE source='shop-server';").strip(),
+                         f'{key}\t{cid}\t{len(data)}')
+        code, out = command('run', 'shop-server', '--step', 'outfit_thumbnail')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.sql(tgt, 'SELECT hash, blob_cid, size FROM shop.outfit_thumbnails;').strip(),
+                         f'{key}\t{cid}\t{len(data)}')
+        code, out = command('blobs', 'shop-server')
+        self.assertEqual(code, 0, out)
+        self.assertIn('already there 1', out)
+        self.assertEqual(self.count(tgt, 'shop.outfit_thumbnails'), 1)
+        # Verify uses the target alone and detects same-size corruption as well as missing files.
+        with unittest.mock.patch.dict(os.environ, {'SHOP_SERVER_DATABASE_URL': ''}):
+            self.assertEqual(command('blobs', 'shop-server', '--verify')[0], 0)
+            blobs.Store(node).path(cid).write_bytes(b'x' * len(data))
+            self.assertEqual(command('blobs', 'shop-server', '--verify')[0], 1)
+        self.assertEqual(command('blobs', 'shop-server')[0], 0)
+        self.assertEqual(blobs.Store(node).path(cid).read_bytes(), data)
+        blobs.Store(node).path(cid).unlink()
+        self.assertEqual(command('run', 'shop-server', '--step', 'outfit_thumbnail', '--restart')[0], 1)
+        self.assertEqual(command('blobs', 'shop-server')[0], 0)
+        self.assertEqual(command('blobs', 'shop-server', '--verify')[0], 0)
+        self.assertEqual(self.sql(src, 'SELECT count(*) FROM outfit_thumbnails;').strip(), '1')
+
+    def test_shop_pictures_reject_invalid_bytes_and_resume(self):
+        src, tgt, node = self.shop_pictures()
+        def copy():
+            return self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)
+        self.assertEqual(copy()[0], 0)  # Empty source is a valid no-op.
+        for data, size, key in [(b'', 0, '0' * 64), (b'x', 2, hashlib.sha256(b'x').hexdigest()),
+                                (b'x', 1, '0' * 64), (b'x', 1, '../invalid'),
+                                (b'x' * (1048576 + 1), 1, '0' * 64),
+                                (b'x' * (1048576 + 1), 1048576 + 1,
+                                 hashlib.sha256(b'x' * (1048576 + 1)).hexdigest()),
+                                (b'x', 1, 'bad\n' * 100)]:
+            with self.subTest(size=size, key=key):
+                self.sql(src, "TRUNCATE outfit_thumbnails; INSERT INTO outfit_thumbnails(hash, size, bytes) "
+                             f"VALUES ({migrate.literal(key)}, {size}, decode('{data.hex()}', 'hex'));")
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors):
+                    self.assertEqual(copy()[0], 1)
+                self.assertIn(repr(key[:80]), errors.getvalue())
+                self.assertIn(f'declared size {size}, actual size {len(data)}', errors.getvalue())
+                self.assertLess(len(errors.getvalue()), 600)
+                self.assertEqual(self.count(tgt, 'dcl_migration.blob_inventory'), 0)
+        data = b'valid picture bytes'
+        key = hashlib.sha256(data).hexdigest()
+        self.sql(src, "TRUNCATE outfit_thumbnails; INSERT INTO outfit_thumbnails(hash, size, bytes) "
+                     f"VALUES ('{key}', {len(data)}, decode('{data.hex()}', 'hex')), ('{'f' * 64}', 1, decode('78', 'hex'));")
+        self.assertEqual(copy()[0], 1)
+        self.assertEqual(self.count(tgt, 'dcl_migration.blob_inventory'), 1)
+        self.sql(src, f"DELETE FROM outfit_thumbnails WHERE hash = '{'f' * 64}';")
+        code, out = copy()
+        self.assertEqual(code, 0, out)
+        self.assertIn('already there 1', out)
+        self.assertEqual(self.count(tgt, 'dcl_migration.blob_inventory'), 1)
+
+    def test_shop_pictures_batch_inventory_and_accept_exact_size_limit(self):
+        src, tgt, node = self.shop_pictures()
+        pictures = [b'x' * 1048576] + [f'picture {i}'.encode() for i in range(17)]
+        values = ','.join(f"('{hashlib.sha256(data).hexdigest()}', {len(data)}, decode('{data.hex()}', 'hex'))"
+                          for data in pictures)
+        self.sql(src, f'INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES {values};')
+        record = migrate.record_blobs
+        def record_after_files(target_url, source, stored, missing):
+            for _, cid, size in stored:
+                self.assertEqual(blobs.Store(node).intact(cid), size)
+            return record(target_url, source, stored, missing)
+        with unittest.mock.patch.object(migrate, 'record_blobs', side_effect=record_after_files) as writes, \
+                unittest.mock.patch.object(migrate, 'psql', wraps=migrate.psql) as queries:
+            code, out = self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([len(call.args[2]) for call in writes.call_args_list], [16, 2])
+        reads = [call for call in queries.call_args_list if 'FROM outfit_thumbnails ' in call.args[1]]
+        self.assertEqual(len(reads), 5)  # Three metadata queries and two bounded payload queries.
+        self.assertTrue(all(call.kwargs.get('read_only') for call in reads))
+        self.assertEqual(self.count(tgt, 'dcl_migration.blob_inventory'), 18)
+        self.assertEqual(blobs.Store(node).path(blobs.hash_bytes_v1(pictures[0])).read_bytes(), pictures[0])
+
+    def test_shop_pictures_rerun_skips_source_bytes_and_renews_gc_grace(self):
+        src, _, node = self.shop_pictures()
+        data = b'cached picture'
+        key, cid = hashlib.sha256(data).hexdigest(), blobs.hash_bytes_v1(data)
+        self.sql(src, f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{key}', {len(data)}, decode('{data.hex()}', 'hex'));")
+        def copy(*flags):
+            return self.migrate('blobs', 'shop-server', *flags, sources_dir=migrate.SOURCES)
+        self.assertEqual(copy()[0], 0)
+        path = blobs.Store(node).path(cid)
+        os.utime(path, (1, 1))
+        inode = path.stat().st_ino
+        with unittest.mock.patch.object(migrate, 'psql', wraps=migrate.psql) as queries:
+            self.assertEqual(copy()[0], 0)
+        payloads = [call for call in queries.call_args_list if "encode(bytes, 'hex')" in call.args[1]]
+        self.assertEqual(payloads, [])
+        self.assertGreater(path.stat().st_mtime, 1)
+        self.assertEqual(path.stat().st_ino, inode)
+        self.assertEqual(path.read_bytes(), data)
+        fresh = b'new picture'
+        fresh_key = hashlib.sha256(fresh).hexdigest()
+        self.sql(src, f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{fresh_key}', {len(fresh)}, decode('{fresh.hex()}', 'hex'));")
+        with unittest.mock.patch.object(migrate, 'psql', wraps=migrate.psql) as queries:
+            self.assertEqual(copy()[0], 0)
+        payloads = [call for call in queries.call_args_list if "encode(bytes, 'hex')" in call.args[1]]
+        self.assertEqual(len(payloads), 1)
+        self.assertIn(fresh_key, payloads[0].args[1])
+        self.assertNotIn(key, payloads[0].args[1])
+        os.utime(path, (1, 1))
+        with unittest.mock.patch.object(migrate, 'psql', wraps=migrate.psql) as queries:
+            self.assertEqual(copy('--refresh')[0], 0)
+        self.assertEqual(sum("encode(bytes, 'hex')" in call.args[1] for call in queries.call_args_list), 1)
+        self.assertGreater(path.stat().st_mtime, 1)
+        self.assertEqual(path.stat().st_ino, inode)
+        with unittest.mock.patch.dict(os.environ, {'STORAGE_ROOT_FOLDER': ''}):
+            self.assertEqual(copy('--content-dir', str(path.parents[1]))[0], 0)
+
+    def test_shop_pictures_verify_uses_a_read_only_database_connection(self):
+        _, tgt, _ = self.shop_pictures()
+        self.assertEqual(self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)[0], 0)
+        readonly = self.url(tgt) + '?' + urllib.parse.urlencode({'options': '-c default_transaction_read_only=on'})
+        with unittest.mock.patch.dict(os.environ, {'TARGET_DATABASE_URL': readonly, 'SHOP_SERVER_DATABASE_URL': ''}):
+            code, out = self.migrate('blobs', 'shop-server', '--verify', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+
+    def test_shop_pictures_rejects_unsupported_options(self):
+        self.shop_pictures()
+        for flags in [('--allow-missing',), ('--retry-missing',), ('--skip-probe',),
+                      ('--max-missing', '2'), ('--max-missing-count', '20'), ('--workers', '2'),
+                      ('--s3-prefix', 'ignored'), ('--verify', '--refresh')]:
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()) as errors:
+                code, _ = self.migrate('blobs', 'shop-server', *flags, sources_dir=migrate.SOURCES)
+                self.assertEqual(code, 1)
+                self.assertIn('Shop pictures', errors.getvalue())
+
+    def test_shop_pictures_fails_before_any_full_import_step(self):
+        src, _, node = self.shop_pictures()
+        data = b'picture before treasury'
+        key, cid = hashlib.sha256(data).hexdigest(), blobs.hash_bytes_v1(data)
+        self.sql(src, f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{key}', {len(data)}, decode('{data.hex()}', 'hex'));")
+        self.assertEqual(self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)[0], 0)
+        blobs.Store(node).path(cid).write_bytes(b'x' * len(data))
+        with unittest.mock.patch.object(migrate, 'run_step') as run, contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, _ = self.migrate('run', 'shop-server', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+        self.assertIn('missing or corrupt', errors.getvalue())
+        # Loss after the first check is reported accurately at the closing check too.
+        with unittest.mock.patch.object(migrate, 'verify_shop_pictures', side_effect=[0, 1]), \
+                unittest.mock.patch.object(migrate, 'run_step', return_value=(0, 'no writes')), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(self.migrate('run', 'shop-server', sources_dir=migrate.SOURCES)[0], 1)
+        self.assertIn('missing or corrupt', errors.getvalue())
+        # Financial steps alone never open or inspect the blob store.
+        with unittest.mock.patch.object(migrate, 'verify_blobs', side_effect=AssertionError('unexpected picture check')), \
+                unittest.mock.patch.object(migrate, 'run_step', return_value=(0, 'no writes')), \
+                unittest.mock.patch.dict(os.environ, {'STORAGE_ROOT_FOLDER': ''}):
+            self.assertEqual(self.migrate('run', 'shop-server', '--step', 'treasury_ledger',
+                                         '--step', 'treasury_pending_refill', sources_dir=migrate.SOURCES)[0], 0)
+
+    def test_shop_pictures_reports_null_size_and_disk_errors_without_tracebacks(self):
+        src, _, _ = self.shop_pictures()
+        data = b'picture'
+        key = hashlib.sha256(data).hexdigest()
+        self.sql(src, 'ALTER TABLE outfit_thumbnails ALTER COLUMN size DROP NOT NULL;'
+                     f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{key}', NULL, decode('{data.hex()}', 'hex'));")
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, _ = self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1)
+        self.assertIn(key, errors.getvalue())
+        self.assertIn('error:', errors.getvalue())
+        self.sql(src, f'UPDATE outfit_thumbnails SET size = {len(data)};')
+        with unittest.mock.patch.object(blobs, '_store_bytes', side_effect=OSError('disk full')), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, _ = self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1)
+        self.assertIn('disk full', errors.getvalue())
+        self.assertIn(key, errors.getvalue())
+
+    def test_shop_pictures_reports_decode_errors_without_tracebacks(self):
+        src, _, _ = self.shop_pictures()
+        data = b'picture with malformed transport'
+        key = hashlib.sha256(data).hexdigest()
+        self.sql(src, f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{key}', {len(data)}, decode('{data.hex()}', 'hex'));")
+        query = migrate.psql
+        for malformed_key in (False, True):
+            def malformed(url, script, **kwargs):
+                result = query(url, script, **kwargs)
+                if url == self.url(src):
+                    if malformed_key and 'octet_length(bytes)' not in script:
+                        return 'ff\t1\n'  # Invalid UTF-8 key from the transport.
+                    if not malformed_key and "encode(bytes, 'hex')" in script:
+                        return f'{key.encode().hex()}\t{len(data)}\t{len(data)}\tzz\n'
+                return result
+            with self.subTest(malformed_key=malformed_key), \
+                    unittest.mock.patch.object(migrate, 'psql', side_effect=malformed), \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                code, _ = self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)
+            self.assertEqual(code, 1)
+            self.assertIn('error: shop-server:', errors.getvalue())
+            self.assertNotIn('Traceback', errors.getvalue())
+
+    def test_shop_pictures_preserves_picture_error_when_inventory_write_fails(self):
+        src, _, _ = self.shop_pictures()
+        data = b'valid prefix'
+        key = hashlib.sha256(data).hexdigest()
+        self.sql(src, f"INSERT INTO outfit_thumbnails(hash, size, bytes) VALUES ('{key}', {len(data)}, decode('{data.hex()}', 'hex')), ('{'f' * 64}', 1, decode('78', 'hex'));")
+        with unittest.mock.patch.object(migrate, 'record_blobs', side_effect=migrate.MigrationError('inventory unavailable')), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, out = self.migrate('blobs', 'shop-server', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1)
+        self.assertIn('f' * 64, errors.getvalue())
+        self.assertIn('inventory unavailable', errors.getvalue() + out)
+
     # ── worlds-content-server: blobs, quota blocks, limits ──
 
     WCS_SCHEMA = textwrap.dedent('''
@@ -1560,6 +2488,64 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         self.assertEqual(code, 1, out)
         self.assertIn(f'beta.dcl.eth/{scenes["beta.dcl.eth"]}: 1 missing: {picture}', out)
 
+    def test_when_a_content_dir_is_named_it_should_copy_run_and_verify_worlds_blobs_in_that_tree(self):
+        src, tgt = self.wcs()
+        upstream, root, content = self.tmp / 'wcs-direct', self.tmp / 'node-direct', self.tmp / 'shared-content'
+        for d in (upstream, root, content):
+            self.addCleanup(shutil.rmtree, d, True)
+        env = unittest.mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('STORAGE_CONTENT_DIR', None)
+        os.environ.pop('STORAGE_ROOT_FOLDER', None)
+        keys = []
+        for i in range(2):
+            keys.append(blobs.hash_bytes_v1(f'direct thumbnail {i}'.encode()))
+            put_upstream(upstream, keys[-1], f'direct thumbnail {i}'.encode())
+            self.sql(src, f"INSERT INTO worlds (name, owner, thumbnail_hash, created_at, updated_at) VALUES "
+                          f"('d{i}.dcl.eth', '0x{'1' * 40}', '{keys[-1]}', now(), now());\n")
+        run = ('run', 'worlds-content-server', '--step', 'world')
+
+        # An unmounted content directory stops the run before it loads a row, and nothing creates it.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, out = self.migrate(*run, '--content-dir', str(content), sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1, out)
+        self.assertIn('does not exist', err.getvalue())
+        self.assertFalse(content.exists())
+        self.assertEqual(self.count(tgt, 'worlds.worlds'), 0)
+
+        content.mkdir()
+        code, out = self.migrate('blobs', 'worlds-content-server', '--from-dir', str(upstream),
+                                 '--content-dir', str(content), sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+        for i, key in enumerate(keys):
+            self.assertEqual((content / blobs.shard(key) / key).read_bytes(), f'direct thumbnail {i}'.encode())
+        self.assertFalse((content / 'contents').exists())
+
+        # The node's environment names both: the content directory wins, as it does for the node.
+        os.environ.update(STORAGE_ROOT_FOLDER=str(root), STORAGE_CONTENT_DIR=str(content))
+        code, out = self.migrate(*run, sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'2 blobs checked in {content}, 0 rows with missing blobs', out)
+        self.assertEqual(self.count(tgt, 'worlds.worlds'), 2)
+        code, out = self.migrate('blobs', 'worlds-content-server', '--verify', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+        with contextlib.redirect_stderr(err := io.StringIO()):
+            code, out = self.migrate('blobs', 'worlds-content-server', '--verify', '--to', str(root),
+                                     sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1)
+        self.assertIn('STORAGE_CONTENT_DIR names the node\'s content tree', err.getvalue())
+
+        # The legacy root is another tree: its check finds none of the blobs.
+        os.environ.pop('STORAGE_CONTENT_DIR')
+        code, out = self.migrate('blobs', 'worlds-content-server', '--verify', sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f'checked in {root / "contents"}', out)
+        code, out = self.migrate('blobs', 'worlds-content-server', '--verify', '--content-dir', str(content),
+                                 sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+
     def test_when_the_blob_source_is_wrong_it_should_fail_and_record_nothing(self):
         src, tgt = self.wcs()
         empty, node = self.tmp / 'wcs-wrong', self.tmp / 'node-wrong'
@@ -1663,6 +2649,25 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         images = self.sql(tgt, "SELECT id, raw->>'image' FROM explore.place ORDER BY 1;\n").splitlines()
         self.assertEqual(images, [f'copied.dcl.eth\t{base}{cid}', f'pending.dcl.eth\t{base}{unknown}',
                                   f'scene.dcl.eth\t{base}bafkreiexample'])
+
+    def test_preserved_places_world_names_match_mixed_case_upstream_rows(self):
+        db = self.fresh_db('places_world_preservation')
+        extracts = self.tmp / 'places-world-preservation.sql'
+        extracts.write_text("""
+            SELECT id, '0,0' AS base_position, 'Title' AS title, '' AS description,
+                   NULL::text AS creator_address, NULL::text AS content_rating,
+                   '{}'::text[] AS categories, current_timestamp AS deployed_at,
+                   false AS disabled, false AS highlighted, world_name, '{}'::jsonb AS raw,
+                   false AS mod_disabled, NULL::text AS mod_rating, NULL::jsonb AS ranking_overlay
+            FROM (VALUES ('scope.eth', ' Scope.ETH '), ('other.eth', 'Other.eth'),
+                         ('genesis-spot', NULL)) AS source(id, world_name)
+        """)
+        step = next(step for step in migrate.load_source(migrate.SOURCES / 'places').steps
+                    if step.name == 'place')
+        step = dataclasses.replace(step, extract=extracts, preserve_worlds=('scope.eth',))
+        copied = self.sql(db, migrate.extract_sql(step, None, None, flagged=False))
+        self.assertEqual([line.split('\t', 1)[0] for line in copied.splitlines()],
+                         ['genesis-spot', 'other.eth'])
 
     def test_when_an_operator_set_a_highlight_image_a_places_reimport_should_keep_it(self):
         tgt = self.catalyst_db('places_highlight_image')
@@ -2288,6 +3293,183 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         self.assertEqual(code, 1, out)
         self.assertEqual(self.count(tgt, 'social.user_badge_progress'), 0)
 
+    def badge_activity(self, db, key):
+        self.sql(db, f"""
+            INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id, entity_timestamp,
+                                             entity_pointers, local_timestamp, auth_chain)
+            VALUES ('0x' || repeat('b', 40), 'v3', 'scene', '{key}', now(), '{{}}', now(), '[]');
+            INSERT INTO social.client_events (key, source, sub_type, address, reported_at, received_at)
+            VALUES ('{key}', 'client', 'logged-in', '0x' || repeat('a', 40), now(), now());
+        """)
+
+    def badge_sales_ready(self, db, block=100, owned=True):
+        """The three Polygon log indexes published at `block`, and the collections index serving the catalogue
+        (`owned`) or the items mirror with a complete pass."""
+        self.sql(db, f"""
+            INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, fold_through,
+                                           folded_at, full_history, chain_id)
+            SELECT idx, 'matic', 0, {block}, {block}, {block}, timezone('UTC', now()), true, 137
+            FROM unnest(ARRAY['sales', 'trade_events', 'nft', 'collections']) idx;
+        """)
+        if owned:
+            self.sql(db, f"INSERT INTO shop.collection_projection (network, owned_at, projected_through) "
+                         f"VALUES ('matic', timezone('UTC', now()), {block});\n")
+        else:
+            self.sql(db, "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at) "
+                         "VALUES ('items', 'matic', '', timezone('UTC', now()));\n")
+
+    def badge_cutover(self, db, deployments, client_events, block, *extra):
+        script = migrate.SOURCES / 'badges' / 'cutover.sql'
+        return migrate.psql(self.url(db), f'\\i {migrate.psql_path(script)}\n', extra=(
+            '-v', f'deployments_position={deployments}', '-v', f'client_events_position={client_events}',
+            '-v', f'last_covered_block={block}', *extra))
+
+    def badge_cursors(self, db):
+        return self.sql(db, 'SELECT source, position, log_index FROM social.badge_cursors ORDER BY source;\n') \
+            .splitlines()
+
+    def test_when_capturing_and_seeding_the_badge_cutover_it_should_start_all_five_cursors_at_the_boundary(self):
+        db = self.catalyst_db('badge_cutover_seed')
+        for key in ('one', 'two'):
+            self.badge_activity(db, key)
+        positions = self.sql(db, f"\\i {migrate.psql_path(migrate.SOURCES / 'badges' / 'cutover_positions.sql')}\n")
+        deployments, client_events = re.search(r'^(\d+)\t(\d+)$', positions, re.M).groups()
+        self.badge_activity(db, 'after-the-stop')
+        self.badge_sales_ready(db, block=120)
+        self.badge_cutover(db, deployments, client_events, 95)
+        dep_id, seq = self.sql(db, "SELECT (SELECT id FROM content.deployments WHERE entity_id = 'two'), "
+                                   "(SELECT seq FROM social.client_events WHERE key = 'two');\n").strip().split('\t')
+        self.assertEqual((deployments, client_events), (dep_id, seq))
+        self.assertEqual(self.badge_cursors(db), [
+            f'client_events\t{seq}\t0', f'deployments\t{dep_id}\t0', 'sales:nft_event:matic\t95\t2147483647',
+            'sales:sale_event:matic\t95\t2147483647', 'sales:trade_event:matic\t95\t2147483647'])
+
+    def test_when_seeding_the_badge_cutover_under_the_items_mirror_it_should_need_a_complete_pass(self):
+        db = self.catalyst_db('badge_cutover_mirror')
+        self.badge_sales_ready(db, owned=False)
+        self.sql(db, "UPDATE shop.mirror_state SET last_complete_pass_at = NULL;\n")
+        with self.assertRaisesRegex(migrate.MigrationError, 'items mirror has no complete pass'):
+            self.badge_cutover(db, 0, 0, 90)
+        self.assertEqual(self.count(db, 'social.badge_cursors'), 0)
+        self.sql(db, "UPDATE shop.mirror_state SET last_complete_pass_at = timezone('UTC', now());\n")
+        self.badge_cutover(db, 0, 0, 90)
+        self.assertEqual(self.count(db, 'social.badge_cursors'), 5)
+
+    def test_when_the_sales_inputs_are_not_ready_the_badge_cutover_should_refuse_and_seed_nothing(self):
+        db = self.catalyst_db('badge_cutover_unready')
+        self.badge_activity(db, 'one')
+        cases = [
+            ("UPDATE shop.chain_cursor SET folded_at = timezone('UTC', now()) - interval '31 minutes' "
+             "WHERE indexer = 'trade_events'", 'trade_events'),
+            ("DELETE FROM shop.chain_cursor WHERE indexer = 'nft'", 'nft'),
+            ("UPDATE shop.chain_cursor SET folded_block = 90, fold_through = 90 WHERE indexer = 'sales'",
+             'sales'),
+            ("UPDATE shop.chain_cursor SET chain_id = 80002 WHERE indexer = 'sales'", 'sales'),
+            ("UPDATE shop.chain_cursor SET quarantined_at = now(), quarantine_reason = 'test' "
+             "WHERE indexer = 'trade_events'", 'trade_events'),
+            ("UPDATE shop.chain_cursor SET full_history = false WHERE indexer = 'nft'", 'nft'),
+            ("UPDATE shop.chain_cursor SET diverged_at = now() WHERE indexer = 'collections'", 'another branch'),
+            ("UPDATE shop.collection_projection SET projected_through = 99", 'does not stand at'),
+            ("UPDATE shop.collection_projection SET pending = 1", 'creation read'),
+            ("DELETE FROM shop.chain_cursor WHERE indexer = 'collections'", 'has no cursor'),
+            ("UPDATE shop.collection_projection SET owned_at = NULL", 'items mirror has no complete pass'),
+        ]
+        for change, refusal in cases:
+            with self.subTest(change=change):
+                self.sql(db, 'DELETE FROM shop.chain_cursor; DELETE FROM shop.collection_projection;\n')
+                self.badge_sales_ready(db, block=100)
+                self.sql(db, change + ';\n')
+                with self.assertRaisesRegex(migrate.MigrationError, refusal):
+                    self.badge_cutover(db, 1, 1, 95)
+                self.assertEqual(self.count(db, 'social.badge_cursors'), 0)
+        # A pass walking past the publication leaves it standing, as the sales job reads it.
+        self.sql(db, 'DELETE FROM shop.chain_cursor; DELETE FROM shop.collection_projection;\n')
+        self.badge_sales_ready(db, block=100)
+        self.sql(db, "UPDATE shop.chain_cursor SET last_block = 140;\n")
+        self.badge_cutover(db, 1, 1, 95)
+        self.assertEqual(self.count(db, 'social.badge_cursors'), 5)
+
+    def test_when_a_badge_cutover_position_is_missing_or_past_the_head_it_should_refuse(self):
+        db = self.catalyst_db('badge_cutover_inputs')
+        self.badge_activity(db, 'one')
+        self.badge_sales_ready(db)
+        with self.assertRaisesRegex(migrate.MigrationError, 'deployments_position 5 is past the last deployment'):
+            self.badge_cutover(db, 5, 1, 95)
+        with self.assertRaisesRegex(migrate.MigrationError, 'client_events_position 7 is past'):
+            self.badge_cutover(db, 1, 7, 95)
+        script = migrate.SOURCES / 'badges' / 'cutover.sql'
+        with self.assertRaisesRegex(migrate.MigrationError, 'pass -v last_covered_block'):
+            migrate.psql(self.url(db), f'\\i {migrate.psql_path(script)}\n',
+                         extra=('-v', 'deployments_position=1', '-v', 'client_events_position=1'))
+        self.assertEqual(self.count(db, 'social.badge_cursors'), 0)
+
+    def test_when_the_badge_cutover_runs_again_it_should_change_nothing_and_never_move_a_cursor_back(self):
+        db = self.catalyst_db('badge_cutover_again')
+        for key in ('one', 'two', 'three'):
+            self.badge_activity(db, key)
+        self.badge_sales_ready(db, block=100)
+        self.badge_cutover(db, 2, 2, 95)
+        seeded = self.badge_cursors(db)
+        stamps = self.sql(db, 'SELECT source, updated_at FROM social.badge_cursors ORDER BY source;\n')
+        self.badge_cutover(db, 2, 2, 95)
+        self.assertEqual(self.badge_cursors(db), seeded)
+        self.assertEqual(self.sql(db, 'SELECT source, updated_at FROM social.badge_cursors ORDER BY source;\n'),
+                         stamps)
+        # A processor ran past the boundary: the run refuses and writes nothing, not even the cursor behind its seed
+        # (a sales cursor inside the seed block is behind it).
+        self.sql(db, """UPDATE social.badge_cursors SET position = 3 WHERE source IN ('deployments', 'client_events');
+                        UPDATE social.badge_cursors SET position = 96, log_index = 0
+                        WHERE source IN ('sales:sale_event:matic', 'sales:trade_event:matic');
+                        UPDATE social.badge_cursors SET position = 95, log_index = 5
+                        WHERE source = 'sales:nft_event:matic';
+                        INSERT INTO social.badge_cursor_gaps (source, lo, hi, horizon, seen_at)
+                        VALUES ('deployments', 1, 1, 1, timezone('UTC', now()));""")
+        ahead = ['client_events\t3\t0', 'deployments\t3\t0', 'sales:nft_event:matic\t95\t5',
+                 'sales:sale_event:matic\t96\t0', 'sales:trade_event:matic\t96\t0']
+        with self.assertRaisesRegex(migrate.MigrationError, r'(?s)already ahead of their seed: '
+                                    r'client_events at \(3, 0\), seed \(2, 0\); deployments at \(3, 0\).*'
+                                    r'sales:sale_event:matic at \(96, 0\), seed \(95, 2147483647\)'):
+            self.badge_cutover(db, 2, 2, 95)
+        self.assertEqual(self.badge_cursors(db), ahead)
+        self.assertEqual(self.count(db, 'social.badge_cursor_gaps'), 1)
+        # allow_ahead=0 is not an override.
+        with self.assertRaisesRegex(migrate.MigrationError, 'already ahead of their seed'):
+            self.badge_cutover(db, 2, 2, 95, '-v', 'allow_ahead=0')
+        # With the override the cursors ahead stay, with a warning, and the one behind moves up to its seed.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.badge_cutover(db, 2, 2, 95, '-v', 'allow_ahead=1')
+        self.assertIn('keeping cursors ahead of their seed (allow_ahead)', err.getvalue())
+        self.assertNotIn('sales:nft_event:matic at', err.getvalue())
+        self.assertEqual(self.badge_cursors(db), [*ahead[:2], 'sales:nft_event:matic\t95\t2147483647', *ahead[3:]])
+        self.assertEqual(self.count(db, 'social.badge_cursor_gaps'), 1)
+        # A cursor behind the boundary (one a processor started at its head earlier) moves forward, and the gaps it
+        # held, all below the boundary, go with it.
+        self.sql(db, "UPDATE social.badge_cursors SET position = 1 WHERE source = 'deployments';\n")
+        self.badge_cutover(db, 2, 2, 95, '-v', 'allow_ahead=1')
+        self.assertIn('deployments\t2\t0', self.badge_cursors(db))
+        self.assertEqual(self.count(db, 'social.badge_cursor_gaps'), 0)
+
+    def test_when_a_badge_cutover_seed_is_rolled_back_it_should_seed_again_at_the_corrected_boundary(self):
+        db = self.catalyst_db('badge_cutover_rollback')
+        for key in ('one', 'two', 'three'):
+            self.badge_activity(db, key)
+        self.badge_sales_ready(db, block=100)
+        self.badge_cutover(db, 3, 3, 99)
+        self.sql(db, "INSERT INTO social.badge_cursor_gaps (source, lo, hi, horizon, seen_at) "
+                     "VALUES ('client_events', 2, 2, 1, timezone('UTC', now()));\n")
+        # A seed too late refuses a corrected, earlier one; the runbook's rollback deletes the cursors, and their gaps
+        # go with them.
+        with self.assertRaisesRegex(migrate.MigrationError, 'already ahead of their seed'):
+            self.badge_cutover(db, 2, 2, 95)
+        self.sql(db, "DELETE FROM social.badge_cursors WHERE source IN ('deployments', 'client_events', "
+                     "'sales:sale_event:matic', 'sales:trade_event:matic', 'sales:nft_event:matic');\n")
+        self.assertEqual(self.count(db, 'social.badge_cursor_gaps'), 0)
+        self.badge_cutover(db, 2, 2, 95)
+        self.assertEqual(self.badge_cursors(db), [
+            'client_events\t2\t0', 'deployments\t2\t0', 'sales:nft_event:matic\t95\t2147483647',
+            'sales:sale_event:matic\t95\t2147483647', 'sales:trade_event:matic\t95\t2147483647'])
+
     def test_when_mirroring_badge_art_it_should_copy_every_texture_the_catalog_names(self):
         _, tgt = self.badges_dbs()
         self.assertEqual(self.migrate('run', 'badges', '--step', 'catalog', sources_dir=migrate.SOURCES)[0], 0)
@@ -2305,6 +3487,13 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         code, out = self.migrate('blobs', 'badges', '--to', str(art), '--verify', sources_dir=migrate.SOURCES)
         self.assertEqual(code, 1, out)
         self.assertIn(f'{len(expected)} textures checked', out)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code, out = self.migrate('blobs', 'badges', '--to', str(art), '--from-dir', str(upstream),
+                                     sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 1, out)
+        self.assertIn('is missing', err.getvalue())
+        self.assertFalse(art.exists())
+        art.mkdir()
         code, out = self.migrate('blobs', 'badges', '--to', str(art), '--from-dir', str(upstream),
                                  sources_dir=migrate.SOURCES)
         self.assertEqual(code, 1, out)

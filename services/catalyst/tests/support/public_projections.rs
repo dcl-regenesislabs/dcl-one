@@ -138,6 +138,7 @@ impl Projection {
             feature_flags: String::new(),
             registry: String::new(),
             ab_cdn: String::new(),
+            satellite_maps: String::new(),
         };
         let mut settings = catalyst::explore::api::Settings::for_tests(sources);
         settings.mirrors_enabled = false;

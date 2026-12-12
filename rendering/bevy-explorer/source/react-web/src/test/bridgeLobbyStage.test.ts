@@ -39,12 +39,27 @@ const ecs = vi.hoisted(() => {
     CameraLayers: component('CameraLayers'),
     Material: { setPbrMaterial: () => undefined },
     MeshRenderer: { setCylinder: () => undefined },
+    PostProcessing: component('PostProcessing'),
     PrimaryPointerInfo: component('PrimaryPointerInfo'),
     TextureCamera: component('TextureCamera'),
+    Tonemapping: { TONEMAP_DEFAULT: 0, TONEMAP_NONE: 1, TONEMAP_ACES: 2 },
     Transform: component('Transform')
   }
-  const reset = (): void => stores.forEach((s) => s.clear())
-  return { stores, module, reset }
+  // what each camera carried as PostProcessing when its TextureCamera was created
+  const effectsAtCamera: unknown[] = []
+  const camera = module.TextureCamera
+  module.TextureCamera = {
+    ...camera,
+    create: (e: number, value?: Record_) => {
+      effectsAtCamera.push(stores.get('PostProcessing')!.get(e))
+      return camera.create(e, value)
+    }
+  }
+  const reset = (): void => {
+    stores.forEach((s) => s.clear())
+    effectsAtCamera.length = 0
+  }
+  return { stores, module, reset, effectsAtCamera }
 })
 
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/ecs.js', () => ecs.module)
@@ -155,6 +170,13 @@ describe('the lobby stage and the looks on offer', () => {
     await settled()
     fresh.report()
     expect(fresh.shown()).toEqual(['holidays-2026'])
+  })
+
+  it('asks for no image effects on the lobby camera, set before the camera is', async () => {
+    const h = await openLobby(async () => ['holidays-2026'])
+    await settled()
+    h.report()
+    expect(ecs.effectsAtCamera).toEqual([{ tonemapping: 1 }])
   })
 
   it('goes back to the default look when the page clears its choice', async () => {

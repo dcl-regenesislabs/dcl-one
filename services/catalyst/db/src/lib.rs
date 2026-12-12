@@ -1,5 +1,7 @@
 pub mod read_scope;
 pub mod schema_migrate;
+#[cfg(test)]
+mod test_logs;
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -180,6 +182,16 @@ pub async fn connect_pool(url: &str, settings: &PoolSettings) -> Result<PgPool, 
         .connect_with(connect_opts)
         .await
         .map_err(PoolError::Connect)
+}
+
+/// Whether `pool`'s sessions start read-only (`transaction_read_only`): a hot
+/// standby, or `default_transaction_read_only` set in the URL, the role or the
+/// database.
+pub async fn sessions_read_only(pool: &PgPool) -> sqlx::Result<bool> {
+    let setting: String = sqlx::query_scalar("SELECT current_setting('transaction_read_only')")
+        .fetch_one(pool)
+        .await?;
+    Ok(setting == "on")
 }
 
 /// Refuses a new connection when `meta.schema` no longer matches the stamp
@@ -1203,6 +1215,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pool_whose_sessions_start_read_only_is_told() {
+        let Ok(base) = std::env::var("CATALYST_TEST_DATABASE_URL") else {
+            return;
+        };
+        let settings = PoolSettings {
+            max_connections: 1,
+            ..Default::default()
+        };
+        let writable = connect_pool(&base, &settings).await.unwrap();
+        assert!(!sessions_read_only(&writable).await.unwrap());
+        writable.close().await;
+        let mut url = url::Url::parse(&base).unwrap();
+        url.query_pairs_mut()
+            .append_pair("options", "-c default_transaction_read_only=on");
+        let read_only = connect_pool(url.as_str(), &settings).await.unwrap();
+        assert!(sessions_read_only(&read_only).await.unwrap());
+        read_only.close().await;
+    }
+
+    #[tokio::test]
     async fn isolated_pools_do_not_share_facts() {
         let Some(first) = scratch::isolated_pool(1).await else {
             return;
@@ -1654,6 +1686,114 @@ mod tests {
             .await
             .unwrap();
         admin.close().await;
+    }
+
+    #[tokio::test]
+    async fn onboarding_retirement_preserves_progress_until_explicit_release() {
+        let Some(pool) = scratch::isolated_pool(1).await else {
+            return;
+        };
+        let present = "SELECT to_regclass('explore_api.onboarding_checkpoints') IS NOT NULL";
+        assert!(
+            !sqlx::query_scalar::<_, bool>(present)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            "fresh databases have no checkpoint storage"
+        );
+        sqlx::raw_sql(include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/services/catalyst/tests/fixtures/schema/onboarding-checkpoints.sql"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(r#"INSERT INTO explore_api.onboarding_checkpoints(user_id,checkpoint,email,wallet,reached_at,metadata) VALUES('user@example.com',7,'user@example.com','0x0000000000000000000000000000000000000001',now(),'{"fixture":true}'); DELETE FROM meta.schema_steps WHERE step = '0131_onboarding_checkpoints_retired';"#)
+            .execute(&pool).await.unwrap();
+        let snapshot = "SELECT row_to_json(c)::text FROM explore_api.onboarding_checkpoints c";
+        let before: String = sqlx::query_scalar(snapshot).fetch_one(&pool).await.unwrap();
+        let release = include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/schemas/releases/onboarding-checkpoints-retired.sql"
+        ))
+        .replace("\\set ON_ERROR_STOP on\n", "");
+        let mut connection = pool.acquire().await.unwrap();
+        let refused = sqlx::raw_sql(sqlx::AssertSqlSafe(release.clone()))
+            .execute(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("migrate"));
+        sqlx::query("ROLLBACK")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        drop(connection);
+        schema_migrate::migrate(&pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(snapshot)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            before,
+            "additive migration preserves every checkpoint field"
+        );
+        let mut connection = pool.acquire().await.unwrap();
+        let refused = sqlx::raw_sql(sqlx::AssertSqlSafe(release.clone()))
+            .execute(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("onboarding_writers_stopped"));
+        sqlx::query("ROLLBACK")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(snapshot)
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap(),
+            before
+        );
+        sqlx::query("SET catalyst.onboarding_writers_stopped = 'on'")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(release.clone()))
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+            assert!(
+                !sqlx::query_scalar::<_, bool>(present)
+                    .fetch_one(&mut *connection)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT to_regclass('social.client_events') IS NOT NULL")
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap(),
+            "ordinary event storage survives"
+        );
+        drop(connection);
+        assert!(
+            schema_migrate::migrate(&pool, SCHEMA_SQL, MIGRATIONS_SQL)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !sqlx::query_scalar::<_, bool>(present)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            "migration never recreates retired checkpoint storage"
+        );
+        pool.close().await;
     }
 
     #[test]

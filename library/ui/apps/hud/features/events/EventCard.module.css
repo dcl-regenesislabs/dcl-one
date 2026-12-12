@@ -188,18 +188,13 @@
   align-items: stretch;
 }
 .actionsSmall {
+  align-items: center;
   gap: 8px;
   height: 36px;
 }
 .actionsLarge {
   gap: 8px;
-  height: 46px;
-}
-.actionSmall {
-  width: 36px;
-}
-.actionLarge {
-  width: 46px;
+  height: 48px; /* the toggle icon buttons' lg square, so REMIND ME and JUMP IN stretch to it */
 }
 .remindWide {
   flex: 1;

@@ -4,6 +4,7 @@ import {
   type ShopCardLinkComponent
 } from '../../components/ShopCard/ShopCard'
 import { GeneralMapPin } from '../../foundations/icons/general'
+import { ShopLandAerial, type ShopLandAerialShot } from './ShopLandAerial'
 import styles from './ShopPropertyCards.module.css'
 
 /** The design system's shop/land icon (LAND: a road), drawn in the text colour. */
@@ -17,7 +18,8 @@ function LandGlyph() {
 
 /**
  * A LAND on the design system's shop-card (type=land): its map under the pin flap, the name, its network, the
- * coordinates (or the estate's size) and the LAND chip, and its price in MANA.
+ * coordinates (or the estate's size) and the LAND chip, and its price in MANA. Hovered or focused (state=hover), a LAND
+ * on sale shows BUY in place of that row, and with `aerial` a drone shot of the LAND over the map (`ShopLandAerial`).
  */
 export function ShopLandCard({
   name,
@@ -30,7 +32,8 @@ export function ShopLandCard({
   sale,
   rent,
   location,
-  kind = 'parcel'
+  kind = 'parcel',
+  aerial
 }: {
   name: string
   href: string
@@ -44,7 +47,10 @@ export function ShopLandCard({
   /** A parcel's coordinates (drawn with a pin) or an estate's size. */
   location?: string
   kind?: 'parcel' | 'estate'
+  /** The drone shot shown on hover; the host plans it from the satellite tiles. */
+  aerial?: ShopLandAerialShot
 }) {
+  const Anchor = linkComponent ?? 'a'
   const rentalPrice =
     rent === undefined ? undefined : (
       <span>
@@ -63,14 +69,17 @@ export function ShopLandCard({
       data-testid="land-card"
       artwork={
         image ? (
-          <img
-            className={styles.map}
-            src={image}
-            alt=""
-            loading={position !== undefined && position < 6 ? 'eager' : 'lazy'}
-            decoding="async"
-            fetchPriority={position !== undefined && position < 3 ? 'high' : undefined}
-          />
+          <>
+            <img
+              className={styles.map}
+              src={image}
+              alt=""
+              loading={position !== undefined && position < 6 ? 'eager' : 'lazy'}
+              decoding="async"
+              fetchPriority={position !== undefined && position < 3 ? 'high' : undefined}
+            />
+            {aerial ? <ShopLandAerial shot={aerial} /> : null}
+          </>
         ) : undefined
       }
       mediaBadges={rent !== undefined && <span className={styles.rental}>Listed for rent</span>}
@@ -97,6 +106,16 @@ export function ShopLandCard({
         )
       }
       footer={sale !== undefined ? rentalPrice : undefined}
+      actions={
+        sale !== undefined ? (
+          // the design's primary md button, on a link to the LAND's page through the host's link component, as the
+          // card's own link is (Button renders only a plain anchor); out of the tab order and the accessibility tree,
+          // since the card's link is the one announced
+          <Anchor href={href} className={styles.buy} tabIndex={-1} aria-hidden="true" data-testid="land-card-buy">
+            BUY
+          </Anchor>
+        ) : undefined
+      }
     />
   )
 }

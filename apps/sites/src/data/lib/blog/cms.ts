@@ -183,6 +183,18 @@ export function createBlogCms(base: string) {
     return { posts, total: list.total, assets: resolved, categories };
   };
 
+  const resolve = async (entry: CmsEntry): Promise<{ post: BlogCmsPost; assets: Map<string, BlogImage | null>; categoryKnown: boolean } | null> => {
+    const embedded = bodyAssetIds((entry.fields?.body ?? null) as BlogCmsPost["body"]);
+    const page = await mapPage({ items: [entry], total: 1 }, embedded);
+    const post = page.posts[0];
+    if (!post) return null;
+    return {
+      post,
+      assets: new Map(embedded.map((id) => [id, page.assets.get(id) ?? null])),
+      categoryKnown: page.categories.has(linkId(entry.fields?.category)),
+    };
+  };
+
   const listPage = ttlMemo({
     ttlMs: MEMO_TTL_MS,
     staleMs: LIST_STALE_MS,
@@ -260,16 +272,14 @@ export function createBlogCms(base: string) {
           categoriesMemo.forget(base);
         }
       }
-      const embedded = bodyAssetIds((entry.fields?.body ?? null) as BlogCmsPost["body"]);
-      const page = await mapPage({ items: [entry], total: 1 }, embedded);
-      const post = page.posts[0];
-      if (!post) return null;
-      return {
-        post,
-        assets: new Map(embedded.map((id) => [id, page.assets.get(id) ?? null])),
-        categoryKnown: page.categories.has(categoryId),
-      };
+      return resolve(entry);
     },
+
+    /**
+     * An entry read elsewhere (the CMS preview API's draft) resolved as `post` resolves one: its
+     * category, author and pictures from this CMS's published lookups. Null without a slug or title.
+     */
+    resolve,
   };
 }
 

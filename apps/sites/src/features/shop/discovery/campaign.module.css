@@ -1,0 +1,8 @@
+/* The campaign page's banner spans the window, as the hero of a campaign does on the web Shop, its action on the edge
+   of the items' 1760px column below it. */
+.campaign {
+  width: 100cqw;
+  margin-inline: calc(50% - 50cqw);
+  margin-bottom: var(--dcl-space-32);
+  --campaign-banner-inset: calc(max(0px, (100% - 1760px) / 2) + var(--shop-gutter, 54px));
+}

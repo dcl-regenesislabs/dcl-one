@@ -83,7 +83,8 @@ pub(crate) async fn user_credits_body(
         .await?;
     let spendable = Credits::spendable_on(&mut *tx, wallet).await?;
     let held = Credits::held_on(&mut *tx, wallet).await?;
-    let mut response = user_credits_response(spendable.spendable_cents(), held);
+    let mut response =
+        user_credits_response(spendable.spendable_cents(), held, state.card_purchases());
     let (credits, total, _) =
         crate::credits::goals::user_credits_on(&mut tx, wallet, status).await?;
     response.credits = credits;
@@ -104,7 +105,11 @@ pub(crate) async fn user_credits_body(
     Ok(response)
 }
 
-fn user_credits_response(spendable_cents: i64, held: Option<HeldOut>) -> UserCreditsResponse {
+fn user_credits_response(
+    spendable_cents: i64,
+    held: Option<HeldOut>,
+    card_purchases: crate::market::features::CardAccess,
+) -> UserCreditsResponse {
     let cents = UsdCents::new(spendable_cents);
     UserCreditsResponse {
         message: None,
@@ -121,6 +126,7 @@ fn user_credits_response(spendable_cents: i64, held: Option<HeldOut>) -> UserCre
             credits: cents.credits_floor(),
             held,
         },
+        card_purchases,
     }
 }
 
@@ -211,14 +217,21 @@ mod tests {
 
     #[test]
     fn user_credits_wire_shape_matches_upstream_client_dto() {
-        let v = serde_json::to_value(user_credits_response(125, None)).unwrap();
+        let v = serde_json::to_value(user_credits_response(
+            125,
+            None,
+            crate::market::features::CardAccess::Open,
+        ))
+        .unwrap();
+        // `cardPurchases` is this node's own field beside the upstream shape, which a client reading only that ignores.
         assert_eq!(
             v,
             json!({
                 "credits": [],
                 "totalCredits": 0,
                 "totals": { "expiring": 0, "nonExpiring": 0 },
-                "usd": { "balanceCents": 125, "credits": 12 }
+                "usd": { "balanceCents": 125, "credits": 12 },
+                "cardPurchases": "open"
             })
         );
         let held = HeldOut {
@@ -227,7 +240,12 @@ mod tests {
             releases_at_seconds: Some(1_800_000_060),
             purchases: Vec::new(),
         };
-        let v = serde_json::to_value(user_credits_response(1234, Some(held))).unwrap();
+        let v = serde_json::to_value(user_credits_response(
+            1234,
+            Some(held),
+            crate::market::features::CardAccess::Open,
+        ))
+        .unwrap();
         assert_eq!(v["usd"]["balanceCents"], 1234);
         assert_eq!(v["usd"]["credits"], 123);
         assert_eq!(
@@ -238,7 +256,12 @@ mod tests {
 
     #[test]
     fn user_credits_zero_state_for_unknown_wallet() {
-        let v = serde_json::to_value(user_credits_response(0, None)).unwrap();
+        let v = serde_json::to_value(user_credits_response(
+            0,
+            None,
+            crate::market::features::CardAccess::Open,
+        ))
+        .unwrap();
         assert_eq!(v["totalCredits"], 0);
         assert_eq!(v["usd"]["credits"], 0);
         assert_eq!(v["usd"]["balanceCents"], 0);

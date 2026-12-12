@@ -231,6 +231,8 @@ export function Tooltip({
   const open = !!portalBody && !disabled && (controlled ? openProp : openState)
 
   const hovered = useRef(false)
+  // Keyboard focus asked for the tip, and it has not been dismissed or left since.
+  const focusHeld = useRef(false)
   const previousDisabled = useRef(disabled)
   const wanted = useRef(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -255,6 +257,7 @@ export function Tooltip({
     (next: boolean) => {
       clearTimeout(closeTimer.current)
       clearTimeout(openTimer.current)
+      if (!next) focusHeld.current = false
       if (wanted.current === next || (next && disabled)) return
       wanted.current = next
       if (!controlled) setOpen(next)
@@ -279,6 +282,11 @@ export function Tooltip({
   }, [disabled, enter])
   const leave = useCallback(() => {
     hovered.current = false
+    // A tip that keyboard focus asked for stays while that focus remains, as `:focus-within` kept it.
+    if (focusHeld.current) {
+      clearTimeout(openTimer.current)
+      return
+    }
     if (!interactive) return request(false)
     clearTimeout(closeTimer.current)
     clearTimeout(openTimer.current)
@@ -290,8 +298,10 @@ export function Tooltip({
         target instanceof Element &&
         target.matches(':focus-visible') &&
         !document.pointerLockElement
-      )
+      ) {
         request(true)
+        focusHeld.current = true
+      }
     },
     [request]
   )

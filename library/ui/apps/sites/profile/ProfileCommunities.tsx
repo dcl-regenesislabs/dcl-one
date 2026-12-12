@@ -1,7 +1,14 @@
-import { Button, CommunityCard, CopyFeedback, JumpInCTA, Spinner, Tag } from '../../../index'
+import {
+  Button,
+  CommunityCard,
+  CopyFeedback,
+  EmptyState,
+  JumpInCTA,
+  Spinner,
+  Tag
+} from '../../../index'
 import { GeneralCheck, GeneralCopy, NavbarCommunities } from '../../../foundations/icons'
 
-import { EmptyMessage } from './EmptyMessage'
 import styles from './ProfileCommunities.module.css'
 
 const OWNER_EMPTY_TITLE = 'No communities yet'
@@ -118,11 +125,13 @@ export function ProfileCommunities({
         </div>
       ) : null}
       {empty && own ? (
-        <EmptyMessage
-          icon={<NavbarCommunities size={56} />}
+        <EmptyState
+          size="lg"
+          iconWash
+          icon={<NavbarCommunities size={48} />}
           title={OWNER_EMPTY_TITLE}
           subtitle="Jump into Decentraland and join the community that better aligns with you. You can also create your own!"
-          action={<JumpInCTA href={exploreHref} size="md" label="Explore communities" />}
+          actions={<JumpInCTA href={exploreHref} size="lg" label="Explore communities" />}
         />
       ) : null}
       {communities?.length ? (

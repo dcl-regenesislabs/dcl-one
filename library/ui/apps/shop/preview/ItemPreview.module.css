@@ -35,6 +35,45 @@
   top: 14%;
   left: 14%;
   z-index: 1;
+  /* a picture over the preview: the pointer reaches the preview under it (once shown) */
+  pointer-events: none;
+}
+/* While the 3D preview loads: the thumbnail a size smaller and raised, the spinner and its line under it. */
+.thumb[data-pending] {
+  top: 16%;
+  left: 25%;
+  width: 50%;
+  height: 50%;
+}
+.pending {
+  position: absolute;
+  top: 70%;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  /* Over the preview's own background (the Shop's blue, brightest at its centre), so text/primary with a soft shadow:
+     text/secondary read at 1.6:1 there. */
+  color: var(--dcl-text-primary);
+  text-shadow: 0 1px 2px var(--dcl-transparencies-black-40);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.5;
+}
+/* The preview's own element, laid out as if it were the root's child. */
+.stage {
+  display: contents;
+}
+/* The preview stays hidden while it loads (the thumbnail stands in) and shows at once when drawn, as the thumbnail
+   goes: no fade (PreviewFrame's own included), which would leave the box empty between the two. PreviewSurface sets
+   data-hidden. */
+.root[data-overlay] :is(iframe, canvas) {
+  transition: none;
+}
+.root[data-hidden] :is(iframe, canvas) {
+  opacity: 0;
 }
 .loading,
 .note {
@@ -93,46 +132,12 @@
   }
 }
 
+/* Figma pdp-preview: the view switch 16px in from the top right corner at every width. */
 .toggle {
   position: absolute;
   top: var(--dcl-space-16);
-  left: var(--dcl-space-16);
+  right: var(--dcl-space-16);
   z-index: 2;
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid #e6e4ea;
-  border-radius: 999px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
-}
-.toggle button {
-  display: inline-flex;
-  align-items: center;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  padding: 6px var(--dcl-space-16);
-  border-radius: 999px;
-  font: inherit;
-  font-weight: 600;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--dcl-neutrals-cloudy-sky);
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
-}
-.toggle button[data-active] {
-  background: var(--dcl-neutrals-shadow);
-  color: var(--dcl-neutrals-white);
-}
-.toggle button:not([data-active]):hover {
-  color: var(--dcl-neutrals-shadow);
-}
-.toggleIco {
-  display: none;
 }
 
 .playbar {
@@ -190,34 +195,3 @@
   box-shadow: 0 1px 3px rgba(22, 21, 24, 0.3);
 }
 
-@media (max-width: 900px) {
-  .toggle {
-    top: auto;
-    left: auto;
-    right: var(--dcl-space-12);
-    bottom: var(--dcl-space-12);
-    gap: 0;
-    padding: 0;
-    background: transparent;
-    border: 0;
-    box-shadow: 0 1px 4px rgba(22, 21, 24, 0.18);
-    overflow: hidden;
-  }
-  .toggle button {
-    padding: 6px var(--dcl-space-12);
-    border-radius: 0;
-    background: var(--dcl-neutrals-white);
-    color: #242129;
-  }
-  .toggle button[data-active] {
-    background: var(--dcl-neutrals-shadow);
-    color: var(--dcl-neutrals-white);
-  }
-  .toggleLabel {
-    display: none;
-  }
-  .toggleIco {
-    display: block;
-    line-height: 0;
-  }
-}

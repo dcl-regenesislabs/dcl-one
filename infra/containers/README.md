@@ -15,9 +15,24 @@ are external. Explorer images: pipeline.
 | `image-scene-insights` (`foundation-scene-insights:nix`) | `catalyst-scene-insights`: the creator read API over the scene telemetry store (5000; `/health/live`, `/health/ready` on 5001) | none |
 
 - Set the same `NATS_URL` on every API replica. A deployment running one brokerless `catalyst serve` must explicitly set `SERVE_STANDALONE=true` before starting the image. This setting accepts lowercase `true` or `false` and defaults to `false` when omitted.
+
 - Stop the old primary before starting its replacement. Once the new primary is running, an API replica can take over four cleanup jobs with `COMMS_CLEANUP_STANDBY=true`. All serving replicas are eligible for the separate SQL-only `comms-webhook-compaction` lease. It requires a session-affine PostgreSQL connection even on a plain API replica. With leases disabled, compaction runs locally on each replica. Disable the standby before rolling back the primary. See [standby requirements and rollout](../../docs/adr/2026-12-02-comms-cleanup-standby.md).
+- An API replica with `FLEET_JOBS_STANDBY=true` contends for every fleet job lease, so the jobs keep running while the primary is down. It serves no `/ws` and is not a second primary. Give it the primary's settings, key files and storage mounts, and run both on one build: stop the standby, replace the primary, start the standby. See [fleet-jobs standby](../../docs/adr/2026-12-11-fleet-jobs-standby.md).
+- `CONNECTOR_ROLE_LEASED=true` (default false) puts the primary's connector role under a job lease: a lost lease session closes every `/ws` socket until the primary has the lease again. It does not allow a second primary. See [the connector role under a lease](../../docs/adr/2026-12-11-connector-role-lease.md).
 - Probe each API replica at `GET /health` for readiness. HTTP 503 means a required replica check failed. The JSON body also reports shared dependencies for alerting. See [Catalyst API readiness](../../docs/adr/2026-11-24-serve-readiness.md).
 - Run API, indexer, Pulse and migrations from one `apis` digest; domain crates are not separate services.
+- Translation has no built-in upstream under any posture. An operator sets
+  `TRANSLATE_BACKEND_URL` to a standalone translation engine's base address,
+  without `/translate`; an empty `TRANSLATE_BACKEND` selects HTTP when that URL is set.
+  `/autotranslate-server/translate` keeps its local cache and forwards uncached
+  text to that service's `/translate` endpoint. Translation stays disabled unless
+  an operator configures an engine. Isolated postures still restrict the engine
+  to a local service or this node's own host.
+  The upstream must be the standalone translation service or a LibreTranslate instance,
+  never this node's own hostname. Change the upstream before any DNS cutover that
+  points `autotranslate-server.decentraland.org` at this node, to avoid forwarding loops.
+  The service must be reachable over HTTPS. Explicit environment values override
+  posture defaults; set `TRANSLATE_BACKEND=disabled` to turn translation off (HTTP 503).
 - PostgreSQL connections from the `apis` image (the message router included) use TLS whenever the
   server offers it, without checking its certificate, and fail if that handshake fails. This
   default (`prefer`) only stops passive eavesdropping: an on-path attacker can refuse TLS.
@@ -72,12 +87,30 @@ are external. Explorer images: pipeline.
 - Profile pictures are drawn by `catalyst profile-images`, a process beside `serve`
   ([decision](../../docs/adr/2026-12-01-profile-image-worker.md)). The APIs image does not carry its
   renderer, the Explorer's `avatar_render`; the profile-images image does (`.#image-profile-images`,
-  `infra/containers/profile-images.nix`, AMD64 and ARM64): the same `catalyst`, the renderer and its
+  `infra/containers/profile-images.nix`, which Nix builds on AMD64 and ARM64): the same `catalyst`, the renderer and its
   scene sidecar built by `infra/packages/avatar-render.nix`, and Mesa's software Vulkan driver, lavapipe,
-  so it needs no GPU. Run it from the same commit as the APIs image. It sets
+  so it needs no GPU. Run it from the same commit as the APIs image. `profile-images-images.yml` builds
+  it for linux/arm64 alone and publishes it to `QUAY_PROFILE_IMAGES_REPOSITORY`. On `main` it runs for
+  every commit that changes its `catalyst`, its renderer's Nix inputs or the image. A push replaces a run
+  still pending, as in the other image workflows, so a commit can end with no build: pair the image with
+  an APIs commit by the newest build at or before it only after checking that no later commit's run was
+  cancelled or failed. A change to the Explorer's own files alone (its Rust source, vendored crates and
+  scene runtime) or to build tooling alone reaches the image with the next such commit: the pairing is
+  about the `catalyst`, and the renderer may trail its commit. Its smoke test runs `profile-images --help`
+  and draws a base avatar in the image with a read-only root and two CPUs, up to three attempts. It caches
+  the renderer and the renderer's third-party crates (`.#avatar-render.deps`) by their derivations, and
+  reuses the APIs image's compiled `catalyst` and its dependencies from `apis-sites-images.yml`'s caches,
+  so an Explorer source change recompiles only the Explorer's own crates. While it compiles the renderer,
+  a `catalyst` that no APIs entry holds compiles in a second job, on a runner of its own, and reaches the
+  image as an artifact of the run. Pull requests build it when its packaging changes. It sets
   `PROFILE_IMAGES_AVATAR_RENDER_BIN`, `PROFILE_IMAGES_RENDER_BATCH=1`, `STORAGE_ROOT_FOLDER=/data/content`
   and `PROFILE_IMAGES_CACHE_DIR=/tmp/profile-images` (the renderer's scratch and downloaded wearables), so
-  mount `serve`'s blob volume at `/data` and a writable `/tmp`. Its entrypoint is `tini`, which runs
+  the worker must see the tree `serve` reads, and needs a writable `/tmp`. Where one volume holds `/data`, mount
+  `serve`'s blob volume there. Where `/data` is a per-pod volume, as in the Kubernetes deployment, mount the shared
+  content volume at `/data/content/contents` as `serve` does, and keep `/data` writable for the worker's home
+  directory and the store's other trees. That volume is `ReadWriteMany` (Amazon S3 Files, in the
+  [node volume layout](../../docs/adr/2026-11-24-node-volume-layout.md)), so a worker on any node stores what `serve`
+  on another reads. Its entrypoint is `tini`, which runs
   `catalyst` and reaps the renderer's script sidecar: the renderer does not wait for it, so each run would
   otherwise leave a zombie under `catalyst`. Its home directory is `/data`, as the APIs
   image's, and Mesa's shader cache defaults to a folder under the home directory, so the image sets
@@ -85,10 +118,12 @@ are external. Explorer images: pipeline.
   `schema`) and the content URL settings `serve` has. lavapipe starts one thread per processor of the
   host, not of the container: set `LP_NUM_THREADS` to the container's CPU limit, in Kubernetes
   `valueFrom.resourceFieldRef: {resource: limits.cpu}`, which rounds up to whole CPUs. Its listener,
-  `PROFILE_IMAGES_METRICS_BIND` (`127.0.0.1:5009`), answers `/metrics` and its health checks: `/health`
-  and `/health/live` while the process is up, and `/health/ready` with 200 once the worker has reached
-  the database and 503 with the reason before that, while the database is unreachable and after a
-  renderer that could not start. A probe or a scraper outside the pod cannot reach a loopback address:
+  `PROFILE_IMAGES_METRICS_BIND` (`127.0.0.1:5009`), answers `/metrics` and its health check, `/health`:
+  200 once the worker has reached the database and 503 with the reason before that, while the database
+  is unreachable and after a renderer that could not start. Probe `/health` for readiness. It is not a
+  restart signal: a worker that cannot reach the database answers 503, and restarting it does not mend
+  the database. `/health/ready` gives the same answer and `/health/live` answers 200 while the process
+  is up, for probes already set on those paths. A probe or a scraper outside the pod cannot reach a loopback address:
   set the bind to the pod's (`0.0.0.0:5009`), as for Pulse and the message router, and restrict access
   to that port. Set
   `PROFILE_IMAGES_RENDER_ENABLED=true` on `serve` only where such a worker runs: `serve` then queues a
@@ -107,7 +142,14 @@ are external. Explorer images: pipeline.
   `PROFILE_IMAGES_RENDER_ENABLED`: a reader waits 25 s at most, and deployments stop queuing jobs once no
   worker was seen for seven days. `tooling/profile-images-smoke.py` runs `serve` and this image that way,
   on one PostgreSQL and one blob volume, and draws two real profiles through `serve`'s route: one queued by
-  its deployment, one by its reader (the ARM run of `profile-images-benchmark.yml`).
+  its deployment, one by its reader (the ARM run of `profile-images-benchmark.yml`; the label
+  `profile-images-image-arm64` runs that check without the benchmark).
+  With `PROFILE_IMAGES_ORIGIN_URL` set (the mirror posture's), the worker draws only the profiles deployed
+  on its node: it asks the peers sync takes profiles from for each entity first and leaves the ones they hold to
+  the origin, so it needs to reach those peers too, and to see sync's settings as `serve` sees them:
+  `SYNC_ENABLED` and `READ_THROUGH_ENABLED` (with both off it asks no peer), `SYNC_SOURCE`, `SYNC_FROM_DAO`
+  with `ETH_RPC_URL` and `ETH_NETWORK` (the DAO catalyst list), and `PUBLIC_URL` and `CONTENT_URL` (on a
+  node in that list, without them it would ask itself and draw nothing).
   On a host without a GPU set `PROFILE_IMAGES_RENDER_BATCH=1`: measured under software Vulkan, one avatar to
   a run draws a backlog 2.4 to 3.6 times faster than the default runs of eight.
   On a stop signal the worker lets its renderer finish for 20 s and then gives its jobs back, so
@@ -244,6 +286,7 @@ holds at once:
 | --- | --- |
 | `catalyst serve`, primary (`FLEET_JOBS_ENABLED=true`) | `PG_POOL_SIZE` (60) + 4, plus the sync pool with `SYNC_ENABLED=true`: `SYNC_PG_POOL_SIZE`, or a third of `PG_POOL_SIZE` between 2 and 16 |
 | `catalyst serve`, API replica (`FLEET_JOBS_ENABLED=false`) | `PG_POOL_SIZE` + 4; it never holds the `sync` lease, so it opens no sync pool |
+| `catalyst serve`, fleet-jobs standby (`FLEET_JOBS_STANDBY=true`) | As the primary: it can hold the `sync` lease |
 | `catalyst index` | `PG_POOL_SIZE` + 4 |
 | `catalyst pulse` with a deployment audience | 2 |
 | `catalyst-message-router`, each replica | `MESSAGE_ROUTER_DB_MAX_CONNECTIONS` (4) |
@@ -794,3 +837,65 @@ These are release preconditions, not evidence that a deployment has met them.
 After new stamps are written, rollback requires an image that supports selected
 identities or a forward fix. Starting an older incompatible reader is unsupported; clearing
 assignment or cleanup rows is not a rollback procedure.
+
+### Genesis City satellite images
+
+The satellite publisher watches one authoritative Catalyst's active scene snapshot, including changes synced from other nodes. Run one supervised publisher per map origin. It stores versioned JPEG tiles and replaces the manifest after a complete section is ready. Mount its publication directory **read-only** on each serving Catalyst and set `SATELLITE_MAPS_PUBLISHED_DIR` to that mount. Catalyst overlays published sections on `SATELLITE_MAPS_UPSTREAM_URL` for gradual rollout. The Unity client continues to use its existing KTX2 source.
+
+Build the capture image on an Ubuntu 22.04 Linux builder configured for native Explorer builds and the scene runtime. Both executables must come from the same checkout. The build script honors the configured Cargo output directory. The image includes a software Vulkan driver and can also use an assigned render device. Batches with scenes require a Linux host with Landlock ABI 3 or newer and seccomp. The sidecar applies confinement before compiling the interpreter and reports readiness only after compilation succeeds.
+
+```sh
+python3 apps/bevy-explorer/build-satellite-capture.py
+docker build -f apps/bevy-explorer/Dockerfile.satellite -t satellite-capture apps/bevy-explorer
+export CAPTURE_IMAGE="$(docker image inspect --format '{{.Id}}' satellite-capture)"
+```
+
+The Satellite map publisher workflow checks the Linux package on same-repository pull requests that touch the publisher, capture binary, package or fixture, on matching pushes to main and on manual runs. It builds the shipping image and renders the fixture through the publisher's Docker launcher. Check the uploaded logs and tiles for repeatability, viewer attachments, seam updates and missing content before enabling a worker on a shared realm.
+
+Install Python 3.11 or newer and Pillow in the publisher service’s Python environment. Create a dedicated publication directory owned by the service account and readable by the Catalyst account. The supplied unit uses umask 0022 for published JPEGs. The publisher restricts its private staging directory to its own account. Supply an immutable image reference available to its Docker daemon. Keep operator credentials, the Docker socket and the publication directory outside capture containers. The publisher mounts only the job and its output scratch space into each capture. Use the same writable filesystem for the publication directory across restarts, with advisory locking and atomic rename.
+
+Use a dedicated [isolated Docker bridge](https://docs.docker.com/engine/network/port-publishing/#gateway-modes). Only attach the capture containers and read-only reverse proxies for the configured realm and content origins. Configure each proxy with a fixed upstream, allow only the required read paths and reject arbitrary destinations, redirects to other origins and CONNECT. Use network aliases and TLS certificates matching the configured names. The publisher itself must still reach the authoritative node from the host. A regular internal bridge exposes the host gateway. The launcher checks the bridge settings and uses its immutable network ID.
+
+```sh
+export CAPTURE_NETWORK=satellite-assets
+docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$CAPTURE_NETWORK"
+# Connect the read-only proxies with their origin aliases before running the publisher.
+```
+
+For a native launcher (`--capture`), isolate the process in a network namespace that allows only those two read-only endpoints. Deny host services, metadata, link-local addresses and other private or public destinations. The native launcher is for trusted operators who supply this confinement. The renderer rejects scene file URLs missing from the deployed content map in either mode.
+
+```sh
+umask 022
+python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" \
+  --realm "$REALM_ORIGIN" --content-server "$CONTENT_URL" \
+  --capture-image "$CAPTURE_IMAGE" --capture-network "$CAPTURE_NETWORK" --section 3,3 once
+```
+
+Check `/satellite-maps/manifest.json` through the public gateway and decode a JPEG at each zoom level of the canary section. Start the watcher for that same section before deploying the test change.
+
+```sh
+python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" \
+  --realm "$REALM_ORIGIN" --content-server "$CONTENT_URL" \
+  --capture-image "$CAPTURE_IMAGE" --capture-network "$CAPTURE_NETWORK" --section 3,3 watch
+```
+
+Deploy a visible change in section (3,3) and verify that its new version reaches both an already-open map and a fresh map. Stop this canary watcher before enabling the full-map service. The worker reads active scenes again before switching the manifest. A superseded or unavailable snapshot keeps the previous version visible. A deployment that reaches the authority after that read is picked up on a later pass. Catalyst can cache the active scene list for up to five seconds.
+
+The worker reuses completed batches whose scene and terrain inputs still match after an interruption or a superseding deployment. A host JPEG encoder upgrade rebuilds only the coarser levels. Landscape, pipeline and readback failures stop publication.
+
+An outright capture failure leaves the current section in place. Check the worker logs and the affected section's `.publisher/staging/<section>/retry-<batch>` file for the next attempt. This retry schedule survives an interrupted pass. The 120-second wait for scene models and NPCs begins after the scene ticks finish. Assets still pending then can be omitted from a degraded batch. The 240-second watchdog still applies to stalled tile production.
+
+An individual scene or asset failure is logged and the worker renders the geometry that loaded. The renderer signals missing geometry with `8/.degraded` in its output directory. The publisher serves a distinct version and retries each affected batch after five minutes, doubling the delay up to six hours. Restarting preserves the delay. Changed batch inputs trigger immediate capture. Restore access to the missing content and check that the next successful retry publishes the complete section without a new deployment.
+
+Each retired version remains available for at least 24 hours after the section switches, including a rollback. The publisher removes expired versions and their receipts on later passes. The current version and any held rollback stay available. Size the volume for a day of changes alongside the active map and staging space.
+
+For unattended updates on Linux, put the checkout at `/opt/dcl-one` and install the user unit under the service account. Set `MAP_DIRECTORY`, `REALM_ORIGIN`, `CONTENT_URL`, the isolated `CAPTURE_NETWORK` and the digest-pinned `CAPTURE_IMAGE` in `~/.config/dcl-one/satellite-map.env`, one `NAME=value` per line. For rootless Docker, also set `DOCKER_HOST` to the service account’s Docker socket URI. Pull the pinned capture image before starting the unit. Run these commands from the checkout.
+
+```sh
+install -Dm644 tooling/satellite-map-publisher.service ~/.config/systemd/user/satellite-map-publisher.service
+systemctl --user daemon-reload
+systemctl --user enable --now satellite-map-publisher.service
+systemctl --user status satellite-map-publisher.service
+```
+
+On an unattended host, run `loginctl enable-linger "$SERVICE_ACCOUNT"` as an administrator so its user manager starts at boot. The unit runs `watch` across all sections and waits 60 seconds between passes. Set `--interval` when invoking the publisher directly to choose another interval. To serve a previous retained capture, run `python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" rollback 3,3 "$OLD_VERSION"`. Run `resume 3,3` on that root to follow deployments again.

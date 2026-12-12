@@ -2,7 +2,9 @@
 //! The creator-plane live checks against a RUNNING node with
 //! `CREATE_WRITES_ENABLED=true` and a complete, fresh pass of the Polygon
 //! collections copy (`MARKETPLACE_MIRRORS_ENABLED=true` with
-//! `MATIC_COLLECTIONS_SUBGRAPH_URL`): the builder answers 503 without it. A random wallet saves a collection and the old publication vector's item
+//! `MATIC_COLLECTIONS_SUBGRAPH_URL`): the builder answers 503 without it.
+//! The node runs with no Polygon RPC the builder accepts (an `island` node,
+//! or an `RPC_ENDPOINT_POLYGON` that is not https to a public host). A random wallet saves a collection and the old publication vector's item
 //! over signed fetch, uploads its model and thumbnail (served back to it, and
 //! only to it, from the ONE blob store), reads its drafts, a curator approves the item (the
 //! operator bearer and the `BUILDER_ADMIN_ADDRESSES` wallet), the curation route lists its
@@ -653,7 +655,7 @@ async fn the_creator_plane_end_to_end_against_a_running_node() {
         .await;
     assert_eq!(
         begun.status, 503,
-        "no BUILDER_POLYGON_RPC_URL: the chain half answers 503 ({})",
+        "no Polygon RPC for the builder: the chain half answers 503 ({})",
         begun.body
     );
     let status = node

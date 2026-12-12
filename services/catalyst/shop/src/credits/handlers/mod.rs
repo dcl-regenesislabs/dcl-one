@@ -53,6 +53,18 @@ pub async fn signer_from(
     .map_err(Into::into)
 }
 
+/// Refuses a route that starts or reopens a card payment while `dapps-shop-credits-card` is off
+/// (`market::features::CREDITS_CARD`). The intent and checkout routes call it right after the signature, before the
+/// provider or the pack is read, so a paused node answers them the same 403 whatever else they lack. Resume calls it
+/// only on the branch that hands out a payable URL: paused, it still answers what the order is (404 unknown, 409 paid
+/// or ended, 502 or 503 from the provider) and 403 only for a session still payable.
+pub(crate) fn require_card(state: &SharedState) -> Result<(), ApiError> {
+    match state.card_purchases() {
+        crate::market::features::CardAccess::Open => Ok(()),
+        crate::market::features::CardAccess::Paused => Err(ApiError::CardPurchasesPaused),
+    }
+}
+
 static RANDOM_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn random_32_hex() -> String {

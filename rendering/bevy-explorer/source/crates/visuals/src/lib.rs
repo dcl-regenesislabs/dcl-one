@@ -64,6 +64,44 @@ use crate::{
     terrain::TerrainPlugin,
 };
 
+/// Genesis terrain, vegetation and coast for an offscreen camera with fixed lighting.
+pub struct CaptureLandscapePlugin;
+
+impl Plugin for CaptureLandscapePlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(landscape_trees::TreeWind(false))
+            .add_plugins(landscape)
+            .add_systems(Last, landscape_textures::abort_failed_capture);
+    }
+}
+
+fn landscape(app: &mut App) {
+    app.add_plugins((
+        LandscapeTexturesPlugin,
+        TerrainPlugin,
+        GrassPlugin,
+        CoastPlugin,
+        LandscapeTreesPlugin,
+    ));
+}
+
+/// The source textures have replaced the flat placeholders and the Genesis tree models and
+/// placement data can be instantiated.
+pub fn capture_landscape_ready(world: &World) -> bool {
+    let Some(trees) = world.get_resource::<landscape_trees::LandscapeTreeAssets>() else {
+        return false;
+    };
+    let textures = world.resource::<landscape_textures::LandscapeTextures>();
+    let server = world.resource::<AssetServer>();
+    landscape_textures::all_ready(textures)
+        && server.is_loaded_with_dependencies(trees.genesis.id())
+        && trees
+            .scenes
+            .iter()
+            .all(|scene| server.is_loaded_with_dependencies(scene.id()))
+        && landscape_trees::capture_textures_ready(world, server)
+}
+
 pub struct VisualsPlugin;
 
 impl Plugin for VisualsPlugin {
@@ -77,11 +115,7 @@ impl Plugin for VisualsPlugin {
             .init_resource::<CloudCover>()
             .add_plugins(WireframePlugin::default())
             .add_plugins(DayNightPlugin)
-            .add_plugins(LandscapeTexturesPlugin)
-            .add_plugins(TerrainPlugin)
-            .add_plugins(GrassPlugin)
-            .add_plugins(CoastPlugin)
-            .add_plugins((LandscapeTreesPlugin, SolidsPlugin))
+            .add_plugins((landscape, SolidsPlugin))
             .add_systems(
                 Update,
                 apply_global_light
@@ -115,6 +149,8 @@ impl Plugin for VisualsPlugin {
         app.add_console_command::<ShadowConsoleCommand, _>(shadow_console_command);
         app.init_resource::<ShadowBiasOverride>();
         app.add_console_command::<ShadowBiasConsoleCommand, _>(shadow_bias_console_command);
+        app.init_resource::<LightDirectionHold>();
+        app.add_preview_console_command::<ShadowHoldConsoleCommand, _>(shadow_hold_console_command);
         app.add_console_command::<FogConsoleCommand, _>(fog_console_command);
         app.add_console_command::<DofConsoleCommand, _>(dof_console_command);
         app.add_console_command::<CloudConsoleCommand, _>(cloud_console_command);
@@ -201,11 +237,18 @@ fn apply_global_light(
     mut envmap_settings: ResMut<SkyEnvmapSettings>,
     mut sky_ambient: ResMut<SkyAmbient>,
     fog_density: Res<FogDensity>,
-    shadow_bias: Res<ShadowBiasOverride>,
+    // the bias override, the direction hold, and the held direction with how long it has been
+    // held
+    shadow: (
+        Res<ShadowBiasOverride>,
+        Res<LightDirectionHold>,
+        Local<(Option<Vec3>, f32)>,
+    ),
     cloud: Res<CloudCover>,
     mut prev: Local<(f32, SceneGlobalLight)>,
 ) {
     let (scene_global_light, environment) = scene_light;
+    let (shadow_bias, light_hold, mut held_direction) = shadow;
     // the transition has settled once the previous output exactly matches the target
     let settled = prev.0 >= TRANSITION_TIME && prev.1 == *scene_global_light;
 
@@ -246,7 +289,26 @@ fn apply_global_light(
         }
     };
 
-    let rotation = Quat::from_rotation_arc(Vec3::NEG_Z, next_light.dir_direction);
+    // the light holds its direction (see `LightDirectionHold`); the sky's disc below follows the
+    // target smoothly
+    let target_direction = next_light.dir_direction;
+    held_direction.1 = if held_direction.0 == Some(target_direction) {
+        0.0
+    } else {
+        held_direction.1 + time.delta_secs()
+    };
+    let direction_jumped = light_direction_jumps(
+        held_direction.0,
+        target_direction,
+        held_direction.1,
+        settled,
+        *light_hold,
+    );
+    if direction_jumped {
+        *held_direction = (Some(target_direction), 0.0);
+    }
+    let rotation =
+        Quat::from_rotation_arc(Vec3::NEG_Z, held_direction.0.unwrap_or(target_direction));
 
     // the sky follows the clock: the lookup's phase, the scrolls and the next dither step. a
     // scene's own sky colours blend over the lookup, and its cloud colour, opacity and speed
@@ -350,6 +412,7 @@ fn apply_global_light(
         envmap_settings.authored_lower_hemisphere = authored_lower;
     }
     let skip_writes = settled
+        && !direction_jumped
         && !environment.is_changed()
         && !setting.is_changed()
         && !envmap_settings.is_changed()
@@ -529,6 +592,97 @@ fn shadow_bias_console_command(
             }
             Err(error) => input.reply_failed(error),
         }
+    }
+}
+
+/// How far, and for how long, the sun's target direction may move before the light follows it.
+/// Any change of direction re-rasterises the shadow map, so while the clock turns the sun, thin
+/// geometry edge-on to it shimmers every frame; holding the direction trades that for a jump.
+/// `/shadow_hold` sets it live.
+#[derive(Resource, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct LightDirectionHold {
+    /// Degrees the target must move before the light jumps to it; 0 follows it every frame.
+    pub(crate) angle: f32,
+    /// Seconds after which the light jumps to a moved target however little it moved; 0 never.
+    pub(crate) secs: f32,
+}
+
+impl Default for LightDirectionHold {
+    /// a jump every half second at the default clock speed; the angle is just over what the
+    /// faster body (the moon) covers in that time, so only quicker moves such as transitions jump
+    /// on it
+    fn default() -> Self {
+        Self {
+            angle: 0.05,
+            secs: 0.5,
+        }
+    }
+}
+
+/// Whether the light leaves its held direction for the target this frame: when it holds none
+/// yet, once the transition has settled (so a fixed light takes its exact direction), or once
+/// the target is `hold.angle` away or has been away for `hold.secs`.
+fn light_direction_jumps(
+    held: Option<Vec3>,
+    target: Vec3,
+    held_secs: f32,
+    settled: bool,
+    hold: LightDirectionHold,
+) -> bool {
+    let Some(held) = held else {
+        return true;
+    };
+    if held == target {
+        return false;
+    }
+    // atan2 stays accurate at small angles, where acos of the dot product steps by ~0.02°; a NaN
+    // direction jumps, a zero one holds until the time limit or settling
+    let within_angle =
+        held.cross(target).length().atan2(held.dot(target)) < hold.angle.to_radians();
+    let within_time = hold.secs <= 0.0 || held_secs < hold.secs;
+    settled || !within_angle || !within_time
+}
+
+/// Set how far (`--angle`, degrees) or how long (`--secs`) the sun's direction may move before
+/// its light and shadows follow; 0 turns that trigger off (`--angle 0` follows every frame).
+/// `--reset` restores the defaults.
+#[derive(clap::Parser, ConsoleCommand)]
+#[command(name = "/shadow_hold")]
+struct ShadowHoldConsoleCommand {
+    #[arg(long)]
+    angle: Option<f32>,
+    #[arg(long)]
+    secs: Option<f32>,
+    #[arg(long, conflicts_with_all = ["angle", "secs"])]
+    reset: bool,
+}
+
+fn shadow_hold_console_command(
+    mut input: ConsoleCommand<ShadowHoldConsoleCommand>,
+    mut hold: ResMut<LightDirectionHold>,
+) {
+    if let Some(Ok(command)) = input.take() {
+        let invalid = |value: f32| !value.is_finite() || value < 0.0;
+        if command.angle.is_some_and(invalid) || command.secs.is_some_and(invalid) {
+            input.reply_failed("the hold angle and time must be finite and not negative");
+            return;
+        }
+        let next = if command.reset {
+            LightDirectionHold::default()
+        } else {
+            LightDirectionHold {
+                angle: command.angle.unwrap_or(hold.angle),
+                secs: command.secs.unwrap_or(hold.secs),
+            }
+        };
+        // only write when it changes, so a query does not mark it changed
+        if *hold != next {
+            *hold = next;
+        }
+        input.reply_ok(format!(
+            "shadow hold angle {:.2}° secs {:.1} (0 = off)",
+            next.angle, next.secs
+        ));
     }
 }
 
@@ -904,7 +1058,10 @@ mod skinned_pipelines_test;
 
 #[cfg(test)]
 mod tests {
-    use super::{advance_sky_clouds, apply_cloud_settings, next_shadow_bias, CloudCover};
+    use super::{
+        advance_sky_clouds, apply_cloud_settings, light_direction_jumps, next_shadow_bias,
+        CloudCover, LightDirectionHold,
+    };
     use crate::stylized_sky::StylizedSky;
     use bevy::math::Vec3;
 
@@ -993,5 +1150,79 @@ mod tests {
             Ok(None)
         );
         assert!(next_shadow_bias(None, preset, Some(-0.1), None, false).is_err());
+    }
+
+    #[test]
+    fn light_direction_jumps_past_the_hold_angle_or_time() {
+        let held = Vec3::NEG_Y;
+        // a direction `degrees` away from the held one
+        let turned = |degrees: f32| bevy::math::Quat::from_rotation_z(degrees.to_radians()) * held;
+        let angle_only = LightDirectionHold {
+            angle: 0.5,
+            secs: 0.0,
+        };
+        // nothing held yet: take the target
+        assert!(light_direction_jumps(None, held, 0.0, false, angle_only));
+        // within the angle the light holds, however long; past it, it jumps
+        assert!(!light_direction_jumps(
+            Some(held),
+            turned(0.4),
+            1e6,
+            false,
+            angle_only
+        ));
+        assert!(light_direction_jumps(
+            Some(held),
+            turned(0.6),
+            0.0,
+            false,
+            angle_only
+        ));
+        // a settled light takes its exact direction; an unmoved target never jumps
+        assert!(light_direction_jumps(
+            Some(held),
+            turned(0.1),
+            0.0,
+            true,
+            angle_only
+        ));
+        assert!(!light_direction_jumps(
+            Some(held),
+            held,
+            1e6,
+            true,
+            angle_only
+        ));
+        // the time limit jumps a small move once it has been held that long
+        let with_time = LightDirectionHold {
+            angle: 0.5,
+            secs: 10.0,
+        };
+        assert!(!light_direction_jumps(
+            Some(held),
+            turned(0.1),
+            9.0,
+            false,
+            with_time
+        ));
+        assert!(light_direction_jumps(
+            Some(held),
+            turned(0.1),
+            10.0,
+            false,
+            with_time
+        ));
+        // angle 0 follows every frame
+        let off = LightDirectionHold {
+            angle: 0.0,
+            secs: 0.0,
+        };
+        assert!(light_direction_jumps(
+            Some(held),
+            turned(0.01),
+            0.0,
+            false,
+            off
+        ));
     }
 }

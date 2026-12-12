@@ -44,6 +44,7 @@ fn app(triggers_first: bool) -> (App, Entity) {
         .init_asset::<Gltf>()
         .init_asset::<GltfMesh>()
         .init_asset::<GltfNode>()
+        .init_resource::<ColliderShapes>()
         .insert_resource(IpfsResource {
             inner: Arc::new(IpfsIo::new(
                 false,

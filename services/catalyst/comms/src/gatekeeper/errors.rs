@@ -80,6 +80,14 @@ impl ApiError {
         }
     }
 
+    /// 503 with a `Retry-After` of `retry_after` seconds.
+    pub fn retry_later(message: impl Into<String>, retry_after: u64) -> Self {
+        Self {
+            retry_after: Some(retry_after),
+            ..Self::http(503, message)
+        }
+    }
+
     pub fn bad_request(msg: impl Into<String>) -> Self {
         ApiError::http(400, msg)
     }
@@ -266,6 +274,14 @@ mod tests {
                 .headers()
                 .contains_key(RETRY_AFTER)
         );
+    }
+
+    #[test]
+    fn a_retry_later_answers_its_own_wait() {
+        let response = ApiError::retry_later("busy", catalyst_storage::REFRESH_RETRY_AFTER_SECS)
+            .into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[RETRY_AFTER], "5");
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@ export enum MeshType {
   MT_SPHERE = 'sphere',
   MT_CYLINDER = 'cylinder',
   MT_PLANE = 'plane',
+  MT_GLTF = 'gltf',
 }
 
 export type MeshRendererInput = {
@@ -17,4 +18,6 @@ export type MeshRendererInput = {
   radiusTop?: string;
   radiusBottom?: string;
   uvs?: string;
+  gltfSrc?: string;
+  name?: string;
 };

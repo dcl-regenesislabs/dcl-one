@@ -51,7 +51,7 @@ describe('the stylesheets of the LAND filters and the price range', () => {
   it.each([
     ['ShopLandFilters.tsx', 'styles', 'ShopCatalogueFilters.module.css'],
     ['ShopLandFilters.tsx', 'landStyles', 'ShopLandFilters.module.css'],
-    ['ShopPriceRange.tsx', 'styles', 'ShopPriceRange.module.css']
+    ['../../components/PriceRange/PriceRange.tsx', 'styles', '../../components/PriceRange/PriceRange.module.css']
   ])('should define every class %s reads through %s in %s', (component, binding, stylesheet) => {
     const css = read(stylesheet)
     const keys = [...used(read(component), binding)]

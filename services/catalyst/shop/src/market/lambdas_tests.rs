@@ -1824,9 +1824,10 @@ async fn catalogue_and_user_pages_fail_when_the_content_read_fails() {
 
 #[tokio::test]
 async fn user_item_entities_and_definitions_look_up_missing_pointers_on_peers() {
-    let Some(pool) = crate::db::scratch::pool(4).await else {
+    let Some(db) = ScratchDb::create().await else {
         return;
     };
+    let pool = db.pool.clone();
     let (asked, requests) = tokio::sync::mpsc::unbounded_channel();
     let peer = serve(Router::new().route(
         "/content/entities/active",
@@ -1890,6 +1891,8 @@ async fn user_item_entities_and_definitions_look_up_missing_pointers_on_peers() 
         );
     }
     std::fs::remove_dir_all(root).unwrap();
+    drop(pool);
+    db.drop().await;
 }
 
 /// A configured subgraph that fails: the element routes answer lamb2's 502

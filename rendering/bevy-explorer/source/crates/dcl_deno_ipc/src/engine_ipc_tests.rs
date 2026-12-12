@@ -206,19 +206,79 @@ async fn startup_reports_a_host_that_exits_before_connecting() {
         .spawn()
         .unwrap();
 
-    let result = tokio::time::timeout(TIMEOUT, connect_to_host(&listener, &mut child))
-        .await
-        .expect("startup did not detect the child exit");
+    let result = tokio::time::timeout(
+        TIMEOUT,
+        connect_to_host(&listener, &mut child, SandboxMode::Off),
+    )
+    .await
+    .expect("startup did not detect the child exit");
     let Err(error) = result else {
         panic!("host fixture connected instead of exiting");
     };
-    let message = error.to_string();
+    let message = format!("{error:#}");
     assert!(message.contains("exited before connecting"), "{message}");
     assert!(
         message.contains("scene host stderr: startup\u{fffd}failure"),
         "{message}"
     );
     assert!(child.id().is_none());
+}
+
+#[tokio::test]
+async fn a_connected_host_sandbox_exit_keeps_its_code_and_startup_diagnostics() {
+    let endpoint = ipc_socket_name();
+    let name = endpoint.as_str().to_fs_name::<GenericFilePath>().unwrap();
+    let listener = ListenerOptions::new().name(name).create_tokio().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "engine_ipc_tests::startup_sandbox_refusal_fixture",
+            "--nocapture",
+            "--ignored",
+        ])
+        .env("DCL_TEST_SANDBOX_REFUSAL_SOCKET", endpoint)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+
+    let result = tokio::time::timeout(
+        TIMEOUT,
+        connect_to_host(&listener, &mut child, SandboxMode::Require),
+    )
+    .await
+    .expect("startup did not detect the sandbox refusal");
+    let Err(error) = result else {
+        panic!("host fixture was admitted");
+    };
+    assert!(error.is::<SandboxRefused>(), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("scene host stderr: sandbox refused"),
+        "{error:#}"
+    );
+    assert!(child.id().is_none());
+}
+
+#[test]
+#[ignore = "run in a child process by a_connected_host_sandbox_exit_keeps_its_code_and_startup_diagnostics"]
+fn startup_sandbox_refusal_fixture() {
+    use interprocess::local_socket::traits::tokio::Stream as _;
+    use std::io::Write as _;
+
+    if let Ok(endpoint) = std::env::var("DCL_TEST_SANDBOX_REFUSAL_SOCKET") {
+        let name = endpoint.to_fs_name::<GenericFilePath>().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let _stream = Stream::connect(name).await.unwrap();
+            std::io::stderr().write_all(b"sandbox refused").unwrap();
+            std::process::exit(EXIT_CONFIG);
+        });
+    }
 }
 
 #[test]
@@ -394,4 +454,77 @@ async fn final_response_after_kill_is_delivered() {
     host.respond(scene, 1).await;
 
     assert_eq!(host.delivered().await, (scene, 1));
+}
+
+// component payloads cross to the scene host as one binary value each: as a sequence of numbers,
+// every byte from 0x80 up would take two
+#[test]
+fn crdt_payloads_cross_the_ipc_as_binary_values() {
+    use dcl_component::{Localizer, SceneComponentId, SceneCrdtTimestamp, SceneEntityId};
+    use dcl_types::crdt::{growonly::CrdtGOEntry, lww::LWWEntry};
+
+    let data = vec![0, 127, 128, 255];
+    let binary = [&[0xc4, 4][..], &data].concat();
+    let entity = SceneEntityId {
+        id: 600,
+        generation: 0,
+    };
+    let mut store = dcl_types::interface::CrdtStore::default();
+    store
+        .lww
+        .entry(SceneComponentId(1))
+        .or_default()
+        .last_write
+        .insert(
+            entity,
+            LWWEntry {
+                timestamp: SceneCrdtTimestamp(1),
+                is_some: true,
+                data: data.clone(),
+            },
+        );
+    store
+        .go
+        .entry(SceneComponentId(2))
+        .or_default()
+        .0
+        .entry(entity)
+        .or_default()
+        .push_back(CrdtGOEntry { data: data.clone() });
+    let census = SceneCensus {
+        born: Default::default(),
+        died: Default::default(),
+    };
+    let frame = rmp_encode(&EngineToScene::SceneUpdate(
+        7,
+        RendererResponse::Ok(store, census, 0.0),
+    ))
+    .unwrap();
+    assert_eq!(
+        frame.windows(binary.len()).filter(|w| *w == binary).count(),
+        2
+    );
+    let EngineToScene::SceneUpdate(_, RendererResponse::Ok(store, ..)) =
+        rmp_serde::from_slice(&frame).unwrap()
+    else {
+        panic!("wrong message");
+    };
+    assert_eq!(
+        store.lww[&SceneComponentId(1)].last_write[&entity].data,
+        data
+    );
+    assert_eq!(store.go[&SceneComponentId(2)].0[&entity][0].data, data);
+
+    let frame = rmp_encode(&EngineToScene::GlobalUpdate(
+        7,
+        GlobalCrdtStateUpdate::Crdt(data.clone(), Localizer::None),
+    ))
+    .unwrap();
+    assert!(frame.windows(binary.len()).any(|w| w == binary));
+    let EngineToScene::GlobalUpdate(_, GlobalCrdtStateUpdate::Crdt(decoded, _)) =
+        rmp_serde::from_slice(&frame).unwrap()
+    else {
+        panic!("wrong message");
+    };
+    assert_eq!(decoded, data);
 }

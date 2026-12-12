@@ -102,7 +102,7 @@ Counts: 6 endpoints. MATCH 0, GAP 0, DIVERGENT 6, MISSING 0.
 
 Subgraph query: upstream filters on `owner_: {address: $owner}` (`fetch-names.ts:11`); dcl-one on `owner: $owner` (`services/catalyst/chain-index/src/graph.rs:458`). Account ids are addresses in the marketplace subgraph, so these are equivalent (read, not confirmed by capture).
 
-**Data dependency:** the nft index's DCLRegistrar rows (`shop.nft`) on a node that walks it, listed as the subgraph listed them (minted spelling, NFT id order, the price of the holder's open order; LL-7); otherwise the marketplace subgraph (`MARKETPLACE_SUBGRAPH_URL`). Upstream also reads the marketplace-server API (`MARKETPLACE_API_URL`).
+**Data dependency:** the nft index's DCLRegistrar rows (`shop.nft`) on a node that walks it (minted spelling, NFT id order, and `price` only for an open, unexpired legacy order placed by the current holder; LL-7); otherwise the marketplace subgraph (`MARKETPLACE_SUBGRAPH_URL`). On the nft-index path (`services/catalyst/shop/src/market/names.rs` `OWNED_NAMES_SQL`), expired orders and orders placed by a former owner intentionally omit `price` (deliberate accuracy difference from upstream `lamb2`'s subgraph `activeOrder`, which retains stale prices across expiry and transfers — unlike lands under LL-13, which keep `activeOrder` parity). Upstream also reads the marketplace-server API (`MARKETPLACE_API_URL`).
 
 ---
 
@@ -284,6 +284,7 @@ Each item gives the gap, the expected behaviour, the place to change it in dcl-o
    - Upstream rule: the API selects the owner's `category = 'ens'` rows of the squid's `nft` table `ORDER BY nft.id ASC` with `LIMIT`/`OFFSET`, `price` from the row's active order, and `total` is a `COUNT(*)` of the same rows (`decentraland/marketplace-server@9c3683cb:src/ports/user-assets/queries.ts:211-249`). The squid ids a name `ens-<DCLRegistrar>-<tokenId>` (`decentraland/marketplace-squid@91dc7533:src/eth/handlers/ens.ts:30`, `src/common/utils/nft.ts:48-56`), the marketplace subgraph's id for the same NFT.
    - dcl-one: walks the subgraph's `nfts(category: ens)` in `id asc` with `activeOrder { price }` (`services/catalyst/chain-index/src/graph.rs`, `QUERY_NAMES`) and slices the page; `totalAmount` is the count. Every id of one owner's names shares the registrar prefix, so text order is the order of the token ids' decimal strings in both stores. dcl-one's own `/v1/users/{address}/names` reads the same reader.
    - Capture: for one address with 16 names, the API order equals the subgraph's `id asc`, `total` equals the count and a null `price` is dropped by lamb2 (`captures/lambdas-land/LL-7-marketplace-api-names.json`, `LL-7-lambdas-names.json`, `LL-7-subgraph-names.json`).
+   - Index-path price note: on the nft-index path (`services/catalyst/shop/src/market/names.rs` `OWNED_NAMES_SQL`), `price` deliberately filters `status = 'open' AND expires_at > now AND seller = n.owner` (omitting expired or former-holder orders, unlike upstream's subgraph `activeOrder` and unlike lands under LL-13).
    - Severity: none (closed).
 8. **LL-8: Names rejects invalid addresses.** Endpoint: `/users/:a/names`. Status: MATCH, no work.
    - Expected: 200 with an empty page (`decentraland/lamb2:src/logic/api-with-fallback.ts:28-45`).

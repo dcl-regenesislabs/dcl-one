@@ -6,8 +6,33 @@ use sqlx::PgPool;
 
 use super::*;
 
+/// A database of the test's own: none without `CATALYST_TEST_DATABASE_URL`,
+/// which skips the test locally and fails it in CI.
+async fn scratch_pool(connections: u32) -> Option<PgPool> {
+    let pool = crate::db::scratch::isolated_pool(connections).await;
+    if pool.is_none() {
+        assert!(
+            std::env::var_os("GITHUB_ACTIONS").is_none(),
+            "this test requires CATALYST_TEST_DATABASE_URL in CI"
+        );
+        eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+    }
+    pool
+}
+
 fn id(prefix: &str) -> String {
     format!("{prefix}{}", uuid::Uuid::new_v4().simple())
+}
+
+/// A unique lowercase base32 CIDv1 starting with `prefix`, as a manifest key
+/// names its entity.
+fn cid(prefix: &str) -> String {
+    let unique: String = uuid::Uuid::new_v4()
+        .as_bytes()
+        .iter()
+        .map(|b| char::from(b'a' + b % 26))
+        .collect();
+    format!("{prefix}{unique:a<width$}", width = 59 - prefix.len())
 }
 
 /// A deployment row of `entity_type`; `deleter` is the row that overwrote it.
@@ -75,7 +100,7 @@ async fn queued(pool: &PgPool) -> Vec<(String, String, String)> {
 
 #[tokio::test]
 async fn the_reconcile_queues_only_active_local_entities_once() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let scene = id("bafyscene");
@@ -158,7 +183,7 @@ async fn the_reconcile_queues_only_active_local_entities_once() {
 
 #[tokio::test]
 async fn a_pass_queues_at_most_its_bound() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     for _ in 0..3 {
@@ -202,6 +227,7 @@ fn worker_holding(pool: &PgPool, origin: &str, blocked_names: &str, denylist: De
         pool: pool.clone(),
         invoker: lambda::Invoker::new(function, credentials, origin.to_string()).unwrap(),
         cdn: cdn::Cdn::with_client(crate::http::Outbound::for_tests(), "http://127.0.0.1:1"),
+        published: None,
         content_url: "https://node.example.org/content".into(),
         worlds_url: "https://node.example.org/worlds-content-server".into(),
         names: Arc::new(NameDenyList::new(blocked_names)),
@@ -241,7 +267,7 @@ async fn queue_active(pool: &PgPool, entity_id: &str) {
 
 #[tokio::test]
 async fn a_row_is_claimed_once_retried_with_a_delay_then_ends() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let worker = worker(&pool, "http://127.0.0.1:1");
@@ -305,7 +331,7 @@ async fn a_row_is_claimed_once_retried_with_a_delay_then_ends() {
 
 #[tokio::test]
 async fn an_expired_claim_is_claimed_again_and_a_stale_finish_writes_nothing() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let worker = worker(&pool, "http://127.0.0.1:1");
@@ -333,7 +359,7 @@ async fn an_expired_claim_is_claimed_again_and_a_stale_finish_writes_nothing() {
 
 #[tokio::test]
 async fn a_202_ends_sent_and_resets_the_pause() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -349,7 +375,7 @@ async fn a_202_ends_sent_and_resets_the_pause() {
 
 #[tokio::test]
 async fn a_403_leaves_the_row_queued_and_pauses_sending() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(403).await;
@@ -381,7 +407,7 @@ async fn a_403_leaves_the_row_queued_and_pauses_sending() {
 
 #[tokio::test]
 async fn a_409_pauses_sending_and_fails_no_row() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(409).await;
@@ -403,7 +429,7 @@ async fn a_409_pauses_sending_and_fails_no_row() {
 
 #[tokio::test]
 async fn a_retryable_answer_pauses_sending_and_counts_no_attempt() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(500).await;
@@ -448,7 +474,7 @@ async fn a_retryable_answer_pauses_sending_and_counts_no_attempt() {
 #[tokio::test]
 async fn a_lost_answer_counts_its_attempt_and_ends_the_row_at_the_bound_but_a_refusal_counts_none()
 {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     // The connection is made and then closed: the function may have queued the event.
@@ -489,7 +515,7 @@ async fn a_lost_answer_counts_its_attempt_and_ends_the_row_at_the_bound_but_a_re
 
 #[tokio::test]
 async fn an_unexplained_status_fails_the_entity_without_its_body_and_spent_attempts_fail_unsent() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(302).await;
@@ -532,7 +558,7 @@ async fn set_status(pool: &PgPool, entity_id: &str, status: &str) {
 
 #[tokio::test]
 async fn the_sweep_deletes_only_terminal_rows_of_inactive_entities() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     // An overwritten Genesis scene and a tombstoned one: inactive.
@@ -589,7 +615,7 @@ async fn the_sweep_deletes_only_terminal_rows_of_inactive_entities() {
 
 #[tokio::test]
 async fn a_world_an_operator_blocked_is_not_queued_until_it_is_unblocked() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let blocked = id("blocked-") + ".dcl.eth";
@@ -638,7 +664,7 @@ async fn a_world_an_operator_blocked_is_not_queued_until_it_is_unblocked() {
 
 #[tokio::test]
 async fn a_world_scene_on_the_operators_denylist_table_is_not_queued() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let (denied, free) = (id("bafydeniedworld"), id("bafyfreeworld"));
@@ -664,7 +690,7 @@ async fn a_world_scene_on_the_operators_denylist_table_is_not_queued() {
 
 #[tokio::test]
 async fn a_held_entity_is_skipped_without_an_invocation_and_does_not_count_as_failed() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -722,7 +748,7 @@ async fn a_held_entity_is_skipped_without_an_invocation_and_does_not_count_as_fa
 
 #[tokio::test]
 async fn an_entity_with_a_denied_pointer_is_skipped_and_the_operator_denylist_is_not_queued() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -790,11 +816,11 @@ async fn an_entity_with_a_denied_pointer_is_skipped_and_the_operator_denylist_is
 
 #[tokio::test]
 async fn the_subscription_needs_a_second_connection_of_the_pool() {
-    let Some(single) = crate::db::scratch::isolated_pool(1).await else {
+    let Some(single) = scratch_pool(1).await else {
         return;
     };
     assert!(!listens(&single));
-    let Some(pair) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pair) = scratch_pool(2).await else {
         return;
     };
     assert!(listens(&pair));
@@ -819,6 +845,7 @@ async fn the_hand_off_does_not_start_with_a_missing_or_bad_setting() {
             &jobs,
             Arc::new(NameDenyList::new("")),
             Arc::new(Denylist::default()),
+            None,
         )
     };
     let arn = "arn:aws:lambda:us-east-1:000000000000:function:example";
@@ -853,7 +880,7 @@ async fn the_hand_off_does_not_start_with_a_missing_or_bad_setting() {
 
 #[tokio::test]
 async fn a_skipped_row_is_swept_after_its_window_and_queued_again() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let world = id("held-") + ".dcl.eth";
@@ -946,7 +973,7 @@ async fn verification(pool: &PgPool, entity_id: &str) -> (String, i32, i32, bool
 
 #[tokio::test]
 async fn a_202_waits_for_the_first_check_and_counts_the_send() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -966,7 +993,7 @@ async fn a_202_waits_for_the_first_check_and_counts_the_send() {
 
 #[tokio::test]
 async fn a_result_on_the_cdn_ends_the_row_converted() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -999,9 +1026,172 @@ async fn a_result_on_the_cdn_ends_the_row_converted() {
     assert_eq!(cdn.hits(), hits);
 }
 
+/// A scratch directory for the asset-bundle publications, removed on drop.
+struct PublicationsDir(std::path::PathBuf);
+
+impl Drop for PublicationsDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A converted result is published into the asset-bundle publications: each
+/// platform's manifest with the files it lists, read from the results CDN. A
+/// manifest listing no files is left unpublished, and so is the result of an
+/// entity no longer held when its publication runs (denylisted, or overwritten
+/// since its send); the row is `converted` either way.
+#[tokio::test]
+async fn a_converted_result_is_published_with_its_files() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let dir = PublicationsDir(std::env::temp_dir().join(format!(
+        "abgen-publications-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let published = PublishedStore::open(
+        dir.0.clone(),
+        crate::explore::publication::ASSET_BUNDLES,
+        Arc::new(crate::explore::publication::PgLedger::new(pool.clone())),
+    )
+    .unwrap();
+    let cdn = cdn::fake::Fake::start().await;
+    let (listed, empty) = (cid("bafylisted"), cid("bafyempty"));
+    let (denied, overwritten) = (cid("bafydenied"), cid("bafyoverwritten"));
+    let denylist = Denylist::default();
+    denylist.set_operator([denied.clone()]);
+    let mut worker = with_cdn(
+        worker_holding(&pool, "http://127.0.0.1:1", "", denylist),
+        &cdn.origin,
+    );
+    worker.published = Some(published.clone());
+    for entity in [&listed, &empty, &denied, &overwritten] {
+        sent(&pool, entity, 1, 10).await;
+    }
+    sqlx::query("UPDATE content.deployments SET deleter_deployment = id WHERE entity_id = $1")
+        .bind(&overwritten)
+        .execute(&pool)
+        .await
+        .unwrap();
+    cdn.publish_listing(&listed, "mac", &[("a_mac", "bundle a")]);
+    cdn.publish_listing(&listed, "windows", &[("a_windows", "bundle w")]);
+    cdn.publish(&empty, "mac", 0);
+    cdn.publish(&empty, "windows", 0);
+    for entity in [&denied, &overwritten] {
+        cdn.publish_listing(entity, "mac", &[("b_mac", "bundle b")]);
+        cdn.publish_listing(entity, "windows", &[("b_windows", "bundle b")]);
+    }
+
+    worker.verify_due(&CancellationToken::new()).await.unwrap();
+    for entity in [&listed, &empty, &denied, &overwritten] {
+        assert_eq!(verification(&pool, entity).await.0, "converted", "{entity}");
+    }
+    let manifest = format!("manifest/{listed}_windows.json");
+    let mut published_all = false;
+    for _ in 0..500 {
+        if stored(&pool, &format!("manifest/{listed}_mac.json")).await
+            && stored(&pool, &manifest).await
+        {
+            published_all = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(published_all, "both manifests stored");
+    assert!(!published.contains(&manifest), "a manifest is no file");
+    assert_eq!(
+        published.read("v1/assets/a_mac").await.unwrap().as_deref(),
+        Some(&b"bundle a"[..])
+    );
+    assert_eq!(
+        published
+            .read("v1/assets/a_windows")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(&b"bundle w"[..])
+    );
+    assert!(
+        published
+            .recorded("v1/assets/a_mac")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(!stored(&pool, &format!("manifest/{empty}_mac.json")).await);
+    // The skipped entities' tasks run one at a time beside the listed one's.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for entity in [&denied, &overwritten] {
+        assert!(
+            !stored(&pool, &format!("manifest/{entity}_mac.json")).await,
+            "{entity} is not held"
+        );
+    }
+    assert!(!published.contains("v1/assets/b_mac"));
+}
+
+/// An entity denied after its files were placed and before its manifest is
+/// written is not published: the denylist is asked again right before, and
+/// the shared bundle it placed, which no row will list, is retired again.
+#[tokio::test]
+async fn a_result_denied_during_its_publication_is_not_published() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let dir = PublicationsDir(std::env::temp_dir().join(format!(
+        "abgen-publications-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let published = PublishedStore::open(
+        dir.0.clone(),
+        crate::explore::publication::ASSET_BUNDLES,
+        Arc::new(crate::explore::publication::PgLedger::new(pool.clone())),
+    )
+    .unwrap();
+    let cdn = cdn::fake::Fake::start().await;
+    let entity = cid("bafylate");
+    cdn.publish_listing(&entity, "mac", &[("c_mac", "bundle c")]);
+    let reader = cdn::Cdn::with_client(crate::http::Outbound::for_tests(), &cdn.origin);
+    let denylist = Denylist::default();
+    let key = format!("manifest/{entity}_mac.json");
+    // Held when its turn comes; denied by the time its manifest is to be written.
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let held = || async {
+        if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            denylist.set_operator([entity.clone()]);
+        }
+        Ok(true)
+    };
+    reader
+        .publish(
+            &published,
+            &manifests(&pool),
+            &entity,
+            vec![key.clone()],
+            held,
+            |e| denylist.contains(e),
+        )
+        .await;
+    assert!(
+        !published.contains("v1/assets/c_mac"),
+        "the bundle it placed is retired again"
+    );
+    assert!(
+        published
+            .recorded("v1/assets/c_mac")
+            .await
+            .unwrap()
+            .is_none(),
+        "and its row"
+    );
+    assert!(!stored(&pool, &key).await);
+}
+
 #[tokio::test]
 async fn no_result_inside_the_window_keeps_waiting_without_counting() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1022,7 +1212,7 @@ async fn no_result_inside_the_window_keeps_waiting_without_counting() {
 
 #[tokio::test]
 async fn no_result_after_the_window_sends_again_until_the_sends_are_spent() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -1096,7 +1286,7 @@ async fn no_result_after_the_window_sends_again_until_the_sends_are_spent() {
 
 #[tokio::test]
 async fn a_failure_tombstone_is_not_a_result() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1135,7 +1325,7 @@ async fn answered(pool: &PgPool, entity_id: &str) -> i32 {
 
 #[tokio::test]
 async fn a_late_failure_tombstone_is_final_only_when_every_earlier_send_was_answered() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1166,7 +1356,7 @@ async fn a_late_failure_tombstone_is_final_only_when_every_earlier_send_was_answ
 
 #[tokio::test]
 async fn a_failure_tombstone_newer_than_the_send_is_a_final_answer_for_it() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -1224,7 +1414,7 @@ async fn a_failure_tombstone_newer_than_the_send_is_a_final_answer_for_it() {
 
 #[tokio::test]
 async fn a_cdn_that_cannot_answer_counts_for_nothing_and_ends_the_pass() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1260,7 +1450,7 @@ async fn a_cdn_that_cannot_answer_counts_for_nothing_and_ends_the_pass() {
 
 #[tokio::test]
 async fn at_most_a_pass_of_rows_is_checked() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1274,7 +1464,7 @@ async fn at_most_a_pass_of_rows_is_checked() {
 
 #[tokio::test]
 async fn exactly_the_awaiting_cap_holds_back_sends_and_one_fewer_does_not() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -1303,7 +1493,7 @@ async fn exactly_the_awaiting_cap_holds_back_sends_and_one_fewer_does_not() {
 
 #[tokio::test]
 async fn an_owner_at_its_awaiting_cap_is_skipped_and_another_owners_row_is_sent() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -1460,7 +1650,7 @@ async fn a_deployers_items_at_their_cap_do_not_hold_back_its_scenes() {
 
 #[tokio::test]
 async fn the_reconcile_records_the_owner_of_each_entity() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let scene = id("bafyownedscene");
@@ -1504,7 +1694,7 @@ async fn the_reconcile_records_the_owner_of_each_entity() {
 
 #[tokio::test]
 async fn a_verification_read_before_a_resend_is_discarded() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let worker = worker(&pool, "http://127.0.0.1:1");
@@ -1533,7 +1723,7 @@ async fn a_verification_read_before_a_resend_is_discarded() {
 
 #[tokio::test]
 async fn a_send_outcome_is_fenced_by_the_sends_too() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let worker = worker(&pool, "http://127.0.0.1:1");
@@ -1554,7 +1744,7 @@ async fn a_send_outcome_is_fenced_by_the_sends_too() {
 
 #[tokio::test]
 async fn an_unreadable_result_waits_inside_the_limit_and_fails_past_it() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1589,7 +1779,7 @@ async fn an_unreadable_result_waits_inside_the_limit_and_fails_past_it() {
 
 #[tokio::test]
 async fn a_resend_of_an_entity_no_longer_active_is_skipped_not_sent() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let fake = lambda::fake::Fake::start(202).await;
@@ -1696,7 +1886,7 @@ async fn a_local_wearable_and_emote_are_sent_verified_and_swept_once_overwritten
 
 #[tokio::test]
 async fn the_sweep_deletes_a_converted_row_of_an_inactive_entity_only() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let active = id("bafyactiveconverted");
@@ -1740,7 +1930,7 @@ async fn status_document(
 
 #[tokio::test]
 async fn the_status_document_holds_only_counts() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let (open, waiting, failed, converted) = (id("bafyo"), id("bafyw"), id("bafyf"), id("bafyc"));
@@ -1811,7 +2001,10 @@ async fn a_manifest_without_an_exit_code_is_no_answer_and_the_address_is_checked
     ));
     cdn.publish("bafynocode", "mac", 0);
     cdn.publish("bafynocode", "windows", 0);
-    assert_eq!(reader.seen("bafynocode", now()).await, Seen::Converted);
+    assert!(matches!(
+        reader.seen("bafynocode", now()).await,
+        Seen::Converted(manifests) if manifests.len() == 2
+    ));
 
     for bad in [
         "",
@@ -1848,7 +2041,7 @@ async fn an_oversized_body_and_a_redirect_are_no_answer() {
 
 #[tokio::test]
 async fn a_sent_row_without_a_send_time_ages_out_from_its_queueing() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     let cdn = cdn::fake::Fake::start().await;
@@ -1878,7 +2071,7 @@ async fn a_sent_row_without_a_send_time_ages_out_from_its_queueing() {
 
 #[tokio::test]
 async fn a_status_query_that_fails_answers_503_without_caching() {
-    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+    let Some(pool) = scratch_pool(2).await else {
         return;
     };
     pool.close().await;
@@ -1900,7 +2093,10 @@ async fn the_cdn_reader_asks_for_the_last_platform_first_and_for_both_when_it_is
     cdn.publish("bafyreader", "mac", 0);
     assert_eq!(reader.seen("bafyreader", now()).await, Seen::Absent);
     cdn.publish("bafyreader", "windows", 0);
-    assert_eq!(reader.seen("bafyreader", now()).await, Seen::Converted);
+    assert!(matches!(
+        reader.seen("bafyreader", now()).await,
+        Seen::Converted(_)
+    ));
     cdn.fall_back_to(403);
     assert_eq!(reader.seen("bafyother", now()).await, Seen::Absent);
     cdn.fall_back_to(500);
@@ -1912,4 +2108,784 @@ async fn the_cdn_reader_asks_for_the_last_platform_first_and_for_both_when_it_is
         reader.seen("../etc", now()).await,
         Seen::Unknown(_)
     ));
+}
+
+/// A scratch publications store over `pool`'s ledger.
+fn publications(pool: &PgPool) -> (PublicationsDir, PublishedStore) {
+    let dir = PublicationsDir(std::env::temp_dir().join(format!(
+        "abgen-publications-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let published = PublishedStore::open(
+        dir.0.clone(),
+        crate::explore::publication::ASSET_BUNDLES,
+        Arc::new(crate::explore::publication::PgLedger::new(pool.clone())),
+    )
+    .unwrap();
+    (dir, published)
+}
+
+/// The manifest table over `pool`.
+fn manifests(pool: &PgPool) -> crate::explore::publication::manifests::PgManifests {
+    crate::explore::publication::manifests::PgManifests::new(pool.clone())
+}
+
+/// Whether the manifest at `key` is stored.
+async fn stored(pool: &PgPool, key: &str) -> bool {
+    use crate::explore::publication::manifests::Manifests;
+    manifests(pool).body(key).await.unwrap().is_some()
+}
+
+fn reader_of(origin: &str) -> cdn::Cdn {
+    cdn::Cdn::with_client(crate::http::Outbound::for_tests(), origin)
+}
+
+/// A result listing a file the CDN fails or misses publishes no manifest; the
+/// files already placed stay, and the reads ask for an uncompressed body.
+#[tokio::test]
+async fn a_result_with_a_listed_file_unavailable_publishes_no_manifest() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cdn = cdn::fake::Fake::start().await;
+    let (failing, missing) = (cid("bafyfailing"), cid("bafymissing"));
+    cdn.publish_listing(&failing, "mac", &[("ok_mac", "ok"), ("bad_mac", "bad")]);
+    cdn.object("v1/assets/bad_mac", 500, "");
+    cdn.publish_listing(&missing, "mac", &[("ok2_mac", "ok2"), ("lost_mac", "lost")]);
+    cdn.object("v1/assets/lost_mac", 404, "");
+    let reader = reader_of(&cdn.origin);
+    for entity in [&failing, &missing] {
+        let key = format!("manifest/{entity}_mac.json");
+        reader
+            .publish(
+                &published,
+                &manifests(&pool),
+                entity,
+                vec![key.clone()],
+                || async { Ok(true) },
+                |_| false,
+            )
+            .await;
+        assert!(!stored(&pool, &key).await, "{key}");
+    }
+    assert!(published.contains("v1/assets/ok_mac"));
+    assert!(published.contains("v1/assets/ok2_mac"));
+    assert!(!published.contains("v1/assets/bad_mac"));
+    assert!(!published.contains("v1/assets/lost_mac"));
+    assert!(
+        cdn.accepted_encodings().iter().all(|e| e == "identity"),
+        "{:?}",
+        cdn.accepted_encodings()
+    );
+}
+
+/// A loopback CDN answering each path with the raw response bytes in
+/// `answers` (404 for the rest), one request per connection; the request
+/// heads it got are kept in order.
+async fn raw_cdn(
+    answers: std::collections::HashMap<String, Vec<u8>>,
+) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let heads = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let seen = heads.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let (answers, seen) = (answers.clone(), seen.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                seen.lock().push(head);
+                let answer = answers.get(&path).cloned().unwrap_or_else(|| {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                });
+                let _ = socket.write_all(&answer).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (origin, heads)
+}
+
+fn raw_ok(headers: &str, body: &[u8]) -> Vec<u8> {
+    let mut answer = format!("HTTP/1.1 200 OK\r\n{headers}Connection: close\r\n\r\n").into_bytes();
+    answer.extend_from_slice(body);
+    answer
+}
+
+/// A result file whose body is shorter than its `Content-Length`, announces
+/// more than the body cap, or comes compressed is a failed read: neither it
+/// nor its manifest is published.
+#[tokio::test]
+async fn a_result_file_cut_short_oversized_or_compressed_is_not_published() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cases = [
+        ("bafyshort", "Content-Length: 100\r\n".to_string(), "short"),
+        (
+            "bafyhuge",
+            format!(
+                "Content-Length: {}\r\n",
+                crate::explore::api::ab_cdn::BODY_CAP + 1
+            ),
+            "huge",
+        ),
+        (
+            "bafyzipped",
+            "Content-Length: 6\r\nContent-Encoding: gzip\r\n".to_string(),
+            "zipped",
+        ),
+    ];
+    let mut answers = std::collections::HashMap::new();
+    let mut entities = Vec::new();
+    for (prefix, headers, body) in &cases {
+        let entity = cid(prefix);
+        let file = format!("{prefix}_mac");
+        let manifest =
+            serde_json::json!({ "version": "v1", "files": [file], "exitCode": 0 }).to_string();
+        answers.insert(
+            format!("/manifest/{entity}_mac.json"),
+            raw_ok(
+                &format!("Content-Length: {}\r\n", manifest.len()),
+                manifest.as_bytes(),
+            ),
+        );
+        answers.insert(
+            format!("/v1/assets/{file}"),
+            raw_ok(headers, body.as_bytes()),
+        );
+        entities.push((entity, file));
+    }
+    let (origin, heads) = raw_cdn(answers).await;
+    let reader = reader_of(&origin);
+    for (entity, file) in &entities {
+        let key = format!("manifest/{entity}_mac.json");
+        reader
+            .publish(
+                &published,
+                &manifests(&pool),
+                entity,
+                vec![key.clone()],
+                || async { Ok(true) },
+                |_| false,
+            )
+            .await;
+        assert!(!stored(&pool, &key).await, "{key}");
+        let rel = format!("v1/assets/{file}");
+        assert!(!published.contains(&rel), "{rel}");
+        assert!(published.recorded(&rel).await.unwrap().is_none(), "{rel}");
+    }
+    let heads = heads.lock().clone();
+    assert!(
+        heads
+            .iter()
+            .any(|head| head.contains(&format!("/v1/assets/{}", entities[0].1))),
+        "the files were asked for"
+    );
+    assert!(
+        heads.iter().all(|head| head
+            .to_ascii_lowercase()
+            .contains("accept-encoding: identity")),
+        "{heads:?}"
+    );
+}
+
+/// A holding that cannot be read when the entity's turn comes publishes
+/// nothing and reads nothing from the CDN.
+#[tokio::test]
+async fn a_result_whose_holding_cannot_be_read_is_not_published() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cdn = cdn::fake::Fake::start().await;
+    let entity = cid("bafyunknown");
+    cdn.publish_listing(&entity, "mac", &[("u_mac", "u")]);
+    let key = format!("manifest/{entity}_mac.json");
+    reader_of(&cdn.origin)
+        .publish(
+            &published,
+            &manifests(&pool),
+            &entity,
+            vec![key.clone()],
+            || async { Err(anyhow::anyhow!("database down")) },
+            |_| false,
+        )
+        .await;
+    assert_eq!(cdn.hits(), 0);
+    assert!(!stored(&pool, &key).await);
+    assert!(!published.contains("v1/assets/u_mac"));
+}
+
+/// An entity that stops being held between the turn's check and a later key
+/// has only the keys written before the change: the holding is asked again
+/// right before each manifest's write.
+#[tokio::test]
+async fn a_holding_lost_during_a_publication_stores_no_later_manifest() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cdn = cdn::fake::Fake::start().await;
+    let entity = cid("bafylosing");
+    cdn.publish_listing(&entity, "mac", &[("l_mac", "mac")]);
+    cdn.publish_listing(&entity, "windows", &[("l_windows", "windows")]);
+    let (mac, windows) = (
+        format!("manifest/{entity}_mac.json"),
+        format!("manifest/{entity}_windows.json"),
+    );
+    // Asked at the turn and before the first write; lost before the second.
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let held = || async { Ok(asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2) };
+    reader_of(&cdn.origin)
+        .publish(
+            &published,
+            &manifests(&pool),
+            &entity,
+            vec![mac.clone(), windows.clone()],
+            held,
+            |_| false,
+        )
+        .await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert!(stored(&pool, &mac).await);
+    assert!(
+        !stored(&pool, &windows).await,
+        "written after the holding was lost"
+    );
+}
+
+/// A manifest retired while the job publishes it (after the job read its
+/// row's generation, before its write) stays retired: the write is refused.
+#[tokio::test]
+async fn a_result_retired_during_its_publication_stays_retired() {
+    use crate::explore::publication::manifests::Manifests;
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cdn = cdn::fake::Fake::start().await;
+    let entity = cid("bafyretired");
+    let key = format!("manifest/{entity}_mac.json");
+    let old = serde_json::json!({ "version": "v1", "files": ["old_mac"], "exitCode": 0 });
+    let table = manifests(&pool);
+    table
+        .put(
+            &key,
+            &entity,
+            &serde_json::to_vec(&old).unwrap(),
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    cdn.publish_listing(&entity, "mac", &[("late_mac", "late")]);
+    cdn.delay("v1/assets/late_mac", Duration::from_secs(2));
+    let task = {
+        let (published, reader, key, entity, pool) = (
+            published.clone(),
+            reader_of(&cdn.origin),
+            key.clone(),
+            entity.clone(),
+            pool.clone(),
+        );
+        tokio::spawn(async move {
+            reader
+                .publish(
+                    &published,
+                    &manifests(&pool),
+                    &entity,
+                    vec![key],
+                    || async { Ok(true) },
+                    |_| false,
+                )
+                .await;
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while cdn.hits_of("v1/assets/late_mac") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the job reads the listed file");
+    assert!(table.retire(&key).await.unwrap().is_some());
+    let retired = table.generation(&key).await.unwrap();
+    task.await.unwrap();
+    assert!(!stored(&pool, &key).await);
+    assert_eq!(table.generation(&key).await.unwrap(), retired);
+}
+
+/// One entity's publication is cut at its deadline, so a CDN stalling on its
+/// files does not hold the next entity's publication behind it.
+#[tokio::test]
+async fn a_stalled_result_publication_is_cut_and_the_next_entity_publishes() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cdn = cdn::fake::Fake::start().await;
+    let (slow, fast) = (cid("bafyslow"), cid("bafyfast"));
+    cdn.publish_listing(&slow, "mac", &[("slow_mac", "s")]);
+    cdn.delay("v1/assets/slow_mac", Duration::from_secs(30));
+    cdn.publish_listing(&fast, "mac", &[("fast_mac", "f")]);
+    // Each entity gets the deadline, the fast one included: room for a loaded runner.
+    let reader = reader_of(&cdn.origin).with_publication_deadline(Duration::from_secs(2));
+    let spawn = |entity: &String| {
+        let (published, reader, entity) = (published.clone(), reader.clone(), entity.clone());
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            let key = format!("manifest/{entity}_mac.json");
+            reader
+                .publish(
+                    &published,
+                    &manifests(&pool),
+                    &entity,
+                    vec![key],
+                    || async { Ok(true) },
+                    |_| false,
+                )
+                .await;
+        })
+    };
+    let slow_task = spawn(&slow);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while cdn.hits_of("v1/assets/slow_mac") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the slow entity has its turn");
+    let fast_task = spawn(&fast);
+    tokio::time::timeout(Duration::from_secs(10), fast_task)
+        .await
+        .expect("the next entity is not held behind the stalled one")
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), slow_task)
+        .await
+        .expect("the stalled publication ended")
+        .unwrap();
+    assert!(stored(&pool, &format!("manifest/{fast}_mac.json")).await);
+    assert!(!stored(&pool, &format!("manifest/{slow}_mac.json")).await);
+    assert!(!published.contains("v1/assets/slow_mac"));
+}
+
+/// The subscription wakes the job once it listens and at a scene or world
+/// notice, not at another kind's.
+#[tokio::test]
+async fn the_subscription_wakes_the_job_only_for_a_local_kind() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let wake = Arc::new(Notify::new());
+    let listener = {
+        let (pool, wake) = (pool.clone(), wake.clone());
+        tokio::spawn(async move { listen(&pool, &wake).await })
+    };
+    tokio::time::timeout(Duration::from_secs(10), wake.notified())
+        .await
+        .expect("woken once subscribed");
+    let notify = |payload: &'static str| {
+        sqlx::query("SELECT pg_notify('new_deployment', $1)")
+            .bind(payload)
+            .execute(&pool)
+    };
+    notify("profile:bafy").await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), wake.notified())
+            .await
+            .is_err(),
+        "a profile wakes nothing"
+    );
+    notify("scene:bafy").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), wake.notified())
+        .await
+        .expect("a scene wakes the job");
+    listener.abort();
+}
+
+/// The gauges are read from the table without error.
+#[tokio::test]
+async fn the_open_rows_are_counted_for_the_gauges() {
+    let Some(pool) = scratch_pool(2).await else {
+        return;
+    };
+    queue(&pool, &cid("bafygauge"), "content").await;
+    worker(&pool, "http://127.0.0.1:1")
+        .record_open()
+        .await
+        .unwrap();
+    assert_eq!(counts(&pool).await.unwrap().open, 1);
+}
+
+async fn status_of(pool: &PgPool, entity_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT status FROM ops.abgen_conversion WHERE entity_id = $1")
+        .bind(entity_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+/// Resolves once `entity_id`'s row is `status`.
+async fn reaches(pool: &PgPool, entity_id: &str, status: &str) -> bool {
+    crate::shared::test_wait::until(async || {
+        status_of(pool, entity_id).await.as_deref() == Some(status)
+    })
+    .await
+}
+
+/// A terminal row of an entity the node no longer holds, as the sweep deletes.
+async fn sweepable(pool: &PgPool, entity_id: &str) {
+    queue(pool, entity_id, "content").await;
+    set_status(pool, entity_id, "converted").await;
+}
+
+/// An active local scene with no row yet, as the reconcile queues.
+async fn unqueued(pool: &PgPool, entity_id: &str) {
+    deployment(pool, "scene", entity_id, None).await;
+    local(pool, entity_id, false).await;
+}
+
+/// The work loop as an unleased job of a registry of its own.
+fn working(worker: &Arc<Worker>) -> Jobs {
+    let jobs = Jobs::new();
+    let worker = worker.clone();
+    jobs.spawn(JOB, move |ctx| async move { worker.work(&ctx).await });
+    jobs
+}
+
+async fn stopped(jobs: Jobs) {
+    let aborted = jobs.shutdown(Duration::from_secs(30)).await;
+    assert!(aborted.is_empty(), "the loop ends with its token");
+}
+
+/// The first turn is a catch-up with a tick: it sweeps, queues what the node
+/// holds, sends it, checks the due result and reports what it queued.
+#[tokio::test]
+async fn the_first_turn_sweeps_queues_sends_and_verifies() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let cdn = cdn::fake::Fake::start().await;
+    let worker = Arc::new(with_cdn(worker(&pool, &lambda.origin), &cdn.origin));
+    let (gone, new, done) = (id("bafygone"), id("bafynew"), id("bafydone"));
+    sweepable(&pool, &gone).await;
+    unqueued(&pool, &new).await;
+    sent(&pool, &done, 1, 10).await;
+    cdn.publish(&done, "mac", 0);
+    cdn.publish(&done, "windows", 0);
+
+    let jobs = working(&worker);
+    assert!(reaches(&pool, &done, "converted").await);
+    assert_eq!(status_of(&pool, &gone).await, None, "swept");
+    assert_eq!(row(&pool, &new).await, ("sent".into(), 1, None));
+    assert_eq!(lambda.hits(), 1);
+    let [report] = &jobs.report()[..] else {
+        panic!("one job");
+    };
+    let queued = Reconciled {
+        content: 1,
+        worlds: 0,
+    };
+    assert_eq!(report.progress, Some(format!("queued {queued:?}")));
+    assert_eq!(report.last_error, None);
+    stopped(jobs).await;
+}
+
+/// A tick alone sends what is queued and reconciles nothing; a notice then
+/// queues the new entity, and neither sweeps before the next catch-up.
+#[tokio::test]
+async fn between_catch_ups_only_a_notice_reconciles_and_nothing_sweeps() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let worker = Arc::new(worker(&pool, &lambda.origin));
+    let first = id("bafyfirst");
+    queue_active(&pool, &first).await;
+    let jobs = working(&worker);
+    assert!(reaches(&pool, &first, "sent").await);
+
+    let (unseen, direct, gone) = (id("bafyunseen"), id("bafydirect"), id("bafygone"));
+    unqueued(&pool, &unseen).await;
+    sweepable(&pool, &gone).await;
+    queue_active(&pool, &direct).await;
+    assert!(reaches(&pool, &direct, "sent").await, "the next tick sends");
+    assert_eq!(status_of(&pool, &unseen).await, None, "no reconcile");
+
+    worker.wake.notify_one();
+    assert!(
+        crate::shared::test_wait::until(async || status_of(&pool, &unseen).await.is_some()).await,
+        "the notice reconciles"
+    );
+    assert_eq!(
+        status_of(&pool, &gone).await.as_deref(),
+        Some("converted"),
+        "only a catch-up sweeps"
+    );
+    stopped(jobs).await;
+}
+
+/// A notice arriving right after a reconcile is kept, and its reconcile runs
+/// no sooner than [`MIN_GAP`] after the last.
+#[tokio::test]
+async fn a_notice_inside_the_gap_reconciles_only_once_the_gap_has_passed() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let worker = Arc::new(worker(&pool, &lambda.origin));
+    let (first, second) = (id("bafyfirst"), id("bafysecond"));
+    unqueued(&pool, &first).await;
+    let began = Instant::now();
+    let jobs = working(&worker);
+    assert!(
+        crate::shared::test_wait::until(async || status_of(&pool, &first).await.is_some()).await
+    );
+
+    unqueued(&pool, &second).await;
+    worker.wake.notify_one();
+    assert!(
+        crate::shared::test_wait::until(async || status_of(&pool, &second).await.is_some()).await,
+        "the notice is not lost"
+    );
+    assert!(began.elapsed() >= MIN_GAP, "{:?}", began.elapsed());
+    assert!(began.elapsed() < RECONCILE_EVERY, "before any catch-up");
+    stopped(jobs).await;
+}
+
+/// A reconcile that filled its bound leaves the loop woken: the rest is
+/// queued at the next tick, without a notice or a catch-up.
+#[tokio::test]
+async fn a_reconcile_that_filled_its_bound_runs_again_at_the_next_tick() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let worker = Arc::new(worker(&pool, &lambda.origin));
+    let bound = usize::try_from(RECONCILE_LIMIT).unwrap();
+    for _ in 0..=bound {
+        unqueued(&pool, &id("bafymany")).await;
+    }
+    let rows = || async { queued(&pool).await.len() };
+    let began = Instant::now();
+    let jobs = working(&worker);
+    assert!(crate::shared::test_wait::until(async || rows().await >= bound).await);
+    assert!(crate::shared::test_wait::until(async || rows().await == bound + 1).await);
+    assert!(began.elapsed() < RECONCILE_EVERY, "before any catch-up");
+    stopped(jobs).await;
+}
+
+/// A pass stopped while it waits out the gap between two sends claims nothing.
+#[tokio::test]
+async fn a_pass_cancelled_while_it_waits_for_the_send_gap_claims_nothing() {
+    let Some(pool) = scratch_pool(2).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let mut worker = worker(&pool, &lambda.origin);
+    worker.send_gap = Duration::from_secs(3600);
+    worker.pause.lock().last_send = Some(Instant::now());
+    let worker = Arc::new(worker);
+    let entity = id("bafygap");
+    queue_active(&pool, &entity).await;
+
+    let cancel = CancellationToken::new();
+    let pass = {
+        let (worker, cancel) = (worker.clone(), cancel.clone());
+        tokio::spawn(async move { worker.send_due(&cancel).await })
+    };
+    cancel.cancel();
+    pass.await.unwrap().unwrap();
+    assert_eq!(row(&pool, &entity).await, ("queued".into(), 0, None));
+    assert_eq!(lambda.hits(), 0);
+}
+
+/// A send pass held between its claim of `entity_id` and its holding check
+/// (the read of `content.local_entities` waits on a table lock), while
+/// another claim takes the row; the pass then runs to its end.
+async fn overtaken_send_pass(pool: &PgPool, worker: &Arc<Worker>, entity_id: &str) {
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE content.local_entities IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let pass = {
+        let worker = worker.clone();
+        tokio::spawn(async move { worker.send_due(&CancellationToken::new()).await })
+    };
+    assert!(reaches(pool, entity_id, "sending").await);
+    let taken = sqlx::query(
+        "UPDATE ops.abgen_conversion \
+         SET attempts = attempts + 1, \
+             next_attempt_at = timezone('UTC', now()) + interval '5 minutes' \
+         WHERE entity_id = $1 AND status = 'sending' AND attempts = 1",
+    )
+    .bind(entity_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(taken.rows_affected(), 1);
+    gate.commit().await.unwrap();
+    pass.await.unwrap().unwrap();
+}
+
+/// A row another claim took while this pass checked its entity is not
+/// skipped by this pass: the other claim's row stands.
+#[tokio::test]
+async fn a_skip_of_a_row_claimed_again_meanwhile_writes_nothing() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let worker = Arc::new(worker(&pool, &lambda.origin));
+    // No deployment: the holding check finds the entity no longer active.
+    let entity = id("bafystaleskip");
+    queue(&pool, &entity, "content").await;
+    overtaken_send_pass(&pool, &worker, &entity).await;
+    assert_eq!(row(&pool, &entity).await, ("sending".into(), 2, None));
+    assert_eq!(lambda.hits(), 0);
+}
+
+/// A row another claim took before this pass's send was answered keeps the
+/// other claim: the accepted send is not recorded and the pause is not reset.
+#[tokio::test]
+async fn a_send_outcome_of_a_row_claimed_again_meanwhile_is_discarded() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let lambda = lambda::fake::Fake::start(202).await;
+    let worker = Arc::new(worker(&pool, &lambda.origin));
+    worker.pause.lock().delay = PAUSE_BASE;
+    let entity = id("bafystalesend");
+    queue_active(&pool, &entity).await;
+    overtaken_send_pass(&pool, &worker, &entity).await;
+    assert_eq!(lambda.hits(), 1);
+    let (status, attempts, sends, _, error) = verification(&pool, &entity).await;
+    assert_eq!(
+        (status.as_str(), attempts, sends, error),
+        ("sending", 2, 0, None)
+    );
+    assert_eq!(worker.pause.lock().delay, PAUSE_BASE);
+}
+
+/// A resend accepted while a verification read the CDN makes that
+/// verification stale: the row keeps the resend's state and the result it
+/// read is not published, while the next row of the pass is.
+#[tokio::test]
+async fn a_verification_overtaken_by_a_resend_changes_and_publishes_nothing() {
+    let Some(pool) = scratch_pool(6).await else {
+        return;
+    };
+    let (_dir, published) = publications(&pool);
+    let cdn = cdn::fake::Fake::start().await;
+    let mut worker = with_cdn(worker(&pool, "http://127.0.0.1:1"), &cdn.origin);
+    worker.published = Some(published.clone());
+    let worker = Arc::new(worker);
+    let (stale, fresh) = (cid("bafystale"), cid("bafyfresh"));
+    sent(&pool, &stale, 1, 10).await;
+    sent(&pool, &fresh, 1, 9).await;
+    sqlx::query(
+        "UPDATE ops.abgen_conversion SET next_attempt_at = next_attempt_at - interval '1 minute' \
+         WHERE entity_id = $1",
+    )
+    .bind(&stale)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (entity, file) in [(&stale, "stale"), (&fresh, "fresh")] {
+        for platform in ["mac", "windows"] {
+            let name = format!("{file}_{platform}");
+            cdn.publish_listing(entity, platform, &[(name.as_str(), "bundle")]);
+        }
+    }
+
+    // The resend's write is open: the pass reads one send, and its own write waits on the row.
+    let mut resend = pool.begin().await.unwrap();
+    sqlx::query("UPDATE ops.abgen_conversion SET sends = 2 WHERE entity_id = $1")
+        .bind(&stale)
+        .execute(&mut *resend)
+        .await
+        .unwrap();
+    let pass = {
+        let worker = worker.clone();
+        tokio::spawn(async move { worker.verify_due(&CancellationToken::new()).await })
+    };
+    assert!(crate::shared::test_wait::until(async || cdn.hits() > 0).await);
+    resend.commit().await.unwrap();
+    pass.await.unwrap().unwrap();
+
+    let (status, _, sends, later, error) = verification(&pool, &stale).await;
+    assert_eq!(
+        (status.as_str(), sends, later, error),
+        ("sent", 2, false, None)
+    );
+    assert_eq!(verification(&pool, &fresh).await.0, "converted");
+    assert!(
+        crate::shared::test_wait::until(async || {
+            stored(&pool, &format!("manifest/{fresh}_mac.json")).await
+                && stored(&pool, &format!("manifest/{fresh}_windows.json")).await
+        })
+        .await,
+        "the row after it is published"
+    );
+    for platform in ["mac", "windows"] {
+        assert!(!stored(&pool, &format!("manifest/{stale}_{platform}.json")).await);
+        assert!(!published.contains(&format!("v1/assets/stale_{platform}")));
+    }
+}
+
+/// A subscription whose session ended is made again: the job is woken at
+/// the new subscription and by the notices after it.
+#[tokio::test]
+async fn a_subscription_whose_session_ended_is_made_again() {
+    let Some(pool) = scratch_pool(4).await else {
+        return;
+    };
+    let wake = Arc::new(Notify::new());
+    let listener = {
+        let (pool, wake) = (pool.clone(), wake.clone());
+        tokio::spawn(async move { listen(&pool, &wake).await })
+    };
+    let woken = || async {
+        tokio::time::timeout(crate::shared::test_wait::HANG_GUARD, wake.notified())
+            .await
+            .is_ok()
+    };
+    assert!(woken().await, "woken once subscribed");
+
+    let ended: Vec<bool> = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() AND query ILIKE 'LISTEN%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ended, [true], "the one listening session");
+    assert!(woken().await, "woken at the new subscription");
+
+    sqlx::query("SELECT pg_notify('world_authority', 'world:example.dcl.eth')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(woken().await, "the new session hears the channels");
+    listener.abort();
 }

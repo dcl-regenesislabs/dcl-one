@@ -9,6 +9,10 @@ name: Profile images / Benchmark
 # profile-images image's renderer (infra/packages/avatar-render.nix, built by Nix). `cpus` pins each
 # run to that many processors with LP_NUM_THREADS at the same number, as a worker pod with that CPU
 # limit; the ARM label sizes such a pod: one worker, one avatar to a run, on 1, 2 and 4 processors.
+# The label `profile-images-image-arm64` runs the same ARM job without the benchmark: it builds the
+# renderer and the image, draws a base avatar in it and runs the end-to-end check, in about 35
+# minutes where the benchmark adds one to two hours. Use it to check a change to the image or to the
+# pipeline; use the benchmark label for the sizes.
 on:
   pull_request:
     types: [labeled]
@@ -48,11 +52,14 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' || github.event.label.name == 'profile-images-benchmark'
       || github.event.label.name == 'profile-images-benchmark-arm64'
-    runs-on: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64')
+      || github.event.label.name == 'profile-images-image-arm64'
+    runs-on: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64'
+      || github.event.label.name == 'profile-images-image-arm64')
       && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
       || vars.RUNNER_LINUX_X86_UBUNTU_24_04_16CORE || 'ubuntu-24.04-16core' }}
     # The ARM runner builds the engine with Nix and fewer processors.
-    timeout-minutes: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64') && 330 || 180 }}
+    timeout-minutes: ${{ github.event.label.name == 'profile-images-image-arm64' && 90
+      || (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64') && 330 || 180 }}
     services:
       # A disposable cluster for the scratch databases of the benchmark's phases. It listens on the
       # runner's loopback only and holds nothing, so it takes connections without a password.
@@ -71,7 +78,10 @@ jobs:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CATALYST_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
-      ARCH: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64') && 'arm64' || 'amd64' }}
+      ARCH: ${{ (inputs.arch == 'arm64' || github.event.label.name == 'profile-images-benchmark-arm64'
+        || github.event.label.name == 'profile-images-image-arm64') && 'arm64' || 'amd64' }}
+      # The image check alone: the steps of the benchmark are skipped.
+      IMAGE_ONLY: ${{ github.event.label.name == 'profile-images-image-arm64' }}
       ARM_LABEL: ${{ github.event.label.name == 'profile-images-benchmark-arm64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +101,8 @@ jobs:
         if: env.ARCH == 'arm64'
         run: |
           nix build -L .#avatar-render --out-link "$RUNNER_TEMP/avatar-render"
-          nix develop .#ci --command true
+          # The benchmark builds in the CI shell.
+          [ "$IMAGE_ONLY" = true ] || nix develop .#ci --command true
           echo "PROFILE_IMAGES_AVATAR_RENDER_BIN=$RUNNER_TEMP/avatar-render/bin/avatar_render" >> "$GITHUB_ENV"
       # The image itself, as a worker pod runs it: read-only root, a writable /tmp, a CPU limit of
       # two with LP_NUM_THREADS at the same number. It draws a base avatar from the content server.
@@ -176,6 +187,7 @@ jobs:
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the benchmark
+        if: env.IMAGE_ONLY != 'true'
         working-directory: services/catalyst
         run: |
           # shellcheck disable=SC2016 # the inner bash expands them, in the CI shell
@@ -183,6 +195,7 @@ jobs:
             '[ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; exec "$@"' bash "$@"; else "$@"; fi; }
           shell cargo test --locked -p catalyst-social --lib --no-run
       - name: Run the benchmark
+        if: env.IMAGE_ONLY != 'true'
         working-directory: services/catalyst
         env:
           CATALYST_PROFILE_IMAGES_BENCH: '1'

@@ -1,22 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import bugIcon from '../../assets/lobby/bug-icon.png'
-import checkmark from '../../assets/lobby/checkmark-icn-thin.png'
-import copyIcon from '../../assets/lobby/icon-copy.png'
-import leaveIcon from '../../assets/lobby/leave-icon.png'
-import playersIcon from '../../assets/map/panel/players.png'
-import settingsIcon from '../../assets/lobby/settings-icn.png'
-import signOutIcon from '../../assets/lobby/sign-out-icn.png'
-import verifiedIcon from '../../assets/lobby/icon-verified.png'
-import { showConfirm } from '../../design'
+import { useEffect, useRef } from 'react'
+import badgesIcon from '../../assets/sidebar-rail/me-badges.svg?no-inline'
+import { ContextMenu, showConfirm, type ContextMenuItem } from '../../design'
 import { siteUrl } from '@hud-host'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
-import { shortWallet } from '@explorer-core/lib/identity'
-import { LobbyPicture } from './LobbyCards'
-import { moveFocus } from '../../lib/arrowKeys'
 import styles from './LobbyProfileMenu.module.css'
-import { MaskIcon } from '@dcl/one-ui'
-
-const COPIED_MS = 1000
+import { GeneralExit, MaskIcon, MenusBug, MenusPlayer, MenusQuitIconOutline, MenusSettingsOutline } from '@dcl/one-ui'
 
 function askSignOut(signOut: () => void): void {
   void showConfirm({ title: 'Sign out?', body: 'You return to the start screen.', cancelLabel: 'Cancel', confirmLabel: 'Sign Out' }).then((confirmed) => {
@@ -24,15 +12,18 @@ function askSignOut(signOut: () => void): void {
   })
 }
 
+/** The menu the player's own picture opens at the top of the lobby, as the Explorer Annex's me-panel draws it, with
+ *  the lobby's Settings, Report a Bug and legal links kept. */
 export function LobbyProfileMenu({
   name,
   address,
-  picture,
   verified,
   nameColor,
+  inviteLink,
   withClose,
   onClose,
   onProfile,
+  onBadges,
   onSettings,
   onReportBug,
   onSignOut,
@@ -40,13 +31,16 @@ export function LobbyProfileMenu({
 }: {
   name: string
   address: string | null
-  picture: string | null
   verified: boolean
   nameColor: string
+  /** Copied by INVITE FRIENDS; the button is left out without one (a guest). */
+  inviteLink: string | undefined
   /** The top bar shows its Close button, so the menu sits clear of it. */
   withClose: boolean
   onClose: () => void
   onProfile: () => void
+  /** Null until the profile has loaded: there is no passport to open yet. */
+  onBadges: (() => void) | null
   onSettings: () => void
   onReportBug: (() => void) | null
   /** Asked first. Null where the page cannot end the sign-in (the desktop client in world, a
@@ -54,89 +48,54 @@ export function LobbyProfileMenu({
   onSignOut: (() => void) | null
   onExit: (() => void) | null
 }): React.JSX.Element {
-  const [copied, setCopied] = useState(false)
-  const first = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
   useEffect(() => {
-    first.current?.focus()
+    // the menu's Tab stop: its first row, Profile
+    panel.current?.querySelector<HTMLElement>('[role="menuitem"][tabindex="0"]')?.focus()
     return registerCancelLayer(() => close.current())
   }, [])
-  useEffect(() => {
-    if (!copied) return
-    const id = setTimeout(() => setCopied(false), COPIED_MS)
-    return () => clearTimeout(id)
-  }, [copied])
-  const item = (label: string, icon: string, run: () => void, ref?: React.Ref<HTMLButtonElement>): React.JSX.Element => (
-    <button
-      ref={ref}
-      type="button"
-      role="menuitem"
-      className={styles.item}
-      onClick={() => {
-        onClose()
-        run()
-      }}
-    >
-      <MaskIcon src={icon} size={22} />
-      <span className={styles.itemLabel}>{label}</span>
-    </button>
-  )
+  const item = (label: string, icon: React.ReactNode, run: () => void, danger = false): ContextMenuItem => ({
+    label,
+    icon,
+    danger,
+    onClick: () => {
+      onClose()
+      run()
+    }
+  })
+  const items: ContextMenuItem[] = [
+    { kind: 'header', type: 'profile', name: name || 'Guest', verified, nameColor, address: address ?? undefined, inviteLink },
+    { kind: 'separator' },
+    item('Profile', <MenusPlayer size={20} />, onProfile),
+    ...(onBadges != null ? [item('Badges', <MaskIcon src={badgesIcon} size={20} />, onBadges)] : []),
+    item('Settings', <MenusSettingsOutline size={20} />, onSettings),
+    ...(onReportBug != null ? [item('Report a Bug', <MenusBug size={20} />, onReportBug)] : []),
+    ...(onSignOut != null || onExit != null ? [{ kind: 'separator' } as const] : []),
+    ...(onSignOut != null ? [item('Sign Out', <MenusQuitIconOutline size={20} />, () => askSignOut(onSignOut))] : []),
+    ...(onExit != null ? [item('Exit', <GeneralExit size={20} />, onExit, true)] : [])
+  ]
   return (
     <div className={styles.menu}>
       <div className={styles.backdrop} onClick={onClose} />
-      <div className={`${styles.panel} ${withClose ? styles.withClose : ''}`.trim()} role="menu" aria-label="Profile menu" onKeyDown={(e) => moveFocus(e, 'menuitem')}>
-        <div className={styles.identity}>
-          <LobbyPicture name={name || 'Guest'} color={nameColor} picture={picture} size={72} className={styles.picture} />
-          <div className={styles.texts}>
-            <div className={styles.nameRow}>
-              <span className={styles.name} style={{ color: nameColor }}>
-                {name || 'Guest'}
-              </span>
-              {verified && <img className={styles.verified} src={verifiedIcon} alt="Verified" width={16} height={16} />}
+      <div ref={panel} className={`${styles.panel} ${withClose ? styles.withClose : ''}`.trim()}>
+        <ContextMenu
+          aria-label="Profile menu"
+          surface="panel"
+          width={270}
+          items={items}
+          footer={
+            <div className={styles.footer}>
+              <a className={styles.link} href={siteUrl('/terms')} target="_blank" rel="noopener noreferrer">
+                Terms of Service
+              </a>
+              <a className={styles.link} href={siteUrl('/privacy')} target="_blank" rel="noopener noreferrer">
+                Privacy Policy
+              </a>
             </div>
-            {address && (
-              <>
-                <span className={styles.caption}>User ID</span>
-                <span className={styles.addressRow}>
-                  <span className={styles.address}>{shortWallet(address)}</span>
-                  <button
-                    type="button"
-                    className={styles.copy}
-                    aria-label="Copy wallet address"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(address).then(
-                        () => setCopied(true),
-                        () => undefined
-                      )
-                    }}
-                  >
-                    <MaskIcon src={copyIcon} size={16} />
-                  </button>
-                  <span className={`${styles.copied} ${copied ? styles.copiedShown : ''}`.trim()} role="status">
-                    <img src={checkmark} alt="" width={12} height={12} />
-                    Wallet copied!
-                  </span>
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-        <div className={`${styles.separator} ${styles.separatorIdentity}`} />
-        {item('Profile', playersIcon, onProfile, first)}
-        {item('Settings', settingsIcon, onSettings)}
-        {onReportBug && item('Report a Bug', bugIcon, onReportBug)}
-        <div className={styles.separator} />
-        {onSignOut && item('Sign Out', signOutIcon, () => askSignOut(onSignOut))}
-        {onExit && item('Exit', leaveIcon, onExit)}
-        <div className={styles.footer}>
-          <a className={styles.link} href={siteUrl('/terms')} target="_blank" rel="noopener noreferrer">
-            Terms of Service
-          </a>
-          <a className={styles.link} href={siteUrl('/privacy')} target="_blank" rel="noopener noreferrer">
-            Privacy Policy
-          </a>
-        </div>
+          }
+        />
       </div>
     </div>
   )

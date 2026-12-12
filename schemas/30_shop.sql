@@ -1353,7 +1353,10 @@ CREATE TRIGGER legacy_order_build_apply_delete AFTER DELETE ON shop.legacy_order
 REFERENCING OLD TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION shop.capture_legacy_order_apply_change();
 
 -- A token's orders: the fold's and the rewind's per-token rewrite, and
--- /v1/orders?contractAddress=&tokenId= (which names no network).
+-- /v1/orders?contractAddress=&tokenId= (which names no network). Also an
+-- item's orders (/v1/orders?itemId=). On Polygon they are one token_id range
+-- of the contract, from item ID * 2^216 up to, and not including,
+-- (item ID + 1) * 2^216. On Ethereum the read takes the contract's orders.
 CREATE INDEX legacy_order_token_idx ON shop.legacy_order (contract_address, token_id);
 -- An owner's orders, newest first (/v1/orders?owner=, the activity orders leg).
 CREATE INDEX legacy_order_seller_idx ON shop.legacy_order (seller, created_at DESC);
@@ -1390,6 +1393,14 @@ CREATE TABLE shop.land_data (
     description text,
     updated_block bigint NOT NULL,
     updated_log integer NOT NULL,
+    -- The time of the document at the position (its log's `block_time`),
+    -- and the block that time is for. The map's names read takes it only
+    -- while that block is the row's `updated_block` and the time is positive,
+    -- and reads the log otherwise (`land_map::DATA_COLUMNS`). The fold writes
+    -- both with the position; a row whose pair is not its position's is
+    -- filled by the Ethereum nft index (`nft_index::fill_land_data_times`).
+    updated_time bigint,
+    updated_time_block bigint,
     PRIMARY KEY (token_address, token_id)
 );
 -- The newest document of a registry, one backward seek: the explorer map
@@ -17924,9 +17935,12 @@ CREATE INDEX treasury_drift_checks_checked_idx ON shop.treasury_drift_checks (ch
 -- The Shop owns the campaign as data (src/shop/campaigns): upstream read the
 -- marketing CMS for the campaign entry and the Builder for the collections a
 -- tag selects; v2's Builder keeps no collection tags and a CMS is not on
--- every node. One row per campaign, its window, its tags and the banner
--- content (the CMS fields, opaque); written by the operator behind
--- MARKET_ADMIN_TOKEN and DATA_WRITES_ENABLED.
+-- every node. One row per campaign, its window, its tags and its content:
+-- the label per locale, the theme, the banner and the accent, each a
+-- document the write validates as a whole (campaigns/content.rs) and the
+-- clients read as a unit. `tab_name` is `label.en`, kept for the binaries
+-- that read it. Written by the operator behind MARKET_ADMIN_TOKEN and
+-- DATA_WRITES_ENABLED.
 CREATE TABLE shop.campaigns (
     id text PRIMARY KEY,
     name text NOT NULL,
@@ -17939,8 +17953,48 @@ CREATE TABLE shop.campaigns (
     banner jsonb NOT NULL DEFAULT '{}'::jsonb,
     updated_by text NOT NULL,
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    theme text,
+    label jsonb NOT NULL DEFAULT '{}'::jsonb,
+    accent jsonb,
     CONSTRAINT campaigns_id_slug CHECK (id ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
-    CONSTRAINT campaigns_window CHECK (starts_at IS NULL OR ends_at IS NULL OR starts_at < ends_at)
+    CONSTRAINT campaigns_window CHECK (starts_at IS NULL OR ends_at IS NULL OR starts_at < ends_at),
+    CONSTRAINT campaigns_theme_slug CHECK (theme IS NULL OR theme ~ '^[a-z][a-z0-9-]{0,31}$'),
+    CONSTRAINT campaigns_label_object CHECK (jsonb_typeof(label) = 'object'),
+    CONSTRAINT campaigns_accent_object CHECK (accent IS NULL OR jsonb_typeof(accent) = 'object')
+);
+
+-- A campaign's single items, beside the collections its tags select: PK =
+-- the campaign's set, replaced whole by PUT /admin/campaigns/{id}/items
+-- under the campaign row's lock. No FK to items: a mirror row may be
+-- re-walked; the write checks the item's collection is approved at the time
+-- of the write. Removed with its campaign.
+CREATE TABLE shop.campaign_items (
+    campaign_id text NOT NULL REFERENCES shop.campaigns (id) ON DELETE CASCADE,
+    network text NOT NULL,
+    contract_address varchar(42) NOT NULL,
+    item_id numeric(78,0) NOT NULL,
+    added_by text NOT NULL,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    PRIMARY KEY (campaign_id, network, contract_address, item_id),
+    CONSTRAINT campaign_items_network_known CHECK (network IN ('ethereum', 'matic')),
+    CONSTRAINT campaign_items_contract_lowercase CHECK (contract_address = lower(contract_address)),
+    CONSTRAINT campaign_items_item_id_bounds CHECK (item_id >= 0)
+);
+
+-- The campaign banners' images: the sha256 wire id of the bytes, the blob
+-- store cid that holds them (a reference source of the blob collector) and
+-- the type sniffed at upload. Content-addressed and never deleted by a
+-- route, so a banner that names one keeps naming bytes.
+CREATE TABLE shop.campaign_images (
+    hash text PRIMARY KEY,
+    blob_cid text NOT NULL,
+    content_type text NOT NULL,
+    size integer NOT NULL,
+    added_by text NOT NULL,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT campaign_images_hash_sha256 CHECK (hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT campaign_images_type_known CHECK (content_type IN ('image/png', 'image/jpeg', 'image/webp')),
+    CONSTRAINT campaign_images_size_bounds CHECK (size > 0 AND size <= 1048576)
 );
 
 -- The approved collections a campaign tag selects (the Builder's

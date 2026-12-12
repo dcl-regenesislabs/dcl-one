@@ -46,7 +46,7 @@ const FAVORITE: Selector = { name: 'Favorite', role: 'button' }
 const MENU: Selector = { name: 'Minimap settings', role: 'menu' }
 /** The menu's first entries, in Genesis City where the place has a link. */
 const MENU_ENTRIES = [
-  { name: 'Set as Home', role: 'switch' },
+  { name: 'Set as Home', role: 'menuitemcheckbox' },
   { name: 'Copy Link', role: 'menuitem' },
   { name: 'Reload Scene', role: 'menuitem' }
 ] satisfies Selector[]

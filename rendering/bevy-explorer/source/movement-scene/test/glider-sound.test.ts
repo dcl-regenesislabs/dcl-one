@@ -30,8 +30,8 @@ class SoundingPlayer extends Player {
     const tick = this.parameters.update(this.model(onGround), frames * DT)
     this.pose = this.animator.update(tick.params, frames * DT)
     this.oneShots = this.avatarSounds.update({
-      time: this.s.t, pose: this.pose, locomotion: tick.locomotion, start: undefined, played: undefined, gait: tick.gait,
-      moveBlend: this.parameters.moveBlend, jumpingOrFalling: tick.jumpingOrFalling, newJump: tick.newJump,
+      time: this.s.t, pose: this.pose, locomotion: tick.locomotion, fall: undefined, start: undefined, played: undefined,
+      gait: tick.gait, moveBlend: this.parameters.moveBlend, jumpingOrFalling: tick.jumpingOrFalling, newJump: tick.newJump,
       height: this.s.y, glideProp: this.s.prop,
     }).filter((sound) => sound === GLIDER_OPEN_SOUND || sound === GLIDER_CLOSE_SOUND)
     this.frame = this.sound.update(this.s.prop, this.vx, this.vz, frames * DT)

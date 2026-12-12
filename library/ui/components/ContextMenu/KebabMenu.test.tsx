@@ -232,4 +232,100 @@ describe('KebabMenu', () => {
     expect(rule).toMatch(/background:\s*none/)
     expect(css.indexOf(rule)).toBeGreaterThan(css.indexOf('.item:hover'))
   })
+
+  it('opens nothing while disabled, and closes an open menu as close does when it turns disabled', () => {
+    const onClosed = vi.fn()
+    const { rerender } = render(<KebabMenu label="Options" items={() => [{ label: 'A' }]} onClosed={onClosed} />)
+    const button = screen.getByRole('button', { name: 'Options' })
+    fireEvent.keyDown(button, { key: 'ArrowDown' })
+    expect(screen.getByRole('menuitem', { name: 'A' })).toHaveFocus()
+    rerender(<KebabMenu label="Options" items={() => [{ label: 'A' }]} onClosed={onClosed} disabled />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(onClosed).toHaveBeenCalledTimes(1)
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(button)
+    fireEvent.keyDown(button, { key: 'ArrowDown' })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it("puts the caller's class on the box around the button", () => {
+    render(<KebabMenu label="Options" items={() => []} className="split" />)
+    expect(screen.getByRole('button', { name: 'Options' }).parentElement).toHaveClass('split')
+  })
+
+  it("calls this render's onClosed when it turns disabled, and returns a focus that reached the menu by any means", () => {
+    const before = vi.fn()
+    const after = vi.fn()
+    const { rerender } = render(
+      <KebabMenu label="Options" items={() => [{ label: 'A' }]} whileOpen={() => () => undefined} onClosed={before} />
+    )
+    const button = screen.getByRole('button', { name: 'Options' })
+    fireEvent.click(button, { detail: 1 })
+    const row = screen.getByRole('menuitem', { name: 'A' })
+    expect(row).not.toHaveFocus()
+    act(() => row.focus())
+    rerender(
+      <KebabMenu label="Options" items={() => []} whileOpen={() => () => undefined} onClosed={after} disabled />
+    )
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(before).not.toHaveBeenCalled()
+    expect(after).toHaveBeenCalledTimes(1)
+    expect(button).toHaveFocus()
+  })
+
+  it('hands aria-disabled to a custom trigger while disabled', () => {
+    render(
+      <KebabMenu
+        label="Options"
+        items={() => [{ label: 'A' }]}
+        disabled
+        trigger={(props) => (
+          <button type="button" {...props}>
+            more
+          </button>
+        )}
+      />
+    )
+    const button = screen.getByRole('button', { name: 'Options' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(button)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('does not take the focus back for a menu the focus left before it turned disabled', () => {
+    const { rerender } = render(
+      <>
+        <KebabMenu label="Options" items={() => [{ label: 'A' }]} whileOpen={() => () => undefined} />
+        <input aria-label="elsewhere" />
+      </>
+    )
+    const button = screen.getByRole('button', { name: 'Options' })
+    fireEvent.click(button, { detail: 1 })
+    const row = screen.getByRole('menuitem', { name: 'A' })
+    act(() => row.focus())
+    const elsewhere = screen.getByRole('textbox', { name: 'elsewhere' })
+    act(() => elsewhere.focus())
+    rerender(
+      <KebabMenu label="Options" items={() => []} whileOpen={() => () => undefined} disabled />
+    )
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).not.toHaveFocus()
+  })
+
+  it('stops the native action of a disabled custom trigger', () => {
+    const submit = vi.fn((event: SubmitEvent) => event.preventDefault())
+    render(
+      <form onSubmit={(event) => submit(event.nativeEvent as SubmitEvent)}>
+        <KebabMenu
+          label="Options"
+          items={() => [{ label: 'A' }]}
+          disabled
+          trigger={(props) => <button {...props}>more</button>}
+        />
+      </form>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }))
+    expect(submit).not.toHaveBeenCalled()
+  })
 })

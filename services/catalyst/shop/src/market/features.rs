@@ -39,6 +39,26 @@ pub const CREDITS_MANA_SPLIT: &str = "shop-credits-mana-split";
 /// the Shop's pages read to show the studio.
 pub const OUTFIT_CREATORS: &str = "shop-outfit-creators";
 
+/// Buying Credits by card (Stripe), on or off for everyone. Off, this node starts and reopens no card payment:
+/// `POST /packs/{sku}/intent` and `POST /credits/checkout` refuse at every mount (403 `CARD_PURCHASES_PAUSED`), as
+/// does `POST /credits/orders/{id}/resume` for a session still payable (a paid or ended order answers what it is),
+/// and the credits read tells the pages (`cardPurchases`) so they hide the purchase. A variant's payload is not read.
+/// The Stripe webhook is never gated: a payment already made is credited, refunded or disputed whatever the flag
+/// says.
+pub const CREDITS_CARD: &str = "shop-credits-card";
+
+/// Whether a card purchase of Credits may start now ([`CREDITS_CARD`]), as the credits read answers it
+/// (`cardPurchases`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "credits/"))]
+pub enum CardAccess {
+    /// The flag is on.
+    Open,
+    /// The flag is off, unset, or not held.
+    Paused,
+}
+
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many refresh periods a failed read keeps the last answer for.
@@ -110,6 +130,15 @@ impl DappsFlags {
     /// Whether this node takes a Credits part (see [`CREDITS_MANA_SPLIT`]).
     pub fn credits_mana_split(&self) -> bool {
         self.enabled(CREDITS_MANA_SPLIT)
+    }
+
+    /// Whether a card purchase of Credits may start (see [`CREDITS_CARD`]).
+    pub fn card_purchases(&self) -> CardAccess {
+        if self.enabled(CREDITS_CARD) {
+            CardAccess::Open
+        } else {
+            CardAccess::Paused
+        }
     }
 }
 
@@ -264,8 +293,12 @@ impl MarketplaceState {
         let url = format!("{}/{APP}.json", source.url.trim_end_matches('/'));
         // The Shop's outbound guard (as its Stripe, captcha and RPC URLs): no private, internal or single-label host.
         if !crate::http::is_safe_http_url(&url) {
+            let host = reqwest::Url::parse(&url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_default();
             anyhow::bail!(
-                "{url}: refused by the SSRF guard (private, internal or single-label host)"
+                "SHOP_FEATURE_FLAGS_URL host {host}: refused by the SSRF guard (private, internal or single-label host)"
             );
         }
         let target = reqwest::Url::parse(&url).context("SHOP_FEATURE_FLAGS_URL is not a URL")?;
@@ -345,6 +378,51 @@ mod tests {
     }
 
     #[test]
+    fn the_card_key_reads_off_until_it_says_true_and_ignores_a_variant() {
+        // REMOTE_FLAG has no card key: the pages read the node's answer (`cardPurchases`), never the file.
+        assert_eq!(format!("{APP}-{CREDITS_CARD}"), "dapps-shop-credits-card");
+        assert_eq!(DappsFlags::new().card_purchases(), CardAccess::Paused);
+        let flags = DappsFlags::for_tests(&[]);
+        assert_eq!(flags.card_purchases(), CardAccess::Paused);
+        flags.snapshot.replace_sourced(
+            json!({ "flags": { "dapps-shop-credits-card": "true" } }),
+            false,
+        );
+        assert_eq!(
+            flags.card_purchases(),
+            CardAccess::Paused,
+            "only `true` turns it on"
+        );
+        flags.set_for_tests(CREDITS_CARD, true);
+        assert_eq!(flags.card_purchases(), CardAccess::Open);
+        // On or off for everyone: a payload, a wallet included, changes nothing.
+        let payload = |value: Value| json!({ "enabled": true, "payload": { "type": "string", "value": value } });
+        let wallet = "0x00000000000000000000000000000000000000aa";
+        for any in [
+            Value::Null,
+            json!(""),
+            json!(wallet),
+            json!([wallet]),
+            json!(1),
+        ] {
+            flags.set_variant_object_for_tests(CREDITS_CARD, true, payload(any.clone()));
+            assert_eq!(flags.card_purchases(), CardAccess::Open, "{any}");
+        }
+        flags.set_variant_object_for_tests(CREDITS_CARD, false, payload(json!(wallet)));
+        assert_eq!(
+            flags.card_purchases(),
+            CardAccess::Paused,
+            "a variant without the flag"
+        );
+        flags.set_for_tests(CREDITS_CARD, false);
+        assert_eq!(flags.card_purchases(), CardAccess::Paused, "off again");
+        assert_eq!(
+            serde_json::to_value([CardAccess::Open, CardAccess::Paused]).unwrap(),
+            json!(["open", "paused"])
+        );
+    }
+
+    #[test]
     fn the_split_key_is_the_one_the_pages_read_and_reads_off_until_it_says_true() {
         // library/shop discovery/lib/rolloutFlags.ts: REMOTE_FLAG.creditsManaSplit, read as `dapps-` + key.
         assert_eq!(
@@ -411,6 +489,31 @@ mod tests {
             state.dapps_flags.snapshot.enabled(APP, OUTFIT_CREATORS),
             "the overrides last read still apply"
         );
+    }
+
+    /// A refused source is named by its host: the rest of its URL may hold a token.
+    #[tokio::test]
+    async fn a_refused_flags_source_names_only_its_host() {
+        let unreachable = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(200))
+            .connect_lazy("postgres://postgres@127.0.0.1:1/postgres")
+            .unwrap();
+        let state = MarketplaceState::new(
+            unreachable,
+            crate::http::Outbound::for_tests(),
+            super::super::Settings::for_tests(),
+        )
+        .with_feature_flags(Source {
+            url: "http://user-example:pw-example@10.0.0.5/path-token?key=query-token".into(),
+            ..Source::default()
+        });
+        let err = state.fetch_feature_flags().await.unwrap_err();
+        for text in [format!("{err:#}"), format!("{err:?}")] {
+            assert!(text.contains("host 10.0.0.5"), "{text}");
+            for secret in ["user-example", "pw-example", "path-token", "query-token"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
     }
 
     /// Before the overrides have been read once, a held answer does not apply: a local `false` could be missing.

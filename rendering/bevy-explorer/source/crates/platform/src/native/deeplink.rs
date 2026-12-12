@@ -57,6 +57,7 @@ pub struct PlaceLink {
     pub position: Option<String>,
     pub base_domain: Option<String>,
     pub gateway: Option<String>,
+    pub referrer: Option<String>,
 }
 
 /// Make sure a `decentraland://` link opened from the browser can reach us: either something
@@ -137,6 +138,8 @@ pub fn parse_place_link(link: &str) -> Result<PlaceLink, anyhow::Error> {
             // an empty value means absent, as on the web
             "gateway" if !value.trim().is_empty() => place.gateway = Some(value),
             "gateway" => (),
+            "referrer" if !value.trim().is_empty() => place.referrer = Some(value),
+            "referrer" => (),
             "dclenv" => {
                 place.base_domain = Some(match value.as_str() {
                     "org" => "decentraland.org".to_owned(),
@@ -228,19 +231,21 @@ mod test {
                 realm: Some("http://127.0.0.1:8000".into()),
                 position: Some("0,0".into()),
                 base_domain: None,
-                gateway: None
+                gateway: None,
+                referrer: None,
             }
         );
         assert_eq!(
             parse_place_link(
-                "decentraland:///?position=139,-40&dclenv=zone&gateway=https%3A%2F%2Fgateway.decentraland.zone"
+                "decentraland:///?position=139,-40&dclenv=zone&gateway=https%3A%2F%2Fgateway.decentraland.zone&referrer=0xabcdef0123456789abcdef0123456789abcdef01"
             )
             .unwrap(),
             PlaceLink {
                 realm: None,
                 position: Some("139,-40".into()),
                 base_domain: Some("decentraland.zone".into()),
-                gateway: Some("https://gateway.decentraland.zone".into())
+                gateway: Some("https://gateway.decentraland.zone".into()),
+                referrer: Some("0xabcdef0123456789abcdef0123456789abcdef01".into()),
             }
         );
         // an empty gateway is absent, as on the web

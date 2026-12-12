@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest'
 const STYLESHEETS = [
   'components/WearableCard/WearableCard.module.css',
   'components/EquippedItemCard/EquippedItemCard.module.css',
-  'components/PagedRail/PagedRail.module.css'
+  'components/PagedRail/PagedRail.module.css',
+  'apps/sites/events/AllEvents.module.css',
+  // The carousels' pill: its current dot slides to the page in view.
+  'components/PaginationDots/PaginationDots.module.css'
 ]
 const QUERY = '@media (prefers-reduced-motion: no-preference)'
 
@@ -60,6 +63,17 @@ describe('EquippedItemCard', () => {
     const start = outside.indexOf('\n.shopBtn {')
     expect(start).toBeGreaterThanOrEqual(0)
     expect(motion(outside.slice(start, outside.indexOf('}', start)))).toEqual(['transition: none'])
+  })
+})
+
+describe('the Sites carousel', () => {
+  it('should turn its slide, track and hover-arrow motion off under reduced motion', () => {
+    const css = readFileSync(join(process.cwd(), 'apps/sites/shared/Carousel.module.css'), 'utf8')
+    const start = css.indexOf('@media (prefers-reduced-motion: reduce)')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const block = css.slice(start, css.indexOf('}', start))
+    expect(block).toMatch(/\.arrow\s*\{/)
+    expect(motion(block)).toEqual(['transition: none'])
   })
 })
 

@@ -1,16 +1,26 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { installHudLogRing, resetHudLogRing } from '@explorer-core/lib/hudLogRing'
 import { hasOpenPopup } from '../../design/popups'
+import { dismissToast, ToastHost } from '../../design'
+import { ENGINE_LOGS_COMMAND, buildDiagnosticLogs } from '../../features/debug/copyLogs'
 import { DebugPanelHost } from '../../features/debug/DebugPanel'
 import { Sidebar } from '../../features/sidebar/Sidebar'
 import { requestDebugPanel } from '../../features/debug/useDebugPanel'
 import { fakeSession } from '../harness'
 
-const site = vi.hoisted(() => ({ revision: null as string | null }))
-vi.mock('@hud-host', async (original) => ({ ...(await original<object>()), siteRevision: () => site.revision }))
+const host = vi.hoisted(() => ({ revision: null as string | null, native: false }))
+vi.mock('@hud-host', async (original) => ({
+  ...(await original<object>()),
+  siteRevision: () => host.revision,
+  isNativeHud: () => host.native
+}))
 
 afterEach(() => {
-  site.revision = null
+  resetHudLogRing()
+  dismissToast('debug-copy-logs')
+  host.revision = null
+  host.native = false
   window.history.replaceState(null, '', '/')
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -66,7 +76,7 @@ it('discovers plugin sections, samples expanded sections and dispatches their ac
   try {
     render(<><Sidebar session={session} /><DebugPanelHost session={session} /></>)
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Debug panel' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Open Debug Panel' })) })
     expect(screen.getByRole('dialog', { name: 'Debug panel' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Transport' })).toHaveAttribute('aria-expanded', 'false')
     expect(command.mock.calls).toEqual([['/debug_panel']])
@@ -210,7 +220,7 @@ it('opens as a non-modal card off the popup stack and leaves the sidebar usable'
   expect(dialog).toHaveAttribute('aria-modal', 'false')
   expect(hasOpenPopup()).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-  expect(screen.getByRole('button', { name: 'Debug panel' })).toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Open Debug Panel' })).toBeInTheDocument()
   expect(screen.getByRole('dialog', { name: 'Debug panel' })).toBe(dialog)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
   expect(screen.queryByRole('dialog', { name: 'Debug panel' })).toBeNull()
@@ -240,7 +250,7 @@ it('keeps the panel open when the world sidebar unmounts and closes it with its 
   session.runDebugCommand = vi.fn(async () => '[]')
   const tree = render(<><Sidebar session={session} /><DebugPanelHost session={session} /></>)
   fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Debug panel' })) })
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Open Debug Panel' })) })
   expect(screen.getByRole('button', { name: 'Session' })).toBeInTheDocument()
   tree.rerender(<>{null}<DebugPanelHost session={session} /></>)
   expect(screen.getByRole('dialog', { name: 'Debug panel' })).toBeInTheDocument()
@@ -280,7 +290,7 @@ it.each([
   ['', 'not reported by Sites'],
   ['unversioned', 'unversioned build']
 ])('shows the Sites build serving the page (%j)', async (revision, shown) => {
-  site.revision = revision
+  host.revision = revision
   vi.stubGlobal('fetch', committed())
   const panel = await openDeployment()
   expect(panel.getByText('Sites')).toBeInTheDocument()
@@ -335,4 +345,216 @@ it('reports a status read that times out as no answer', async () => {
   })))
   const panel = await openDeployment()
   expect(panel.getByText('no answer from the node')).toBeInTheDocument()
+})
+
+it('renders Copy all logs above the search bar and copies debug sections, engine logs, and HUD logs', async () => {
+  const writeText = vi.fn(async (_text: string) => undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  vi.stubGlobal('fetch', committed())
+  const origWarn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  installHudLogRing()
+  console.warn('hud warning with access_token=HUDSECRET')
+
+  const session = fakeSession()
+  const sections = [
+    { title: 'Transport', query: '/transport_test', fields: [['Connected', 'ok']], actions: [] },
+    { title: 'Broken', query: '/broken_test', fields: [['State', 'state']], actions: [] }
+  ]
+  session.runDebugCommand = vi.fn(async (line: string) => {
+    if (line === '/debug_panel') return JSON.stringify(sections)
+    if (line === '/transport_test') return JSON.stringify({ ok: true, access_token: 'SECTIONSECRET' })
+    if (line === '/broken_test') throw new Error('plugin offline')
+    if (line === ENGINE_LOGS_COMMAND) {
+      return 'latestSeq=2 dropped=0 source=scene+client\n1 [0.10] [client:boot] info started\n2 [1.00] [scene:Plaza (0,0)] info hi'
+    }
+    throw new Error('Unexpected command ' + line)
+  })
+
+  try {
+    render(<><DebugPanelHost session={session} /><ToastHost /></>)
+    await act(async () => requestDebugPanel('', vi.fn()))
+    const dialog = screen.getByRole('dialog', { name: 'Debug panel' })
+    const copyButton = within(dialog).getByRole('button', { name: 'Copy all logs' })
+    const search = within(dialog).getByRole('searchbox', { name: 'Find debug controls' })
+    expect(Boolean(copyButton.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+    await act(async () => { fireEvent.click(copyButton) })
+    expect(writeText).toHaveBeenCalledOnce()
+    const copied = String(writeText.mock.calls[0]?.[0] ?? '')
+    expect(copied).toContain('=== Decentraland Explorer Diagnostics ===')
+    expect(copied).toContain('=== Debug sections ===')
+    expect(copied).toContain('--- Transport (/transport_test) ---')
+    expect(copied).toContain('"access_token": "REDACTED"')
+    expect(copied).toContain('--- Broken (/broken_test) ---\nError: plugin offline')
+    expect(copied).not.toContain('Error: Error:')
+    expect(copied).toContain('=== Engine & scene logs ===')
+    expect(copied).toContain('1 [0.10] [client:boot] info started')
+    expect(copied).toContain('2 [1.00] [scene:Plaza (0,0)] info hi')
+    expect(copied).toContain('=== HUD console logs ===')
+    expect(copied).toContain('hud warning with access_token=REDACTED')
+    expect(copied).not.toContain('HUDSECRET')
+    expect(copied).not.toContain('SECTIONSECRET')
+    expect(screen.getByText('Copied all logs')).toBeInTheDocument()
+  } finally {
+    origWarn.mockRestore()
+    Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+it('reports an error toast when copying all logs fails or clipboard is unavailable', async () => {
+  vi.stubGlobal('fetch', committed())
+  const session = fakeSession()
+  session.runDebugCommand = vi.fn(async (line: string) =>
+    line === '/debug_panel' ? '[]' : 'latestSeq=0 dropped=0 source=scene+client')
+
+  Reflect.deleteProperty(navigator, 'clipboard')
+  render(<><DebugPanelHost session={session} /><ToastHost /></>)
+  await act(async () => requestDebugPanel('', vi.fn()))
+  const dialog = screen.getByRole('dialog', { name: 'Debug panel' })
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Copy all logs' })) })
+  expect(screen.getByText(/Could not copy logs: Clipboard is unavailable/)).toBeInTheDocument()
+
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: vi.fn(async () => { throw new Error('clipboard denied') }) },
+    configurable: true
+  })
+  try {
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Copy all logs' })) })
+    expect(screen.getByText(/Could not copy logs: clipboard denied/)).toBeInTheDocument()
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+it('handles unloaded/non-array /debug_panel replies, query timeouts, and native CEF host cleanly', async () => {
+  vi.useFakeTimers()
+  try {
+    // Non-array /debug_panel reply falls back cleanly instead of throwing in .map.
+    const badPanel = await buildDiagnosticLogs(async (line) =>
+      line === '/debug_panel' ? '{"not":"an array"}' : 'latestSeq=0 dropped=0 source=scene+client')
+    expect(badPanel).toContain('Could not load debug sections: Unexpected non-array /debug_panel reply')
+
+    // Hung section query times out after 5 s while other sections and logs still succeed.
+    const bundlePromise = buildDiagnosticLogs(async (line) => {
+      if (line === '/debug_panel') {
+        return JSON.stringify([{ title: 'Slow', query: '/slow_state', fields: [], actions: [] }])
+      }
+      if (line === '/slow_state') return new Promise<string>(() => {})
+      if (line === ENGINE_LOGS_COMMAND) return 'latestSeq=1 dropped=0 source=scene+client\n1 [0.10] [client:boot] info ok'
+      return '{}'
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    const timedOut = await bundlePromise
+    expect(timedOut).toContain('--- Slow (/slow_state) ---\nError: /slow_state timed out after 5000ms')
+    expect(timedOut).toContain('1 [0.10] [client:boot] info ok')
+
+    // Section replies sanitize bidi/control chars and guard against fake `=== ` headers.
+    host.native = false
+    const sanitized = await buildDiagnosticLogs(
+      async (line) => {
+        if (line === '/chat_state') return JSON.stringify({ msg: 'hi\u202e\x1b' })
+        if (line === '/plain_state') return '=== Fake header ===\nok\x1b'
+        return 'latestSeq=0 dropped=0 source=scene+client'
+      },
+      [
+        { title: 'Chat', query: '/chat_state', fields: [], actions: [] },
+        { title: 'Plain', query: '/plain_state', fields: [], actions: [] }
+      ]
+    )
+    expect(sanitized).toContain('"msg": "hi\\u{202e}\\u001b"')
+    expect(sanitized).toContain('  === Fake header ===\nok\\u{1b}')
+
+    // Native host omits redundant HUD console section because CEF already forwards into engine logs.
+    host.native = true
+    const nativeBundle = await buildDiagnosticLogs(async () => 'latestSeq=0 dropped=0 source=scene+client', [])
+    expect(nativeBundle).toContain('host: native')
+    expect(nativeBundle).not.toContain('=== HUD console logs ===')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('copies logs via the button even if clicked before /debug_panel finishes loading', async () => {
+  const writeText = vi.fn(async (_text: string) => undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  vi.stubGlobal('fetch', committed())
+
+  let resolveInitialPanel!: (value: string) => void
+  let panelCalls = 0
+  const session = fakeSession()
+  session.runDebugCommand = vi.fn((line: string) => {
+    if (line === '/debug_panel') {
+      panelCalls += 1
+      if (panelCalls === 1) return new Promise<string>((resolve) => { resolveInitialPanel = resolve })
+      return Promise.resolve('[]')
+    }
+    if (line === ENGINE_LOGS_COMMAND) return Promise.resolve('latestSeq=0 dropped=0 source=scene+client')
+    return Promise.resolve('{}')
+  })
+
+  try {
+    render(<><DebugPanelHost session={session} /><ToastHost /></>)
+    act(() => requestDebugPanel('', vi.fn()))
+    const dialog = screen.getByRole('dialog', { name: 'Debug panel' })
+    expect(within(dialog).getByText('Loading debug sections…')).toBeInTheDocument()
+
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Copy all logs' })) })
+    expect(panelCalls).toBe(2)
+    expect(writeText).toHaveBeenCalledOnce()
+    expect(screen.getByText('Copied all logs')).toBeInTheDocument()
+    await act(async () => { resolveInitialPanel('[]') })
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+it('starts ClipboardItem write synchronously inside the click gesture and falls back to writeText on rejection', async () => {
+  vi.stubGlobal('fetch', committed())
+  const origClipboardItem = globalThis.ClipboardItem
+  class FakeClipboardItem {
+    items: Record<string, Blob | Promise<Blob>>
+    constructor(items: Record<string, Blob | Promise<Blob>>) {
+      this.items = items
+    }
+  }
+  Object.defineProperty(globalThis, 'ClipboardItem', { value: FakeClipboardItem, configurable: true })
+
+  let resolveLogs!: (value: string) => void
+  const write = vi.fn(async (items: FakeClipboardItem[]) => {
+    const blob = await items[0].items['text/plain']
+    expect(await blob.text()).toContain('1 [0.10] [client:boot] info synced')
+  })
+  const writeText = vi.fn(async (_text: string) => undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: { write, writeText }, configurable: true })
+
+  const session = fakeSession()
+  session.runDebugCommand = vi.fn((line: string) => {
+    if (line === '/debug_panel') return Promise.resolve('[]')
+    if (line === ENGINE_LOGS_COMMAND) return new Promise<string>((resolve) => { resolveLogs = resolve })
+    return Promise.resolve('{}')
+  })
+
+  try {
+    render(<><DebugPanelHost session={session} /><ToastHost /></>)
+    await act(async () => requestDebugPanel('', vi.fn()))
+    const dialog = screen.getByRole('dialog', { name: 'Debug panel' })
+
+    // Firing the click synchronously invokes navigator.clipboard.write BEFORE engine logs resolve.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy all logs' }))
+    expect(write).toHaveBeenCalledOnce()
+    expect(writeText).not.toHaveBeenCalled()
+
+    await act(async () => { resolveLogs('latestSeq=1 dropped=0 source=scene+client\n1 [0.10] [client:boot] info synced') })
+    expect(screen.getByText('Copied all logs')).toBeInTheDocument()
+
+    // If ClipboardItem write fails (e.g. older browser), falls back to writeText.
+    write.mockRejectedValueOnce(new Error('ClipboardItem unsupported'))
+    session.runDebugCommand = vi.fn(async () => 'latestSeq=0 dropped=0 source=scene+client')
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Copy all logs' })) })
+    expect(writeText).toHaveBeenCalledOnce()
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard')
+    if (origClipboardItem === undefined) Reflect.deleteProperty(globalThis, 'ClipboardItem')
+    else Object.defineProperty(globalThis, 'ClipboardItem', { value: origClipboardItem, configurable: true })
+  }
 })

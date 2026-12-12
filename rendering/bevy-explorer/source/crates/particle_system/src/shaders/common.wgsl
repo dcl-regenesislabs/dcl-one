@@ -1,6 +1,8 @@
 // Shared types for the particle simulation (compute) and render shaders.
 // Layouts must match `SimParams`, `RenderParams` and `Particle` in config.rs.
 
+const TAU: f32 = 6.28318530718;
+
 struct Particle {
     position: vec3<f32>,
     age: f32,
@@ -10,7 +12,9 @@ struct Particle {
     color: vec4<f32>,
     size: f32,
     seed: u32,
-    _pad: vec2<f32>,
+    // a billboard's turn in the screen plane, radians clockwise
+    roll: f32,
+    _pad: f32,
 }
 
 // Per-emitter simulation parameters. Every effect has a slot; unused ones are zero.
@@ -48,6 +52,7 @@ struct SimParams {
     capacity: u32,
     spread_step: f32,
     spread_count: u32,
+    initial_roll: f32,
 }
 
 // Per-emitter render parameters.

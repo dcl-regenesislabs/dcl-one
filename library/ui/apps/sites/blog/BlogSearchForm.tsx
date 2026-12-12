@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useSearchOptions } from '../../../components/SearchBar/useSearchOptions'
 import { GeneralSearch } from '../../../foundations/icons/general'
 import { BlogForm, BlogLink } from './BlogRouting'
-import { BlogSearchResult } from './BlogSearchResult'
+import { ResultsBlogEntry } from '../../../components/ResultsBlogEntry/ResultsBlogEntry'
 import {
   BLOG_QUERY_MAX,
   BLOG_QUERY_MIN,
@@ -30,20 +31,26 @@ function keepInputFocus(event: MouseEvent<HTMLAnchorElement>) {
 /** A GET form with an optional live preview supplied by the host. */
 export function BlogSearchForm({ variant, query, preview }: BlogSearchFormProps) {
   const id = useId()
-  const listId = `${id}-options`
   const form = useRef<HTMLFormElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [lastQuery, setLastQuery] = useState(query)
   const [draft, setDraft] = useState(query)
   const [showPreview, setShowPreview] = useState(false)
-  const [active, setActive] = useState(-1)
   const updateQuery = preview?.onQueryChange
 
+  const current = draft.trim()
+  const suggestions =
+    preview?.suggestions?.query.toLowerCase() === current.toLowerCase() ? preview.suggestions : null
+  const posts = suggestions?.posts ?? []
+  const more = !!suggestions && suggestions.total > posts.length
+  const count = posts.length + Number(more)
+  const options = useSearchOptions(count)
+  const { listId, active, reset } = options
   if (query !== lastQuery) {
     setLastQuery(query)
     setDraft(query)
     setShowPreview(false)
-    setActive(-1)
+    reset()
   }
 
   useEffect(() => {
@@ -55,20 +62,14 @@ export function BlogSearchForm({ variant, query, preview }: BlogSearchFormProps)
     function onPointerDown(event: PointerEvent) {
       if (event.target instanceof Node && !form.current?.contains(event.target)) {
         setShowPreview(false)
-        setActive(-1)
+        reset()
         updateQuery?.('')
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [showPreview, updateQuery])
+  }, [showPreview, updateQuery, reset])
 
-  const current = draft.trim()
-  const suggestions =
-    preview?.suggestions?.query.toLowerCase() === current.toLowerCase() ? preview.suggestions : null
-  const posts = suggestions?.posts ?? []
-  const more = !!suggestions && suggestions.total > posts.length
-  const count = posts.length + Number(more)
   const status = preview?.loading
     ? 'Searching…'
     : preview?.failed
@@ -78,34 +79,25 @@ export function BlogSearchForm({ variant, query, preview }: BlogSearchFormProps)
         : ''
   const open = showPreview && !!(status || count)
   const expanded = open && count > 0
-  const activeId = expanded && active >= 0 && active < count ? `${listId}-${active}` : undefined
+  const activeId = expanded ? options.activeId : undefined
 
   function close() {
     setShowPreview(false)
-    setActive(-1)
+    reset()
     updateQuery?.('')
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Escape' && showPreview) {
-      event.preventDefault()
-      close()
-    } else if (event.key === 'Enter' && activeId) {
-      event.preventDefault()
-      document.getElementById(activeId)?.click()
-    } else if (
-      (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-      current.length >= BLOG_QUERY_MIN
-    ) {
-      event.preventDefault()
-      if (!showPreview) {
+    options.onKeyDown(
+      event,
+      showPreview,
+      current.length >= BLOG_QUERY_MIN,
+      () => {
         setShowPreview(true)
         updateQuery?.(draft)
-      }
-      if (event.key === 'ArrowDown') setActive(count > 0 ? (active + 1) % count : 0)
-      else if (count > 0) setActive(active <= 0 ? count - 1 : active - 1)
-    }
+      },
+      close
+    )
   }
 
   return (
@@ -150,7 +142,7 @@ export function BlogSearchForm({ variant, query, preview }: BlogSearchFormProps)
               ? (event) => {
                   const value = event.currentTarget.value
                   setDraft(value)
-                  setActive(-1)
+                  reset()
                   setShowPreview(true)
                   updateQuery?.(value)
                 }
@@ -191,7 +183,7 @@ export function BlogSearchForm({ variant, query, preview }: BlogSearchFormProps)
             {open &&
               posts.map((post, index) => (
                 <BlogLink
-                  className={styles.option}
+                  className={`${styles.option} ${styles.entry}`}
                   href={post.href}
                   key={post.slug}
                   role="option"
@@ -201,7 +193,14 @@ export function BlogSearchForm({ variant, query, preview }: BlogSearchFormProps)
                   onMouseDown={keepInputFocus}
                   onClick={close}
                 >
-                  <BlogSearchResult post={post} query={current} />
+                  <ResultsBlogEntry
+                    product="web"
+                    title={post.title}
+                    summary={post.description}
+                    term={current}
+                    image={post.image?.url}
+                    active={active === index}
+                  />
                 </BlogLink>
               ))}
             {open && more && (

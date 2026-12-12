@@ -616,8 +616,9 @@ fn only_the_gated_catalogue_reads_read_the_shaped_columns() {
 /// page="catalog"}` once per page fetch, not per gate (a page the cache
 /// answers runs the gate and no fetch); once the reshape has finished it
 /// reads the rows, counts nothing, and answers the same page. `/v2`, a
-/// testnet catalogue and a read without the book never take the rows and
-/// count nothing.
+/// testnet catalogue and a read without the book never take the rows,
+/// before the reshape or after it: a page fetched with each, before the
+/// reshape, counts nothing.
 #[test]
 fn the_catalogue_reads_the_rows_once_they_have_this_shape() {
     let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
@@ -698,6 +699,27 @@ fn the_catalogue_reads_the_rows_once_they_have_this_shape() {
                 }
                 drop(read);
                 assert_eq!(counted("rows_version"), 3);
+                // Never the rows, and never counted, though a `/v1` mainnet
+                // page would be now: `/v2`, the testnet catalogue, a read
+                // without the book, each gated and fetched.
+                let (exact_scope, _) = scopes();
+                let testnet = CatalogScope {
+                    reads_book: true,
+                    ..CatalogScope::new(Catalogue::Testnet, ChainNet::ALL.to_vec())
+                };
+                let bookless = CatalogScope::new(Catalogue::Mainnet, ChainNet::ALL.to_vec());
+                for (mut scope, is_v2) in [(exact_scope, true), (testnet, false), (bookless, false)] {
+                    let mut read = catalogue::begin_unchecked(&state).await;
+                    if project_listings(&mut read, &mut scope, is_v2).await.is_err() {
+                        panic!("the gate's read");
+                    }
+                    assert!(!scope.projected, "{:?} v2={is_v2}", scope.catalogue);
+                    assert_eq!(scope.fallback, None);
+                    if fetch_page(&state, &mut read, &f, is_v2, Some(&scope)).await.is_err() {
+                        panic!("the catalogue page, {:?} v2={is_v2}", scope.catalogue);
+                    }
+                }
+                assert_eq!(counted("rows_version"), 3);
                 // The reshape, as the build job runs it.
                 let keys: i64 =
                     sqlx::query_scalar("SELECT shop.account_listing_reshape_enumerate($1)")
@@ -725,8 +747,8 @@ fn the_catalogue_reads_the_rows_once_they_have_this_shape() {
                 assert!(projected);
                 assert_eq!(served, exact);
                 assert_eq!(counted("rows_version"), 3);
-                // Never the rows, and never counted: `/v2`, the testnet
-                // catalogue, a read without the book.
+                // And still never the rows once they're current: `/v2`, the
+                // testnet catalogue, a read without the book.
                 let (exact_scope, _) = scopes();
                 let testnet = CatalogScope {
                     reads_book: true,

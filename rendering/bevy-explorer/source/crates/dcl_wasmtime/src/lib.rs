@@ -5,6 +5,7 @@ mod fetch;
 mod local_storage;
 mod stats;
 mod wasm_guest;
+pub use wasm_guest::prepare_runtime_files;
 mod websocket;
 
 use std::{
@@ -23,6 +24,11 @@ use dcl_types::{
 use once_cell::sync::Lazy;
 use system_bridge::SystemApi;
 use tokio::sync::mpsc::UnboundedSender;
+
+/// Compile the packaged guest used by JavaScript scenes before starting their first tick.
+pub fn prewarm_interpreter() -> bool {
+    wasm_guest::interpreter().is_some()
+}
 
 /// The kill flag of each scene that has a thread: the only way out of running wasm.
 pub(crate) static KILL_FLAGS: Lazy<Mutex<HashMap<SceneId, KillFlag>>> = Lazy::new(Default::default);

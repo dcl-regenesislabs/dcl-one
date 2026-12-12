@@ -39,7 +39,7 @@ describe("the credits account", () => {
     });
     expect(decodeUsdBalance(null)).toEqual({ balanceCents: 0, credits: 0 });
     const shop = createFakeShop({ userCredits: () => ({ credits: [], totalCredits: 0, totals: { expiring: 0, nonExpiring: 0 }, usd: { balanceCents: 1234 } }) });
-    expect(await getUsdBalance("0xABC", shop.client)).toEqual({ balanceCents: 1234, credits: 123 });
+    expect(await getUsdBalance("0xABC", shop.client)).toEqual({ balanceCents: 1234, credits: 123, cardPurchases: "open" });
     expect(shop.log[0]!.req.url).toBe("https://node.test/shop-api/v1/users/0xabc/credits");
     expect(shop.log[0]!.req.signed).toBe(true);
   });

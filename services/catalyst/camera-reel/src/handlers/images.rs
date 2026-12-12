@@ -19,7 +19,7 @@ use crate::dto::{
     Image, Metadata, UpdateReview, UpdateVisibility, UploadResponse, UserDataResponse,
 };
 use crate::http::{ApiError, JsonBody};
-use crate::storage::{Storage, StorageError};
+use crate::storage::StorageError;
 use crate::{SharedState, signed_path};
 
 pub const MAX_JSON_IMAGE_BYTES: usize = 15 * 1024 * 1024;
@@ -313,15 +313,6 @@ fn max_limit_reached(max_images: u64) -> ApiError {
     ))
 }
 
-/// `hash` must be `auth::hash_bytes_v1(&data)`; an existing blob with that
-/// hash is the same bytes, so it is left alone.
-async fn store_blob(storage: &Storage, hash: &str, data: Bytes) -> Result<(), StorageError> {
-    if storage.exist(hash).await? {
-        return Ok(());
-    }
-    storage.store(hash, data).await
-}
-
 async fn finalize_upload(
     state: &SharedState,
     address: &str,
@@ -376,42 +367,68 @@ async fn finalize_upload(
     let original_filename = image_file_name.unwrap_or("image.png");
     let image = new_image.wire(&state.settings.api_url, Some(original_filename));
 
-    // The row is the limit gate, so it lands before the blobs: a refused upload
-    // never touches the store, and a failed blob write takes its row back out.
-    let current_images = state
-        .db
-        .insert_image_within_limit_named(
-            &new_image,
-            max_images,
-            Some(original_filename),
-            Some(&content_type),
-        )
-        .await
-        .map_err(|e| {
-            tracing::error!("failed to store image metadata: {e}");
-            ApiError::Internal("failed to store image metadata".to_string())
-        })?
-        .ok_or_else(|| max_limit_reached(max_images))?;
-
-    let stored = async {
-        store_blob(&state.storage, &new_image.image_hash, image_bytes)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "failed to store image");
-                ApiError::Internal("failed to upload image".to_owned())
-            })?;
-        store_blob(&state.storage, &new_image.thumbnail_hash, thumbnail)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "failed to store thumbnail");
-                ApiError::Internal("failed to upload image".to_owned())
-            })
+    // The row is the limit gate, so it is inserted before the blobs are written: a refused
+    // upload never touches the store. The row commits only once both blobs are in place, under
+    // the shared store lock, so an unlink batch either ran before the write (which then stores
+    // the bytes again) or sees the committed row. `store` keeps a blob already stored with the
+    // same length and restarts its age.
+    let mut tx = state.db.pool().begin().await.map_err(|e| {
+        tracing::error!("failed to store image metadata: {e}");
+        ApiError::Internal("failed to store image metadata".to_string())
+    })?;
+    let current_images = crate::db::Database::insert_image_within_limit_on(
+        &mut tx,
+        &new_image,
+        max_images,
+        Some(original_filename),
+        Some(&content_type),
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!("failed to store image metadata: {e}");
+        ApiError::Internal("failed to store image metadata".to_string())
+    })?
+    .ok_or_else(|| max_limit_reached(max_images))?;
+    match crate::storage::gc::lock_store_shared_within(
+        &mut tx,
+        crate::storage::gc::SHARED_LOCK_WAIT,
+    )
+    .await
+    {
+        Ok(()) => {}
+        Err(crate::storage::gc::GcError::LockTimeout) => {
+            return Err(ApiError::ServiceUnavailable(
+                "the image store is being collected; retry later".to_owned(),
+            ));
+        }
+        Err(error) => {
+            tracing::error!(%error, "failed to lock the image store");
+            return Err(ApiError::Internal("failed to upload image".to_owned()));
+        }
     }
-    .await;
-    if let Err(err) = stored {
-        let _ = state.db.delete_image(new_image.id).await;
-        return Err(err);
+    for (hash, bytes, what) in [
+        (&new_image.image_hash, image_bytes, "image"),
+        (&new_image.thumbnail_hash, thumbnail, "thumbnail"),
+    ] {
+        match state.storage.store(hash, bytes).await {
+            Ok(()) => {}
+            Err(crate::storage::StorageError::NotRefreshed(error)) => {
+                tracing::warn!(%error, "a stored {what} could not be kept");
+                return Err(ApiError::RetryLater {
+                    message: "the image store is busy; retry later".to_owned(),
+                    after_secs: crate::storage::REFRESH_RETRY_AFTER_SECS,
+                });
+            }
+            Err(error) => {
+                tracing::error!(%error, "failed to store {what}");
+                return Err(ApiError::Internal("failed to upload image".to_owned()));
+            }
+        }
     }
+    tx.commit().await.map_err(|error| {
+        tracing::error!(%error, "failed to store image metadata");
+        ApiError::Internal("failed to upload image".to_owned())
+    })?;
 
     {
         let _verdict = state.blob_verdict.lock().await;

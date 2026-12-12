@@ -120,6 +120,30 @@ function renderShop(over: Partial<InWorldShopProps> = {}) {
   return { props, client, rerender: (next: Partial<InWorldShopProps>) => view.rerender(tree(next)) }
 }
 
+/** 24 NAMEs on resale, named `<prefix>0` to `<prefix>23`. */
+const resaleNames = (prefix: string): { name: string; priceWei: string }[] =>
+  Array.from({ length: 24 }, (_, i) => ({ name: `${prefix}${i}`, priceWei: '1000000000000000000' }))
+/** Two pages of NAMEs on resale, 48 in all, whatever the search: First0… on page 1, Second0… on page 2. */
+const serveTwoResalePages = (): ReturnType<typeof vi.fn> =>
+  serve({ flags: MARKETPLACE_ON, resales: (skip) => (skip === 0 ? { names: resaleNames('First'), total: 48 } : { names: resaleNames('Second'), total: 48 }) })
+/** Past the search box's debounce (350ms). */
+const pastDebounce = (): Promise<void> => act(() => new Promise<void>((resolve) => setTimeout(resolve, 500)))
+/** RESALE NAME open on its page 2. */
+async function onResalePage2(): Promise<void> {
+  renderShop()
+  await openNames()
+  await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+  await screen.findByRole('button', { name: 'First0.dcl.eth' })
+  await userEvent.click(screen.getByRole('button', { name: '2' }))
+  await screen.findByRole('button', { name: 'Second0.dcl.eth' })
+}
+
+/** The resale feed's reads, in order. */
+const resaleReads = (f: ReturnType<typeof vi.fn>): URL[] =>
+  f.mock.calls
+    .map(([input]) => new URL(input instanceof Request ? input.url : String(input), location.href))
+    .filter((url) => url.pathname.endsWith('/shop-api/v1/nfts'))
+
 async function openNames(): Promise<HTMLInputElement> {
   await userEvent.click(screen.getByRole('tab', { name: 'Names' }))
   return screen.getByRole('textbox', { name: 'Your NAME' })
@@ -158,15 +182,15 @@ describe('the in-world Shop’s Names', () => {
     serve()
     const { props } = renderShop()
     const stage = vi.mocked(props.stage)
-    // jsdom lays nothing out: the stage image's 1920×1080 at scale 1, its top 70px above the page.
-    const rect = { x: 0, y: -70, width: 1920, height: 1080 }
-    expect(stage).toHaveBeenLastCalledWith(rect, 'catalog')
+    // jsdom lays nothing out: the stage image's 1920×1080 at scale 1, on the page's foot (at 0 here).
+    const rect = { x: 0, y: -1080, width: 1920, height: 1080 }
+    expect(stage).toHaveBeenLastCalledWith(rect, 'catalog', undefined)
     stage.mockClear()
     await openNames()
-    expect(stage.mock.calls).toEqual([[rect, 'names']])
+    expect(stage.mock.calls).toEqual([[rect, 'names', undefined]])
     stage.mockClear()
     await userEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
-    expect(stage.mock.calls).toEqual([[rect, 'catalog']])
+    expect(stage.mock.calls).toEqual([[rect, 'catalog', undefined]])
   })
 
   it('opens on UNIQUE NAME, the engine’s nametag over the avatar reading the placeholder until a NAME is typed', async () => {
@@ -215,7 +239,7 @@ describe('the in-world Shop’s Names', () => {
     // Sixteen at most: the limit's one past it.
     await userEvent.type(field, 'XYZ')
     expect(field).toHaveValue('CalabazaChoperia')
-    expect(screen.getByText(/16\/15/)).toHaveTextContent('16/15Character Limit Reached')
+    expect(screen.getByText(/16\/15/)).toHaveTextContent('16/15Character limit reached')
     expect(field).toHaveAttribute('aria-invalid', 'true')
     expect(claim()).toBeDisabled()
     expect(toldTag(props)).toEqual({ name: 'CalabazaChoperia', claimed: true })
@@ -228,7 +252,7 @@ describe('the in-world Shop’s Names', () => {
     await userEvent.click(field)
     await userEvent.paste('Calabaza Chop-eria!!')
     expect(field).toHaveValue('CalabazaChoperia')
-    expect(screen.getByText(/16\/15/)).toHaveTextContent('16/15Character Limit Reached')
+    expect(screen.getByText(/16\/15/)).toHaveTextContent('16/15Character limit reached')
   })
 
   it('offers a free NAME only with its Credits price, and asks again for it', async () => {
@@ -281,9 +305,11 @@ describe('the in-world Shop’s Names', () => {
     renderShop()
     const field = await openNames()
     await userEvent.type(field, 'Mojito')
-    expect(await screen.findByText(/This NAME Is Taken/)).toBeInTheDocument()
+    expect(await screen.findByText(/This NAME is taken/)).toBeInTheDocument()
     expect(field).toHaveAttribute('aria-invalid', 'true')
     expect(claim()).toBeDisabled()
+    // MAKE OFFER leaves for the web, and its arrow says so
+    expect(screen.getByRole('button', { name: 'MAKE OFFER' })).toHaveAttribute('data-external')
     await userEvent.click(screen.getByRole('button', { name: 'MAKE OFFER' }))
     await continueTo('You will be redirected to the web Marketplace')
     // The registrar's token for the NAME (keccak of its lowercase label): an offer to its owner, which needs
@@ -299,7 +325,7 @@ describe('the in-world Shop’s Names', () => {
     renderShop()
     const field = await openNames()
     await userEvent.type(field, 'Mojito')
-    expect(await screen.findByText('This NAME Is Taken. Choose Another NAME.')).toBeInTheDocument()
+    expect(await screen.findByText('This NAME is taken. Choose another NAME.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'MAKE OFFER' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resale name' })).toBeNull()
     // Nor is the resale feed read.
@@ -311,7 +337,7 @@ describe('the in-world Shop’s Names', () => {
     renderShop({ profile: fakeProfileState({ data: { ...ME, isGuest: true, hasClaimedName: false } }) })
     const field = await openNames()
     await userEvent.type(field, 'Mojito')
-    expect(await screen.findByText('This NAME Is Taken. Choose Another NAME.')).toBeInTheDocument()
+    expect(await screen.findByText('This NAME is taken. Choose another NAME.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'MAKE OFFER' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resale name' })).toBeNull()
   })
@@ -330,7 +356,7 @@ describe('the in-world Shop’s Names', () => {
       expect(claim()).toBeDisabled()
       expect(f.mock.calls.some(([input]) => String(input).includes('/rpc/'))).toBe(false)
       answer()
-      expect(await screen.findByText(/This NAME Is Not Available/)).toBeInTheDocument()
+      expect(await screen.findByText(/This NAME is not available/)).toBeInTheDocument()
       expect(f.mock.calls.some(([input]) => String(input).includes('/rpc/'))).toBe(false)
     } finally {
       vi.useRealTimers()
@@ -357,7 +383,7 @@ describe('the in-world Shop’s Names', () => {
     expect(screen.getByText('4/15')).toBeInTheDocument()
     expect(live).not.toHaveTextContent('4/15')
     await userEvent.type(field, 'to')
-    await waitFor(() => expect(live).toHaveTextContent(/This NAME Is Taken/))
+    await waitFor(() => expect(live).toHaveTextContent(/This NAME is taken/))
   })
 
   it('keys a NAME’s availability by the network it is read on', () => {
@@ -370,7 +396,7 @@ describe('the in-world Shop’s Names', () => {
     renderShop()
     const field = await openNames()
     await userEvent.type(field, 'BadName')
-    expect(await screen.findByText(/This NAME Is Not Available/)).toBeInTheDocument()
+    expect(await screen.findByText(/This NAME is not available/)).toBeInTheDocument()
     expect(claim()).toBeDisabled()
     expect(f.mock.calls.some(([input]) => String(input).includes('/rpc/'))).toBe(false)
   })
@@ -384,6 +410,206 @@ describe('the in-world Shop’s Names', () => {
     serve()
     await userEvent.click(screen.getByRole('button', { name: 'TRY AGAIN' }))
     await waitFor(() => expect(claim()).toBeEnabled())
+  })
+
+  it('searches RESALE NAME from the Shop\'s search, from UNIQUE NAME too, with no Filters or Sort, which are the catalogue\'s', async () => {
+    const f = serve({ flags: MARKETPLACE_ON, resales: { names: [{ name: 'Mojito', priceWei: '500000000000000000000' }] } })
+    renderShop()
+    await openNames()
+    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Sort by/ })).toBeNull()
+    await userEvent.type(screen.getByPlaceholderText('Search NAMEs'), 'Moj')
+    // the search opens RESALE NAME, read with it, and the section stays Names
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resale name' })).toHaveAttribute('aria-pressed', 'true'))
+    await waitFor(() => {
+      const searched = f.mock.calls.map(([input]) => new URL(String(input), location.href)).filter((u) => u.pathname.endsWith('/shop-api/v1/nfts') && u.searchParams.get('search') === 'moj')
+      expect(searched.length).toBeGreaterThan(0)
+    })
+    expect(screen.getByRole('tab', { name: 'Names' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('button', { name: 'Mojito.dcl.eth' })).toBeInTheDocument()
+  })
+
+  it('filters RESALE NAME by its MANA price and On Sale, each change asking again from the first page', async () => {
+    const f = serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    await userEvent.click(screen.getByRole('button', { name: '2' }))
+    await screen.findByRole('button', { name: 'Second0.dcl.eth' })
+    const last = (): URLSearchParams => resaleReads(f).at(-1)!.searchParams
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    expect(within(menu).getByRole('checkbox', { name: 'On Sale' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(menu).queryByText('Rarity')).toBeNull()
+    // the sliders read out amounts, not their step positions
+    expect(within(menu).getByRole('slider', { name: 'Price minimum slider' })).toHaveAttribute('aria-valuetext', 'No minimum')
+    expect(within(menu).getByRole('slider', { name: 'Price maximum slider' })).toHaveAttribute('aria-valuetext', 'No maximum')
+
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Maximum price' }), '300{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('300'))
+    expect(last().get('skip')).toBe('0')
+    expect(within(menu).getByRole('slider', { name: 'Price maximum slider' })).toHaveAttribute('aria-valuetext', '300 MANA')
+    // read out exactly as typed, whatever a float would round it to
+    const maxField = within(menu).getByRole('textbox', { name: 'Maximum price' })
+    await userEvent.clear(maxField)
+    await userEvent.type(maxField, '0.0001{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('0.0001'))
+    expect(within(menu).getByRole('slider', { name: 'Price maximum slider' })).toHaveAttribute('aria-valuetext', '0.0001 MANA')
+    await userEvent.clear(maxField)
+    await userEvent.type(maxField, '2400.000000000000000001{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('2400.000000000000000001'))
+    expect(within(menu).getByRole('slider', { name: 'Price maximum slider' })).toHaveAttribute('aria-valuetext', '2,400.000000000000000001 MANA')
+    // back to 300 (its page answered from the cache, so no new read)
+    await userEvent.clear(maxField)
+    await userEvent.type(maxField, '300{Enter}')
+    expect(maxField).toHaveValue('300')
+    // a typed minimum past the maximum clears the maximum
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Minimum price' }), '500{Enter}')
+    await waitFor(() => expect(last().get('minPrice')).toBe('500'))
+    expect(last().get('maxPrice')).toBeNull()
+
+    // On Sale off lists the NAMEs not on sale too, once no price bound asks for live listings
+    await userEvent.clear(within(menu).getByRole('textbox', { name: 'Minimum price' }))
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Minimum price' }), '{Enter}')
+    await userEvent.click(within(menu).getByRole('checkbox', { name: 'On Sale' }))
+    await waitFor(() => expect(last().get('isOnSale')).toBeNull())
+    expect(last().get('minPrice')).toBeNull()
+  })
+
+  it('takes MANA bounds as the query reads them: ".5" is 0.5, and a minimum a wei past the maximum clears it', async () => {
+    const f = serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    const last = (): URLSearchParams => resaleReads(f).at(-1)!.searchParams
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    const max = within(menu).getByRole('textbox', { name: 'Maximum price' })
+    await userEvent.type(max, '.5{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('0.5'))
+    expect(max).toHaveValue('0.5')
+    await userEvent.clear(max)
+    await userEvent.type(max, '1000{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('1000'))
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Minimum price' }), '1000.000000000000000001{Enter}')
+    await waitFor(() => expect(last().get('minPrice')).toBe('1000.000000000000000001'))
+    expect(last().get('maxPrice')).toBeNull()
+    // past MANA's 18 decimals is no amount: the field takes the bound kept before it back
+    await userEvent.clear(max)
+    await userEvent.type(max, '1.0000000000000000001{Enter}')
+    expect(max).toHaveValue('')
+  })
+
+  it('keeps a typed bound exact when the other handle is dragged onto it, either way', async () => {
+    const f = serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    const last = (): URLSearchParams => resaleReads(f).at(-1)!.searchParams
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    // a typed maximum between two of the slider's steps, then the minimum dragged all the way onto it
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Maximum price' }), '2400.5{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('2400.5'))
+    const minSlider = within(menu).getByRole('slider', { name: 'Price minimum slider' })
+    fireEvent.change(minSlider, { target: { value: minSlider.getAttribute('max') } })
+    fireEvent.pointerUp(minSlider)
+    await waitFor(() => expect(last().get('minPrice')).toBe('2400.5'))
+    expect(last().get('maxPrice')).toBe('2400.5')
+    // and the other way: a typed minimum, the maximum dragged down onto it
+    await userEvent.clear(within(menu).getByRole('textbox', { name: 'Maximum price' }))
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Maximum price' }), '{Enter}')
+    await userEvent.clear(within(menu).getByRole('textbox', { name: 'Minimum price' }))
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Minimum price' }), '1300.25{Enter}')
+    await waitFor(() => expect(last().get('minPrice')).toBe('1300.25'))
+    const maxSlider = within(menu).getByRole('slider', { name: 'Price maximum slider' })
+    fireEvent.change(maxSlider, { target: { value: '0' } })
+    fireEvent.pointerUp(maxSlider)
+    await waitFor(() => expect(last().get('maxPrice')).toBe('1300.25'))
+    expect(last().get('minPrice')).toBe('1300.25')
+  })
+
+  it('keeps a minimum when a zero maximum is typed, zero being no bound', async () => {
+    const f = serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    const last = (): URLSearchParams => resaleReads(f).at(-1)!.searchParams
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Minimum price' }), '10{Enter}')
+    await waitFor(() => expect(last().get('minPrice')).toBe('10'))
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Maximum price' }), '0{Enter}')
+    expect(within(menu).getByRole('textbox', { name: 'Minimum price' })).toHaveValue('10')
+    expect(within(menu).getByRole('textbox', { name: 'Maximum price' })).toHaveValue('')
+    expect(last().get('minPrice')).toBe('10')
+  })
+
+  it('meets a typed bound at the ladder’s end too: a 0.1 maximum takes the minimum dragged onto it', async () => {
+    const f = serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    const last = (): URLSearchParams => resaleReads(f).at(-1)!.searchParams
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Maximum price' }), '0.1{Enter}')
+    await waitFor(() => expect(last().get('maxPrice')).toBe('0.1'))
+    const minSlider = within(menu).getByRole('slider', { name: 'Price minimum slider' })
+    fireEvent.change(minSlider, { target: { value: '5' } })
+    fireEvent.pointerUp(minSlider)
+    await waitFor(() => expect(last().get('minPrice')).toBe('0.1'))
+    expect(last().get('maxPrice')).toBe('0.1')
+  })
+
+  it('offers no BUY RESALE for a NAME with no open order', async () => {
+    const f = serve({ flags: MARKETPLACE_ON, resales: { names: [{ name: 'Mojito', priceWei: '500000000000000000000' }] } })
+    const served = f.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    // the feed answers the NAME with no order once On Sale is off
+    f.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href)
+      if (url.pathname.endsWith('/shop-api/v1/nfts') && !url.searchParams.has('isOnSale')) {
+        const row = resaleRow('Unlisted', '0', '9')
+        return Response.json({ data: [{ ...row, order: null }], total: 1 })
+      }
+      return served(input, init)
+    })
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'Mojito.dcl.eth' })
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('checkbox', { name: 'On Sale' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Unlisted.dcl.eth' }))
+    const panel = await screen.findByRole('complementary', { name: 'Unlisted' })
+    expect(within(panel).queryByRole('button', { name: /buy resale/i })).toBeNull()
+  })
+
+  it('keeps UNIQUE NAME when the player picks it while a search typed in RESALE NAME is still on its way', async () => {
+    serve({ flags: MARKETPLACE_ON, resales: { names: [{ name: 'Mojito', priceWei: '500000000000000000000' }] } })
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await userEvent.type(screen.getByPlaceholderText('Search NAMEs'), 'Moj')
+    // UNIQUE NAME, before the search's debounce runs out: once the search lands it applies, but takes nobody back
+    await userEvent.click(screen.getByRole('button', { name: 'Unique name' }))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    })
+    expect(screen.getByRole('button', { name: 'Unique name' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Resale name' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('has no search on Names without RESALE NAME: UNIQUE NAME\'s field is its own', async () => {
+    serve({})
+    renderShop()
+    await openNames()
+    expect(screen.queryByPlaceholderText(/^Search/)).toBeNull()
   })
 
   it('RESALE NAME lists the NAMEs on resale with their Ethereum MANA price; a picked one shows over the avatar and in the item panel, bought on the web Marketplace', async () => {
@@ -621,6 +847,89 @@ describe('the in-world Shop’s Names', () => {
     expect(screen.getByRole('button', { name: 'Mojito.dcl.eth' })).toBeInTheDocument()
     watch.disconnect()
     expect(seen.some((text) => text.includes('No NAMEs on resale right now'))).toBe(false)
+  })
+
+  it('keeps the resale page the player went to when the search box is typed into and emptied again', async () => {
+    serveTwoResalePages()
+    await onResalePage2()
+    // a letter typed and taken back at once, well within the debounce: the search the list is read with has not changed
+    const box = screen.getByPlaceholderText('Search NAMEs')
+    fireEvent.change(box, { target: { value: 'x' } })
+    fireEvent.change(box, { target: { value: '' } })
+    await pastDebounce()
+    expect(screen.getByRole('button', { name: 'Second0.dcl.eth' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'First0.dcl.eth' })).toBeNull()
+  })
+
+  it('opens a new search on RESALE NAME at its first page, even when a section change applied it', async () => {
+    const f = serveTwoResalePages()
+    await onResalePage2()
+    // "moj" typed and Wearables picked at once, before the debounce: the section change applies the search
+    fireEvent.change(screen.getByPlaceholderText('Search NAMEs'), { target: { value: 'moj' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
+    await pastDebounce()
+    // back to Names, which reopens on RESALE NAME: the search's results from their first page
+    await userEvent.click(screen.getByRole('tab', { name: 'Names' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    const reads = resaleReads(f).filter((url) => url.searchParams.get('search') === 'moj')
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every((url) => (url.searchParams.get('skip') ?? '0') === '0')).toBe(true)
+  })
+
+  it('opens RESALE NAME at its first page once Exit search drops the search its page was picked under', async () => {
+    const f = serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    // "moj" searched on RESALE NAME, then its page 2
+    fireEvent.change(screen.getByPlaceholderText('Search NAMEs'), { target: { value: 'moj' } })
+    await pastDebounce()
+    await userEvent.click(await screen.findByRole('button', { name: '2' }))
+    await screen.findByRole('button', { name: 'Second0.dcl.eth' })
+    // to Wearables, where Exit search drops the search at once
+    await userEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Exit search' }))
+    await pastDebounce()
+    await userEvent.click(screen.getByRole('tab', { name: 'Names' }))
+    // the whole list from its first page (its answer is still cached from the start), and no unfiltered page 2 read
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    expect(screen.queryByRole('button', { name: 'Second0.dcl.eth' })).toBeNull()
+    expect(resaleReads(f).filter((url) => (url.searchParams.get('search') ?? '') === '' && url.searchParams.get('skip') === '24')).toHaveLength(0)
+  })
+
+  it('starts RESALE NAME over when a search applied in the meantime is emptied again', async () => {
+    serveTwoResalePages()
+    await onResalePage2()
+    // "moj" applied (its results from page 1), then the box emptied and that applied too
+    const box = screen.getByPlaceholderText('Search NAMEs')
+    fireEvent.change(box, { target: { value: 'moj' } })
+    await pastDebounce()
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    fireEvent.change(box, { target: { value: '' } })
+    await pastDebounce()
+    // the whole list again, from its first page: not the page 2 it showed before the search
+    expect(screen.getByRole('button', { name: 'First0.dcl.eth' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Second0.dcl.eth' })).toBeNull()
+  })
+
+  it('still leads to RESALE NAME when the box settles on the search already applied', async () => {
+    serveTwoResalePages()
+    renderShop()
+    await openNames()
+    await userEvent.click(screen.getByRole('button', { name: 'Resale name' }))
+    await screen.findByRole('button', { name: 'First0.dcl.eth' })
+    // "moj" applied on RESALE NAME, then UNIQUE NAME picked: the box still reads "moj"
+    const box = screen.getByPlaceholderText('Search NAMEs')
+    fireEvent.change(box, { target: { value: 'moj' } })
+    await pastDebounce()
+    await userEvent.click(screen.getByRole('button', { name: 'Unique name' }))
+    // a letter typed and taken back: the box settles on "moj", and the search leads to RESALE NAME as a typed one does
+    const again = screen.getByPlaceholderText('Search NAMEs')
+    fireEvent.change(again, { target: { value: 'mojo' } })
+    fireEvent.change(again, { target: { value: 'moj' } })
+    await pastDebounce()
+    expect(screen.getByRole('button', { name: 'Resale name' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('reads an emptied page anew once NAMEs listed later bring it back', async () => {

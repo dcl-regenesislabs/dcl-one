@@ -234,7 +234,10 @@ Toolkit's base URLs) are done; see the Cast table and the client notes above.
      track and no `slideVideos[i].source`.
    - `/api/drive-video` and `/ping`.
    Not run: a scene client presenting through the Admin Toolkit; the Unity Explorer composing a
-   presentation of this node. No client of this tree sends `presenterIdentity` or the claim. The APIs image carries `cast-bot` and
+   presentation of this node. The Cast streamer page of this tree sends the claim when the bot
+   shows a slide whose presenter is not in the room
+   (`apps/sites/src/features/social/cast-live/presenter.ts`); no client of this tree sends
+   `presenterIdentity`. The APIs image carries `cast-bot` and
    sets `CAST_BOT_BIN` (`infra/containers/README.md`).
 8. **MV-8: End-to-end run.** P1, M. Two clients, a real LiveKit with Ingress and the webhook: private
    call, community stage, nearby audio and an RTMP stream on a scene screen. The Cast part runs:

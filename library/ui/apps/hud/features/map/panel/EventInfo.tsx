@@ -9,7 +9,7 @@ import { PANEL_ART } from '../mapArt'
 import { ShareMenu, useShareMenu } from './ShareMenu'
 import { TextWithLinks } from './TextWithLinks'
 import styles from './MapPanel.module.css'
-import { MaskIcon } from '@dcl/one-ui'
+import { CardActionButton, MaskIcon } from '@dcl/one-ui'
 
 export function EventInfo({
   view,
@@ -90,9 +90,7 @@ export function EventInfo({
             </button>
           )}
           <span className={styles.shareAnchor}>
-            <button type="button" className={`${styles.action} ${styles.eventShareLarge}`} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press}>
-              <MaskIcon src={PANEL_ART.share} size={22} />
-            </button>
+            <CardActionButton className={`${styles.action} ${styles.eventShareLarge}`} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press} icon={<MaskIcon src={PANEL_ART.share} size={22} />} />
             {share.openedWith != null && <ShareMenu links={eventShareLinks(event, referrer)} openedWith={share.openedWith} onClose={share.close} />}
           </span>
         </div>

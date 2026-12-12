@@ -37,74 +37,77 @@
     {
       "id": "api_auxiliary:GET:/health/live",
       "owner": "auxiliary-http",
-      "status": "reviewed",
-      "result": "Compared the pinned framework GET/HEAD liveness body and the gateway-prefixed local handler.",
+      "status": "known_gap",
+      "result": "Not carried: the node serves no /health/live of the social API, at the root or under /social-api; the path answers as an unknown path. Each process answers one health endpoint, and the social service's readiness is the social-rpc check of the node's root /health (services/catalyst/src/serve_health.rs).",
       "evidence": [
         {
-          "path": "services/catalyst/social/src/communities/mod.rs",
-          "scope": "Pinned @dcl/http-server status-checks.js compared with health_router; source accepts HEAD for registered GET routes."
-        },
-        {
           "path": "services/catalyst/social/src/communities/tests/social_api_parity.rs",
-          "test": "the_probes_answer_under_the_gateway_prefix_only",
-          "scope": "Local stable-state health responses, MIME and prefix mounting; seeded production captures are supplementary evidence."
+          "test": "the_social_api_serves_no_probes_of_its_own",
+          "scope": "social_api_host, the router social::router nests at /social-api, and the communities router at the root answer the three status-check paths with the unknown-path 404."
         },
         {
-          "path": "services/catalyst/social/src/communities/tests/body_limit.rs",
-          "test": "real_http_body_precedence_and_all_body_readers_match_configured_source",
-          "scope": "Common social-api boundary replay: 39 actual source HTTP cases at cap64 compare complete status/body/application headers through real Hyper, outer drain and trailing-slash normalization. Covers 21 source body readers, unknown/method/auth precedence and header-only declared rejection; it does not execute every operation body."
+          "path": "services/catalyst/social/src/lib.rs",
+          "scope": "social::router nests social_api_host at /social-api and merges no probe router."
+        },
+        {
+          "path": "services/catalyst/src/serve_health.rs",
+          "scope": "The root /health registers social-rpc as a required check (the social RPC's initial fanout subscription)."
         }
       ],
-      "gaps": [],
-      "remaining_verification": "Verify deployment prefix routing. Startup/initializing/unready states and component failure probes have not been replayed against the unified serve lifecycle; healthy-response matching alone does not prove lifecycle equivalence."
+      "gaps": [
+        "Not carried: /health/live under /social-api. A probe of it gets 404; probe the node's root /health, whose social-rpc check is the service's readiness."
+      ],
+      "remaining_verification": "List the deployment probes and monitors that read this path and move them to the node's root /health."
     },
     {
       "id": "api_auxiliary:GET:/health/ready",
       "owner": "auxiliary-http",
-      "status": "reviewed",
-      "result": "Compared the pinned framework healthy/listening response, health MIME and httpServer detail with the gateway-prefixed local handler; local response is constant after serve binds.",
+      "status": "known_gap",
+      "result": "Not carried: the node serves no /health/ready of the social API, at the root or under /social-api; the path answers as an unknown path. Each process answers one health endpoint, and the social service's readiness is the social-rpc check of the node's root /health (services/catalyst/src/serve_health.rs).",
       "evidence": [
         {
-          "path": "services/catalyst/social/src/communities/mod.rs",
-          "scope": "Pinned @dcl/http-server status-checks.js compared with health_router; source accepts HEAD for registered GET routes."
-        },
-        {
           "path": "services/catalyst/social/src/communities/tests/social_api_parity.rs",
-          "test": "the_probes_answer_under_the_gateway_prefix_only",
-          "scope": "Local stable-state health responses, MIME and prefix mounting; seeded production captures are supplementary evidence."
+          "test": "the_social_api_serves_no_probes_of_its_own",
+          "scope": "social_api_host, the router social::router nests at /social-api, and the communities router at the root answer the three status-check paths with the unknown-path 404."
         },
         {
-          "path": "services/catalyst/social/src/communities/tests/body_limit.rs",
-          "test": "real_http_body_precedence_and_all_body_readers_match_configured_source",
-          "scope": "Common social-api boundary replay: 39 actual source HTTP cases at cap64 compare complete status/body/application headers through real Hyper, outer drain and trailing-slash normalization. Covers 21 source body readers, unknown/method/auth precedence and header-only declared rejection; it does not execute every operation body."
+          "path": "services/catalyst/social/src/lib.rs",
+          "scope": "social::router nests social_api_host at /social-api and merges no probe router."
+        },
+        {
+          "path": "services/catalyst/src/serve_health.rs",
+          "scope": "The root /health registers social-rpc as a required check (the social RPC's initial fanout subscription)."
         }
       ],
-      "gaps": [],
-      "remaining_verification": "Verify deployment prefix routing. Startup/initializing/unready states and component failure probes have not been replayed against the unified serve lifecycle; healthy-response matching alone does not prove lifecycle equivalence."
+      "gaps": [
+        "Not carried: /health/ready under /social-api. A probe of it gets 404; probe the node's root /health, whose social-rpc check is the service's readiness."
+      ],
+      "remaining_verification": "List the deployment probes and monitors that read this path and move them to the node's root /health."
     },
     {
       "id": "api_auxiliary:GET:/health/startup",
       "owner": "auxiliary-http",
-      "status": "reviewed",
-      "result": "Compared the pinned framework healthy/listening response, health MIME and httpServer detail with the gateway-prefixed local handler; local response is constant after serve binds.",
+      "status": "known_gap",
+      "result": "Not carried: the node serves no /health/startup of the social API, at the root or under /social-api; the path answers as an unknown path. Each process answers one health endpoint, and the social service's readiness is the social-rpc check of the node's root /health (services/catalyst/src/serve_health.rs).",
       "evidence": [
         {
-          "path": "services/catalyst/social/src/communities/mod.rs",
-          "scope": "Pinned @dcl/http-server status-checks.js compared with health_router; source accepts HEAD for registered GET routes."
-        },
-        {
           "path": "services/catalyst/social/src/communities/tests/social_api_parity.rs",
-          "test": "the_probes_answer_under_the_gateway_prefix_only",
-          "scope": "Local stable-state health responses, MIME and prefix mounting; seeded production captures are supplementary evidence."
+          "test": "the_social_api_serves_no_probes_of_its_own",
+          "scope": "social_api_host, the router social::router nests at /social-api, and the communities router at the root answer the three status-check paths with the unknown-path 404."
         },
         {
-          "path": "services/catalyst/social/src/communities/tests/body_limit.rs",
-          "test": "real_http_body_precedence_and_all_body_readers_match_configured_source",
-          "scope": "Common social-api boundary replay: 39 actual source HTTP cases at cap64 compare complete status/body/application headers through real Hyper, outer drain and trailing-slash normalization. Covers 21 source body readers, unknown/method/auth precedence and header-only declared rejection; it does not execute every operation body."
+          "path": "services/catalyst/social/src/lib.rs",
+          "scope": "social::router nests social_api_host at /social-api and merges no probe router."
+        },
+        {
+          "path": "services/catalyst/src/serve_health.rs",
+          "scope": "The root /health registers social-rpc as a required check (the social RPC's initial fanout subscription)."
         }
       ],
-      "gaps": [],
-      "remaining_verification": "Verify deployment prefix routing. Startup/initializing/unready states and component failure probes have not been replayed against the unified serve lifecycle; healthy-response matching alone does not prove lifecycle equivalence."
+      "gaps": [
+        "Not carried: /health/startup under /social-api. A probe of it gets 404; probe the node's root /health, whose social-rpc check is the service's readiness."
+      ],
+      "remaining_verification": "List the deployment probes and monitors that read this path and move them to the node's root /health."
     },
     {
       "id": "api_auxiliary:OPTIONS:/*",

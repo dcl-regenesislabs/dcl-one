@@ -10,7 +10,8 @@ would each re-implement them.
 
 It reads from the sources (sessions are read-only) and writes only to the
 target. It needs `psql` and libpq 16 or later (`sslrootcert=system`) and Python 3.11 or later
-(`tomllib`), nothing else; `blobs --from-s3` also needs `boto3`.
+(`tomllib`), nothing else; `blobs --from-s3` also needs `boto3` (`blobs builder-server
+--from-url` reads the same files without it).
 
 Out of scope: the Catalyst content servers (`content.*` comes from peer sync;
 their operator denylist file has its own import, below),
@@ -18,7 +19,7 @@ transactions-server (its relay history has no chain or contract, which
 `economy.transactions` requires), chain-derived tables the node's indexers
 rebuild, and rows the upstream mirrors fill. Each `MAPPING.md` names the
 tables it leaves to the node. `blobs` copies the blobs of the sources it knows
-(`worlds-content-server` and `camera-reel-service`), `blobs badges` the badge art into the node's
+(`worlds-content-server`, `camera-reel-service`, `shop-server` and `builder-server`), `blobs badges` the badge art into the node's
 `BADGES_ASSETS_DIR`, and `blobs social-service-ea` the imported communities' thumbnails, and
 `blobs events` the imported events' posters; the others need an external copy
 that fills the same records.
@@ -43,11 +44,55 @@ in-app purchases cannot be clawed back by a later Apple refund
   checking the store holds every blob its imported rows name, and fails when
   one is missing. `blobs worlds-content-server` also goes before `run places`
   (world images are rewritten to the copied thumbnails' CIDs).
+- **Builder item files.** `migrate.py blobs builder-server --from-s3 BUCKET
+  --item-files-dir "$STORAGE_ITEM_FILES_DIR"` copies the files and videos upstream
+  items name from the bucket's `contents/` (or from the public URL that serves them,
+  `--from-url BASE`, with no credentials) into the node's item-files tree, the
+  tree the node reads them from: `STORAGE_ITEM_FILES_DIR` when the node sets it,
+  else `<STORAGE_ROOT_FOLDER>/item-files` (`--to "$STORAGE_ROOT_FOLDER"`).
+  Run it, its `--verify` and `run builder-server` with the node's `STORAGE_*`
+  settings and mounts (`sources/builder-server/MAPPING.md`, "Blobs").
+- **Shop outfit pictures.** Before importing outfits, `migrate.py blobs shop-server
+  --to "$STORAGE_ROOT_FOLDER"` copies `outfit_thumbnails.bytes` directly from
+  `SHOP_SERVER_DATABASE_URL` into the store and records each picture's CID and size.
+  Then import only the outfit steps, without the treasury:
+
+  ```sh
+  python3 tooling/migration/migrate.py blobs shop-server --to "$STORAGE_ROOT_FOLDER"
+  python3 tooling/migration/migrate.py run shop-server --step outfit_thumbnail --step outfit --storage-root "$STORAGE_ROOT_FOLDER"
+  python3 tooling/migration/migrate.py blobs shop-server --verify --to "$STORAGE_ROOT_FOLDER"
+  ```
+
+  `TARGET_DATABASE_URL` names the initialized destination database. The copy reads
+  upstream only, reads at most 16 pictures per query (at most 16 MiB of picture
+  bytes before hex encoding), checks each SHA-256 and declared size, and stops
+  on invalid bytes with the source key and declared and actual sizes. Each
+  picture is capped at 1 MiB. Inventory writes follow each batch of durable files.
+  Reruns scan source keys and sizes, hash the recorded local files, and fetch
+  source bytes only for new, missing or corrupt pictures. `--refresh` forces a
+  full source-byte recheck. Both paths renew the modification time of confirmed
+  files without rewriting their bytes, restarting the GC's one-hour orphan grace.
+  Local verification still reads all recorded pictures; measure the final pass
+  against a representative dataset before scheduling cutover downtime.
+  `--verify` needs only read access to an initialized target database and the
+  store; it creates no tables and needs no source connection. It checks both the
+  inventory and imported thumbnail rows for missing or corrupt files. Outfit
+  imports check pictures before any import step and again after the run.
+  Unsupported missing-object and worker options are rejected. Stop upstream
+  writers for the final pass and keep storage GC
+  off until the thumbnail records are loaded. No file, bucket or URL export is needed.
+- **Badge processor.** Capture the node's deployment and client-event positions
+  when the upstream badge processor stops, and seed the processor's cursors at
+  that boundary before enabling it (`sources/badges/cutover_positions.sql`,
+  `sources/badges/cutover.sql`; [Processor cutover](sources/badges/MAPPING.md#processor-cutover)).
 - **Badge art.** The node embeds the art of its seed badges only. After
   `run badges`, `migrate.py blobs badges --to "$BADGES_ASSETS_DIR"` copies
   every texture the imported catalog's `assets` name from upstream's CDN (or
   `--from-dir`, a local copy laid out by path) into the node's badge art
   directory; `--verify` lists the ones it lacks (`sources/badges/MAPPING.md`).
+  It writes with the node's upload rules: the directory must already exist,
+  no link beneath it is followed, and a texture counts as copied only once
+  its directory is synced and it reads back whole.
 - **Community thumbnails.** After `run social-service-ea`, `migrate.py blobs social-service-ea
   --to "$STORAGE_ROOT_FOLDER"` reads each imported community's picture from upstream's CDN
   (`social/communities/<id>/raw-thumbnail.png` under `https://assets-cdn.decentraland.org/`, or
@@ -156,8 +201,13 @@ python3 tooling/migration/migrate.py run places --since 2026-10-01T00:00:00Z
 python3 tooling/migration/migrate.py run places --since last
 python3 tooling/migration/migrate.py blobs worlds-content-server --from-dir DIR --to "$STORAGE_ROOT_FOLDER"
 python3 tooling/migration/migrate.py blobs worlds-content-server --verify --to "$STORAGE_ROOT_FOLDER"
+python3 tooling/migration/migrate.py blobs builder-server --from-s3 BUCKET --item-files-dir "$STORAGE_ITEM_FILES_DIR"
+python3 tooling/migration/migrate.py blobs builder-server --from-url https://BUCKET-WEBSITE-HOST/contents --item-files-dir "$STORAGE_ITEM_FILES_DIR"
+python3 tooling/migration/migrate.py blobs builder-server --verify --item-files-dir "$STORAGE_ITEM_FILES_DIR"
+python3 tooling/migration/migrate.py blobs builder-server --from-s3 BUCKET --item-files-dir "$STORAGE_ITEM_FILES_DIR" --repair
 python3 tooling/migration/migrate.py blobs badges --to "$BADGES_ASSETS_DIR"   # after `run badges`
 python3 tooling/migration/migrate.py blobs events --to "$STORAGE_ROOT_FOLDER"  # after `run events`
+python3 tooling/migration/migrate.py blobs worlds-content-server --from-dir DIR --content-dir "$STORAGE_CONTENT_DIR"
 python3 tooling/migration/migrate.py worlds-limits whitelist.json --max-size-mb 100
 python3 tooling/migration/migrate.py worlds-unban-quota-blocks --dry-run   # one-off, see the worlds MAPPING.md
 ```
@@ -171,9 +221,10 @@ source is reserved for its separately planned service handover.
 The `builder-server` import's `collection` step also requires `FORUM_URL`,
 the forum origin builder-server is deployed with; see
 `sources/builder-server/MAPPING.md`. Run it while the node keeps creator
-writes closed, as often as you need (each run refreshes the node from
-upstream), then open them. It writes only into a node whose builder rows
-are exactly what it left there: each step refuses, before writing, a node
+writes closed, as often as you need (each run catches up with what upstream
+stamped since the last one; `--restart` reads everything again), then open
+them. It writes only into a node whose builder rows are exactly what it left
+there: each step refuses, before writing, a node
 that holds a builder row the import didn't write or changed or deleted one
 it did. Once writes are open, upstream is frozen for the node, the import
 refuses, and edits made upstream later are not carried over. A run doesn't
@@ -181,14 +232,44 @@ carry upstream deletions or URN swaps: make the final sync a start-over
 (`sources/builder-server/start_over.sql`, which refuses a node that took
 builder writes and empties the builder tables, the import's ledger and its
 checkpoints in one transaction) followed by a run, with no storage GC in
-between (the run doesn't check the item-files tree for the copied files); see
-MAPPING.md "Start over".
+between; see MAPPING.md "Start over" and "Re-runs". `run builder-server --keep-node-rows`
+imports into a node that took builder writes: the node keeps its own rows,
+upstream wins where an upstream row shares an id or a key with one (the
+node's row is deleted, refused when it has a publication, a validation
+request, a curation, or a published or deployed item), and such a
+node can no longer start over: its full pass is `--keep-node-rows --restart`;
+see MAPPING.md "Keeping the node's rows". A plain rerun only catches up, so
+the final cutover sync is always a full pass: a start-over and a run, or
+`run builder-server --keep-node-rows --restart`.
 
 A configured `worlds-content-server` import also requires
 `--worlds-blocked-names blocked-names.json`: export its effective
-`BLOCKED_WORLD_NAMES` configuration as a JSON array. An explicit `[]` is
-accepted. A nonempty list stops the import until exact-name blocking has a
-compatible target policy; the target's global denylist is not equivalent.
+`BLOCKED_WORLD_NAMES` configuration as a JSON array. For a nonempty list,
+configure exact-name blocking on the target and pass its effective setting as
+`--target-worlds-blocked-names target-blocked-names.json`. The import checks
+that the target includes every source name after trimming and lowercasing.
+Existing target blocks may also be present. Use the target's
+`BLOCKED_WORLD_NAMES` setting because the global denylist matches names
+differently.
+
+When a target already hosts local World deployments or settings, pass their
+names as a JSON array with `--worlds-preserve-target-names` on every Places or
+Worlds run for that target, including fresh walks, resumed walks, and
+`run all`. Keep the file with the target's Job configuration. Those Worlds
+keep their settings, scenes, permission grants, and Places records. Once a
+scoped Places or Worlds checkpoint exists, a run that can change these
+records requires the option. Pass an explicit empty JSON array only when
+the target should import every World.
+
+Scoped Places checkpoints apply to their own walks. If the target only runs
+Places with a scope, include Places in the same invocation on every Worlds
+import. A Worlds-only invocation requires a completed unscoped Places run.
+
+To refresh the communities connected to those Worlds, select the
+`social-service-ea` steps `communities`, `community_bans`, `community_members`
+and `community_places` and pass `--community-ids communities.json`. This
+limits those steps and membership reconciliation to the community UUIDs in
+the file. Each scoped run keeps its own checkpoints.
 
 Import financial state only at the service handover, with upstream writers
 stopped, in-flight operations settled and the replacement's money-moving
@@ -203,6 +284,11 @@ These explicit commands also accept `--dry-run`. Selecting a financial step
 automatically includes its guard first; guards check outstanding operations,
 but do not stop upstream writers. Explicit `run shop-server` includes its
 financial steps as well as its other data, so it is a cutover command too.
+It requires `--storage-root` or `STORAGE_ROOT_FOLDER` (or the node's
+`--content-dir` / `STORAGE_CONTENT_DIR`) and checks pictures before any import
+step commits and again at the end. A missing or corrupt picture at the first
+check leaves the treasury untouched; a failure at the closing check does not
+undo steps already committed. Treasury-only commands above need no blob store.
 
 `blobs worlds-content-server` reads from the source database which objects its rows name,
 copies each from upstream storage (`--from-dir`, or `--from-s3 BUCKET`) into
@@ -215,6 +301,32 @@ lacks; `run` of that source does the same check at its end (`--storage-root`
 or `STORAGE_ROOT_FOLDER`). `worlds-limits` seeds `worlds.world_limit_overrides` from a copy of
 the old worlds service's whitelist document. Both are described in
 `sources/worlds-content-server/MAPPING.md`.
+
+Every command that opens the node's content tree selects it the same way: the
+blob copies and their `--verify`, Camera's publication check, the check at the
+end of `run`, and the community thumbnail and event poster copies.
+`--content-dir DIR`, else the `STORAGE_CONTENT_DIR` variable, names the tree
+itself (`<dir>/<sha1 shard>/<cid>`). The directory must be absolute and
+already exist: the copy creates only shard directories inside it, and a
+missing directory stops the command instead of falling back to
+`STORAGE_ROOT_FOLDER` or creating it. Without either, the tree is
+`<root>/contents` under `--to` (`blobs`) or `--storage-root` (`run`), else
+`STORAGE_ROOT_FOLDER`, created when absent, as before. A root flag is refused
+alongside `--content-dir` or a set `STORAGE_CONTENT_DIR`, so the copy and the
+node cannot open different trees. Shards and keys are the same in both layouts.
+Neither layout checks what backs the directory (a mount, its durability or
+sharing between replicas); verify the mount before copying into it. Badge art
+keeps its own directory (`--to` or `BADGES_ASSETS_DIR`): `blobs badges` refuses
+`--content-dir` and an art directory that overlaps the content tree.
+
+The builder's item-files tree is selected the same way by `blobs builder-server`,
+its `--verify` and `--repair`, and the check at the end of `run builder-server`:
+`--item-files-dir DIR`, else `STORAGE_ITEM_FILES_DIR`, names the tree itself, an
+existing absolute directory; without either it is `<root>/item-files` under `--to`
+or `--storage-root`, else `STORAGE_ROOT_FOLDER`. A root flag is refused alongside
+a named item-files tree, `blobs builder-server` refuses `--content-dir`, and a tree
+that is, holds or sits inside the content tree is refused, as the node refuses it.
+A `run` that checks both trees opens each from its own setting.
 
 Camera uses `blobs camera-reel-service --from-dir --object-metadata` against an
 offline source snapshot and original-object MIME JSONL inventory. It requires
@@ -235,13 +347,16 @@ Options of `run`:
 | `--since last` | `--since` the last completed walk of each step, minus `--overlap` (what a plain `run` does too). An interrupted walk is resumed instead. |
 | `--overlap DURATION` | How far back a catch-up re-reads (default `10m`). Set it above the longest source transaction plus the worst clock lag of any app that stamps a watermark. |
 | `--restart` | Ignores the stored checkpoint and starts the step over. |
+| `--keep-node-rows` | `builder-server` only: imports into a node that took builder writes, keeping the node's own rows and letting upstream win on a shared id or key (`sources/builder-server/MAPPING.md`, "Keeping the node's rows"). Refused on a run without `builder-server`. |
 | `--allow-empty SOURCE/STEP` | Lets that step apply an empty upstream set (repeatable). A step that deletes the rows upstream no longer holds refuses an empty set while it has imported rows, since a wrong source database looks the same; pass this only after confirming upstream really holds none. |
 | `--batch-size N` | Rows per batch (default 5000). |
 | `--lock-timeout DURATION` | Gives up waiting for a lock after this long, on the source and the target (default `1m`, `0s` never). |
 | `--statement-timeout DURATION` | Cancels a target statement after this long (default `30m`, `0s` never). The source extract stays open for the whole walk, so it runs with no statement, idle-in-transaction or transaction timeout, whatever the role or database sets. |
 | `--work-dir DIR` | Where batches, and a dry run's whole extracts, are staged (default: the system temp directory). |
 | `--skip-unconfigured` | Skips sources whose database variable is unset (with `all`). |
-| `--storage-root DIR` | The node's storage root (default `STORAGE_ROOT_FOLDER`), required by runs of steps whose rows name blobs. |
+| `--storage-root DIR` | The node's storage root (default `STORAGE_ROOT_FOLDER`), whose `contents` tree runs of steps whose rows name blobs check. |
+| `--content-dir DIR` | The node's content tree itself (default `STORAGE_CONTENT_DIR`), in place of `--storage-root`; an existing absolute directory. |
+| `--item-files-dir DIR` | The node's item-files tree itself (default `STORAGE_ITEM_FILES_DIR`), which `run builder-server`'s check opens in place of `<root>/item-files`; an existing absolute directory. |
 
 A manifest that does not validate blocks only the runs that select it or run
 after it. `check` validates every manifest; with a source's variable set it compares
@@ -296,7 +411,13 @@ before the last read but committed after it is not lost. Loads are idempotent,
 so the overlap only re-applies rows. A last watermark with no ISO form
 (`infinity`, a year past 9999) is ignored; `-infinity` or a BC date makes the
 next run walk the whole step. A step without a watermark re-scans fully
-on every run.
+on every run. In a source with `shared_window = true`, a catch-up of each
+step also re-reads from the earliest last walk start of the source's
+watermark steps, minus `--overlap`, so every step reads again each row
+stamped since the last run began. Without it, a row stamped between two
+steps' snapshots reaches the first step on the next run but, when the run
+took longer than `--overlap`, never the second, whose window starts at its own
+later snapshot.
 
 A source's `after` sources run first in the same run, or must have completed
 a walk of every step on this target; otherwise the run stops, including when
@@ -330,6 +451,7 @@ repository = "github.com/decentraland/places"
 revision = "<commit the mapping was written against>"
 database_env = "PLACES_DATABASE_URL"
 after = []                                        # sources migrated first
+shared_window = false                             # optional: see "How a step runs"
 notes = """What is not migrated and why."""
 
 [[step]]

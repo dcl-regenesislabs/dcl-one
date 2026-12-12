@@ -1,7 +1,6 @@
-import path from 'node:path'
 import { diagnostic, type Diagnostic } from './diagnostics.js'
 import type { FigmaSet } from './figma-index.js'
-import type { LibraryInfo } from './library.js'
+import { relativeToLibrary, type LibraryInfo } from './library.js'
 import type { ParsedMapping } from './mapping-file.js'
 import type { ResolveInput } from './resolve.js'
 
@@ -141,7 +140,7 @@ function resolveByName(
         diagnostic('identity-ambiguous', `"${name}" matches ${matches.length} mappings.`, {
           reason: 'name-mappings',
           name,
-          files: matches.map(({ mapping }) => path.relative(library.rootDir, mapping.file))
+          files: matches.map(({ mapping }) => relativeToLibrary(library.rootDir, mapping.file))
         })
       ]
     }

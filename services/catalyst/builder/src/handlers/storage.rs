@@ -92,7 +92,7 @@ pub async fn get_storage_content(
         Err(error) => return error.into_response(),
     };
     match state.items.open_file(&read).await {
-        Ok(Some(opened)) => serve(opened, &read, &method, &headers)
+        Ok(Some(opened)) => serve(&state, opened, &read, &method, &headers)
             .await
             .unwrap_or_else(IntoResponse::into_response),
         Ok(None) => refused(),
@@ -101,6 +101,7 @@ pub async fn get_storage_content(
 }
 
 async fn serve(
+    state: &crate::State,
     mut opened: OpenedContent,
     read: &FileRead,
     method: &Method,
@@ -135,7 +136,14 @@ async fn serve(
             let body = if head_only {
                 Body::empty()
             } else {
-                opened.into_range_body(start, end).await.map_err(internal)?
+                let body =
+                    state
+                        .items
+                        .file_body(read, opened, bytes::Bytes::new(), Some((start, end)));
+                match body.await? {
+                    Some(body) => body,
+                    None => return Ok(refused()),
+                }
             };
             let mut response = (StatusCode::PARTIAL_CONTENT, body).into_response();
             let headers = response.headers_mut();
@@ -150,7 +158,10 @@ async fn serve(
             let body = if head_only {
                 Body::empty()
             } else {
-                opened.into_body(head)
+                match state.items.file_body(read, opened, head, None).await? {
+                    Some(body) => body,
+                    None => return Ok(refused()),
+                }
             };
             let mut response = Response::new(body);
             response

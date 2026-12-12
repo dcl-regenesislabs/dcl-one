@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { chosenStagePreset, knownStagePresets } from '@explorer-core/engine/lobbyStage'
 import { LobbyStageTab, fadeTo } from '../../features/settings/LobbyStageTab'
@@ -29,7 +29,7 @@ describe('Settings → Lobby', () => {
     const chosen = screen.getByRole('radio', { name: 'Holidays 2026' })
     expect(chosen).toHaveAttribute('tabindex', '0')
     expect(screen.getByRole('radio', { name: 'Game World' })).toHaveAttribute('tabindex', '-1')
-    chosen.focus()
+    act(() => chosen.focus())
     fireEvent.keyDown(chosen, { key: 'ArrowRight' })
     expect(onPick).toHaveBeenLastCalledWith('game-world')
     expect(screen.getByRole('radio', { name: 'Game World' })).toHaveFocus()

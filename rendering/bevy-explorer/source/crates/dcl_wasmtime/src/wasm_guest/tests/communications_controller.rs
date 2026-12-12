@@ -1,10 +1,10 @@
 use super::*;
-use common::rpc::{RpcCall, RpcStreamSender};
+use common::rpc::{PeerMessage, RpcCall, RpcStreamSender};
 
 // The engine as these methods see it: a message bus that hands each message the scene sends
 // straight back to it, from the address it went to, or `everyone`.
 fn engine() -> Engine {
-    let mut bus: Option<RpcStreamSender<(String, Vec<u8>)>> = None;
+    let mut bus: Option<RpcStreamSender<PeerMessage>> = None;
     // what was sent before the scene listened, which happens on its first `sendBinary`
     let mut waiting = Vec::new();
     Engine {
@@ -12,7 +12,7 @@ fn engine() -> Engine {
             match call {
                 RpcCall::SendMessageBus { data, recipient } => {
                     let to = recipient.map_or("everyone".to_owned(), |to| format!("{to:#x}"));
-                    waiting.push((to, data));
+                    waiting.push(PeerMessage::new(to, data));
                 }
                 RpcCall::SubscribeBinaryBus { sender } => bus = Some(sender),
                 _ => return,

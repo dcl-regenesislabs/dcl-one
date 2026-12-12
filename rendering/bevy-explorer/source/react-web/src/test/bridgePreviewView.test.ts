@@ -53,6 +53,18 @@ describe("the Shop's avatar preview view", () => {
     expect(0.5 - twice.y).toBeCloseTo(2 * (0.5 - once.y), 9)
   })
 
+  it('zooms out about the feet: they stay on the floor where the framing stands them, whatever the shift asked', () => {
+    const feet = windowPoint(0, 0, SHOP_FRAMING)
+    for (const zoom of [0.9, 0.5, 0.4]) {
+      for (const shift of [-10, 0, 10]) expect(windowPoint(0, 0, SHOP_FRAMING, zoom, shift).y).toBeCloseTo(feet.y, 9)
+      // the view is 1 / zoom times as tall: the head, 1.8m up, comes that much closer to the feet
+      const head = windowPoint(0, 1.8, SHOP_FRAMING, zoom)
+      expect(feet.y - head.y).toBeCloseTo(zoom * (feet.y - windowPoint(0, 1.8, SHOP_FRAMING).y), 9)
+    }
+    // Names' framing too
+    expect(windowPoint(0, 0, SHOP_NAMES_FRAMING, 0.5).y).toBeCloseTo(windowPoint(0, 0, SHOP_NAMES_FRAMING).y, 9)
+  })
+
   it("sizes the engine's nametag on Names as the design draws it: 54.066px of the 942px window", () => {
     // The engine's idle tag: its 18-unit name at 1.21 line height, 5 units above and below; each unit 0.075% of the
     // view's height (nametag.wgsl's SCREEN_SCALE × UNIT, halved), under the preview's orthographic camera too.

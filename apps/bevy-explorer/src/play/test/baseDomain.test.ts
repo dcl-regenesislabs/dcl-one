@@ -53,6 +53,8 @@ describe('engineServiceOptions', () => {
     expect(options.baseDomain).toBeUndefined()
     for (const s of SERVICES) expect(options[s.name], s.name).toBe(m.serviceUrl(s.name))
     expect(options.realmProvider).toBe(`${window.location.origin}/realm-provider-ea`)
+    expect(m.classicSatelliteMap).toBe(false)
+    expect(options.satelliteMaps).toBe(`${window.location.origin}/satellite-maps`)
     expect(options.reels).toBe(`${window.location.origin}/reels`)
     // not through the gateway yet (#631): Decentraland's public host, never one built from the
     // page's own host and port

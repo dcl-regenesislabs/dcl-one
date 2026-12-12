@@ -3,6 +3,12 @@ use dcl_metrics::{Descriptor, Unit};
 
 pub const FAMILIES: &[Descriptor] = &[
     Descriptor::counter(
+        super::AVATAR_ADMISSIONS,
+        "Avatar admission checks and lease expirations by outcome.",
+        Some(Unit::Count),
+        &["outcome"],
+    ),
+    Descriptor::counter(
         super::HANDSHAKES,
         "Connection handshakes by protocol and outcome.",
         Some(Unit::Count),

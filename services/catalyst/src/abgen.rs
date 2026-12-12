@@ -45,7 +45,13 @@
 //! for the entity's manifests ([`Worker::verify_due`]): the first check comes
 //! [`VERIFY_FIRST_DELAY`] after the send, then one every [`VERIFY_INTERVAL`],
 //! at most [`VERIFY_PASS_LIMIT`] rows a pass. A result found ends the row
-//! `converted`. None [`VERIFY_WINDOW`] after the send queues the row for
+//! `converted`, and with `ASSET_BUNDLES_DIR` set the files its manifests list
+//! are then published there and the manifests stored in
+//! `ops.asset_bundle_manifests`, in a task of their own ([`cdn::Cdn::publish`]),
+//! only while the entity is still held when that task's turn comes (the content
+//! denylist and `explore::api::ab_cdn::entity_held`, since the send's check can be
+//! hours old), best effort: a failed publication changes no row and is not retried (the
+//! `/ab-cdn` route can still publish the manifest when its own upstream serves it). None [`VERIFY_WINDOW`] after the send queues the row for
 //! another send, with its attempts back to 0, until [`MAX_SENDS`] sends are
 //! spent; then the row ends `failed`. A check the CDN did not answer (an error
 //! or an unreadable manifest) counts for nothing: the row is checked again
@@ -96,6 +102,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
+use crate::explore::publication::PublishedStore;
 use crate::jobs::{JobContext, Jobs};
 use crate::shared::cache::TtlMap;
 use crate::shared::casts::ApproxF64;
@@ -362,13 +369,16 @@ pub(crate) async fn sweep(pool: &PgPool, limit: i64) -> sqlx::Result<u64> {
 /// Starts the conversion job when `ABGEN_LAMBDA_FUNCTION` is set. The ARN, the
 /// credentials and `PUBLIC_URL` are checked here, so a node that cannot run
 /// the hand-off does not start. `names` and `denylist` are the node's own
-/// world name deny list and content denylist, the instances its routes consult.
+/// world name deny list and content denylist, the instances its routes consult;
+/// `published` is the `/ab-cdn` route's store of `ASSET_BUNDLES_DIR`, when set,
+/// where finished conversions are published.
 pub fn start(
     config: &Config,
     pool: &PgPool,
     jobs: &Jobs,
     names: Arc<NameDenyList>,
     denylist: Arc<Denylist>,
+    published: Option<PublishedStore>,
 ) -> anyhow::Result<()> {
     let Some(raw) = Config::non_empty(&config.admin.abgen_lambda_function) else {
         return Ok(());
@@ -403,6 +413,7 @@ pub fn start(
         pool: pool.clone(),
         invoker,
         cdn,
+        published,
         content_url: format!("{own}/content"),
         worlds_url: format!("{own}/worlds-content-server"),
         names,
@@ -422,6 +433,8 @@ struct Worker {
     invoker: lambda::Invoker,
     /// The CDN a conversion's result is read from.
     cdn: cdn::Cdn,
+    /// `ASSET_BUNDLES_DIR`'s publications, where a finished conversion is published.
+    published: Option<PublishedStore>,
     /// The content address the function receives for a Genesis scene, a wearable or an emote.
     content_url: String,
     /// The content address the function receives for a world scene.
@@ -917,7 +930,7 @@ impl Worker {
             let over = now() >= sent_at + window;
             let given_up = now() >= sent_at + give_up;
             let (outcome, state, next, error) = match &seen {
-                Seen::Converted => ("converted", "converted", started, None),
+                Seen::Converted(_) => ("converted", "converted", started, None),
                 Seen::Failed if sends >= MAX_SENDS => (
                     "failed",
                     "failed",
@@ -977,6 +990,10 @@ impl Worker {
                 tracing::warn!(job = JOB, %entity_id, sends, "discarded a stale verification: the row had changed");
                 continue;
             }
+            if let (Seen::Converted(manifests), Some(published)) = (seen, &self.published) {
+                let keys = manifests.into_iter().map(|(key, _)| key).collect();
+                self.spawn_publication(&entity_id, published.clone(), keys, cancel.clone());
+            }
             if outcome != "waiting" {
                 VERIFICATIONS.handle([outcome]).increment(1);
                 tracing::info!(job = JOB, %entity_id, sends, outcome, "asset-bundle conversion checked");
@@ -986,6 +1003,38 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// Publishes a finished conversion's manifests and their files in a task of its
+    /// own, so a slow CDN does not hold the verification pass; it ends with the lease.
+    /// The entity is published only while held when its turn comes: not on the
+    /// content denylist the node's routes consult and held by the `/ab-cdn` rule
+    /// (`explore::api::ab_cdn::entity_held`), since the send-time check
+    /// ([`Worker::held`]) may be hours old; both are asked again right before
+    /// each manifest's write, and the denylist around each file's publication.
+    fn spawn_publication(
+        &self,
+        entity_id: &str,
+        published: PublishedStore,
+        keys: Vec<String>,
+        cancel: CancellationToken,
+    ) {
+        let cdn = self.cdn.clone();
+        let (pool, denylist) = (self.pool.clone(), self.denylist.clone());
+        let entity = entity_id.to_string();
+        let manifests = crate::explore::publication::manifests::PgManifests::new(pool.clone());
+        tokio::spawn(async move {
+            let held = || async {
+                if denylist.contains(&entity) {
+                    return Ok(false);
+                }
+                Ok(crate::explore::api::ab_cdn::entity_held(&pool, &entity).await?)
+            };
+            tokio::select! {
+                _ = cancel.cancelled() => {}
+                () = cdn.publish(&published, &manifests, &entity, keys, held, |e| denylist.contains(e)) => {}
+            }
+        });
     }
 
     /// Writes a verification's outcome on a `sent` row that still has `sends`

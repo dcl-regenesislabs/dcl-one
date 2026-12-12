@@ -12,6 +12,12 @@
 #
 # It vendors the Explorer's crates and patched sources as bevy-explorer.nix does, so evaluating it
 # builds those sources: it is in the flake's `legacyPackages`, not in `packages`.
+#
+# It builds in two layers. `avatar-render.deps` compiles every third-party crate of both builds
+# with the workspace's own crates as dummies; its derivation changes only with the manifests, the
+# lock file, the patched sources, the in-tree third-party trees and the toolchain, so CI caches it
+# by that derivation (.github/workflows/profile-images-images.yml). The renderer then compiles the
+# workspace's crates on top of it.
 { pkgs, craneLib }:
 let
   inherit (pkgs) lib;
@@ -24,20 +30,66 @@ let
   git = pkgs.writeShellScriptBin "git" ''
     if [ "$1" = rev-parse ]; then echo 0000000000000000000000000000000000000000; fi
   '';
-  renderer = crane.mkCargoDerivation {
+
+  # The sidecar, then the renderer: the two resolve features apart, so part of the dependencies
+  # compiles once for each, and both layers run both. The JSON messages say which units Cargo
+  # reused (jq below).
+  json = "--message-format json-render-diagnostics";
+  cargoBuild = ''
+    cargoWithProfile build --locked ${json} -p dcl_deno_ipc >"$TMPDIR/sidecar.json"
+    cargoWithProfile build --locked ${json} --no-default-features --features avatar_render --bin avatar_render >"$TMPDIR/renderer.json"
+  '';
+  countUnits = ''
+    for build in sidecar renderer; do
+      jq -rs --arg build "$build" '[.[] | select(.reason == "compiler-artifact")]
+        | "\($build): \(map(select(.fresh)) | length) units fresh, \(map(select(.fresh | not)) | length) built"' "$TMPDIR/$build.json"
+    done
+  '';
+  # The packages the renderer layer compiled: with the dependency layer's artifacts, only the
+  # workspace's own crates.
+  builtPackages = ''
+    jq -rs '[.[] | select(.reason == "compiler-artifact" and (.fresh | not)) | .package_id
+        | capture("(?<directory>[^/#]+)#((?<name>[^@]+)@)?") | .name // .directory]
+      | "built: \(unique | join(" "))"' "$TMPDIR/sidecar.json" "$TMPDIR/renderer.json"
+  '';
+
+  # The inputs and the environment are the same in both layers, so a build script that reads
+  # either one stays fresh in the second. `preBuild` is the Explorer's: it keeps bindgen's flags
+  # and the records of build scripts that name no inputs the same from one layer to the next.
+  common = {
     pname = "avatar-render";
-    inherit (explorer) version src cargoVendorDir postUnpack;
-    cargoArtifacts = null;
+    inherit (explorer) version cargoVendorDir postUnpack preBuild;
     strictDeps = true;
     doCheck = false;
     dontUseCmakeConfigure = true;
     # Panic and debug paths in the binaries name the toolchain and the vendored crates; left in,
     # they pull the compiler and every crate's source into the image (4.7 GiB). The hooks rewrite
-    # them after the install.
+    # them after the renderer's install.
     nativeBuildInputs = native.tools ++ [
-      pkgs.rustPlatform.bindgenHook pkgs.python3 git pkgs.makeBinaryWrapper
+      pkgs.rustPlatform.bindgenHook pkgs.python3 pkgs.jq git pkgs.makeBinaryWrapper
       crane.removeReferencesToRustToolchainHook crane.removeReferencesToVendoredSourcesHook
     ];
+    buildInputs = native.libraries;
+    CARGO_PROFILE = "release";
+    RUSTY_V8_ARCHIVE = "${native.v8}";
+  };
+
+  # The source of the Explorer's Bevy layer: the workspace's own crates as dummies, the in-tree
+  # third-party trees (rusty_enet, basisu, rpc-rust, bevy_dui) real, and the full lock file.
+  deps = crane.buildDepsOnly (common // {
+    dummySrc = explorer.bevy.src;
+    buildPhaseCargoCommand = ''
+      ${cargoBuild}
+      ${countUnits}
+    '';
+    # Its output is one compressed archive of the target directory, which holds no path to strip.
+    doNotRemoveReferencesToRustToolchain = true;
+    doNotRemoveReferencesToVendorDir = true;
+  });
+
+  renderer = crane.mkCargoDerivation (common // {
+    inherit (explorer) src;
+    cargoArtifacts = deps;
     # The Explorer's vendor directory is only a config.toml that names its two vendor trees
     # (bevy-explorer.nix, vendorDir), so the hook's own pass reaches neither: strip each tree too.
     postInstall = ''
@@ -45,12 +97,10 @@ let
         removeReferencesToVendoredSources "$out" "$tree"
       done
     '';
-    buildInputs = native.libraries;
-    CARGO_PROFILE = "release";
-    RUSTY_V8_ARCHIVE = "${native.v8}";
     buildPhaseCargoCommand = ''
-      cargoWithProfile build --locked -p dcl_deno_ipc
-      cargoWithProfile build --locked --no-default-features --features avatar_render --bin avatar_render
+      ${cargoBuild}
+      ${countUnits}
+      ${builtPackages}
     '';
     doInstallCargoArtifacts = false;
     installPhaseCommand = ''
@@ -61,7 +111,7 @@ let
         --set-default VK_DRIVER_FILES ${lavapipe} \
         --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ pkgs.vulkan-loader ]}
     '';
-    passthru = { inherit lavapipe; };
+    passthru = { inherit lavapipe deps; };
     meta.mainProgram = "avatar_render";
-  };
+  });
 in renderer

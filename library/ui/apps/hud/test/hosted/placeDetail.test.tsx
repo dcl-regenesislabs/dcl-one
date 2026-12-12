@@ -76,13 +76,21 @@ describe('place detail', () => {
     expect(detail.getByText('1.5K')).toBeInTheDocument()
     expect(detail.getByText('07/03/2026')).toBeInTheDocument()
     expect(detail.getByText('3')).toBeInTheDocument()
-    expect(await detail.findByLabelText('3 online')).toBeInTheDocument()
+    // the list's count (4) is larger than the room read (3): players can be present with a shorter roster
+    expect(await detail.findByLabelText('4 online')).toBeInTheDocument()
     expect(detail.getByLabelText('1 friend here')).toBeInTheDocument()
     fireEvent.mouseEnter(detail.getByLabelText('Live: Sunset Set'))
     expect(screen.getByRole('tooltip')).toHaveTextContent('Sunset Set')
     expect(detail.getByText('SOCIAL')).toBeInTheDocument()
     expect(detail.getByText('MUSIC')).toBeInTheDocument()
     expect(detail.queryByText('POI')).toBeNull()
+  })
+
+  it('lists the categories in the configured order, not the order the API returns them in', () => {
+    show(fakeSession(), { ...PLAZA, categories: ['shop', 'music', 'game', 'social'] })
+    const detail = within(screen.getByRole('dialog', { name: 'Genesis Plaza' }))
+    const section = detail.getByRole('heading', { name: 'CATEGORIES' }).parentElement as HTMLElement
+    expect(within(section).getAllByRole('listitem').map((chip) => chip.textContent)).toEqual(['SOCIAL', 'GAME', 'MUSIC', 'SHOP'])
   })
 
   it('takes the signed read of the votes, and puts a refused like back', async () => {
@@ -167,17 +175,17 @@ describe('place detail', () => {
     expect(session.map.clearHome).toHaveBeenCalledTimes(1)
   })
 
-  it('makes a world home by its name, and offers it no navigation', () => {
+  it('makes a world home by its name, and offers it no navigation', async () => {
     const session = fakeSession()
-    show(session, WORLD)
+    await act(async () => { show(session, WORLD) })
     fireEvent.click(screen.getByRole('button', { name: 'Set as Home' }))
     expect(session.map.setHome).toHaveBeenCalledWith('party.dcl.eth', { x: 0, y: 0 })
     expect(screen.queryByRole('button', { name: /navigation/i })).toBeNull()
   })
 
-  it('never makes home a place marked as a World with no name', () => {
+  it('never makes home a place marked as a World with no name', async () => {
     const session = fakeSession()
-    show(session, { ...PLAZA, id: 'nameless', world: true, world_name: undefined })
+    await act(async () => { show(session, { ...PLAZA, id: 'nameless', world: true, world_name: undefined }) })
     fireEvent.click(screen.getByRole('button', { name: 'Set as Home' }))
     expect(session.map.setHome).not.toHaveBeenCalled()
   })

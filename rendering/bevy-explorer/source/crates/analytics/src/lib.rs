@@ -16,3 +16,9 @@ mod runtime;
 pub mod segment_system;
 mod settings_snapshot;
 mod startup;
+
+fn normalized_wire_name(name: &str) -> impl Iterator<Item = char> + '_ {
+    name.chars()
+        .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+}

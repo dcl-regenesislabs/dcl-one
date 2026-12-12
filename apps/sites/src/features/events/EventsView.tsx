@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -52,8 +52,8 @@ import {
   calendarHref,
   closedHref,
   DAY_PARAM,
+  dayKey,
   EVENTS_PATH,
-  MAX_DAY_OFFSET,
   dayFullLabel,
   dayLabel,
   eventCreator,
@@ -77,6 +77,19 @@ import {
   visibleDays,
   type Target,
 } from "./view";
+import {
+  addDays,
+  calendarBound,
+  DATE_PARAM,
+  dayBounds,
+  daysBetween,
+  MAX_DAY_COLUMNS,
+  readDateRange,
+  readStartDate,
+  withPagedDate,
+  withStartDate,
+} from "./date-range";
+import { EventsDatePicker } from "./EventsDatePicker";
 
 const STORY: StoryId = "admin/whats-on";
 const LEARN_MORE_PATH = "/blog/about-decentraland/how-to-make-and-run-an-event-in-decentraland";
@@ -95,9 +108,9 @@ export type EventsViewProps = {
   initial: { now: number; unavailable: boolean } | null;
 };
 
-/** Keep the day pager and its grid in sync when the calendar sits in a narrow host. */
+/** As many day columns as the calendar's measured width fits; the pager steps by the same count. */
 export function columnsFor(viewport: number, available = viewport): number {
-  const maximum = viewport >= 1536 ? 5 : viewport >= 1024 ? 4 : viewport >= 768 ? 2 : 1;
+  const maximum = viewport >= 1536 ? MAX_DAY_COLUMNS : viewport >= 768 ? 4 : 1;
   // Narrow EventCards shrink their side padding to 8px. Three 48px controls, two 12px gaps,
   // 16px of card padding and a 20px column inset need 204px. Keep 4px of extra room.
   const columnWidth = 208;
@@ -110,8 +123,9 @@ function useViewer(initialNow: number, platform: DetectedPlatform) {
   const calendarRef = useRef<HTMLElement>(null);
   const [zone, setZone] = useState<Zone>("UTC");
   const [now, setNow] = useState(initialNow);
-  const [columns, setColumns] = useState(platform.kind === "mobile" ? 1 : 4);
-  useEffect(() => {
+  const [measuredColumns, setColumns] = useState<number | null>(null);
+  const columns = measuredColumns ?? (platform.kind === "mobile" ? 1 : 4);
+  useLayoutEffect(() => {
     setZone(undefined);
     setNow(Date.now());
     const section = calendarRef.current;
@@ -127,20 +141,29 @@ function useViewer(initialNow: number, platform: DetectedPlatform) {
       clearInterval(tick);
     };
   }, []);
-  return { zone, now, columns, calendarRef };
+  const layout = columns === 1 ? "list" : measuredColumns === null ? "responsive" : "columns";
+  return { zone, now, columns, layout, calendarRef } as const;
 }
 
 export function EventsView({ sid, platform, origin, pageOrigin, initial }: EventsViewProps) {
   const { locale, text } = useEventsCopy();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const search = params.toString();
   const { identity } = useAuth();
-  const { zone, now, columns, calendarRef } = useViewer(initial?.now ?? Date.now(), platform);
+  const { zone, now, columns, layout, calendarRef } = useViewer(initial?.now ?? Date.now(), platform);
 
   const live = useQuery({ ...liveNowQuery(), refetchInterval: LIVE_NOW_REFRESH_MS });
   const upcoming = useQuery(upcomingQuery());
-  const calendar = useQuery(calendarQuery());
+  // A `?from=&to=` range shows the viewer's days (UTC's on the server render, the zone's after hydration), and
+  // its read is keyed the same in every zone.
+  const today = dayKey(now, zone);
+  const start = readStartDate(params, today);
+  const range = start ? null : readDateRange(params, today);
+  // A range already over in the viewer's zone reads the undated calendar, though another zone's would bound it.
+  // Pager steps inside one read block keep the same key, so they show the cached days without a new read.
+  const calendar = useQuery(calendarQuery(start || range ? calendarBound(params, now) : undefined));
 
   const eventId = readEventId(params);
   const placeTargetParam = eventId ? null : readPlaceTarget(params);
@@ -158,14 +181,21 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
       event.preventDefault();
       if (eventIdForTelemetry && sid)
         track("lp_event_card_clicked", { event_id: eventIdForTelemetry }, { sid, story: STORY });
-      void navigate(href, { preventScrollReset: true });
+      void navigate(href, {
+        preventScrollReset: true,
+        state: { eventsDetailFromList: true },
+      });
     },
     [navigate, sid],
   );
 
   const close = useCallback(() => {
+    if (location.state?.eventsDetailFromList === true) {
+      void navigate(-1);
+      return;
+    }
     void navigate(closedHref(search), { replace: true, preventScrollReset: true });
-  }, [navigate, search]);
+  }, [location.state, navigate, search]);
 
   // A link to an event or place the catalogue does not know closes, as source; an outage keeps the URL.
   const missing =
@@ -175,9 +205,12 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
     if (missing) close();
   }, [missing, close]);
 
-  // All Events: the visible days and their occurrences.
-  const offset = readDayOffset(params);
-  const days = useMemo(() => visibleDays(now, zone, offset, columns), [now, zone, offset, columns]);
+  // All Events: the visible days and their occurrences, inside the range when the URL names one.
+  const bounds = dayBounds(range, today);
+  const offset = start ? daysBetween(today, start) : Math.min(bounds.max, Math.max(bounds.min, readDayOffset(params)));
+  // Without a range the pager is the page's own: a full row of days, up to an offset of a year.
+  const dayCount = range ? Math.min(columns, bounds.max - offset + 1) : columns;
+  const days = useMemo(() => visibleDays(now, zone, offset, dayCount), [now, zone, offset, dayCount]);
   const buckets = useMemo(
     () =>
       bucketByDay(
@@ -261,6 +294,12 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
     };
   });
 
+  // The calendar read carries no occupancy, so a live day card takes its count from the live read.
+  const liveUsers = useMemo(
+    () => new Map((live.data?.events ?? []).map((event) => [event.id, eventUsers(event)])),
+    [live.data],
+  );
+
   const allDays: AllEventsDay[] = days.map((day, i) => ({
     key: day.key,
     label: dayLabel(day.date, offset + i, locale),
@@ -269,7 +308,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
     cards: (buckets[i] ?? []).map((occurrence): ExperienceCardProps => {
       const { event } = occurrence;
       const href = eventHref(event.id, search);
-      const users = occurrence.live ? eventUsers(event) : undefined;
+      const users = occurrence.live ? (eventUsers(event) ?? liveUsers.get(event.id)) : undefined;
       return {
         id: `${event.id}@${occurrence.start}`,
         title: event.name ?? text("Untitled event"),
@@ -298,7 +337,10 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
   const setDayOffset = (next: number) =>
     setParams(
       (prev) => {
+        if (start) return withPagedDate(prev, addDays(today, next), today);
         const out = new URLSearchParams(prev);
+        // A date already past for this viewer is not their date mode: drop it with the step.
+        out.delete(DATE_PARAM);
         if (next > 0) out.set(DAY_PARAM, String(next));
         else out.delete(DAY_PARAM);
         return out;
@@ -312,7 +354,12 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
     [identity, mine.events, now, zone, pageOrigin, profiles, locale],
   );
 
-  const calendarStatus = calendar.data ? "ready" : calendar.isError || initial?.unavailable ? "unavailable" : "loading";
+  // The loader's failure stands for its own read only: a range chosen later is loading until its read settles.
+  const calendarStatus = calendar.data
+    ? "ready"
+    : calendar.isError || (initial?.unavailable && !calendar.isFetching)
+      ? "unavailable"
+      : "loading";
 
   return (
     <EventsPage
@@ -322,6 +369,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
         <>
           {eventId && detail.data ? (
             <EventDetail
+              mobileNavigation
               sid={sid}
               event={detail.data}
               zone={zone}
@@ -346,17 +394,17 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
         </>
       }
     >
-      <LiveNow cards={liveCards} fallback={fallbackCard} />
+      <LiveNow cards={liveCards} fallback={fallbackCard} loading={live.isPending} />
       <Upcoming cards={upcomingCards} />
       <AllEvents
         sectionRef={calendarRef}
         id={ALL_EVENTS_ID}
         days={allDays}
-        layout={columns === 1 ? "list" : "columns"}
-        canGoBack={offset > 0}
-        canGoForward={offset < MAX_DAY_OFFSET}
-        onPrevious={() => setDayOffset(Math.max(0, offset - columns))}
-        onNext={() => setDayOffset(Math.min(MAX_DAY_OFFSET, offset + columns))}
+        layout={layout}
+        canGoBack={offset > bounds.min}
+        canGoForward={range ? offset + dayCount - 1 < bounds.max : offset < bounds.max}
+        onPrevious={() => setDayOffset(Math.max(bounds.min, offset - columns))}
+        onNext={() => setDayOffset(Math.min(bounds.max, offset + columns))}
         views={
           identity
             ? {
@@ -381,6 +429,13 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
         }}
         status={calendarStatus}
         onRetry={() => void calendar.refetch()}
+        controls={mine.active ? undefined : (
+          <EventsDatePicker
+            today={today}
+            value={days[0].key}
+            onSelect={(date) => setParams((prev) => withStartDate(prev, date, today), { preventScrollReset: true })}
+          />
+        )}
       />
       <HostBanner createHref={CREATE_HREF} learnMoreHref={siteUrl(LEARN_MORE_PATH)} />
     </EventsPage>

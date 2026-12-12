@@ -5,10 +5,11 @@
   flex-direction: column;
   gap: 20px;
 }
-/* The outfits' renders rise above their cards; without outfits the first row starts at the top. */
+/* Under Buy the Look's header, the outfits' renders rise above their cards to just below it, as the design draws
+   them (the cards 90px under the header's top); without outfits the first row starts at the top. */
 .outfits {
   flex: none;
-  margin-top: 68px;
+  margin-top: 32px;
 }
 /* An outfit, the design system's Outfits Explorer: its colours' gradient on a 295×354 card (radius/xl),
    the render rising 46px over its top edge (clipped at the sides and the rounded bottom only), and the

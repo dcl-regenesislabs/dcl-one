@@ -6,7 +6,7 @@ import { useComponentInput } from '../../../hooks/sdk/useComponentInput';
 import { Block } from '../../Block';
 import { Container } from '../../Container';
 import { TextField, Dropdown, InfoTooltip } from '../../ui';
-import { fromMeshRenderer, toMeshRenderer, isValidInput, SHAPES } from './utils';
+import { fromMeshRenderer, toMeshRenderer, isValidInput, SHAPES, GLTF_SHAPE } from './utils';
 
 import { type Props, MeshType } from './types';
 
@@ -49,6 +49,22 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
           </Block>
         );
       }
+      case MeshType.MT_GLTF: {
+        return (
+          <Block>
+            <TextField
+              label="Path"
+              disabled
+              {...getInputProps('gltfSrc')}
+            />
+            <TextField
+              label="Mesh name"
+              disabled
+              {...getInputProps('name')}
+            />
+          </Block>
+        );
+      }
       case MeshType.MT_SPHERE:
       default: {
         {
@@ -80,8 +96,10 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
       <Block>
         <Dropdown
           label="Shape"
-          options={SHAPES}
+          options={mesh.value === MeshType.MT_GLTF ? [...SHAPES, GLTF_SHAPE] : SHAPES}
           {...mesh}
+          // A glTF mesh has no editor: read-only, so no click replaces it.
+          disabled={mesh.value === MeshType.MT_GLTF}
         />
       </Block>
       {renderComponent()}

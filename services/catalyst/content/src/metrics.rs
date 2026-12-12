@@ -32,6 +32,13 @@ pub(crate) const EVICTION_LOCK_TIMEOUTS: CounterFamily<1> = CounterFamily::new(
     &["eviction"],
 );
 
+pub(crate) const HANDOFF_FALLBACKS: CounterFamily<1> = CounterFamily::new(
+    "content_handoff_pin_fallbacks_total",
+    "Blob requests that were not handed to the gateway or not served for want of a pin, by reason.",
+    None,
+    &["reason"],
+);
+
 pub(crate) const SYNC_HEARTBEAT: GaugeFamily<0> = GaugeFamily::new(
     "content_sync_last_heartbeat_timestamp_seconds",
     "Unix timestamp of the last content sync heartbeat persisted by this process.",
@@ -81,6 +88,7 @@ pub const FAMILIES: &[Descriptor] = &[
     OVERSIZED_POINTER_CHANGES.descriptor,
     MANIFEST_REJECTIONS.descriptor,
     EVICTION_LOCK_TIMEOUTS.descriptor,
+    HANDOFF_FALLBACKS.descriptor,
     DELETER_CHECKED.descriptor,
     DELETER_SUPERSEDED.descriptor,
     DELETER_PENDING.descriptor,

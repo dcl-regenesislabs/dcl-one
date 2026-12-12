@@ -587,13 +587,13 @@ fn handle_satellite_tile(
             continue;
         };
         let reply = reply.clone();
-        let Some(path) = crate::validate_satellite_tile_path(path) else {
+        let Some(tile) = dcl_satellite_tiles::Tile::parse(path, "ktx2") else {
             reply.send(Err("invalid satellite tile path".to_owned()));
             continue;
         };
         let url = common::base_domain::url(
             common::base_domain::Service::AbgenCdn,
-            &format!("/SatelliteMaps/{path}"),
+            &format!("/SatelliteMaps/{}", tile.source_path()),
         );
         let client = ipfs.client();
         let req_sx = channels.req_sx.clone();
@@ -621,7 +621,7 @@ async fn fetch_satellite_tile(
     // the conversion is tens of milliseconds: off the frame loop and the scene's thread
     #[cfg(not(target_arch = "wasm32"))]
     let jpeg = bevy::tasks::AsyncComputeTaskPool::get()
-        .spawn(async move { crate::satellite_tile_jpeg(&body) })
+        .spawn(async move { dcl_satellite_tiles::tile_jpeg(&body) })
         .await;
     #[cfg(target_arch = "wasm32")]
     let jpeg = {

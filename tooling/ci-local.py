@@ -108,8 +108,10 @@ def touches(changed, *patterns):
 
 
 class Step:
-    def __init__(self, name, command, nix=True, tools=()):
+    # unchecked: an exit code meaning the step passed having checked nothing; it is not cached.
+    def __init__(self, name, command, nix=True, tools=(), unchecked=None):
         self.name, self.command, self.nix, self.tools = name, command, nix, tools
+        self.unchecked = unchecked
 
 
 # The Sites /play web host: a package of its own that Sites compiles, which also runs library/shop's and
@@ -130,6 +132,12 @@ def web_steps(changed_play=True):
 # Without Nix, the steps that need the dev shell (Python 3.11+, bash 4+) are skipped rather than failed.
 STRUCTURE = [Step('ownership catalogue', 'python3 tooling/owners.py --check', tools=('python3',)),
              Step('module layers', 'bash services/catalyst/scripts/check-module-dag.sh', tools=('nix',))]
+# Pre-push only: it reads the merge base of HEAD, which the worktree holds only for a pushed commit.
+# A clone without origin/main checks nothing here, and that pass is not cached, so a run after a fetch
+# checks; structure.yml always has its base.
+UNCHECKED = 75
+MIGRATION_STEPS = Step('migration steps', 'python3 tooling/migration-immutable-check.py --allow-missing-base '
+                       f'--unchecked-exit {UNCHECKED}', tools=('python3',), unchecked=UNCHECKED)
 # The nix shell's prebuilt V8 for catalyst's pin (flake.nix); left unset outside it.
 CATALYST_V8 = '{ [ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; }'
 # The development workflow's unused-dependency check, from the flake's nixpkgs.
@@ -194,7 +202,7 @@ def image_system():
 
 
 def pre_push_steps(changed):
-    steps = [*STRUCTURE, WORKFLOW_TESTS]
+    steps = [*STRUCTURE, MIGRATION_STEPS, WORKFLOW_TESTS]
     # Pull requests run it unfiltered (its CI gate always reports); what it tests is its push.paths.
     development = triggered('development.yml', changed, event='push')
     images = triggered('apis-sites-images.yml', changed)
@@ -365,6 +373,9 @@ def run_steps(label, treeish, steps):
         else:
             code = subprocess.run(['bash', '-c', f'set -e; {step.command}'], cwd=TREE, env=env).returncode
         timings.append((step.name, f'{time.monotonic() - started:.0f}s'))
+        if step.unchecked is not None and code == step.unchecked:
+            skipped.append(f'{step.name}: nothing checked; not cached')
+            continue
         if code:
             failures.append(step.name)
             break

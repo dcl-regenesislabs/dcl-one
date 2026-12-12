@@ -1,4 +1,5 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react'
+import cta from '../CtaButton/CtaButton.module.css'
 import styles from './JumpInCTA.module.css'
 
 type OwnProps = {
@@ -12,6 +13,12 @@ type OwnProps = {
    * in the `xl` (46px) and `md` (40px) sizes.
    */
   appearance?: 'default' | 'hud'
+  /**
+   * As `Button`'s: `responsive` takes the mobile height at 767px and narrower or on a coarse pointer; `desktop` (the
+   * default) keeps the size's height. Only `lg` has a mobile height (52px, as `Button`'s `lg` and the Shop's purchase
+   * modal's jump-in-button), so on `sm` and `md` the two are the same.
+   */
+  viewport?: 'desktop' | 'responsive'
   /** Replaces the default icon, for a surface that draws its own. Decorative: hide it from assistive technology. */
   icon?: ReactNode
   className?: string
@@ -54,6 +61,7 @@ export function JumpInCTA(props: JumpInCTAProps) {
     loading = false,
     label = 'Jump in',
     appearance = 'default',
+    viewport = 'desktop',
     icon,
     className,
     ...rest
@@ -63,12 +71,13 @@ export function JumpInCTA(props: JumpInCTAProps) {
     className: [styles.root, styles[size], appearance === 'hud' && styles.hud, className].filter(Boolean).join(' '),
     'aria-busy': loading || undefined,
     'data-disabled': disabled || undefined,
-    'data-loading': loading || undefined
+    'data-loading': loading || undefined,
+    'data-viewport': viewport === 'responsive' ? viewport : undefined
   }
   const content = (
     <>
       <span>{label}</span>
-      {loading ? <span className={styles.spinner} aria-hidden="true" /> : (icon ?? <JumpInIcon />)}
+      {loading ? <span className={cta.spinner} aria-hidden="true" /> : (icon ?? <JumpInIcon />)}
     </>
   )
 

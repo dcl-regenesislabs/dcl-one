@@ -4,8 +4,9 @@ import { ReadWriteByteBuffer } from '@dcl/ecs/dist/serialization/ByteBuffer';
 import type { Entity, PBVideoPlayer } from '@dcl/ecs';
 import { createComponents, getComponents } from '../definitions';
 import { getExplorerComponents } from '../components';
-import { initAdminMessageBus } from './admin-message-bus';
+import { initAdminMessageBus, readDefaultVideoSources } from './admin-message-bus';
 import { createVideoPlayerControls } from './VideoControl/utils';
+import type { SceneScreenStore, StoredScreen } from './scene-screens';
 
 const comms = vi.hoisted(() => ({
   handlers: new Map<string, (payload: unknown, sender: string) => void>(),
@@ -22,11 +23,23 @@ vi.mock('~system/CommunicationsController', () => ({ send: comms.send }));
 vi.mock('./fetch-utils', () => ({ isPreview: () => false }));
 vi.mock('./VideoControl/index', () => ({ DEFAULT_VOLUME: 1 }));
 
-function setup(playing = true, options: { position?: number; secondScreen?: boolean } = {}) {
+function setup(
+  playing = true,
+  options: {
+    position?: number;
+    secondScreen?: boolean;
+    // '' = a screen with no default URL.
+    defaultURL?: string;
+    // Runs after the panel read the default URLs and before the bus starts: the admin list loads.
+    beforeBus?: (write: (src: string) => void) => void;
+    // The server's copy of the screens.
+    store?: SceneScreenStore;
+  } = {},
+) {
   const engine = Engine();
   createComponents(engine);
   const { VideoPlayer } = getExplorerComponents(engine);
-  const { AdminTools } = getComponents(engine);
+  const { AdminTools, VideoScreen } = getComponents(engine);
   const screen = engine.addEntity();
   VideoPlayer.create(screen, {
     src: 'video.mp4',
@@ -34,8 +47,14 @@ function setup(playing = true, options: { position?: number; secondScreen?: bool
     volume: 0.5,
     position: options.position ?? 0,
   });
+  // A screen from the editor has its deploy-time URL in `VideoScreen.defaultURL` too.
+  const defaultURL = options.defaultURL ?? 'video.mp4';
+  if (defaultURL) VideoScreen.create(screen, { ...VideoScreen.schema.create(), defaultURL });
   const other = options.secondScreen ? engine.addEntity() : undefined;
-  if (other !== undefined) VideoPlayer.create(other, { src: 'other.mp4', playing: true });
+  if (other !== undefined) {
+    VideoPlayer.create(other, { src: 'other.mp4', playing: true });
+    VideoScreen.create(other, { ...VideoScreen.schema.create(), defaultURL: 'other.mp4' });
+  }
   const admin = engine.addEntity();
   const config = AdminTools.schema.create();
   config.videoControl.isEnabled = true;
@@ -45,7 +64,17 @@ function setup(playing = true, options: { position?: number; secondScreen?: bool
     config.videoControl.videoPlayers.push({ entity: other, customName: 'Other screen' });
   }
   AdminTools.create(admin, config);
-  const bus = initAdminMessageBus(engine, [{ address: 'admin' } as never], admin);
+  const defaults = readDefaultVideoSources(engine);
+  options.beforeBus?.(src => (VideoPlayer.getMutable(screen).src = src));
+  const bus = initAdminMessageBus(
+    engine,
+    [{ address: 'admin' } as never],
+    admin,
+    undefined,
+    undefined,
+    defaults,
+    options.store,
+  );
   const controls = createVideoPlayerControls(screen, engine);
   // Read component updates through a real SDK transport: identical serialized requests are dropped.
   const sent: Partial<PBVideoPlayer>[] = [];
@@ -280,5 +309,208 @@ describe('Toolkit Restart with the published SDK', () => {
     await p.tick(0.2);
     expect(p.VideoPlayer.get(other)).toMatchObject({ playing: true, position: 0 });
     expect(p.VideoPlayer.get(p.screen)).toMatchObject({ playing: true, position: 0 });
+  });
+
+  for (const defaultURL of ['default.mp4', ''] as const) {
+    it(`keeps the default URL "${defaultURL}", not a write to the screen before the bus starts`, async () => {
+      const p = setup(true, { defaultURL, beforeBus: write => write('visitor.mp4') });
+      // The URL field of the panel reads `bus.src()`.
+      expect(p.bus.src(p.screen)).toBe(defaultURL);
+      expect(p.VideoPlayer.get(p.screen).src).toBe(defaultURL);
+      // An admin's action without a URL, then a player who joins: the reply has the bus value.
+      p.controls.setVolumeExact(0.7);
+      p.controls.restart();
+      await p.tick();
+      comms.send.mockClear();
+      comms.handlers.get('admin:request-state')!({}, 'viewer');
+      const response = JSON.parse(comms.send.mock.calls[0][0].message);
+      expect(response.message).toBe('admin:sync-state');
+      expect(response.payload.video).toMatchObject([{ entity: p.screen, src: defaultURL }]);
+      expect(p.bus.src(p.screen)).toBe(defaultURL);
+    });
+  }
+
+  it('ignores unknown wire source values in SET_VIDEO and SYNC_STATE payloads', () => {
+    const p = setup();
+    const setVideo = comms.handlers.get('admin:set-video')!;
+    setVideo(
+      { entity: p.screen, src: 'livekit-video://current-stream', playing: true, source: 'bogus' },
+      'admin',
+    );
+    // Unknown source is discarded so `source()` falls back to inspecting the screen URL (`live`).
+    expect(p.bus.source(p.screen)).toBe('live');
+    setVideo(
+      { entity: p.screen, src: 'https://example.com/v.m3u8', playing: true, source: 'evil-tab' },
+      'admin',
+    );
+    expect(p.bus.source(p.screen)).toBe('video-url');
+
+    const syncState = comms.handlers.get('admin:sync-state')!;
+    syncState(
+      {
+        video: [
+          {
+            entity: p.screen,
+            src: 'livekit-video://current-stream',
+            playing: true,
+            source: 'unknown-source',
+          },
+        ],
+        announcement: null,
+      },
+      'admin',
+    );
+    expect(p.bus.source(p.screen)).toBe('live');
+  });
+});
+
+describe("the server's copy of the screens", () => {
+  const CAST = 'livekit-video://current-stream';
+  // A server that answers each read with the next of `answers` (the last one again after that).
+  function server(...answers: (StoredScreen[] | null)[]) {
+    const written: StoredScreen[] = [];
+    let refuse = 0;
+    const store = {
+      read: vi.fn(async () => (answers.length > 1 ? answers.shift()! : answers[0])),
+      write: vi.fn(async (screen: StoredScreen) => {
+        if (refuse > 0) {
+          refuse -= 1;
+          return false;
+        }
+        written.push(screen);
+        return true;
+      }),
+    };
+    return { store, written, refuseNext: (n: number) => (refuse = n) };
+  }
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it('shows a late joiner what an admin set, with no client answering its request', async () => {
+    const s = server([]);
+    const first = setup(true, { store: s.store });
+    s.store.read.mockImplementation(async () => [
+      { entity: first.screen as number, src: CAST, playing: true, volume: 0.3, source: 'dcl-cast' },
+    ]);
+    comms.handlers.clear();
+    const late = setup(true, { store: s.store });
+    await settle();
+    await late.tick();
+    expect(late.VideoPlayer.get(late.screen)).toMatchObject({ src: CAST, playing: true });
+    expect(late.VideoPlayer.get(late.screen).volume).toBeCloseTo(0.3);
+    expect(late.bus.source(late.screen)).toBe('dcl-cast');
+    // The revert system keeps the server's state, not the default URL.
+    late.VideoPlayer.getMutable(late.screen).src = 'visitor.mp4';
+    await late.tick();
+    expect(late.VideoPlayer.get(late.screen).src).toBe(CAST);
+  });
+
+  it("keeps an admin's message that arrives before the server's answer", async () => {
+    let answer!: (screens: StoredScreen[]) => void;
+    const store = {
+      read: vi.fn(() => new Promise<StoredScreen[]>(resolve => (answer = resolve))),
+      write: vi.fn(async () => true),
+    };
+    const p = setup(true, { store });
+    comms.handlers.get('admin:set-video')!({ entity: p.screen, src: 'newer.mp4' }, 'admin');
+    answer([{ entity: p.screen as number, src: CAST, playing: true }]);
+    await settle();
+    await p.tick();
+    expect(p.VideoPlayer.get(p.screen).src).toBe('newer.mp4');
+    // A remote admin's change is that admin's client's to write.
+    await p.tick(1);
+    expect(store.write).not.toHaveBeenCalled();
+  });
+
+  it('ignores a stored screen the scene does not have', async () => {
+    const p = setup(true, { store: server([{ entity: 99999, src: CAST }]).store });
+    await settle();
+    await p.tick();
+    expect(p.VideoPlayer.get(p.screen).src).toBe('video.mp4');
+    expect(p.bus.src(99999 as Entity)).toBeUndefined();
+  });
+
+  it('reads again after a read with no answer, a bounded number of times', async () => {
+    const s = server(null, null, [{ entity: 0, src: CAST }]);
+    const p = setup(true, { store: s.store });
+    s.store.read.mockImplementation(async () =>
+      s.store.read.mock.calls.length < 3 ? null : [{ entity: p.screen as number, src: CAST }],
+    );
+    await settle();
+    expect(s.store.read).toHaveBeenCalledTimes(1);
+    await p.tick(2);
+    await settle();
+    expect(s.store.read).toHaveBeenCalledTimes(2);
+    await p.tick(1);
+    await settle();
+    expect(s.store.read).toHaveBeenCalledTimes(2);
+    await p.tick(4);
+    await settle();
+    await p.tick();
+    expect(s.store.read).toHaveBeenCalledTimes(3);
+    expect(p.VideoPlayer.get(p.screen).src).toBe(CAST);
+
+    const never = server(null);
+    const q = setup(true, { store: never.store });
+    for (let i = 0; i < 10; i++) {
+      await settle();
+      await q.tick(20);
+    }
+    expect(never.store.read).toHaveBeenCalledTimes(5);
+  });
+
+  it("writes this admin's change once it settles, as one write for a dragged slider", async () => {
+    const s = server([]);
+    const p = setup(true, { store: s.store });
+    await settle();
+    p.bus.emitSetVideo(p.screen, { src: CAST, playing: true, source: 'dcl-cast' });
+    for (const volume of [0.6, 0.7, 0.8]) {
+      p.controls.setVolumeExact(volume);
+      await p.tick(0.1);
+    }
+    expect(s.store.write).not.toHaveBeenCalled();
+    await p.tick(0.5);
+    await settle();
+    expect(s.written).toHaveLength(1);
+    expect(s.written[0]).toMatchObject({
+      entity: p.screen,
+      src: CAST,
+      playing: true,
+      source: 'dcl-cast',
+    });
+    expect(s.written[0].volume).toBeCloseTo(0.8);
+    await p.tick(1);
+    await settle();
+    expect(s.store.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a Restart as a playing screen', async () => {
+    const s = server([]);
+    const p = setup(true, { store: s.store });
+    p.controls.restart();
+    await p.tick();
+    await p.tick(0.6);
+    await settle();
+    expect(s.written[s.written.length - 1]).toMatchObject({ src: 'video.mp4', playing: true });
+  });
+
+  it('tries a write the server did not take again, a bounded number of times', async () => {
+    const s = server([]);
+    const p = setup(true, { store: s.store });
+    s.refuseNext(1);
+    p.bus.emitSetVideo(p.screen, { src: 'a.mp4' });
+    await p.tick(0.6);
+    await settle();
+    expect(s.written).toHaveLength(0);
+    await p.tick(0.6);
+    await settle();
+    expect(s.written).toMatchObject([{ src: 'a.mp4' }]);
+
+    s.refuseNext(100);
+    p.bus.emitSetVideo(p.screen, { src: 'b.mp4' });
+    for (let i = 0; i < 10; i++) {
+      await p.tick(0.6);
+      await settle();
+    }
+    expect(s.store.write).toHaveBeenCalledTimes(2 + 3);
   });
 });

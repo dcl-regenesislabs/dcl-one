@@ -2,10 +2,14 @@
 // mirrors the NAME as it is typed (nametag-preview), and beside it the title, the subtitle and the NAME field with
 // its CLAIM NAME button (name-claim-input). What the NAME is (available, taken…), its price and what CLAIM NAME
 // does come in as props; the page checks the NAME.
+//
+// name-claim-input reads, in order, the field, the line under it (the counter, or why the NAME can't be claimed
+// with its action) and CLAIM NAME. On desktop CLAIM NAME sits in the field's row; on mobile it comes last.
 
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Button } from '../../../components/Button/Button'
+import { GeneralWarningError } from '../../../foundations/icons/general'
 import atIcon from '../assets/names/web/claim-at.svg'
 import creditsIcon from '../assets/names/web/claim-credits.svg'
 import verifiedIcon from '../assets/names/web/nametag-verified.svg'
@@ -20,6 +24,12 @@ export type ShopNamesHeroProps = {
   subtitle?: string
   /** The visitor's full-body render; without it (signed out, or no snapshot) Decentraland's default avatar. */
   avatar?: string
+  /**
+   * The visitor's live avatar in the snapshot's place: given the snapshot image, returns what the avatar's box draws
+   * (the image until the live avatar has drawn, and again if it can't). The box is decorative and takes no pointer,
+   * touch or focus. Without it the box draws the image.
+   */
+  live?: (snapshot: ReactNode) => ReactNode
   /** The typed NAME, already cleaned. */
   value: string
   onChange: (value: string) => void
@@ -34,10 +44,22 @@ export type ShopNamesHeroProps = {
   onClaim: () => void
   /** CLAIM NAME's accessible name, e.g. "Claim name for 100 Credits". */
   claimLabel?: string
-  /** A NAME that can't be claimed (taken, not allowed): the field takes the error ring and the counter turns red. */
+  /** A NAME that can't be claimed (taken, not allowed): the field takes the error ring. */
   invalid?: boolean
-  /** The line under the field: why the NAME can't be claimed, or that it is being checked. */
+  /**
+   * Why the NAME can't be claimed, or couldn't be checked: the warning icon and the text in the error colour, in
+   * place of the counter.
+   */
+  error?: ReactNode
+  /** The action under `error` (MAKE OFFER, TRY AGAIN): the links and buttons it holds take the design's action look. */
+  action?: ReactNode
+  /** A line under the counter: that the NAME is being checked, or why it isn't a NAME yet. */
   message?: ReactNode
+  /**
+   * The longest `error` the page shows, with an action under it. Its space is kept under the field in every state,
+   * so neither the field nor CLAIM NAME moves when a message comes or goes; a longer one still pushes them.
+   */
+  reserve?: string
   /** Read by assistive technology only, e.g. "nayeli is available!". */
   announcement?: ReactNode
   /** The NAME field's accessible name. */
@@ -48,6 +70,7 @@ export function ShopNamesHero({
   title = 'Get your unique NAME!',
   subtitle = 'Activate the full potential of Decentraland citizenship with a unique NAME & your own World!',
   avatar,
+  live,
   value,
   onChange,
   clean = (raw) => raw,
@@ -57,26 +80,35 @@ export function ShopNamesHero({
   onClaim,
   claimLabel,
   invalid = false,
+  error,
+  action,
   message,
+  reserve,
   announcement,
   inputLabel = 'Search for a NAME'
 }: ShopNamesHeroProps) {
   const titleId = useId()
   const messageId = useId()
+  const said = error ?? message
   const [focused, setFocused] = useState(false)
   const [brokenAvatar, setBrokenAvatar] = useState<string | null>(null)
   const body = avatar && brokenAvatar !== avatar ? avatar : defaultAvatar
+  const snapshot = (
+    <img
+      className={styles.body}
+      src={body}
+      alt=""
+      onError={body === avatar ? () => setBrokenAvatar(avatar) : undefined}
+    />
+  )
   return (
     <section className={styles.hero} aria-labelledby={titleId} data-testid="names-hero">
       <div className={styles.avatar}>
         <ShopNametagPreview name={value} typing={focused} />
         <div className={styles.crop}>
-          <img
-            className={styles.body}
-            src={body}
-            alt=""
-            onError={body === avatar ? () => setBrokenAvatar(avatar) : undefined}
-          />
+          <div className={styles.stage} inert aria-hidden="true" data-testid="names-hero-stage">
+            {live ? live(snapshot) : snapshot}
+          </div>
         </div>
       </div>
       <div className={styles.content}>
@@ -95,37 +127,55 @@ export function ShopNamesHero({
             if (canClaim) onClaim()
           }}
         >
-          <div className={styles.row}>
-            <NameField
-              value={value}
-              onChange={onChange}
-              clean={clean}
-              maxLength={maxLength}
-              invalid={invalid}
-              label={inputLabel}
-              describedBy={messageId}
-              onFocusChange={setFocused}
-            />
-            <Button type="submit" size="lg" disabled={!canClaim} aria-label={claimLabel} data-testid="names-claim">
-              Claim NAME
-              {price !== null ? (
-                <span className={styles.price}>
-                  <img src={creditsIcon} alt="" width={16} height={16} />
-                  {price.toLocaleString('en-US')}
-                </span>
-              ) : null}
-            </Button>
-          </div>
-          <div className={styles.helper} id={messageId}>
-            <span className={styles.counter} data-invalid={invalid || undefined} aria-hidden="true">
-              {value.length}/{maxLength}
-            </span>
-            {message != null ? (
-              <div className={styles.message} role="status">
-                {message}
+          <NameField
+            value={value}
+            onChange={onChange}
+            clean={clean}
+            maxLength={maxLength}
+            invalid={invalid}
+            label={inputLabel}
+            describedBy={said != null ? messageId : undefined}
+            onFocusChange={setFocused}
+          />
+          <div className={styles.helper}>
+            {reserve ? <div className={styles.reserve} data-text={reserve} aria-hidden="true" /> : null}
+            {error != null ? (
+              <div className={styles.shown} data-tone="error">
+                <div className={styles.feedback} id={messageId} role="status">
+                  <GeneralWarningError size={16} className={styles.feedbackIcon} aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+                {action != null ? <div className={styles.action}>{action}</div> : null}
               </div>
-            ) : null}
+            ) : (
+              <div className={styles.shown}>
+                <span className={styles.counter} aria-hidden="true">
+                  {value.length}/{maxLength}
+                </span>
+                {message != null ? (
+                  <div className={styles.message} id={messageId} role="status">
+                    {message}
+                  </div>
+                ) : null}
+              </div>
+            )}
           </div>
+          <Button
+            type="submit"
+            size="lg"
+            className={styles.cta}
+            disabled={!canClaim}
+            aria-label={claimLabel}
+            data-testid="names-claim"
+          >
+            Claim NAME
+            {price !== null ? (
+              <span className={styles.price}>
+                <img src={creditsIcon} alt="" width={16} height={16} />
+                {price.toLocaleString('en-US')}
+              </span>
+            ) : null}
+          </Button>
           <span className={styles.sr} role="status" aria-live="polite">
             {announcement}
           </span>
@@ -137,7 +187,8 @@ export function ShopNamesHero({
 
 /**
  * name-claim-input's field (input-white): the @, the NAME and ".dcl.eth" right after it on Neutrals/Snow, in a 3px
- * White 60 ring while it is typed in (1px on hover, the error colour for a NAME that can't be claimed).
+ * White 60 ring drawn inside its 4px gap while it is typed in (1px on hover, the error colour for a NAME that can't
+ * be claimed).
  */
 function NameField({
   value,
@@ -155,7 +206,7 @@ function NameField({
   maxLength: number
   invalid: boolean
   label: string
-  describedBy: string
+  describedBy: string | undefined
   onFocusChange: (focused: boolean) => void
 }) {
   const sizer = useRef<HTMLSpanElement>(null)

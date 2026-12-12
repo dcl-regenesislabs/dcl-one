@@ -335,6 +335,15 @@ export function cefOpenDownloads(): void {
   cefApi()?.emit({ to: 'engine', kind: 'openDownloads' })
 }
 
+/** Asks the engine to quit. No session is behind the request: the launch gate's Exit comes before
+ *  any driver exists, and every other Exit goes the same way. False when window.cef is absent. */
+export function cefQuit(): boolean {
+  const cef = cefApi()
+  if (cef == null) return false
+  cef.emit({ to: 'engine', kind: 'quit' })
+  return true
+}
+
 // The HUD's stored values (lib/prefs). Natively the engine keeps them: CEF's profile is per client
 // and deleted when it exits. Null when window.cef is absent.
 export function cefPrefs(): { load: () => Promise<Record<string, string>>; set: (key: string, value: string) => void } | null {

@@ -348,7 +348,7 @@ pub struct PlaceListFilters {
     pub search: Option<String>,
     pub creator_address: Option<String>,
     /// `creator_address` matches the served column alone (`GET /api/places`'
-    /// `only_served_creator`), not the creators a document names.
+    /// `only_served_creator`), not a mirrored document's own creator.
     pub only_served_creator: bool,
     pub sdk: Option<String>,
     pub order_by: PlaceOrderBy,

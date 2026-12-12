@@ -284,9 +284,12 @@ export type PageToScene =
   | GetCommunityInvitesRequest
   | GetCommunityInvitesCountRequest
   | GetCommunityMemberSectionRequest
+  | GetCommunityMembersRequest
   | GetInvitableCommunitiesRequest
   | InviteToCommunityRequest
   | GetCommunityDetailRequest
+  | GetCommunityNotificationsRequest
+  | SetCommunityNotificationsRequest
   | GetCommunityChannelsRequest
   | SetCommunityChannelsRequest
   | GetCommunityOnlineMembersRequest
@@ -324,7 +327,6 @@ export type PageToScene =
   | EngineViewportRequest
   | InteractableAreaMessage
   | GetGalleryRequest
-  | QuitRequest
   | GetPlaceRequest
   | GetWorldAccessRequest
   | GetFeatureFlagsRequest
@@ -719,6 +721,8 @@ export interface Badge {
   id: string
   name: string
   description?: string
+  /** The badges service's category for it ('Explorer', 'Collector', …): the Badges tab's sections. */
+  category?: string
   /** The latest reached tier's name, e.g. 'Bronze' — for the tier ring. */
   tier?: string
   image?: string
@@ -1079,6 +1083,8 @@ export interface RealmInfoMessage {
   kind: 'realmInfo'
   realm: string
   satelliteView: SatelliteView | null
+  /** A scene preview's realm, which has no place to link to. */
+  preview?: boolean
 }
 
 /** Title of the scene the player is standing in, for the minimap header. Resolved by parcel
@@ -1712,6 +1718,7 @@ export type CommunityAction =
   | 'createPost'
   | 'deletePost'
   | 'likePost'
+  | CommunityNotificationsAction
 
 /** Lift a member's ban, from the card's Banned section (page → scene → signed DELETE
  *  /v1/communities/{id}/members/{address}/bans). */
@@ -1770,6 +1777,9 @@ export interface GetCommunityInvitesCountRequest {
 export interface CommunityInvitesCountMessage {
   kind: 'communityInvitesCount'
   count: number
+  /** The join requests each private community the user owns or moderates received, by community
+   *  id, for its My Communities row; a community whose read failed is left out. */
+  received?: Record<string, number>
 }
 /** The answer to GetCommunityInvitesRequest (scene → page). `failed` names the lists that could not
  *  be read; those are empty. */
@@ -1787,19 +1797,51 @@ export interface CommunityInvitesMessage {
  *  join requests (private communities) and invites sent. */
 export type CommunityMemberSection = 'banned' | 'requests' | 'invites'
 
-/** Read one Members tab section (page → scene → signed social-api GET). */
+/** Read a page of one Members tab section (page → scene → signed social-api GET,
+ *  COMMUNITY_MEMBERS_PAGE a page). */
 export interface GetCommunityMemberSectionRequest {
   kind: 'getCommunityMemberSection'
   id: string
   section: CommunityMemberSection
+  /** 1-based. */
+  page: number
 }
-/** One Members tab section (scene → page). A banned row's `requestId` is ''. */
+/** A page of one Members tab section (scene → page). A banned row's `requestId` is ''. */
 export interface CommunityMemberSectionMessage {
   kind: 'communityMemberSection'
   id: string
   section: CommunityMemberSection
+  page: number
   members: CommunityRequestMember[]
+  /** Every row the section has. */
   total: number
+  /** `members` are every page up to `page`, read again after a change: they replace the list. */
+  whole?: boolean
+  failed?: boolean
+}
+
+/** How many rows a page of the card's members, and of each Members tab section, holds. */
+export const COMMUNITY_MEMBERS_PAGE = 20
+
+/** Read a page of a community's members (page → scene → signed GET
+ *  /v2/communities/{id}/members, COMMUNITY_MEMBERS_PAGE a page). */
+export interface GetCommunityMembersRequest {
+  kind: 'getCommunityMembers'
+  id: string
+  /** 1-based. */
+  page: number
+}
+/** A page of a community's members (scene → page). */
+export interface CommunityMembersMessage {
+  kind: 'communityMembers'
+  id: string
+  page: number
+  members: CommunityMember[]
+  /** Every member the community has. */
+  total: number
+  /** `members` are every page up to `page`, read again after a change: they replace the list. */
+  whole?: boolean
+  /** The page could not be read: the list keeps what it has. */
   failed?: boolean
 }
 
@@ -1848,7 +1890,15 @@ export interface CommunityMember {
   role: string
   picture?: string
   hasClaimedName?: boolean
+  /** The colour a claimed name's owner chose for it, 0–1 floats. */
+  nameColor?: { r: number; g: number; b: number }
+  /** The signed-in user's friendship with them as the members service read it with the row; the
+   *  card uses it until the friends list has answered. */
+  friendship?: CommunityFriendship
 }
+
+/** The signed-in user's friendship with a community member, from the member's row. */
+export type CommunityFriendship = 'none' | 'requested' | 'incoming' | 'friend' | 'blocked'
 
 /** A place shared by a community (Places tab). */
 export interface CommunityPlace {
@@ -1975,10 +2025,38 @@ export interface GetCommunityDetailRequest {
 export interface CommunityDetailMessage {
   kind: 'communityDetail'
   id: string
-  members: CommunityMember[]
   places: CommunityPlace[]
   events: CommunityEvent[]
   photos: CommunityPhoto[]
+}
+
+/** The failures of the card's Notifications toggle, each with its own text: the read of whether the
+ *  user receives a community's notifications, and the switch on or off. */
+export type CommunityNotificationsAction = 'checkNotifications' | 'subscribeNotifications' | 'unsubscribeNotifications'
+
+/** Whether the user receives a community's notifications (page → scene → signed GET
+ *  {notifications}/subscription/opt-outs/community/{id}), read when its card opens for a member. */
+export interface GetCommunityNotificationsRequest {
+  kind: 'getCommunityNotifications'
+  id: string
+}
+
+/** Receive a community's notifications or stop (page → scene): on is a signed DELETE of the
+ *  opt-out, off a signed POST {notifications}/subscription/opt-outs with
+ *  `{scope: 'community', scopeId}`. */
+export interface SetCommunityNotificationsRequest {
+  kind: 'setCommunityNotifications'
+  id: string
+  subscribed: boolean
+}
+
+/** Whether the user receives a community's notifications (scene → page): the answer to the read,
+ *  and to a switch that went through. A read that failed answers `subscribed: true` beside its
+ *  `communityActionFailed`. */
+export interface CommunityNotificationsMessage {
+  kind: 'communityNotifications'
+  id: string
+  subscribed: boolean
 }
 
 // ---- community chat --------------------------------------------------------
@@ -2041,14 +2119,20 @@ export interface CommunityPresenceMessage {
 /** Play a UI sound (page → scene → engine). A chat line landing in the selected conversation
  *  (`chatMessage`, or `chatMention` when it mentions the user) or in any other one
  *  (`chatUnfocused`), a line sent, a change of the chat input's text, an emoji or suggestion
- *  taken or the emoji panel opening, and a gift's "sent" popup, its toast as it arrives and its
- *  "received" popup showing (`giftPopup`). The HUD's controls: a button pressed (`buttonPress`,
+ *  taken or the emoji panel opening, and a gift's "sent" and "received" popups showing
+ *  (`giftPopup`). The HUD's controls: a button pressed (`buttonPress`,
  *  `buttonClose` for one that closes or dismisses), the pointer coming onto one (`buttonHover`),
  *  a tab or page selected (`tabSelect`), a switch or checkbox turned on or off (`toggleOn`,
  *  `toggleOff`), a slider moved (`sliderStep`) and a menu opened from its button
  *  (`contextMenuOpen`). The HUD's surfaces as they open and close: the full-screen pages
  *  (`menuOpen`, `menuClose`), the emotes wheel (`emoteWheelOpen`, `emoteWheelClose`) and the
- *  friends panel (`friendsOpen`, `friendsClose`). */
+ *  friends panel (`friendsOpen`, `friendsClose`). A search field's text changing (`searchInput`).
+ *  The backpack: an item, an emote or an outfit going on (`backpackEquip`) and one coming off
+ *  (`backpackUnequip`). The map: the pointer coming onto a marker (`mapHover`), a click on a
+ *  marker or a parcel (`mapClick`) and a zoom step (`mapZoomIn`, `mapZoomOut`). A toast as it
+ *  shows: a friend request (`toastFriendRequest`), a request accepted (`toastFriendAccepted`),
+ *  a badge or a completed Credits goal (`toastReward`), a gift (`toastGift`) and a friend
+ *  coming online (`toastFriendOnline`). */
 export type UiSound =
   | 'chatMessage'
   | 'chatMention'
@@ -2071,6 +2155,18 @@ export type UiSound =
   | 'friendsOpen'
   | 'friendsClose'
   | 'giftPopup'
+  | 'searchInput'
+  | 'backpackEquip'
+  | 'backpackUnequip'
+  | 'mapHover'
+  | 'mapClick'
+  | 'mapZoomIn'
+  | 'mapZoomOut'
+  | 'toastFriendRequest'
+  | 'toastFriendAccepted'
+  | 'toastReward'
+  | 'toastGift'
+  | 'toastFriendOnline'
 export interface PlayUiSoundRequest {
   kind: 'playUiSound'
   sound: UiSound
@@ -2174,11 +2270,6 @@ export interface FeatureFlagsMessage {
   kind: 'featureFlags'
   requestId: number
   flags: FeatureFlag[] | null
-}
-
-/** Native only: the web page has nothing to close. */
-export interface QuitRequest {
-  kind: 'quit'
 }
 
 /** One page of the local player's camera reel (signed, so private photos are included), newest
@@ -2469,7 +2560,12 @@ export interface PreviewStageRequest {
   kind: 'previewStage'
   rect: { x: number; y: number; width: number; height: number } | null
   framing?: PreviewStageFraming
+  theme?: PreviewStageTheme
 }
+
+/** The stage image a campaign's theme puts behind the avatar: `holidays` is the night stage (the scene's
+ *  images/shop-stage-holidays.jpg, the in-world Shop's assets/stage-holidays.jpg). Absent, the Shop's own stage. */
+export type PreviewStageTheme = 'holidays'
 
 /** How the Shop's page draws its avatar: the catalogue's whole body, or Names' (smaller and lower, with room
  *  over the head for the nametag). */
@@ -2507,9 +2603,10 @@ export interface PreviewRotateRequest {
   stage?: 'lobby'
 }
 
-/** Zoom the preview avatar's camera: `zoom` × the framing in use (1 is the framing as it is, up to
- *  PREVIEW_MAX_ZOOM), keeping what is at `anchor` where it is: a height in the camera's view, 0 its top and 1
- *  its bottom (the pointer's, as the page's wheel over the avatar asks). The view stays inside the framing. */
+/** Zoom the preview avatar's camera: `zoom` × the framing in use (1 is the framing as it is, PREVIEW_MIN_ZOOM to
+ *  PREVIEW_MAX_ZOOM). Zoomed in, what is at `anchor` stays where it is: a height in the camera's view, 0 its top and
+ *  1 its bottom (the pointer's, as the page's wheel over the avatar asks), and the view stays inside the framing.
+ *  Zoomed out, the view widens about the avatar's feet, which stay on the stage's floor where the framing puts them. */
 export interface PreviewZoomRequest {
   kind: 'previewZoom'
   zoom: number
@@ -2586,6 +2683,9 @@ export interface PassportPreviewStateMessage {
 
 /** The furthest the preview avatar's camera zooms in: the head framing is 2.5× the whole body. */
 export const PREVIEW_MAX_ZOOM = 2.5
+
+/** The furthest it zooms out: a view 2.5× the whole body's, for an emote whose props reach well past the avatar. */
+export const PREVIEW_MIN_ZOOM = 0.4
 
 /** What one notch of the wheel counts for in previewScroll's `delta`. */
 export const PREVIEW_SCROLL_PER_NOTCH = 6
@@ -2822,10 +2922,12 @@ export interface SystemActionMessage {
   pressed: boolean
 }
 
-/** The engine's full binding table (sent on request and after every set/reset). */
+/** The engine's full binding table (sent on request and after every set/reset), and its default
+ *  table (`InputMap::default()`), which Settings reads for the inputs two actions share on purpose. */
 export interface BindingsMessage {
   kind: 'bindings'
   bindings: BindingEntry[]
+  defaults: BindingEntry[]
 }
 
 /** Result of a CaptureInputRequest: the input that was pressed, tagged with the request id. */
@@ -2972,11 +3074,13 @@ export type SceneToPage =
   | OutfitEquippedMessage
   | RequestFailedMessage
   | CommunityDetailMessage
+  | CommunityNotificationsMessage
   | CommunityInvitesMessage
   | CommunityInvitesCountMessage
   | CommunityJoinRequestMessage
   | CommunityRequestSettledMessage
   | CommunityMemberSectionMessage
+  | CommunityMembersMessage
   | InvitableCommunitiesMessage
   | CommunityInviteSentMessage
   | CommunityChannelsMessage

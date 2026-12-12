@@ -13,6 +13,7 @@ import type { UnityCreditPacksResponse } from "@catalyst-api/credits/UnityCredit
 import type { UserCreditsResponse } from "@catalyst-api/credits/UserCreditsResponse";
 import type { Account } from "@catalyst-api/market/Account";
 import type { BidsEnvelope } from "@catalyst-api/market/BidsEnvelope";
+import type { Campaign } from "@catalyst-api/market/Campaign";
 import type { Collection } from "@catalyst-api/market/Collection";
 import type { Contract } from "@catalyst-api/market/Contract";
 import type { DataTotal } from "@catalyst-api/market/DataTotal";
@@ -205,6 +206,12 @@ export function createShopClient(options: ShopApiOptions | ShopApi) {
       remove: <T = unknown>(id: string, o?: Opts) => get<T>(E.deleteOutfit, { params: { id }, ...o }),
       uploadThumbnail: <T = unknown>(body: unknown, o?: Opts) => get<T>(E.uploadOutfitThumbnail, { body, ...o }),
       thumbnailUrl: (hash: string) => api.url(E.outfitThumbnail, { params: { hash } }),
+    },
+    campaigns: {
+      active: (o?: Opts) => get<{ ok?: boolean; data: Campaign | null }>(E.campaignActive, { ...o }),
+      get: (id: string, o?: Opts) => get<{ ok?: boolean; data: Campaign }>(E.campaign, { params: { id }, ...o }),
+      collections: (tags: string[], o?: Opts) => get<{ ok?: boolean; data: string[] }>(E.campaignCollections, { query: { tag: tags }, ...o }),
+      imageUrl: (hash: string) => api.url(E.campaignImage, { params: { hash } }),
     },
     notify: {
       list: <T = unknown>(query?: Q, o?: Opts) => get<T>(E.notifyRequests, { query, ...o }),

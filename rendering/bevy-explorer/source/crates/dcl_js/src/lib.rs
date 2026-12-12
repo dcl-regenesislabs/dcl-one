@@ -728,7 +728,9 @@ mod scene_log_budget_tests {
             .expect("subscribe asks the engine for topic messages");
         let mut payload = 1u16.to_le_bytes().to_vec();
         payload.extend(b"thello");
-        inbox.send(("0x1".to_owned(), payload)).unwrap();
+        inbox
+            .send(common::rpc::PeerMessage::new("0x1", payload))
+            .unwrap();
 
         super::engine::crdt_send_to_renderer(state.clone(), &[]);
 

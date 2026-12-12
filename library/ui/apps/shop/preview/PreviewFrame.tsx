@@ -28,8 +28,16 @@ export type PreviewFrameOptions = {
   disableFadeEffect?: boolean;
   /** The camera's distance, as a percentage of the framed view (Babylon). */
   zoom?: number;
+  /** Keeps the camera where `offsetY` and `zoomScale` put it instead of fitting it to each outfit (Babylon). */
+  disableAutoCenter?: boolean;
+  /** Moves the model up (positive) or down, in scene units (Babylon). */
+  offsetY?: number;
+  /** Scales the framed view about its centre: under 1 draws the model smaller (Babylon). */
+  zoomScale?: number;
   wheelZoom?: number;
   wheelStart?: number;
+  /** Hides the renderer's own controls (Unity's and Bevy's view switcher, emote and sound buttons); Babylon draws none. */
+  hideControls?: boolean;
   unity?: boolean;
   /**
    * The Bevy avatar preview (rendering/avatar-preview), from this site's /avatar-preview/ in place of wearable-preview.
@@ -125,8 +133,8 @@ function setKeys(options: PreviewFrameOptions): Set<string> {
 /**
  * The update for these options. Babylon lays an update over the mount URL's options, so a key the URL set and these
  * options leave unset goes as an own property holding undefined (postMessage keeps it): left out, the URL's value would
- * come back. Bevy lays it over the URL's and every update's before it (preview.js: `state.overrides`), so every key it
- * holds goes that way. Unity skips such a key, which needsMount has already ruled out.
+ * come back. Bevy also lays each update whole over the URL's options (preview.js: `state.overrides`); every key it
+ * holds goes that way, a superset of the URL's keys. Unity skips such a key, which needsMount has already ruled out.
  */
 function updateFor(mount: Mount, held: ReadonlySet<string>, options: PreviewFrameOptions): Record<string, unknown> {
   const update: Record<string, unknown> = {};
@@ -185,9 +193,14 @@ type Props = {
    * scene has drawn its sound is off, and its emote plays again each time it ends, through the preview's controller.
    */
   ambient?: boolean;
+  /**
+   * Keeps the iframe invisible (and still drawing: transparent, not hidden, so the browser doesn't throttle it), for a
+   * stage that shows nothing until the scene has drawn. Clearing it fades the scene in.
+   */
+  concealed?: boolean;
 };
 
-export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoad, onError, onReplaced, ambient = false }: Props) {
+export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoad, onError, onReplaced, ambient = false, concealed = false }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const serialized = JSON.stringify(options);
   // The iframe keeps the URL it mounted with: a new `src` reloads the whole preview, not only its scene. It mounts again
@@ -350,5 +363,15 @@ export default function PreviewFrame({ options, replay = 0, loadTimeoutMs, onLoa
     if (live.current.n === mount.n && live.current.ready) control("play");
   }, [replay]);
 
-  return <iframe key={mount.n} ref={frame} className={styles.frame} src={mount.src} allow="autoplay" title="3D preview" />;
+  return (
+    <iframe
+      key={mount.n}
+      ref={frame}
+      className={styles.frame}
+      src={mount.src}
+      allow="autoplay"
+      title="3D preview"
+      data-concealed={concealed || undefined}
+    />
+  );
 }

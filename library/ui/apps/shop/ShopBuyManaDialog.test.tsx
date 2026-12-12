@@ -1,3 +1,4 @@
+import { createRef } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -137,11 +138,45 @@ describe('ShopBuyManaDialog', () => {
       expect(screen.getByRole('heading', { name: 'We stopped checking this order' })).toBeInTheDocument()
       expect(screen.getByText(/still arrives in your account/)).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
-      // The title bar's close and the action at the bottom both close; the action is the last.
-      const closes = screen.getAllByRole('button', { name: 'Close' })
-      expect(closes).toHaveLength(2)
-      fireEvent.click(closes[1]!)
+      // The action is "Done", so only the title bar's control is named "Close".
+      expect(screen.getAllByRole('button', { name: 'Close' })).toHaveLength(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
       expect(onClose).toHaveBeenCalled()
+    })
+  })
+
+  describe('when it closes', () => {
+    it('should return focus to the element the caller names, or to its fallback when that one left the page', () => {
+      const target = document.createElement('button')
+      const fallback = document.createElement('button')
+      document.body.append(target, fallback)
+      const returnFocusRef = createRef<HTMLElement>() as { current: HTMLElement | null }
+      const returnFocusFallbackRef = createRef<HTMLElement>() as { current: HTMLElement | null }
+      returnFocusRef.current = target
+      returnFocusFallbackRef.current = fallback
+      const view = render(
+        <ShopBuyManaDialog
+          step={status({ outcome: 'failed' })}
+          onClose={() => undefined}
+          returnFocusRef={returnFocusRef}
+          returnFocusFallbackRef={returnFocusFallbackRef}
+        />
+      )
+      view.unmount()
+      expect(document.activeElement).toBe(target)
+
+      target.remove()
+      const again = render(
+        <ShopBuyManaDialog
+          step={status({ outcome: 'failed' })}
+          onClose={() => undefined}
+          returnFocusRef={returnFocusRef}
+          returnFocusFallbackRef={returnFocusFallbackRef}
+        />
+      )
+      again.unmount()
+      expect(document.activeElement).toBe(fallback)
+      fallback.remove()
     })
   })
 })

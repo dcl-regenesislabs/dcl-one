@@ -7,7 +7,11 @@
 //! wallet, reads the queue and the evidence. Rows: `social.player_reports`
 //! and `social.player_report_evidence` (`schemas/40_social.sql`; the slots
 //! come first, the report row at filing, so no FK between them); bytes: the
-//! shared hash-addressed store. A fresh key is a new wallet, so beside the
+//! restricted report-evidence tree when the store binds one, else, in the
+//! legacy layout only, the common content tree. Each slot records its tree
+//! (`storage_namespace`), and every read, existence check and collection of
+//! its bytes goes to that tree alone, never another; an operator moves legacy
+//! slots with [`migrate_legacy_evidence`]. A fresh key is a new wallet, so beside the
 //! per-wallet quotas each client address has a slot budget and a byte budget
 //! that no key escapes. A sender with many addresses escapes those too, so
 //! a presign also counts, under one advisory lock, the declared size of
@@ -32,7 +36,8 @@ use axum::http::header::{
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use catalyst_storage::Storage;
+use catalyst_storage::namespace::EvidencePlacement;
+use catalyst_storage::{Namespace, Storage};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,7 +45,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::auth::{ModeratorMode, authorize_moderator, verify_wallet_signed_fetch};
-use super::errors::{ApiError, forbidden};
+use super::errors::{ApiError, forbidden, service_unavailable};
 use super::moderation::handlers::moderator_creds;
 use super::{CommsState, SharedState};
 use crate::shared::fleet_limit::{FleetLimiter, FleetReceipt};
@@ -172,6 +177,38 @@ impl ReportsState {
         }
     }
 
+    /// The tree new evidence goes to: the restricted tree when bound, the content tree in the
+    /// legacy layout, and a `503` when the content tree moved to a mount of its own and no
+    /// restricted tree is bound, so new attachments never land in the public tree there.
+    fn write_tree(&self) -> Result<Namespace, ApiError> {
+        match self.storage.layout().report_evidence_placement() {
+            EvidencePlacement::Restricted => Ok(Namespace::ReportEvidence),
+            EvidencePlacement::LegacyContent => Ok(Namespace::Content),
+            EvidencePlacement::Unbound => {
+                tracing::error!(
+                    "report evidence is refused: the content tree is relocated and \
+                     STORAGE_REPORT_EVIDENCE_DIR names no restricted tree"
+                );
+                Err(evidence_unavailable())
+            }
+        }
+    }
+
+    /// The tree a slot's `storage_namespace` names, or a `503` when this process does not bind
+    /// it: a slot is never read from another tree than the one holding its bytes.
+    fn tree_of(&self, name: &str) -> Result<&Storage, ApiError> {
+        let tree = Namespace::named(name)
+            .filter(|n| matches!(n, Namespace::Content | Namespace::ReportEvidence))
+            .and_then(|n| self.storage.tree(n));
+        tree.ok_or_else(|| {
+            tracing::error!(
+                tree = name,
+                "a report evidence slot names a tree this process does not bind"
+            );
+            evidence_unavailable()
+        })
+    }
+
     /// The key `source` spends its budgets under.
     fn budget_key(&self, source: &str) -> String {
         #[cfg(test)]
@@ -205,6 +242,10 @@ impl ReportsState {
 /// The area's router, for `serve` to nest at `/report-user`.
 pub fn router(comms: SharedState, storage: Arc<Storage>) -> Router {
     ReportsState::new(comms, storage).routes()
+}
+
+fn evidence_unavailable() -> ApiError {
+    service_unavailable("Report evidence storage is not available on this node")
 }
 
 fn upload_path(id: Uuid, key: &str) -> String {
@@ -553,6 +594,7 @@ async fn presign(
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
     let reporter = reporter_of(&state.comms, &headers, "post", &original, &uri).await?;
+    state.write_tree()?;
     let body: PresignBody = parse_body(&body)?;
     if body.files.is_empty() || body.files.len() > MAX_FILES {
         return Err(ApiError::bad_request(format!(
@@ -653,23 +695,32 @@ async fn presign(
 /// `409`: one slot, one body. A slot nobody filled within
 /// `RESERVATION_MINUTES` of its presign left the node's count and answers
 /// `410`; the clock is read under `lock_node`, after every count that left
-/// the slot out. The sweep deletes an expired slot, so it can be gone.
-async fn claim_slot(pool: &PgPool, id: Uuid, key: &str, hash: &str) -> Result<bool, ApiError> {
+/// the slot out. The sweep deletes an expired slot, so it can be gone. The
+/// claim records `tree` as the slot's tree in the same update; the answer
+/// carries the tree that holds (or will hold) the slot's bytes, which for a
+/// slot claimed before is the one recorded then.
+async fn claim_slot(
+    pool: &PgPool,
+    id: Uuid,
+    key: &str,
+    hash: &str,
+    tree: Namespace,
+) -> Result<(bool, String), ApiError> {
     let mut tx = pool.begin().await?;
-    let held: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT content_hash FROM social.player_report_evidence \
+    let held: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT content_hash, storage_namespace FROM social.player_report_evidence \
          WHERE report_id = $1 AND evidence_key = $2 FOR UPDATE",
     )
     .bind(id)
     .bind(key)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(held) = held else {
+    let Some((held, held_tree)) = held else {
         return Err(ApiError::not_found("Unknown report or evidence key"));
     };
     refuse_filed(&mut tx, id).await?;
     match held {
-        Some(held) if held == hash => return Ok(false),
+        Some(held) if held == hash => return Ok((false, held_tree)),
         Some(_) => {
             return Err(ApiError::http(409, "The evidence file is already uploaded"));
         }
@@ -678,7 +729,7 @@ async fn claim_slot(pool: &PgPool, id: Uuid, key: &str, hash: &str) -> Result<bo
     lock_node(&mut tx).await?;
     let claimed = sqlx::query(
         "UPDATE social.player_report_evidence \
-         SET content_hash = $3, uploaded_at = timezone('UTC', now()) \
+         SET content_hash = $3, uploaded_at = timezone('UTC', now()), storage_namespace = $5 \
          WHERE report_id = $1 AND evidence_key = $2 AND content_hash IS NULL \
            AND created_at > timezone('UTC', statement_timestamp()) - $4::int * interval '1 minute'",
     )
@@ -686,6 +737,7 @@ async fn claim_slot(pool: &PgPool, id: Uuid, key: &str, hash: &str) -> Result<bo
     .bind(key)
     .bind(hash)
     .bind(RESERVATION_MINUTES)
+    .bind(tree.name())
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -696,14 +748,16 @@ async fn claim_slot(pool: &PgPool, id: Uuid, key: &str, hash: &str) -> Result<bo
         ));
     }
     tx.commit().await?;
-    Ok(true)
+    Ok((true, tree.name().to_owned()))
 }
 
 /// Stores `body` in the slot once. Only the call that claimed the slot
 /// writes to the store, in a task of its own, so a client that goes away
 /// does not leave a claim without its bytes; when the store fails the claim
-/// is cleared and the slot takes a `PUT` again. So the store holds at most
-/// one body for a slot, of the size the node's bound counted.
+/// is cleared, with the tree it recorded (an older writer that reuses the
+/// slot does not set one), and the slot takes a `PUT` again. So the store holds at most
+/// one body for a slot, of the size the node's bound counted. The bytes go
+/// to the tree the slot records, never to another.
 async fn store_once(
     state: Shared,
     id: Uuid,
@@ -712,8 +766,10 @@ async fn store_once(
     body: Bytes,
 ) -> Result<(), ApiError> {
     let internal = || ApiError::internal("Internal Server Error");
-    if !claim_slot(&state.comms.pool, id, &key, &hash).await? {
-        return match state.storage.exist(&hash).await {
+    let write_tree = state.write_tree()?;
+    let (claimed, slot_tree) = claim_slot(&state.comms.pool, id, &key, &hash, write_tree).await?;
+    if !claimed {
+        return match state.tree_of(&slot_tree)?.exist(&hash).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(ApiError::http(
                 409,
@@ -726,13 +782,20 @@ async fn store_once(
         };
     }
     crate::shared::task::spawn_with(async move {
-        let Err(error) = state.storage.store(&hash, body).await else {
+        let stored = match state.tree_of(&slot_tree) {
+            Ok(tree) => tree.store(&hash, body).await.map_err(|e| {
+                let retry = matches!(e, catalyst_storage::StorageError::NotRefreshed(_));
+                (e.to_string(), retry)
+            }),
+            Err(_) => Err((format!("the {slot_tree} tree is not bound"), false)),
+        };
+        let Err((error, retry)) = stored else {
             return Ok(());
         };
         tracing::error!(%error, "storing report evidence");
         let cleared = sqlx::query(
             "UPDATE social.player_report_evidence \
-             SET content_hash = NULL, uploaded_at = NULL \
+             SET content_hash = NULL, uploaded_at = NULL, storage_namespace = DEFAULT \
              WHERE report_id = $1 AND evidence_key = $2 AND content_hash = $3",
         )
         .bind(id)
@@ -743,7 +806,14 @@ async fn store_once(
         if let Err(error) = cleared {
             tracing::error!(%error, "clearing the claim of a report evidence slot");
         }
-        Err(internal())
+        Err(if retry {
+            ApiError::retry_later(
+                "The evidence store is busy; retry shortly",
+                catalyst_storage::REFRESH_RETRY_AFTER_SECS,
+            )
+        } else {
+            internal()
+        })
     })
     .await
     .unwrap_or_else(|_| Err(internal()))
@@ -892,7 +962,7 @@ async fn create(
 
     let mut tx = state.comms.pool.begin().await?;
     let rows = sqlx::query(
-        "SELECT evidence_key, reporter_address, content_hash \
+        "SELECT evidence_key, reporter_address, content_hash, storage_namespace \
          FROM social.player_report_evidence WHERE report_id = $1 \
          ORDER BY evidence_key FOR UPDATE",
     )
@@ -919,12 +989,16 @@ async fn create(
         ));
     }
     for row in &rows {
-        // A claimed slot is uploaded when its bytes are in the store.
+        // A claimed slot is uploaded when its bytes are in the tree it records.
         let uploaded = match row.get::<Option<String>, _>("content_hash") {
-            Some(hash) => state.storage.exist(&hash).await.map_err(|error| {
-                tracing::error!(%error, "reading report evidence");
-                ApiError::internal("Internal Server Error")
-            })?,
+            Some(hash) => state
+                .tree_of(row.get("storage_namespace"))?
+                .exist(&hash)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "reading report evidence");
+                    ApiError::internal("Internal Server Error")
+                })?,
             None => false,
         };
         if !uploaded {
@@ -1086,7 +1160,7 @@ async fn evidence(
     .await?;
     let id = parse_report_id(&id)?;
     let row = sqlx::query(
-        "SELECT content_type, content_hash FROM social.player_report_evidence \
+        "SELECT content_type, content_hash, storage_namespace FROM social.player_report_evidence \
          WHERE report_id = $1 AND evidence_key = $2 AND content_hash IS NOT NULL",
     )
     .bind(id)
@@ -1096,7 +1170,7 @@ async fn evidence(
     .ok_or_else(|| ApiError::not_found("Unknown or unuploaded evidence"))?;
     let hash: String = row.get("content_hash");
     let bytes = state
-        .storage
+        .tree_of(row.get("storage_namespace"))?
         .retrieve(&hash)
         .await
         .map_err(|e| {
@@ -1121,6 +1195,155 @@ async fn evidence(
         bytes,
     )
         .into_response())
+}
+
+/// What one pass of [`migrate_legacy_evidence`] did, by distinct content hash.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvidenceMigration {
+    pub dry_run: bool,
+    /// Hashes some slot still keeps in the content tree, as read at the start of the pass.
+    pub candidates: usize,
+    /// Hashes whose slots now name the restricted tree (would, in a dry run).
+    pub switched: usize,
+    /// Hashes whose content copy is gone or withheld by the denylist: left as they are.
+    pub missing: usize,
+    /// Hashes whose content copy, or the copy written to the restricted tree, does not hash to
+    /// the slot's hash: left as they are.
+    pub mismatched: usize,
+    /// The last hash of a full page, where the next page starts; `None` once the walk is done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<String>,
+}
+
+/// [`migrate_legacy_evidence`] over every candidate, `page` hashes at a time, once each: the
+/// counts are the walk's sums. Hashes left in place (`missing`, `mismatched`) do not hold the
+/// walk back; a later run tries them again.
+pub async fn migrate_all_legacy_evidence(
+    pool: &PgPool,
+    storage: &Storage,
+    page: i64,
+    dry_run: bool,
+) -> anyhow::Result<EvidenceMigration> {
+    let mut total = EvidenceMigration {
+        dry_run,
+        ..EvidenceMigration::default()
+    };
+    let mut after = None;
+    loop {
+        let pass = migrate_legacy_evidence(pool, storage, page, after.as_deref(), dry_run).await?;
+        total.candidates += pass.candidates;
+        total.switched += pass.switched;
+        total.missing += pass.missing;
+        total.mismatched += pass.mismatched;
+        match pass.next_after {
+            Some(next) => after = Some(next),
+            None => return Ok(total),
+        }
+    }
+}
+
+/// Moves legacy evidence (slots naming the content tree) to the restricted tree, at most
+/// `limit` distinct hashes a pass, those past `after` in hash order: reads each content copy, checks that its bytes hash to the
+/// slot's hash, writes it to the restricted tree, reads that copy back and checks it again, then
+/// switches every slot naming that hash in the content tree, under the store's shared lock
+/// after confirming the restricted copy is there, so the collector either ran before the check
+/// or sees the switched rows. Nothing is deleted: the content tree's collector retires the old
+/// copy once no other content reference (a public file of the same bytes) keeps it. A copy that
+/// is missing, withheld or does not verify keeps its slots on the content tree; pass the
+/// answer's `next_after` to read the next page, so those never fill a page
+/// ([`migrate_all_legacy_evidence`] walks every page). Run after every writer binds the
+/// restricted tree; a writer without it still writes legacy slots, which a later run moves.
+/// `dry_run` reads and verifies without writing.
+pub async fn migrate_legacy_evidence(
+    pool: &PgPool,
+    storage: &Storage,
+    limit: i64,
+    after: Option<&str>,
+    dry_run: bool,
+) -> anyhow::Result<EvidenceMigration> {
+    use anyhow::Context;
+    let restricted = storage
+        .report_evidence()
+        .context("no restricted report-evidence tree is bound; set STORAGE_REPORT_EVIDENCE_DIR")?;
+    anyhow::ensure!(
+        storage.namespace() == Namespace::Content,
+        "legacy evidence is read from the content tree"
+    );
+    let hashes: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT content_hash FROM social.player_report_evidence \
+         WHERE storage_namespace = 'content' AND content_hash IS NOT NULL \
+           AND ($2::text IS NULL OR content_hash > $2) \
+         ORDER BY content_hash LIMIT $1",
+    )
+    .bind(limit.max(1))
+    .bind(after)
+    .fetch_all(pool)
+    .await?;
+    let full = i64::try_from(hashes.len()).unwrap_or(i64::MAX) >= limit.max(1);
+    let mut report = EvidenceMigration {
+        dry_run,
+        candidates: hashes.len(),
+        next_after: if full { hashes.last().cloned() } else { None },
+        ..EvidenceMigration::default()
+    };
+    for hash in hashes {
+        let Some(bytes) = storage.retrieve(&hash).await? else {
+            tracing::warn!(
+                hash,
+                "legacy report evidence is missing or withheld; left in place"
+            );
+            report.missing += 1;
+            continue;
+        };
+        if crate::auth::hash_bytes_v1(&bytes) != hash {
+            tracing::warn!(
+                hash,
+                "legacy report evidence does not match its hash; left in place"
+            );
+            report.mismatched += 1;
+            continue;
+        }
+        if dry_run {
+            report.switched += 1;
+            continue;
+        }
+        restricted.store(&hash, bytes).await?;
+        let verified = restricted
+            .retrieve(&hash)
+            .await?
+            .is_some_and(|copy| crate::auth::hash_bytes_v1(&copy) == hash);
+        if !verified {
+            tracing::warn!(hash, "the restricted copy does not verify; left in place");
+            report.mismatched += 1;
+            continue;
+        }
+        let mut tx = pool.begin().await?;
+        catalyst_storage::gc::lock_store_shared_within(
+            &mut tx,
+            catalyst_storage::gc::SHARED_LOCK_WAIT,
+        )
+        .await?;
+        if !restricted.exist(&hash).await? {
+            tracing::warn!(
+                hash,
+                "the restricted copy went before the switch; left in place"
+            );
+            report.missing += 1;
+            continue;
+        }
+        sqlx::query(
+            "UPDATE social.player_report_evidence SET storage_namespace = 'report-evidence' \
+             WHERE content_hash = $1 AND storage_namespace = 'content'",
+        )
+        .bind(&hash)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        report.switched += 1;
+    }
+    tracing::info!(?report, "report evidence migration pass finished");
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -1188,6 +1411,21 @@ mod tests {
                 .await
                 .expect("a scratch blob store"),
         );
+        let state = state_on(pool.clone(), daily_bytes, storage);
+        let mut state = state;
+        if let Some(cap) = source_cap {
+            state.source_slots = state.source_slots.with_max_buckets(cap);
+        }
+        (Router::new().nest(MOUNT, state.routes()), dir, pool)
+    }
+
+    /// The area over `storage`, with the default bound.
+    fn app_on(pool: PgPool, storage: Arc<Storage>) -> Router {
+        let daily_bytes = Settings::for_tests().report_evidence_daily_bytes;
+        Router::new().nest(MOUNT, state_on(pool, daily_bytes, storage).routes())
+    }
+
+    fn state_on(pool: PgPool, daily_bytes: i64, storage: Arc<Storage>) -> ReportsState {
         let comms = Arc::new(CommsState::new(
             pool.clone(),
             Outbound::for_tests(),
@@ -1206,10 +1444,7 @@ mod tests {
         let mut state = ReportsState::new(comms, storage);
         state.source_slots = state.source_slots.with_store_deadline(STORE_WAIT);
         state.source_kib = state.source_kib.with_store_deadline(STORE_WAIT);
-        if let Some(cap) = source_cap {
-            state.source_slots = state.source_slots.with_max_buckets(cap);
-        }
-        (Router::new().nest(MOUNT, state.routes()), dir, pool)
+        state
     }
 
     /// One presigned file of `size` bytes, by a fresh wallet at `address`.
@@ -1395,6 +1630,293 @@ mod tests {
 
     fn fresh_wallet() -> String {
         format!("0x{}", &Uuid::new_v4().simple().to_string().repeat(2)[..40])
+    }
+
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("catalyst-{tag}-{}", Uuid::new_v4().simple()))
+    }
+
+    /// The legacy layout under `dir` with the restricted evidence tree bound.
+    async fn restricted_store(dir: &std::path::Path) -> Arc<Storage> {
+        Arc::new(
+            Storage::from_layout(
+                catalyst_storage::StorageLayout::legacy(dir).with_report_evidence(Some(
+                    catalyst_storage::TreeBinding::any(dir.join("report-evidence")),
+                )),
+            )
+            .await
+            .unwrap(),
+        )
+    }
+
+    async fn tree_of_report(pool: &PgPool, report_id: &str) -> String {
+        sqlx::query_scalar(
+            "SELECT storage_namespace FROM social.player_report_evidence WHERE report_id = $1",
+        )
+        .bind(Uuid::parse_str(report_id).unwrap())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn moderator_get(app: &Router, report_id: &str, key: &str) -> (StatusCode, Vec<u8>) {
+        let request = Request::get(format!("{MOUNT}/api/reports/{report_id}/evidence/{key}"))
+            .header("authorization", "Bearer moderator-token")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, body.to_vec())
+    }
+
+    /// With the restricted tree bound, new evidence goes there alone: the content tree, which
+    /// the content routes and gateway alias serve by CID, neither holds nor finds it, and the
+    /// moderator reads it through its report.
+    #[tokio::test]
+    async fn new_evidence_goes_to_the_restricted_tree_only() {
+        let Some(pool) = crate::db::scratch::pool(4).await else {
+            eprintln!("SKIP: player reports need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        let dir = scratch_dir("restricted-evidence");
+        let storage = restricted_store(&dir).await;
+        let app = app_on(pool.clone(), storage.clone());
+        let (status, value) = file_one(&app, &random_key(), &fresh_wallet()).await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        let report_id = value["data"]["id"].as_str().unwrap().to_string();
+        let hash = content_hash_of(&pool, &report_id).await.unwrap();
+        assert_eq!(tree_of_report(&pool, &report_id).await, "report-evidence");
+        assert!(!storage.exist(&hash).await.unwrap(), "no public copy");
+        assert_eq!(storage.retrieve(&hash).await.unwrap(), None);
+        let restricted = storage.report_evidence().unwrap();
+        assert!(restricted.exist(&hash).await.unwrap());
+        let (status, body) = moderator_get(&app, &report_id, "0-shot_one.png").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, PNG);
+        let unauthorized = Request::get(format!(
+            "{MOUNT}/api/reports/{report_id}/evidence/0-shot_one.png"
+        ))
+        .body(Body::empty())
+        .unwrap();
+        let response = app.clone().oneshot(unauthorized).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // A process without the restricted tree refuses that slot rather than reading another
+        // tree.
+        let legacy = Arc::new(Storage::from_config(&dir).await.unwrap());
+        let (status, _) =
+            moderator_get(&app_on(pool.clone(), legacy), &report_id, "0-shot_one.png").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Evidence whose bytes the tree already holds but cannot keep answers 503 with
+    /// `Retry-After` and frees its slot, which then takes the same `PUT`.
+    #[tokio::test]
+    async fn evidence_whose_stored_copy_cannot_be_kept_is_retried_later() {
+        let Some(pool) = crate::db::scratch::pool(4).await else {
+            eprintln!("SKIP: player reports need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        let dir = scratch_dir("evidence-not-refreshed");
+        let storage = restricted_store(&dir).await;
+        let restricted = storage.report_evidence().unwrap().clone();
+        let hash = crate::auth::hash_bytes_v1(PNG);
+        restricted
+            .store(&hash, Bytes::from_static(PNG))
+            .await
+            .unwrap();
+        let app = app_on(pool.clone(), storage.clone());
+        let key = random_key();
+        let (report_id, _, upload_path) = presign_one(&app, &key).await;
+
+        restricted.refuse_refresh(true);
+        let mut request = Request::put(format!("{MOUNT}{upload_path}"))
+            .header("content-type", "image/png")
+            .body(Body::from(PNG))
+            .unwrap();
+        request
+            .headers_mut()
+            .extend(signed_at_mount(&key, "put", &upload_path).await);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.headers()[axum::http::header::RETRY_AFTER],
+            catalyst_storage::REFRESH_RETRY_AFTER_SECS
+                .to_string()
+                .as_str()
+        );
+        assert_eq!(content_hash_of(&pool, &report_id).await, None, "slot freed");
+
+        restricted.refuse_refresh(false);
+        let status = put_from(&app, &key, &upload_path, "203.0.113.49", PNG).await;
+        assert_eq!(status, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Once the content tree moved to a mount of its own, evidence without a restricted tree is
+    /// refused instead of being published into the public tree.
+    #[tokio::test]
+    async fn a_relocated_content_tree_without_the_restricted_tree_refuses_evidence() {
+        let Some(pool) = crate::db::scratch::pool(4).await else {
+            eprintln!("SKIP: player reports need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        let dir = scratch_dir("unbound-evidence");
+        let storage = Arc::new(
+            Storage::from_layout(
+                catalyst_storage::StorageLayout::legacy(&dir).with_directories(
+                    Some(dir.join("public")),
+                    None,
+                    None,
+                ),
+            )
+            .await
+            .unwrap(),
+        );
+        let app = app_on(pool, storage);
+        let key = random_key();
+        let body = json!({ "files": [{ "filename": "shot.png", "contentType": "image/png", "fileSize": PNG.len() }] });
+        let headers = signed_at_mount(&key, "post", PRESIGN).await;
+        let (status, _, _) = call(
+            &app,
+            "post",
+            PRESIGN,
+            headers,
+            "application/json",
+            body.to_string().into_bytes(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The migration copies each legacy file, verifies both copies against the slot's hash and
+    /// only then switches the slots; a dry run changes nothing, a missing or mismatched file
+    /// stays on the content tree, and the old public copy is left to the collector.
+    #[tokio::test]
+    async fn legacy_evidence_moves_to_the_restricted_tree_after_verification() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            eprintln!("SKIP: player reports need CATALYST_TEST_DATABASE_URL");
+            return;
+        };
+        let dir = scratch_dir("evidence-migration");
+        let legacy = Arc::new(Storage::from_config(&dir).await.unwrap());
+        let (status, value) = file_one(
+            &app_on(pool.clone(), legacy.clone()),
+            &random_key(),
+            &fresh_wallet(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        let report_id = value["data"]["id"].as_str().unwrap().to_string();
+        let hash = content_hash_of(&pool, &report_id).await.unwrap();
+        assert_eq!(tree_of_report(&pool, &report_id).await, "content");
+        assert!(legacy.exist(&hash).await.unwrap());
+        // A legacy slot whose file is gone, and one whose file does not hash to its key.
+        let gone = crate::auth::hash_bytes_v1(b"never stored");
+        let mismatched = crate::auth::hash_bytes_v1(b"other bytes");
+        legacy
+            .store(&mismatched, Bytes::from_static(b"tampered"))
+            .await
+            .unwrap();
+        for (slot, hash) in [("1-gone.png", &gone), ("2-bad.png", &mismatched)] {
+            sqlx::query(
+                "INSERT INTO social.player_report_evidence \
+                   (report_id, evidence_key, reporter_address, filename, content_type, \
+                    declared_size, content_hash, uploaded_at) \
+                 VALUES ($1, $2, $3, 'x.png', 'image/png', 1, $4, timezone('UTC', now()))",
+            )
+            .bind(Uuid::new_v4())
+            .bind(slot)
+            .bind(fresh_wallet())
+            .bind(hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert!(
+            migrate_legacy_evidence(&pool, &legacy, 10, None, true)
+                .await
+                .is_err(),
+            "no restricted tree is bound"
+        );
+        let storage = restricted_store(&dir).await;
+        let dry = migrate_legacy_evidence(&pool, &storage, 10, None, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            dry,
+            EvidenceMigration {
+                dry_run: true,
+                candidates: 3,
+                switched: 1,
+                missing: 1,
+                mismatched: 1,
+                next_after: None,
+            }
+        );
+        assert_eq!(tree_of_report(&pool, &report_id).await, "content");
+        let restricted = storage.report_evidence().unwrap();
+        assert!(!restricted.exist(&hash).await.unwrap());
+
+        let applied = migrate_legacy_evidence(&pool, &storage, 10, None, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            (applied.switched, applied.missing, applied.mismatched),
+            (1, 1, 1)
+        );
+        assert_eq!(tree_of_report(&pool, &report_id).await, "report-evidence");
+        assert!(restricted.exist(&hash).await.unwrap());
+        assert!(!restricted.exist(&mismatched).await.unwrap());
+        assert!(
+            storage.exist(&hash).await.unwrap(),
+            "the public copy stays for the collector to retire"
+        );
+        let (status, body) = moderator_get(
+            &app_on(pool.clone(), storage.clone()),
+            &report_id,
+            "0-shot_one.png",
+        )
+        .await;
+        assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG));
+
+        let again = migrate_legacy_evidence(&pool, &storage, 10, None, false)
+            .await
+            .unwrap();
+        assert_eq!((again.candidates, again.switched), (2, 0));
+        // Pages of one walk past the two left in place instead of returning them first.
+        let first = migrate_legacy_evidence(&pool, &storage, 1, None, true)
+            .await
+            .unwrap();
+        assert_eq!(first.candidates, 1);
+        let after = first
+            .next_after
+            .clone()
+            .expect("a full page names the next");
+        let second = migrate_legacy_evidence(&pool, &storage, 1, Some(&after), true)
+            .await
+            .unwrap();
+        assert_eq!(second.candidates, 1);
+        assert_ne!(second.next_after.as_deref(), Some(after.as_str()));
+        let walk = migrate_all_legacy_evidence(&pool, &storage, 1, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                walk.candidates,
+                walk.missing,
+                walk.mismatched,
+                walk.next_after
+            ),
+            (2, 1, 1, None)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

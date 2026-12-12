@@ -82,7 +82,25 @@ describe("transakManaFigure", () => {
     expect(transakManaFigure(0.004)).toBe("0");
   });
 
+  it("cuts the decimal text, never rounding it up to the next cent", () => {
+    expect(transakManaFigure(29.9999997)).toBe("29.99");
+    expect(transakManaFigure(12.3499996)).toBe("12.34");
+    expect(transakManaFigure(0.30000000000000004)).toBe("0.3");
+  });
+
+  it("expands an exponent from its digits: a sub-cent amount reads 0, a huge one is grouped in full", () => {
+    expect(transakManaFigure(1e-7)).toBe("0");
+    expect(transakManaFigure(1e21)).toBe("1,000,000,000,000,000,000,000");
+    expect(transakManaFigure(1.5e-7)).toBe("0");
+    expect(transakManaFigure(2.5e21)).toBe("2,500,000,000,000,000,000,000");
+  });
+
   it("is null for anything but a positive finite amount", () => {
     for (const amount of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(transakManaFigure(amount)).toBeNull();
+  });
+
+  it("is null below one wei, which is no MANA, and reads 0 from one wei up to a cent", () => {
+    for (const amount of [1e-19, 9e-19, Number.MIN_VALUE]) expect(transakManaFigure(amount)).toBeNull();
+    expect(transakManaFigure(1e-18)).toBe("0");
   });
 });

@@ -1,11 +1,11 @@
-// The menu behind the minimap panel's three dots. First the scene's options: Set as Home, a
-// separator, Copy Link and Reload Scene. Then, below a separator, "Minimap
-// settings", which opens the rotation mode and the visualisation style. Which markers show is the
-// full map's Layers panel's.
+// The menu behind the minimap panel's three dots, on the shared ContextMenu. First the scene's
+// options: Set as Home, a separator, Copy Link and Reload Scene. Then, below a separator,
+// "Minimap settings", which opens the rotation mode and the visualisation style beside it. Which
+// markers show is the full map's Layers panel's.
 
-import { MaskIcon, Switch } from '@dcl/one-ui'
-import { useState } from 'react'
-import { Check, ChevronDown, ChevronRight } from '../../design'
+import { MaskIcon } from '@dcl/one-ui'
+import { useLayoutEffect, useRef } from 'react'
+import { ContextMenu, type ContextMenuItem } from '../../design'
 import reloadIcon from '../../assets/minimap/reload.png'
 import type { MinimapRotation, MinimapStyle } from '@explorer-core/engine/protocol'
 import { LinkMark } from './icons'
@@ -30,7 +30,8 @@ export function MinimapSettings({
   hideStyle,
   home,
   onCopyLink,
-  onReloadScene
+  onReloadScene,
+  focusFirst = false
 }: {
   rotation: MinimapRotation
   onRotation: (r: MinimapRotation) => void
@@ -45,67 +46,45 @@ export function MinimapSettings({
   /** Copy the link to the place the player stands in; absent where the place has none. */
   onCopyLink?: () => void
   onReloadScene: () => void
+  /** Opened from the keyboard: the menu's first row takes the focus. */
+  focusFirst?: boolean
 }): React.JSX.Element {
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // The menu's Tab stop is its first enabled row. The host mounts the menu as it opens, so this runs then.
+    if (focusFirst) root.current?.querySelector<HTMLElement>('[role="menu"] [tabindex="0"]')?.focus({ preventScroll: true })
+  }, [focusFirst])
+  // A choice persists at once and leaves the list open, as the menu has no confirm step.
+  const settings: ContextMenuItem[] = [
+    { kind: 'title', label: 'Rotation mode' },
+    ...ROTATION_LABELS.map(
+      (o): ContextMenuItem => ({ kind: 'option', label: o.label, checked: rotation === o.value, onClick: () => onRotation(o.value) })
+    ),
+    ...(hideStyle
+      ? []
+      : [
+          { kind: 'title', label: 'Visualization style' } as const,
+          ...STYLE_LABELS.map(
+            (o): ContextMenuItem => ({ kind: 'option', label: o.label, checked: style === o.value, onClick: () => onStyle(o.value) })
+          )
+        ])
+  ]
+  const items: ContextMenuItem[] = [
+    ...(home != null
+      ? [
+          { kind: 'toggle', label: 'Set as Home', checked: home.on, onChange: (on: boolean) => (on ? home.onSet() : home.onClear()) } as const,
+          { kind: 'separator' } as const
+        ]
+      : []),
+    ...(onCopyLink != null ? [{ label: 'Copy Link', icon: <LinkMark />, onClick: onCopyLink }] : []),
+    { label: 'Reload Scene', icon: <MaskIcon src={reloadIcon} size={20} />, onClick: onReloadScene },
+    { kind: 'separator' },
+    { kind: 'submenu', label: 'Minimap settings', items: settings }
+  ]
 
   return (
-    <div className={styles.menu} role="menu" aria-label="Minimap settings">
-      {home != null && (
-        <>
-          {/* the switch is the one control; its label is the row, which gives it a bigger target */}
-          <Switch
-            appearance="hud"
-            size="sm"
-            className={`${styles.entry} ${styles.toggleEntry}`}
-            label="Set as Home"
-            checked={home.on}
-            onCheckedChange={(on) => (on ? home.onSet() : home.onClear())}
-          />
-          <div className={styles.separator} />
-        </>
-      )}
-      {onCopyLink != null && (
-        <button type="button" className={styles.entry} role="menuitem" onClick={onCopyLink}>
-          <LinkMark />
-          Copy Link
-        </button>
-      )}
-      <button type="button" className={styles.entry} role="menuitem" onClick={onReloadScene}>
-        <MaskIcon src={reloadIcon} size={22} />
-        Reload Scene
-      </button>
-      <div className={styles.separator} />
-      <button type="button" className={styles.more} role="menuitem" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((v) => !v)}>
-        Minimap settings
-        {settingsOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-      </button>
-
-      {settingsOpen && (
-        <>
-          <p className={styles.section}>Rotation mode</p>
-          {ROTATION_LABELS.map((o) => (
-            <Option key={o.value} label={o.label} selected={rotation === o.value} onSelect={() => onRotation(o.value)} />
-          ))}
-
-          {!hideStyle && (
-            <>
-              <p className={styles.section}>Visualization style</p>
-              {STYLE_LABELS.map((o) => (
-                <Option key={o.value} label={o.label} selected={style === o.value} onSelect={() => onStyle(o.value)} />
-              ))}
-            </>
-          )}
-        </>
-      )}
+    <div ref={root} className={styles.menu}>
+      <ContextMenu items={items} aria-label="Minimap settings" />
     </div>
-  )
-}
-
-function Option({ label, selected, onSelect }: { label: string; selected: boolean; onSelect: () => void }): React.JSX.Element {
-  return (
-    <button type="button" className={styles.option} role="menuitemradio" aria-checked={selected} onClick={onSelect}>
-      <span className={styles.check}>{selected && <Check size={13} />}</span>
-      {label}
-    </button>
   )
 }

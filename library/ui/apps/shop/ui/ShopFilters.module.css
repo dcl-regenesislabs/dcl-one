@@ -1,6 +1,6 @@
 /* The FILTERS popover: the HUD's light popover (OptionMenu's surface), sections split by hairlines. */
 .menu {
-  width: 240px;
+  width: 270px;
   padding: 0;
   overflow: hidden;
   border-radius: var(--r-md);
@@ -38,19 +38,19 @@
   width: 0;
   flex: 1;
   height: 42px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid var(--row-press);
   border-radius: var(--r-md);
   background: var(--surface-light);
   color: var(--ink-on-light);
   font-family: inherit;
-  font-size: var(--type-15);
+  font-size: var(--type-16);
 }
 .input::placeholder {
   color: var(--ink-muted);
 }
 .to {
-  font-size: var(--type-15);
+  font-size: var(--type-16);
   font-weight: var(--fw-semibold);
 }
 /* Two range inputs share one track; the span between the thumbs is painted from --lo / --hi. */
@@ -87,10 +87,12 @@
   cursor: pointer;
   appearance: none;
 }
+/* The bounds in the design's caption caps, each after the credit mark in the same ink. */
 .ends {
   display: flex;
   justify-content: space-between;
-  font-size: var(--type-13);
+  color: var(--dcl-neutrals-onix-dark-1);
+  font-size: var(--type-12);
   font-weight: var(--fw-semibold);
 }
 .ends > span {
@@ -98,19 +100,25 @@
   align-items: center;
   gap: 2px;
 }
+.glyph {
+  flex: none;
+}
 
 .rarities {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
+  padding-top: 4px;
 }
-/* --rm from data-rarity (tokens.css): a tint until picked, filled once picked. */
+/* --rm from data-rarity (tokens.css): every rarity filled in its colour, as the design draws them. A picked one
+   wears a ring of its colour outside a light gap; once any is picked, the others fade, so the pick reads. */
 .rarity {
-  padding: 6px 8px;
+  height: 32px;
+  padding: 4px 8px;
   border: none;
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--rm) 25%, var(--surface-light));
-  color: var(--ink-on-light);
+  background: var(--rm);
+  color: var(--white);
   font-family: inherit;
   font-size: var(--type-14);
   font-weight: var(--fw-semibold);
@@ -118,14 +126,20 @@
   cursor: pointer;
 }
 .rarity[aria-pressed='true'] {
-  background: var(--rm);
-  color: var(--white);
+  box-shadow:
+    0 0 0 2px var(--surface-light),
+    0 0 0 4px var(--rm);
+}
+.rarities:has([aria-pressed='true']) .rarity[aria-pressed='false'] {
+  opacity: 0.45;
 }
 
+/* The design system's radio and checkbox (style outline, explorer): a 16px control in a 28px box, the label
+   after it. Checked, the ring or box keeps its grey rim and takes the Ruby dot or check. */
 .choice {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   height: 36px;
   padding: 0;
   border: none;
@@ -138,23 +152,40 @@
 }
 .radio,
 .box {
+  position: relative;
   flex: none;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid var(--ink-subtle);
+  width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  border: 1.5px solid var(--row-press);
   background: var(--surface-light);
 }
 .radio {
   border-radius: var(--r-pill);
 }
 .box {
-  border-radius: var(--r-xs);
+  border-radius: var(--r-shop-checkbox);
 }
 .choice[aria-checked='true'] .radio {
-  border-color: var(--accent);
-  background: radial-gradient(circle, var(--accent) 0 5px, var(--surface-light) 5.5px);
+  background: radial-gradient(circle, var(--brand) 0 4px, var(--surface-light) 4.5px);
 }
-.choice[aria-checked='true'] .box {
-  border-color: var(--accent);
-  background: var(--accent);
+/* The design system's check (12px), as a mask, painted Ruby. */
+.choice[aria-checked='true'] .box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--brand);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M9.72 3.13C9.88 3.28 9.88 3.53 9.73 3.68L4.56 9.2C4.41 9.36 4.14 9.36 3.99 9.2L1.77 6.93C1.62 6.78 1.62 6.53 1.77 6.37L2.11 6.03C2.27 5.87 2.52 5.87 2.68 6.03L4.26 7.65L8.81 2.8C8.96 2.64 9.22 2.63 9.38 2.79Z' stroke='currentColor' stroke-width='.5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+}
+
+/* Near a plaza's slider title (the LAND popover): the options' own type, on its own line. */
+.distance {
+  color: var(--ink-on-light);
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+}
+
+/* The LAND and RESALE NAME popovers: the Figma lists' 270px (their sections, as the catalogue's, 20px in). */
+.listMenu {
+  width: 270px;
 }

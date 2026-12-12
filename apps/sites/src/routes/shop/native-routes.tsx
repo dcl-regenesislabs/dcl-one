@@ -82,7 +82,7 @@ function NativeLayout({ host }: { host: ShopHost }) {
   return (
     <ChromeNavBridge>
       <ShopProviders host={walletHost} services={services}>
-        <ShopChrome>
+        <ShopChrome decorations={false}>
           <div className="mk-native__view">
             <Outlet />
           </div>

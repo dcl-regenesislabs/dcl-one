@@ -5,10 +5,12 @@
 // "tiles", for a host with its own colours: no image, and every parcel painted from the tile data on
 // the canvas (mapView.ts), LAND on sale or for rent with a mark in the same paint. On top of both, the
 // Shop's other layers as one SVG in parcel units: the account's own and rented LAND, and a selection.
+// Over the atlas a host may lay photos (`imagery`), under the canvas and those layers.
 
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { ParcelAtlasImage, ParcelMapGrid } from "./ParcelAtlas";
+import { MapImagery, useStableImages, type MapImage } from "./MapImagery";
 import { GRID_PARCELS } from "../../../shop/land/atlas";
 import { shortAddress } from "../../../shop/model/address";
 import { GRID_MAX, GRID_MID, GRID_MIN, clampView, cssColor, drawLayers, kindLayer, markLayer, parcelPx, placePopup, pointToCoord, stagePan, viewportOf, zoomAt, type MapLayer, type MapPoint, type MapSize, type MapView, type MapViewport } from "./mapView";
@@ -27,6 +29,7 @@ const NO_LAYERS: LandMapLayers = {};
 const NO_BASE: readonly MapLayer[] = [];
 const NO_PAINT: readonly MapLayer[] = [];
 const NO_ZOOM_BUTTONS: NonNullable<InteractiveParcelMapProps["zoomButtons"]> = {};
+const NO_IMAGES: readonly MapImage[] = [];
 const defaultZoomStep = (zoom: number, direction: 1 | -1) => (direction > 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
 
 export type LandMapLayers = {
@@ -85,6 +88,12 @@ export type InteractiveParcelMapProps = {
   onParcelUp?(x: number, y: number): void;
   /** The centre, the zoom and the corner parcels of the view, after each change of them. */
   onViewChange?(viewport: MapViewport): void;
+  /**
+   * Photos over the atlas image (`MapImagery`), coarsest first, for the view and the device pixels a parcel takes on
+   * screen: called on each change of the view. The images of the last view stay under the new ones until those have
+   * loaded. Only over the atlas; where no image covers the map, the atlas image shows.
+   */
+  imagery?(viewport: MapViewport, devicePxPerParcel: number): readonly MapImage[];
 } & (
   /**
    * The base of the map. "atlas" (the default) is the map service's image at `mapBase`, before and after the tile
@@ -248,10 +257,13 @@ export function InteractiveParcelMap({
   onParcelDown,
   onParcelUp,
   onViewChange,
+  imagery,
 }: InteractiveParcelMapProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState<MapSize>({ w: 480, h: 480 });
+  // whether the shell has been measured: until then `size` is a placeholder, and the imagery is not asked for
+  const [measured, setMeasured] = useState(false);
   // The view as asked for: the parcel at the middle of the shell, and the zoom. It is kept through a
   // resize, and `view` is what the shell's size allows of it.
   const [asked, setAsked] = useState<MapView>(() => ({ x: center?.x ?? GRID_MID, y: center?.y ?? GRID_MID, zoom: initialZoom }));
@@ -288,7 +300,10 @@ export function InteractiveParcelMap({
     if (!el) return;
     const measure = () => {
       const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) setSize((s) => (s.w === r.width && s.h === r.height ? s : { w: r.width, h: r.height }));
+      if (r.width > 0 && r.height > 0) {
+        setSize((s) => (s.w === r.width && s.h === r.height ? s : { w: r.width, h: r.height }));
+        setMeasured(true);
+      }
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -302,7 +317,10 @@ export function InteractiveParcelMap({
     const el = shellRef.current;
     if (!paintInTask || !el) return;
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) setSize((s) => (s.w === r.width && s.h === r.height ? s : { w: r.width, h: r.height }));
+    if (r.width > 0 && r.height > 0) {
+      setSize((s) => (s.w === r.width && s.h === r.height ? s : { w: r.width, h: r.height }));
+      setMeasured(true);
+    }
   }, [paintInTask]);
 
   useEffect(() => {
@@ -494,6 +512,13 @@ export function InteractiveParcelMap({
     };
   }, []);
 
+  // Asked for once the shell is measured: the placeholder size would request tiles the next render throws away.
+  const wanted = useMemo(
+    () => (imagery && surface !== "tiles" && measured ? imagery(viewportOf(view, size), parcelPx(size, view.zoom) * dpr) : NO_IMAGES),
+    [imagery, surface, measured, view, size, dpr],
+  );
+  const images = useStableImages(wanted);
+
   const square = Math.min(size.w, size.h);
   const pan = stagePan(view, size);
   const hovered = hover?.tile;
@@ -509,6 +534,7 @@ export function InteractiveParcelMap({
           <div className="shop-landmap__stage" style={stage}>
             <ParcelMapGrid />
             <ParcelAtlasImage className={styles.atlasImage} mapBase={mapBase ?? ""} onSale />
+            {images.length ? <MapImagery images={images} /> : null}
           </div>
         ) : null}
         {base.length ? <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" /> : null}

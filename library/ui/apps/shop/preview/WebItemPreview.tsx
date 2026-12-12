@@ -32,7 +32,9 @@ type WebItemPreviewProps = {
 // can wear the item, otherwise a default one of a shape the item fits; the item alone in the item view; an emote on the
 // avatar. The Bevy avatar preview where the `shop-bevy-avatar-preview` flag and this device allow it, then the Unity
 // renderer where the `unity-wearable-preview` flag does, Babylon otherwise; one that fails to load gives way to the next.
-// Unity ships its own view and emote controls, as Bevy does after it, so the page draws its own only over Babylon.
+// Figma's view toggle: Bevy draws it itself (rendering/avatar-preview), so a wearable keeps Bevy's controls; the page
+// draws it over Unity and Babylon, and mounts Unity with `hideControls` so its own switcher stays hidden. An emote keeps
+// Unity's and Bevy's controls, its playback among them; the page's playbar is Babylon's.
 export function WebItemPreview({
   item,
   urn,
@@ -54,6 +56,9 @@ export function WebItemPreview({
   const [bevyFailed, setBevyFailed] = useState(false)
   const [generation, setGeneration] = useState(0)
   const [replay, setReplay] = useState(0)
+  // Frames the PreviewFrame replaced in place (Unity or Bevy booting again on the same scene): only the surface's reveal
+  // ceiling reads it, so a replacement covers its own load.
+  const [replaced, setReplaced] = useState(0)
   const canPreview = !!urn && item.category !== 'ens'
   const isEmote = item.category === 'emote'
   const wanted = canPreview && show3d
@@ -105,20 +110,26 @@ export function WebItemPreview({
     setDrawn(null)
   }, [mounted, frame])
 
+  // The page's item view (its toggle, over Unity and Babylon; Bevy picks its own, and each item opens on the avatar). Unity
+  // draws it itself from `type`, with the avatar's body shape and skin, so its item view only turns `type` to the item and
+  // keeps the avatar's options: it could not unset them anyway, as it applies an update key by key (PreviewFrame mounts it
+  // again for an unset one). Babylon draws the item alone from options without the avatar.
+  const avatarless = itemAlone && drawWith === 'babylon'
   const options: PreviewFrameOptions = {
     urns: urn ? [urn] : [],
-    profile: itemAlone ? undefined : wearsOwn ? account! : 'default',
-    bodyShape: itemAlone || wearsOwn ? undefined : body,
+    profile: avatarless ? undefined : wearsOwn ? account! : 'default',
+    bodyShape: avatarless || wearsOwn ? undefined : body,
     type: isEmote ? undefined : itemAlone ? 'wearable' : 'avatar',
-    emote: isEmote || itemAlone ? undefined : 'fashion',
+    emote: isEmote || avatarless ? undefined : 'fashion',
     disableBackground: true,
     // An emote's closer framing. Not for Bevy, which hides its own controls (its emote playback among them) wherever the
     // page frames the view itself, and the page's playbar is Babylon's only.
     wheelZoom: isEmote && drawWith !== 'bevy' ? 1.5 : undefined,
     wheelStart: isEmote && drawWith !== 'bevy' ? 100 : undefined,
+    hideControls: !isEmote && drawWith === 'unity' ? true : undefined,
     ...rendererOptions(drawWith ?? 'babylon', 'marketplace')
   }
-  const ownControls = status === 'ready' && drawnBy === 'babylon'
+  const ready = status === 'ready'
 
   return (
     <PreviewSurface
@@ -128,11 +139,12 @@ export function WebItemPreview({
       overlay={mounted}
       loading={mounted && status === 'loading' && !item.thumbnail}
       unavailable={show3d && failed}
-      view={ownControls && !isEmote ? { current: view, select: setView } : undefined}
-      emote={ownControls && isEmote ? { replay, play: () => setReplay((n) => n + 1) } : undefined}
+      view={ready && !isEmote && drawnBy !== 'bevy' ? { current: view, select: setView } : undefined}
+      emote={ready && drawnBy === 'babylon' && isEmote ? { replay, play: () => setReplay((n) => n + 1) } : undefined}
       show={!show3d && canPreview && fullDevice !== null ? onShow : undefined}
       shapeNote={mismatch && !itemAlone ? body : undefined}
       renderer={drawnBy}
+      loadKey={`${scene}|${replaced}`}
     >
       {mounted && drawWith ? (
         <PreviewFrame
@@ -142,7 +154,10 @@ export function WebItemPreview({
           loadTimeoutMs={drawWith === 'babylon' ? undefined : UNITY_LOAD_TIMEOUT_MS}
           onLoad={(by) => setDrawn({ scene, by: by ?? drawWith })}
           // A fresh iframe has drawn nothing yet, even for the same scene (Unity booting again).
-          onReplaced={() => setDrawn(null)}
+          onReplaced={() => {
+            setDrawn(null)
+            setReplaced((n) => n + 1)
+          }}
           onError={() => {
             // The item alone failed where the avatar had drawn: back to the avatar, in a fresh frame. Before the
             // renderer: a preview that asked for Unity and drew with Babylon got this far on Babylon.

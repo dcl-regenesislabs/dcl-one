@@ -28,7 +28,7 @@ import { CAT_ICONS, PANEL_ART } from '../mapArt'
 import { ShareMenu, useShareMenu } from './ShareMenu'
 import { TextWithLinks } from './TextWithLinks'
 import styles from './MapPanel.module.css'
-import { MaskIcon } from '@dcl/one-ui'
+import { CardActionButton, MaskIcon } from '@dcl/one-ui'
 
 type Tab = 'overview' | 'photos' | 'events'
 
@@ -47,9 +47,7 @@ function ActionButton({ label, on, icon, iconOn, disabled, size, flipped, onClic
   onClick: () => void
 }): React.JSX.Element {
   return (
-    <button type="button" className={`${styles.action} ${on ? styles.actionOn : ''}`.trim()} aria-label={label} aria-pressed={on} disabled={disabled} onClick={onClick}>
-      <MaskIcon className={flipped && on ? styles.flipped : undefined} src={on && iconOn != null ? iconOn : icon} size={size} />
-    </button>
+    <CardActionButton className={`${styles.action} ${on ? styles.actionOn : ''}`.trim()} aria-label={label} aria-pressed={on} disabled={disabled} onClick={onClick} icon={<MaskIcon className={flipped && on ? styles.flipped : undefined} src={on && iconOn != null ? iconOn : icon} size={size} />} />
   )
 }
 
@@ -92,9 +90,7 @@ function EventRow({ event, placeUsers, referrer, onOpen }: { event: EventData; p
             remind me
           </button>
           <span className={styles.shareAnchor}>
-            <button type="button" className={styles.eventShare} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press}>
-              <MaskIcon src={PANEL_ART.share} size={22} />
-            </button>
+            <CardActionButton className={styles.eventShare} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press} icon={<MaskIcon src={PANEL_ART.share} size={22} />} />
             {share.openedWith != null && <ShareMenu links={eventShareLinks(event, referrer)} openedWith={share.openedWith} onClose={share.close} />}
           </span>
         </span>
@@ -342,9 +338,7 @@ export function PlaceInfo({ view, referrer, isHome, navigating, onPlaceChange, o
             </button>
           )}
           <span className={styles.shareAnchor}>
-            <button type="button" className={styles.action} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press}>
-              <MaskIcon src={PANEL_ART.share} size={24} />
-            </button>
+            <CardActionButton className={styles.action} aria-label="Share" aria-haspopup="menu" aria-expanded={share.openedWith != null} onClick={share.press} icon={<MaskIcon src={PANEL_ART.share} size={24} />} />
             {share.openedWith != null && <ShareMenu links={placeShareLinks(place, referrer)} openedWith={share.openedWith} onClose={share.close} />}
           </span>
         </div>

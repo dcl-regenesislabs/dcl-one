@@ -3,11 +3,11 @@ import "../../test-setup";
 // Upstream's rollout flags, read from the same feature-flags file: what each answer means, how long it is
 // held and when the cache reads again.
 
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
-import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlagVariant, useRemoteFlag } from "@dcl/one-ui/apps/shop/remote-flags";
+import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlag, RemoteFlagsProvider, remoteFlagState, remoteFlagVariant, useRemoteFlag, useRemoteFlagState } from "@dcl/one-ui/apps/shop/remote-flags";
 
 type FlagsWindow = Window & { __SHOP_FEATURE_FLAGS__?: string };
 
@@ -52,6 +52,153 @@ describe("fetchRemoteFlags", () => {
     (window as FlagsWindow).__SHOP_FEATURE_FLAGS__ = "https://flags.example/";
     await fetchRemoteFlags();
     expect(requested).toEqual(["https://flags.example/dapps.json"]);
+  });
+});
+
+describe("a host that reads the flags its own way", () => {
+  it("should hold the host's answer for 60s and never read the service", async () => {
+    const reader = vi.fn(async () => ({ flags: ON, variants: {} }));
+    const now = Date.now();
+    await refreshRemoteFlags(now, reader);
+    await refreshRemoteFlags(now + 59_000, reader);
+    expect(reader).toHaveBeenCalledOnce();
+    expect(remoteFlag(REMOTE_FLAG.suggestedForYou)).toBe(true);
+    await refreshRemoteFlags(now + 61_000, reader);
+    expect(reader).toHaveBeenCalledTimes(2);
+    expect(flagReads()).toBe(0);
+  });
+
+  it("should answer a gate off when the host's read fails, and wait 10s before the next read", async () => {
+    const reader = vi.fn(async () => ({ flags: ON, variants: {} }));
+    reader.mockRejectedValueOnce(new Error("no answer")).mockRejectedValueOnce(new Error("no answer"));
+    const Gate = () => <>{String(useRemoteFlagState(REMOTE_FLAG.suggestedForYou, true, reader))}</>;
+    const { container } = render(<Gate />);
+    expect(container.textContent).toBe("null");
+    await waitFor(() => expect(container.textContent).toBe("false"));
+    expect(reader).toHaveBeenCalledTimes(2);
+    // A second mount and a window focus inside the backoff ask nothing.
+    render(<Gate />);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(reader).toHaveBeenCalledTimes(2);
+    await act(async () => refreshRemoteFlags(Date.now() + 11_000, reader));
+    expect(reader).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toBe("true");
+  });
+
+  it("should inherit a provider reader in shared hooks on mount and focus, never reading the service", async () => {
+    const reader = vi.fn(async () => ({ flags: ON, variants: {} }));
+    reader.mockRejectedValueOnce(new Error("503")).mockRejectedValueOnce(new Error("503"));
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const Probe = () => <>{String(useRemoteFlag(REMOTE_FLAG.suggestedForYou))}</>;
+    try {
+      const { container } = render(
+        <RemoteFlagsProvider reader={reader}>
+          <Probe />
+        </RemoteFlagsProvider>,
+      );
+      await waitFor(() => expect(reader).toHaveBeenCalledTimes(2));
+      expect(container.textContent).toBe("false");
+      expect(flagReads()).toBe(0);
+      now += 11_000;
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(container.textContent).toBe("true"));
+      expect(reader).toHaveBeenCalledTimes(3);
+      expect(flagReads()).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
+
+describe("a reader that does not answer", () => {
+  it("should end the read after 3 s, read one more time, and then answer a gate off", async () => {
+    vi.useFakeTimers();
+    // `AbortSignal.timeout` does not follow the test clock: the library gets one that does.
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const limit = new AbortController();
+      setTimeout(() => limit.abort(new DOMException("timed out", "TimeoutError")), ms);
+      return limit.signal;
+    });
+    try {
+      const signals: AbortSignal[] = [];
+      const reader = vi.fn((signal: AbortSignal) => {
+        signals.push(signal);
+        return new Promise<never>((_, fail) => signal.addEventListener("abort", () => fail(signal.reason)));
+      });
+      const read = refreshRemoteFlags(Date.now(), reader);
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(reader).toHaveBeenCalledTimes(1);
+      expect(signals[0].aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals[0].aborted).toBe(true);
+      expect(reader).toHaveBeenCalledTimes(2);
+      expect(remoteFlagState(REMOTE_FLAG.suggestedForYou)).toBeNull();
+      await vi.advanceTimersByTimeAsync(3_000);
+      await read;
+      expect(signals[1].aborted).toBe(true);
+      expect(reader).toHaveBeenCalledTimes(2);
+      expect(remoteFlagState(REMOTE_FLAG.suggestedForYou)).toBe(false);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a provider inside a provider", () => {
+  const Flag = ({ id }: { id: string }) => <span data-testid={id}>{String(useRemoteFlag(REMOTE_FLAG.suggestedForYou))}</span>;
+
+  it("should inherit the reader that the inner provider does not give, and use the inner one that it gives", async () => {
+    const outer = vi.fn(async () => ({ flags: ON, variants: {} }));
+    const first = render(
+      <RemoteFlagsProvider reader={outer}>
+        <RemoteFlagsProvider>
+          <Flag id="flag" />
+        </RemoteFlagsProvider>
+      </RemoteFlagsProvider>,
+    );
+    await waitFor(() => expect(first.getByTestId("flag").textContent).toBe("true"));
+    expect(outer).toHaveBeenCalledOnce();
+    first.unmount();
+
+    primeRemoteFlags(null);
+    const inner = vi.fn(async () => ({ flags: {}, variants: {} }));
+    const second = render(
+      <RemoteFlagsProvider reader={outer}>
+        <RemoteFlagsProvider reader={inner}>
+          <Flag id="flag" />
+        </RemoteFlagsProvider>
+      </RemoteFlagsProvider>,
+    );
+    await waitFor(() => expect(inner).toHaveBeenCalledOnce());
+    expect(outer).toHaveBeenCalledOnce();
+    expect(second.getByTestId("flag").textContent).toBe("false");
+    expect(flagReads()).toBe(0);
+  });
+
+  it("should not inherit the outer answer under answer={null}: that subtree follows the browser, with the outer reader", async () => {
+    const reader = vi.fn(async () => ({ flags: {}, variants: {} }));
+    const view = render(
+      <RemoteFlagsProvider answer={{ flags: ON, variants: {} }} reader={reader}>
+        <Flag id="inherits" />
+        <RemoteFlagsProvider answer={null}>
+          <Flag id="cut" />
+        </RemoteFlagsProvider>
+      </RemoteFlagsProvider>,
+    );
+    // The outer answer primed the browser, so both are on and nothing is read.
+    expect(view.getByTestId("inherits").textContent).toBe("true");
+    expect(view.getByTestId("cut").textContent).toBe("true");
+    // The browser forgets its answer: the request's answer stays, and the subtree under null reads again.
+    act(() => primeRemoteFlags(null));
+    expect(view.getByTestId("inherits").textContent).toBe("true");
+    expect(view.getByTestId("cut").textContent).toBe("false");
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(reader).toHaveBeenCalledOnce());
+    expect(view.getByTestId("inherits").textContent).toBe("true");
+    expect(view.getByTestId("cut").textContent).toBe("false");
+    expect(flagReads()).toBe(0);
   });
 });
 
@@ -185,5 +332,23 @@ describe("useRemoteFlag", () => {
     act(() => invalidateShopQueries());
     expect(view.getByTestId("flag").textContent).toBe("true");
     expect(flagReads()).toBe(0);
+  });
+
+  it("backs off a failed host reader even when an older snapshot already exists", async () => {
+    const start = Date.now();
+    answers.push(json({ flags: ON }));
+    await refreshRemoteFlags(start);
+    expect(flagReads()).toBe(1);
+
+    const reader = vi.fn(async () => {
+      throw new Error("503");
+    });
+    // After TTL, reader fails (2 attempts) and backoff must hold despite the older snapshot.
+    await refreshRemoteFlags(start + 61_000, reader);
+    expect(reader).toHaveBeenCalledTimes(2);
+    await refreshRemoteFlags(start + 65_000, reader);
+    expect(reader).toHaveBeenCalledTimes(2);
+    await refreshRemoteFlags(start + 72_000, reader);
+    expect(reader).toHaveBeenCalledTimes(4);
   });
 });

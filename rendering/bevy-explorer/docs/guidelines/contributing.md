@@ -51,6 +51,10 @@ understand the change in one sitting.
 
 ## Tests
 
+- When several entry points accept the same setting, share its parser and source the CLI's
+  possible values from the same definitions. For changes to enumerated options, test accepted
+  spellings, rejected values and defaults. Check that CLI help and completion metadata list the
+  same values the parser accepts.
 - Test behaviour at a boundary, not the shape of the implementation. A test that has to change
   when the code is refactored without a behaviour change is a cost, not an asset.
 - For route and service contracts, exercise the actual producers and consumers, such as the

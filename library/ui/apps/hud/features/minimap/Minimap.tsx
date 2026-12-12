@@ -50,12 +50,12 @@ import { SceneRestrictions } from './SceneRestrictions'
 import type { MapState, MinimapState, SkyboxState } from '../session/useEngineSession'
 import { SkyboxTime } from './SkyboxTime'
 import peopleIcon from '../../assets/minimap/people.png'
-import { useOptionalSession } from '../session/SessionContext'
 import type { EngineViewportRegion, MinimapStyle } from '@explorer-core/engine/protocol'
 import { hudInsetRef } from '../../lib/hudInset'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import styles from './Minimap.module.css'
 import { DclLogo, MaskIcon } from '@dcl/one-ui'
+import { pressedWith, releasePointerFocus, type PressedWith } from '../../lib/pressedWith'
 
 /** Side of the square map, before --ui-scale: the panel's inner width (--minimap-map in the module). */
 const MAP_SIZE = 240
@@ -105,6 +105,9 @@ export const Minimap = memo(function Minimap({
   const inGenesis = isGenesisSatelliteView(minimap.satelliteView)
   const [open, setOpen] = useState(() => loadOpen(inGenesis))
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // How the open menu was opened: from the keyboard, its first row takes the focus.
+  const [settingsFrom, setSettingsFrom] = useState<PressedWith>('pointer')
+  const settingsButton = useRef<HTMLButtonElement>(null)
   const [style, setStyle] = useState<MinimapStyle>(loadStyle)
   const [rotation, setRotation] = useState(loadRotation)
   const [visibleMeters, setVisibleMeters] = useState(loadZoom)
@@ -252,6 +255,17 @@ export const Minimap = memo(function Minimap({
   const canZoomIn = visibleMeters > MIN_VISIBLE_METERS
   const canZoomOut = visibleMeters < MAX_VISIBLE_METERS
 
+  // Opened from the keyboard, a focus inside the menu goes back to its button as it closes, so it does not drop to
+  // the page. Opened with the pointer, nothing keeps the focus, so the game's next Space or Enter presses nothing.
+  const settingsByKeyboard = useRef(false)
+  const closeSettings = useCallback(() => {
+    const focused = document.activeElement
+    if (settingsByKeyboard.current && focused !== settingsButton.current && settingsRef.current?.contains(focused)) {
+      settingsButton.current?.focus({ preventScroll: true })
+    }
+    setSettingsOpen(false)
+  }, [])
+
   useEffect(() => {
     if (!settingsOpen) return
     const onDown = (e: PointerEvent): void => {
@@ -260,12 +274,12 @@ export const Minimap = memo(function Minimap({
     // Capture: the map underneath opens the full-screen map on click, so this has to win.
     document.addEventListener('pointerdown', onDown, true)
     // Cancel (keyboard or gamepad) closes the menu first, through the session's layered dispatch.
-    const unregister = registerCancelLayer(() => setSettingsOpen(false))
+    const unregister = registerCancelLayer(closeSettings)
     return () => {
       document.removeEventListener('pointerdown', onDown, true)
       unregister()
     }
-  }, [settingsOpen])
+  }, [settingsOpen, closeSettings])
 
   // Every preference persists the moment it changes — the menu has no confirm step.
   const toggleOpen = useCallback(() => {
@@ -291,12 +305,12 @@ export const Minimap = memo(function Minimap({
   const inWorld = linkRealm != null && linkRealm !== DEFAULT_REALM
   const copyLink = useCallback(() => {
     if (linkRealm == null) return
-    setSettingsOpen(false)
+    closeSettings()
     const failed = (): void => showToast('Could not copy the link', { tone: 'error' })
     // no clipboard outside a secure context, or in a host that withholds it
     if (navigator.clipboard == null) return failed()
     navigator.clipboard.writeText(jumpInLink(map.x, map.y, referrer, linkRealm)).then(() => showToast('Link copied'), failed)
-  }, [linkRealm, map.x, map.y, referrer])
+  }, [linkRealm, map.x, map.y, referrer, closeSettings])
   const { teleportToPlace, setHome, clearHome } = map
   const { reloadScene } = minimap
 
@@ -354,20 +368,19 @@ export const Minimap = memo(function Minimap({
     setHome(target.realm, target.parcel)
   }, [linkRealm, map.x, map.y, setHome])
   const reload = useCallback(() => {
-    setSettingsOpen(false)
+    closeSettings()
     reloadScene()
-  }, [reloadScene])
+  }, [reloadScene, closeSettings])
   const jumpBack = useCallback(() => {
     const start = genesisStartParcel(home)
     teleportToPlace(start.x, start.y)
   }, [home, teleportToPlace])
 
-  const fetchSatelliteTile = useOptionalSession()?.fetchSatelliteTile
   const tiles = useMemo(() => {
-    if (effectiveStyle === 'satellite') return <SatelliteTiles chunks={chunks} fetchTile={fetchSatelliteTile} />
+    if (effectiveStyle === 'satellite') return <SatelliteTiles chunks={chunks} />
     if (effectiveStyle === 'parcel') return <ParcelTiles tile={parcelTile} />
     return null
-  }, [effectiveStyle, chunks, parcelTile, fetchSatelliteTile])
+  }, [effectiveStyle, chunks, parcelTile])
 
   const cameraStyle = effectiveStyle === 'imposters'
   const cutout = open && cameraStyle && cameraReady
@@ -415,11 +428,39 @@ export const Minimap = memo(function Minimap({
               />
             </button>
           )}
-          <div className={styles.settings} ref={settingsRef}>
+          <div
+            className={styles.settings}
+            ref={settingsRef}
+            // Tab or Shift+Tab out of the button or the menu closes it, so a later Cancel is not spent on it.
+            onBlur={(e) => {
+              if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setSettingsOpen(false)
+            }}
+            // Shift+Tab from the menu stops on its button and closes the menu. From a submenu it is left to the browser,
+            // which moves back to the submenu's row in the menu.
+            onKeyDown={(e) => {
+              if (!settingsOpen || e.key !== 'Tab' || !e.shiftKey || e.target === settingsButton.current) return
+              if (e.target instanceof Element && e.target.closest('[role="menu"]')?.parentElement?.closest('[role="menu"]') != null) return
+              e.preventDefault()
+              settingsButton.current?.focus({ preventScroll: true })
+              setSettingsOpen(false)
+            }}
+          >
             <button
+              ref={settingsButton}
               type="button"
               className={`${styles.iconButton} ${styles.menuButton}`}
-              onClick={() => setSettingsOpen((v) => !v)}
+              onClick={(e) => {
+                releasePointerFocus(e)
+                if (settingsOpen) return closeSettings()
+                const from = pressedWith(e)
+                settingsByKeyboard.current = from === 'keyboard'
+                setSettingsFrom(from)
+                setSettingsOpen(true)
+              }}
+              // Tab closes the menu from its button and moves on, as the chat menus do; the menu comes next in the page.
+              onKeyDown={(e) => {
+                if (settingsOpen && e.key === 'Tab' && !e.shiftKey) setSettingsOpen(false)
+              }}
               aria-label="Minimap settings"
               aria-expanded={settingsOpen}
             >
@@ -435,6 +476,7 @@ export const Minimap = memo(function Minimap({
                 home={linkRealm != null && map.canPinHome ? { on: homeHere, onSet: setHomeHere, onClear: clearHome } : undefined}
                 onCopyLink={linkRealm != null ? copyLink : undefined}
                 onReloadScene={reload}
+                focusFirst={settingsFrom === 'keyboard'}
               />
             )}
           </div>
@@ -465,6 +507,7 @@ export const Minimap = memo(function Minimap({
             className={cameraStyle ? `${styles.map} ${cameraReady ? styles.cutout : styles.covered}` : styles.map}
             onClick={map.toggle}
             aria-label="Open map"
+            data-ui-sound="map"
           >
             <div className={styles.rotor}>
               <div className={styles.layer}>

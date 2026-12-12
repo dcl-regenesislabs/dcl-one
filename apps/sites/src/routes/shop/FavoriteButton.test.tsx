@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import "@/features/shop/test-setup";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -27,14 +29,29 @@ it("saves the actual collection item and rolls a failed signed update back with 
   ]);
   setShopClient(shop.client);
   render(<MemoryRouter><StoryShell who="web3"><FavoriteButton contractAddress={BOOK.collection} itemId="7" name="Jacket" /></StoryShell></MemoryRouter>);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Save Jacket" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save Jacket" })).not.toHaveAttribute("aria-busy"));
   fireEvent.click(screen.getByRole("button", { name: "Save Jacket" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't update favorites");
   expect(screen.getByRole("button", { name: "Save Jacket" })).toHaveAttribute("aria-pressed", "false");
+  // The failed outline goes on the pill alone, never on the error beside it.
+  const wrap = screen.getByRole("alert").parentElement!;
+  expect(wrap).toHaveAttribute("data-failed");
+  expect(screen.getByRole("button", { name: "Save Jacket" }).closest(".shop-fav__pill")?.parentElement).toBe(wrap);
+  expect(screen.getByRole("alert")).not.toHaveClass("shop-fav__pill");
+  // The page's own stylesheet, applied: the orange ring lands on the pill and not on the error.
+  const sheet = document.head.appendChild(document.createElement("style"));
+  sheet.textContent = readFileSync(join(__dirname, "../../features/shop/detail/itemdetail.css"), "utf8");
+  try {
+    const pill = screen.getByRole("button", { name: "Save Jacket" }).closest(".shop-fav__pill")!;
+    expect(getComputedStyle(pill).boxShadow).toBe("0 0 0 1px var(--dcl-brand-orange)");
+    expect(getComputedStyle(screen.getByRole("alert")).boxShadow).not.toContain("--dcl-brand-orange");
+  } finally {
+    sheet.remove();
+  }
   expect(shopFavorites.getState().items).toEqual({});
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Remove Jacket from favorites" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Remove Jacket from favorites" })).not.toHaveAttribute("aria-busy"));
   expect(shopFavorites.getState().items[key]).toMatchObject({ key, isOnSale: false, priceCredits: null });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(shop.requests.filter(r => r.method === "POST").every(r => r.signed)).toBe(true);
@@ -64,7 +81,7 @@ describe("who saved an item", () => {
     vi.unstubAllGlobals();
   });
 
-  function heart(opts: { count: number; total?: number; failFirst?: boolean; placement?: "title" | "preview" }) {
+  function heart(opts: { count: number; total?: number; failFirst?: boolean }) {
     const total = opts.total ?? opts.count;
     let fail = !!opts.failFirst;
     const shop = fakeShop([
@@ -88,7 +105,7 @@ describe("who saved an item", () => {
     setShopClient(shop.client);
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter><StoryShell who="web3"><FavoriteButton contractAddress={BOOK.collection} itemId="7" name="Jacket" placement={opts.placement} /></StoryShell></MemoryRouter>
+        <MemoryRouter><StoryShell who="web3"><FavoriteButton contractAddress={BOOK.collection} itemId="7" name="Jacket" /></StoryShell></MemoryRouter>
       </QueryClientProvider>,
     );
     const reads = () => shop.requests.filter((r) => /^\/v1\/picks\/(?!stats$)[^/]+$/.test(r.url.pathname.replace(/^\/shop-api/, ""))).map((r) => [r.url.searchParams.get("limit"), r.url.searchParams.get("offset")]);
@@ -116,10 +133,10 @@ describe("who saved an item", () => {
     expect(within(dialog).queryByTestId("load-more")).toBeNull();
   });
 
-  describe.each(["title", "preview"] as const)("when opened from the %s count", (placement) => {
+  describe("when opened from the count", () => {
     it("should describe the dialog with the item name and return focus to the count on Escape", async () => {
       const user = userEvent.setup();
-      heart({ count: 1, total: 0, placement });
+      heart({ count: 1, total: 0 });
       const opener = await screen.findByRole("button", { name: /See who saved Jacket/ });
       await user.click(opener);
       const dialog = await screen.findByRole("dialog", { name: "Saved by", description: "Jacket" });
@@ -131,10 +148,13 @@ describe("who saved an item", () => {
     });
   });
 
-  it("keeps a zero count inside the heart: it saves, as before, and opens nothing", async () => {
+  it("keeps a zero count as plain text beside the heart (a press on it reaches the heart) and opens nothing", async () => {
     heart({ count: 0 });
     expect(await screen.findByTestId("fav-count")).toHaveTextContent("0");
-    expect(screen.getByTestId("fav-count").closest("button")).toBe(screen.getByRole("button", { name: "Save Jacket" }));
+    expect(screen.getByTestId("fav-count").closest("button")).toBeNull();
+    // The plain count is hidden from assistive technology; the heart names it.
+    expect(screen.getByTestId("fav-count")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByRole("button", { name: "Save Jacket. Saved by 0 people" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /See who saved/ })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });

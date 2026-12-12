@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Chat } from '../../features/chat/Chat'
 import { SettingsPanel } from '../../features/settings/SettingsPanel'
@@ -35,8 +35,8 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-// The auto-translate switch of the open conversation menu.
-const autoTranslateSwitch = (): HTMLElement => within(screen.getByRole('menuitemcheckbox', { name: /Auto-Translate/ })).getByRole('switch')
+// The auto-translate row of the open conversation menu: the row is the switch.
+const autoTranslateSwitch = (): HTMLElement => screen.getByRole('menuitemcheckbox', { name: /Auto-Translate/ })
 
 describe('translation languages', () => {
   it('matches browser tags to the server languages', () => {
@@ -177,7 +177,8 @@ describe('chat translation', () => {
     renderChat([line({ sender: '0xME', id: 1 }), line({ sender: '', messageId: '', id: 2 })])
     await act(async () => {})
     expect(requests).toHaveLength(0)
-    expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
+    // by hand: a system line has the one-click icon, your own message only its menu's row
+    expect(screen.getAllByRole('button', { name: 'Translate' })).toHaveLength(1)
   })
 
   it('auto-translation is off by default; a line is translated by hand from its button', async () => {
@@ -276,6 +277,120 @@ describe('chat translation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Translate' }))
     expect(await screen.findByRole('button', { name: "Couldn't translate · Retry" })).toBeInTheDocument()
     expect(screen.getByText('hola')).toBeInTheDocument()
+  })
+})
+
+describe('message options', () => {
+  // jsdom has no clipboard: a test defines one, and it goes with the test
+  const stubClipboard = (): ReturnType<typeof vi.fn> => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    return writeText
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+  const rows = (): (string | null)[] => screen.getAllByRole('menuitem').map((r) => r.textContent)
+
+  it('every message has the options, others\', your own and system lines alike: Copy, then Translate', async () => {
+    renderChat([line({}), line({ sender: '0xME', id: 2, messageId: '0xme:1' }), line({ sender: '', messageId: '', id: 3 })])
+    const options = screen.getAllByRole('button', { name: 'Message options' })
+    expect(options).toHaveLength(3)
+    for (const dots of options) {
+      await userEvent.click(dots)
+      expect(dots).toHaveAttribute('aria-expanded', 'true')
+      expect(rows()).toEqual(['Copy', 'Translate'])
+      await userEvent.click(dots)
+      expect(screen.queryByRole('menu')).toBeNull()
+    }
+  })
+
+  it('Copy takes the words the bubble shows and closes the menu', async () => {
+    mockServer(es({ hola: 'hello' }))
+    const writeText = stubClipboard()
+    renderChat([line({})])
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Copy' }))
+    expect(writeText).toHaveBeenLastCalledWith('hola')
+    expect(screen.queryByRole('menu')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Translate' }))
+    expect(await screen.findByText('hello')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Copy' }))
+    expect(writeText).toHaveBeenLastCalledWith('hello')
+  })
+
+  it('Copy without a clipboard closes the menu and does nothing else', async () => {
+    renderChat([line({})])
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Copy' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('Translate turns to See Original once translated, and back', async () => {
+    const { requests } = mockServer(es({ hola: 'hello' }))
+    renderChat([line({})])
+    const dots = screen.getByRole('button', { name: 'Message options' })
+    await userEvent.click(dots)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Translate' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(await screen.findByText('hello')).toBeInTheDocument()
+    await userEvent.click(dots)
+    expect(rows()).toEqual(['Copy', 'See Original'])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'See Original' }))
+    expect(screen.getByText('hola')).toBeInTheDocument()
+    await userEvent.click(dots)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Translate' }))
+    expect(screen.getByText('hello')).toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+  })
+
+  it('your own message is translated from its menu', async () => {
+    mockServer(es({ hola: 'hello' }))
+    renderChat([line({ sender: '0xME', messageId: '0xme:1' })])
+    expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Translate' }))
+    expect(await screen.findByText('hello')).toBeInTheDocument()
+  })
+
+  it('a message with nothing to translate has Copy alone, and no icon', async () => {
+    renderChat([line({ message: '👍 123' })])
+    expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    expect(rows()).toEqual(['Copy'])
+  })
+
+  it('system lines of the same millisecond keep a translation each', async () => {
+    mockServer(es({ hola: 'hello', adios: 'bye' }))
+    renderChat([line({ sender: '', messageId: '', id: 1 }), line({ sender: '', messageId: '', id: 2, message: 'adios' })])
+    await userEvent.click(screen.getAllByRole('button', { name: 'Message options' })[0])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Translate' }))
+    expect(await screen.findByText('hello')).toBeInTheDocument()
+    expect(screen.getByText('adios')).toBeInTheDocument()
+  })
+
+  it('opened from the keyboard, the focus goes to Copy and comes back to the dots', async () => {
+    stubClipboard()
+    renderChat([line({})])
+    const dots = screen.getByRole('button', { name: 'Message options' })
+    act(() => dots.focus())
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('menuitem', { name: 'Copy' })).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'Translate' })).toHaveFocus()
+    await userEvent.keyboard('{ArrowUp}{Enter}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(dots).toHaveFocus()
+  })
+
+  it('a press outside closes the menu', async () => {
+    renderChat([line({})])
+    await userEvent.click(screen.getByRole('button', { name: 'Message options' }))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    await userEvent.click(screen.getByText('hola'))
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })
 

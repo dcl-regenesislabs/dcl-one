@@ -128,6 +128,7 @@ pub mod rentals;
 pub mod royalty_notices;
 pub mod sale_fold;
 pub(crate) mod sale_history;
+pub use chain_walk::FAMILIES as CHAIN_WALK_METRICS;
 pub use sale_history::FAMILIES as SALES_REPAIR_METRICS;
 pub use trade_listing::FAMILIES as TRADE_LISTING_METRICS;
 pub mod sale_notices;
@@ -1269,7 +1270,8 @@ async fn lambdas_status(
     }))
 }
 
-/// The routes this module serves, with lamb2's CORS and the gateway's 404
+/// The routes this module serves, with lamb2's CORS on `/lambdas/`,
+/// `/explorer/`, `/outfits/` and `/lamb2/status` and the gateway's 404
 /// under `/lambdas/` ([`lambdas_http`]), the NUL guard and the request
 /// timeout: `main.rs` merges it into the content router, whose layers cover
 /// only the routes it built itself.

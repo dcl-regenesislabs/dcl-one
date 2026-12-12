@@ -1,12 +1,8 @@
-use crate::jsjson::{self, JsValue, array_index, ordered_entries};
+use crate::jsjson::{self, JsValue, array_index};
 use anyhow::{Result, bail};
 use base64::Engine;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
-
-fn get_set<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
-    value.get(key).filter(|v| !matches!(v, JsValue::Null))
-}
 
 fn truthy(value: &JsValue) -> bool {
     match value {
@@ -29,28 +25,44 @@ fn obj(entries: Vec<(&str, JsValue)>) -> JsValue {
 
 /// `JSON.stringify` with full JS number formatting (`NaN`, `1e+21`, ...).
 pub fn write_json(value: &JsValue, out: &mut String) {
-    jsjson::write_with(value, out, &|n| Ok(js_number_string(n))).expect("infallible");
+    jsjson::write_with(value, out, &write_js_number).expect("infallible");
 }
 
-fn js_number_string(x: f64) -> String {
+fn write_js_number(x: f64, out: &mut String) -> Result<()> {
+    use std::fmt::Write as _;
     if x.is_nan() {
-        return "NaN".into();
+        out.push_str("NaN");
+        return Ok(());
     }
     if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.into();
+        out.push_str(if x > 0.0 { "Infinity" } else { "-Infinity" });
+        return Ok(());
     }
     if x == 0.0 {
-        return "0".into();
+        out.push('0');
+        return Ok(());
     }
     let mag = x.abs();
     if (1e-6..1e21).contains(&mag) {
-        return format!("{x}");
+        let _ = write!(out, "{x}");
+        return Ok(());
     }
     let exp = format!("{x:e}");
     match exp.find('e') {
-        Some(p) if !exp[p + 1..].starts_with('-') => format!("{}e+{}", &exp[..p], &exp[p + 1..]),
-        _ => exp,
+        Some(p) if !exp[p + 1..].starts_with('-') => {
+            out.push_str(&exp[..p]);
+            out.push_str("e+");
+            out.push_str(&exp[p + 1..]);
+        }
+        _ => out.push_str(&exp),
     }
+    Ok(())
+}
+
+fn js_number_string(x: f64) -> String {
+    let mut out = String::new();
+    write_js_number(x, &mut out).expect("infallible");
+    out
 }
 
 fn js_string(value: &JsValue) -> String {
@@ -199,33 +211,55 @@ fn canonical_base64(input: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn normalize_data_entry(value: &JsValue) -> Result<JsValue> {
-    if matches!(value, JsValue::Null) {
-        bail!("data entry is null");
+fn take_field(entries: &mut Vec<(String, JsValue)>, key: &str) -> Option<JsValue> {
+    let pos = entries.iter().position(|(k, _)| k == key)?;
+    let (_, val) = entries.swap_remove(pos);
+    Some(val)
+}
+
+fn normalize_data_entry_owned(value: JsValue) -> Result<JsValue> {
+    match value {
+        JsValue::Null => bail!("data entry is null"),
+        JsValue::Object(mut fields) => {
+            if let Some(json) = take_field(&mut fields, "json")
+                && !matches!(json, JsValue::Null)
+            {
+                return Ok(obj(vec![("json", json)]));
+            }
+            if let Some(binary) = take_field(&mut fields, "binary")
+                && !matches!(binary, JsValue::Null)
+            {
+                let JsValue::String(b64) = binary else {
+                    bail!("data entry binary is not a base64 string");
+                };
+                return Ok(obj(vec![(
+                    "binary",
+                    JsValue::String(canonical_base64(&b64)),
+                )]));
+            }
+            Ok(obj(Vec::new()))
+        }
+        _ => Ok(obj(Vec::new())),
     }
-    if let Some(json) = get_set(value, "json") {
-        return Ok(obj(vec![("json", json.clone())]));
-    }
-    if let Some(binary) = get_set(value, "binary") {
-        let JsValue::String(b64) = binary else {
-            bail!("data entry binary is not a base64 string");
-        };
-        return Ok(obj(vec![(
-            "binary",
-            JsValue::String(canonical_base64(b64)),
-        )]));
-    }
-    Ok(obj(Vec::new()))
 }
 
 /// Entity keys are re-spelled through `Number` → `String`, so `"512"`, `"5.12e2"`
 /// and `" 512 "` all land on the index 512; non-index survivors keep insertion order.
-fn normalize_data(pairs: &[(String, &JsValue)]) -> Result<JsValue> {
+fn normalize_data_owned(pairs: Vec<(String, JsValue)>) -> Result<JsValue> {
     let mut indexed: BTreeMap<u32, JsValue> = BTreeMap::new();
+    let mut deferred: Vec<(String, JsValue)> = Vec::new();
+    for (key, value) in pairs {
+        if let Some(n) = array_index(&key) {
+            let entry = normalize_data_entry_owned(value)?;
+            indexed.insert(n, entry);
+        } else {
+            deferred.push((key, value));
+        }
+    }
     let mut plain: Vec<(String, JsValue)> = Vec::new();
-    for (key, value) in ordered_entries(pairs) {
-        let entry = normalize_data_entry(value)?;
-        let out_key = js_number_string(js_parse_number(key));
+    for (key, value) in deferred {
+        let entry = normalize_data_entry_owned(value)?;
+        let out_key = js_number_string(js_parse_number(&key));
         match array_index(&out_key) {
             Some(n) => {
                 indexed.insert(n, entry);
@@ -233,57 +267,80 @@ fn normalize_data(pairs: &[(String, &JsValue)]) -> Result<JsValue> {
             None => jsjson::set(&mut plain, out_key, entry),
         }
     }
-    let mut entries: Vec<(String, JsValue)> = indexed
-        .into_iter()
-        .map(|(n, e)| (n.to_string(), e))
-        .collect();
+    let mut entries: Vec<(String, JsValue)> = Vec::with_capacity(indexed.len() + plain.len());
+    for (n, e) in indexed {
+        entries.push((n.to_string(), e));
+    }
     entries.extend(plain);
     Ok(JsValue::Object(entries))
 }
 
-fn normalize_component(component: &JsValue) -> Result<JsValue> {
-    if matches!(component, JsValue::Null) {
-        bail!("component is null");
+fn normalize_component_owned(component: JsValue) -> Result<JsValue> {
+    match component {
+        JsValue::Null => bail!("component is null"),
+        JsValue::Object(mut fields) => {
+            let name = match take_field(&mut fields, "name") {
+                Some(JsValue::String(s)) => s,
+                Some(JsValue::Null) | None => String::new(),
+                Some(other) => js_string(&other),
+            };
+            let schema =
+                take_field(&mut fields, "jsonSchema").filter(|v| !matches!(v, JsValue::Null));
+            let pairs = match take_field(&mut fields, "data") {
+                Some(JsValue::Object(entries)) => entries,
+                Some(JsValue::Array(items)) => items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, v)| (i.to_string(), v))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut entries = Vec::with_capacity(3);
+            entries.push(("name", JsValue::String(name)));
+            if let Some(schema) = schema {
+                entries.push(("jsonSchema", schema));
+            }
+            entries.push(("data", normalize_data_owned(pairs)?));
+            Ok(obj(entries))
+        }
+        _ => Ok(obj(vec![
+            ("name", JsValue::String(String::new())),
+            ("data", JsValue::Object(Vec::new())),
+        ])),
     }
-    let name = get_set(component, "name").map_or_else(String::new, js_string);
-    let pairs: Vec<(String, &JsValue)> = match component.get("data") {
-        Some(JsValue::Object(entries)) => entries.iter().map(|(k, v)| (k.clone(), v)).collect(),
-        Some(JsValue::Array(items)) => items
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (i.to_string(), v))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let mut entries = vec![("name", JsValue::String(name))];
-    if let Some(schema) = get_set(component, "jsonSchema") {
-        entries.push(("jsonSchema", schema.clone()));
-    }
-    entries.push(("data", normalize_data(&pairs)?));
-    Ok(obj(entries))
 }
 
-fn normalize_definition(root: &JsValue) -> Result<JsValue> {
-    if matches!(root, JsValue::Null) {
-        bail!("composite root is null");
+fn normalize_definition_owned(root: JsValue) -> Result<JsValue> {
+    match root {
+        JsValue::Null => bail!("composite root is null"),
+        JsValue::Object(mut fields) => {
+            let version = js_math_round(
+                take_field(&mut fields, "version")
+                    .filter(|v| !matches!(v, JsValue::Null))
+                    .map_or(0.0, |v| js_number(&v)),
+            );
+            let version_value = if version.is_finite() {
+                JsValue::Number(version)
+            } else {
+                JsValue::Null
+            };
+            let components = match take_field(&mut fields, "components") {
+                Some(JsValue::Array(items)) => items
+                    .into_iter()
+                    .map(normalize_component_owned)
+                    .collect::<Result<Vec<_>>>()?,
+                _ => Vec::new(),
+            };
+            Ok(obj(vec![
+                ("version", version_value),
+                ("components", JsValue::Array(components)),
+            ]))
+        }
+        _ => Ok(obj(vec![
+            ("version", JsValue::Number(0.0)),
+            ("components", JsValue::Array(Vec::new())),
+        ])),
     }
-    let version = js_math_round(get_set(root, "version").map_or(0.0, js_number));
-    let version_value = if version.is_finite() {
-        JsValue::Number(version)
-    } else {
-        JsValue::Null
-    };
-    let components = match root.get("components") {
-        Some(JsValue::Array(items)) => items
-            .iter()
-            .map(normalize_component)
-            .collect::<Result<Vec<_>>>()?,
-        _ => Vec::new(),
-    };
-    Ok(obj(vec![
-        ("version", version_value),
-        ("components", JsValue::Array(components)),
-    ]))
 }
 
 fn static_core_table() -> &'static HashSet<String> {
@@ -329,10 +386,15 @@ impl CompositeNormalizer {
         Self { defined }
     }
 
-    pub fn normalize(&mut self, raw: &str) -> Result<String> {
-        let normalized = normalize_definition(&jsjson::parse(raw)?)?;
+    pub fn normalize_value(&mut self, raw: &str) -> Result<JsValue> {
+        let normalized = normalize_definition_owned(jsjson::parse(raw)?)?;
         self.check_instanceable(&normalized)?;
-        let mut out = String::new();
+        Ok(normalized)
+    }
+
+    pub fn normalize(&mut self, raw: &str) -> Result<String> {
+        let normalized = self.normalize_value(raw)?;
+        let mut out = String::with_capacity(raw.len());
         write_json(&normalized, &mut out);
         Ok(out)
     }
@@ -418,8 +480,8 @@ mod tests {
 
     fn normalize_text(input: &str) -> String {
         let parsed = jsjson::parse(input).expect("parse");
-        let normalized = normalize_definition(&parsed).expect("normalize");
-        let mut out = String::new();
+        let normalized = normalize_definition_owned(parsed).expect("normalize");
+        let mut out = String::with_capacity(input.len());
         write_json(&normalized, &mut out);
         out
     }

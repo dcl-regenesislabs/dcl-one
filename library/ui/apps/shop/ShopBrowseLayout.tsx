@@ -5,8 +5,7 @@ import { useEffect, type CSSProperties, type ReactNode } from 'react'
 
 import { t } from '../../../shop/discovery/intl'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
-import { Modal } from '../../components/Modal/Modal'
-import { Button } from '../../components/Button/Button'
+import { ShopFiltersSheet } from '../../components/ShopFilters/ShopFilters'
 import styles from './ShopBrowseLayout.module.css'
 
 export function ShopBrowseLayout({
@@ -52,22 +51,17 @@ export function ShopBrowseLayout({
       <div data-shop-browse="sidebar-column" className={styles.col}>
         {sidebarTop}
         {mobile || open ? (
-          <Modal
-            layout="sheet"
+          <ShopFiltersSheet
             open={open}
             title={t('assets.filters')}
             closeLabel={t('assets.closeFilters')}
+            actionLabel={t('assets.showItems')}
             onClose={onClose}
             data-open={open || undefined}
             data-testid="browse-sidebar"
-            actions={
-              <Button className={styles.showItems} onClick={onClose}>
-                {t('assets.showItems')}
-              </Button>
-            }
           >
             {sidebar}
-          </Modal>
+          </ShopFiltersSheet>
         ) : (
           <aside
             className={styles.sidebar}

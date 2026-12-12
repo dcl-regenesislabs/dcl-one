@@ -1868,7 +1868,8 @@ struct Reclaimed {
 /// are written before its blobs, so a staged blob it claims is kept (an expired one's too, until its own
 /// cleanup); one it found stored may go between its existence check and its
 /// receipt, and its completing batch's re-check reports it missing again.
-/// An upload a blob of which could not be unlinked keeps its row, and a
+/// An upload a blob of which could not be unlinked keeps its row, so does one
+/// with a blob the store lock's hold did not reach ([`gc::hold_spent`]), and a
 /// busy store lock ([`gc::GcError::LockTimeout`]) or a failed reference read
 /// keeps every row: the next run retries them, as upstream releases the
 /// accounting only once every unlink succeeded. An upload whose entity a
@@ -1937,23 +1938,47 @@ async fn reclaim_uploads(
     keys.sort();
     keys.dedup();
     let pins = gc::Pins::new(storage, &limits.global_scenes_urn);
-    let not_unlinked = gc::unlink_orphans_on(&mut lock, pins, &keys, &scan).await?;
+    let unlinked = gc::unlink_orphans_on(&mut lock, pins, &keys, &scan).await?;
     let broken: HashSet<&String> = written
         .iter()
-        .filter(|(id, k)| gone.contains(id) && not_unlinked.contains(k))
+        .filter(|(id, k)| gone.contains(id) && unlinked.failed.contains(k))
         .map(|(id, _)| id)
         .collect();
-    if !broken.is_empty() {
+    // A key the hold did not reach keeps its uploads for the next run.
+    let unsettled: HashSet<&String> = written
+        .iter()
+        .filter(|(id, k)| gone.contains(id) && unlinked.unsettled.contains(k))
+        .map(|(id, _)| id)
+        .filter(|id| !broken.contains(id))
+        .collect();
+    if !broken.is_empty() || !unsettled.is_empty() {
         // Those keep their rows; the others go.
         sqlx::query("ROLLBACK TO SAVEPOINT reclaim")
             .execute(&mut *lock)
             .await?;
-        let kept: Vec<&String> = gone.iter().filter(|id| !broken.contains(id)).collect();
+        let kept: Vec<&String> = gone
+            .iter()
+            .filter(|id| !broken.contains(id) && !unsettled.contains(id))
+            .collect();
         delete(kept).fetch_all(&mut *lock).await?;
+        // The keys this hold settled are done: the next run starts from the ones it did not reach.
+        let settled: Vec<&String> = keys
+            .iter()
+            .filter(|k| !unlinked.unsettled.contains(*k) && !unlinked.failed.contains(*k))
+            .collect();
+        let left: Vec<&String> = broken.iter().chain(&unsettled).copied().collect();
+        sqlx::query(
+            "UPDATE content.pending_deployment_files SET written = false
+             WHERE entity_id = ANY($1) AND hash = ANY($2)",
+        )
+        .bind(left)
+        .bind(settled)
+        .execute(&mut *lock)
+        .await?;
     }
     lock.commit().await?;
     Ok(Reclaimed {
-        removed: gone.len() - broken.len(),
+        removed: gone.len() - broken.len() - unsettled.len(),
         failed: broken.len(),
     })
 }
@@ -2078,8 +2103,8 @@ async fn reclaim_expired(
                         crate::series::partial_cleanup_failures("storage", done.failed);
                     }
                 }
-                // Deploys kept the store lock busy: waiting again would queue them behind
-                // another exclusive request, so the run stops and the next one retries.
+                // Deploys kept the store lock busy past the wait: the run stops and the next
+                // one retries, the expired uploads' quotas taken until then.
                 Err(gc::GcError::LockTimeout) => {
                     tracing::info!(
                         uploads = held,

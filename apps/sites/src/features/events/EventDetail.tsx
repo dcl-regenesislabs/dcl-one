@@ -60,6 +60,7 @@ export function EventDetail({
   jumpIn,
   reminder,
   profiles,
+  mobileNavigation,
   onClose,
 }: {
   profiles: CreatorProfiles;
@@ -70,6 +71,7 @@ export function EventDetail({
   pageOrigin: string;
   jumpIn: (target: Target) => JumpIn;
   reminder?: Reminder;
+  mobileNavigation?: boolean;
   onClose: () => void;
 }) {
   const { locale, text } = useEventsCopy();
@@ -97,6 +99,7 @@ export function EventDetail({
   };
   return (
     <EventDetailModal
+      mobileNavigation={mobileNavigation}
       title={event.name ?? text("Untitled event")}
       image={eventImage(event.image, pageOrigin)}
       live={event.live}

@@ -14,7 +14,7 @@ use bevy::{
     pbr::NotShadowCaster,
     platform::collections::HashMap,
     prelude::*,
-    render::primitives::Aabb,
+    render::{primitives::Aabb, view::DynamicSkinnedMeshBounds},
 };
 use common::{structs::AppConfig, util::AsH160};
 use comms::profile::{ProfileCache, ProfileManager};
@@ -1148,15 +1148,25 @@ fn update_bias(
     mut materials: ResMut<Assets<SceneMaterial>>,
     query: Query<
         (&Aabb, &MeshMaterial3d<SceneMaterial>),
-        Or<(Changed<MeshMaterial3d<SceneMaterial>>, Changed<Aabb>)>,
+        Or<(
+            Changed<MeshMaterial3d<SceneMaterial>>,
+            // a box rebuilt from the mesh's joints changes every frame: its bias stays as it was
+            // first set
+            (Changed<Aabb>, Without<DynamicSkinnedMeshBounds>),
+        )>,
     >,
 ) {
     for (aabb, h_material) in query.iter() {
-        if let Some(material) = materials.get_mut(h_material) {
-            if material.base.alpha_mode == AlphaMode::Blend {
-                // add a bias based on the aabb size, to force an explicit transparent order which is
-                // hopefully correct, but should be better than nothing even if not always perfect
-                material.base.depth_bias = aabb.half_extents.length() * 1e-5;
+        // add a bias based on the aabb size, to force an explicit transparent order which is
+        // hopefully correct, but should be better than nothing even if not always perfect
+        let bias = aabb.half_extents.length() * 1e-5;
+        // read first: `get_mut` marks the material changed, which prepares it again
+        let stale = materials.get(h_material).is_some_and(|material| {
+            material.base.alpha_mode == AlphaMode::Blend && material.base.depth_bias != bias
+        });
+        if stale {
+            if let Some(material) = materials.get_mut(h_material) {
+                material.base.depth_bias = bias;
             }
         }
     }

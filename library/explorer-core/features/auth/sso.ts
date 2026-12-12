@@ -244,12 +244,23 @@ export function isLoginMethod(value: unknown): value is LoginMethod {
   return typeof value === 'string' && (LOGIN_METHODS as readonly string[]).includes(value)
 }
 
+function inviteReferrer(url: string): string | null {
+  try {
+    const referrer = new URL(url, location.href).searchParams.get('referrer')
+    return referrer != null && /^0x[a-fA-F0-9]{40}$/.test(referrer) ? referrer.toLowerCase() : null
+  } catch {
+    return null
+  }
+}
+
 // Same-origin auth site. Redirecting here keeps us on decentraland.org/.zone/.today so the
 // identity it writes lands in this origin's localStorage.
 export function authLoginUrl(redirectTo: string = location.href, attribution = attributionParams(), loginMethod?: LoginMethod): string {
   const campaign = attribution.map(([name, value]) => `&${name}=${encodeURIComponent(value)}`).join('')
   const method = loginMethod != null ? `&loginMethod=${loginMethod}` : ''
-  return `/auth/login?redirectTo=${encodeURIComponent(redirectTo)}${method}${campaign}`
+  const referrer = inviteReferrer(redirectTo)
+  const invite = referrer != null ? `&referrer=${referrer}` : ''
+  return `/auth/login?redirectTo=${encodeURIComponent(redirectTo)}${method}${invite}${campaign}`
 }
 
 /** `url` marked as the auth site's return, so the page it lands on knows the sign-in just happened

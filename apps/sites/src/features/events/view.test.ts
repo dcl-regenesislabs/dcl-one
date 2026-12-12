@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Event } from "@/data/lib/catalyst/places/events";
 
@@ -82,6 +82,26 @@ describe("bucketByDay", () => {
           next_finish_at: "2099-06-01T14:00:00Z",
         }),
       ];
+    });
+
+    describe("and the event carries a year of hourly dates", () => {
+      afterEach(() => vi.restoreAllMocks());
+
+      it("should format only the dates around the visible days, with one formatter", () => {
+        const hourly = Array.from({ length: 1000 }, (_, i) => new Date(Date.parse("2099-06-01T00:00:00Z") + i * 3_600_000).toISOString());
+        const Real = Intl.DateTimeFormat;
+        let formatted = 0;
+        // A zone no other test formats in, so the formatter is built here.
+        const make = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (...args: ConstructorParameters<typeof Real>) {
+          const real = new Real(...args);
+          return { format: (instant?: Date | number) => (formatted++, real.format(instant)) } as Intl.DateTimeFormat;
+        } as unknown as typeof Real);
+        const buckets = bucketByDay([eventRecord({ id: "hourly", recurrent: true, recurrent_dates: hourly })], days, NOW, "Pacific/Kiritimati");
+        expect(buckets.flat().length).toBeGreaterThan(0);
+        // Five days of hours at most (the three days and a day either side), not the thousand.
+        expect(formatted).toBeLessThanOrEqual(5 * 24);
+        expect(make).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("should place each occurrence in its own day, in start order", () => {

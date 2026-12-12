@@ -117,6 +117,26 @@ def main():
         api_url, sites_url = 'http://api:5210', 'http://sites:5212'
         wait_until(lambda: get(api_url + '/health'), 'API HTTP readiness')
         wait_until(lambda: get(sites_url + '/'), 'Sites HTTP readiness')
+        # The API and Sites ship one canonical error document. Use HTTP directly
+        # so the test can send the navigation metadata a browser gives nginx.
+        page = get(sites_url + '/errors/404.html')
+        assert page and page['bytes'] > 0, 'Sites must ship its generated error page'
+        delivered = docker('exec', sites, 'node', '-e', """
+            const {createHash} = require('node:crypto');
+            require('node:http').get(process.argv[1], {signal: AbortSignal.timeout(30000), headers: {
+                'X-Dcl-Site-Error-Document': '1', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'
+            }}, r => {
+                const hash = createHash('sha256');
+                r.on('data', data => hash.update(data));
+                r.on('end', () => console.log(JSON.stringify({status: r.statusCode, headers: r.headers,
+                    sha256: hash.digest('hex')})));
+            });
+        """, api_url + '/image-smoke-missing-page')
+        document = json.loads(delivered.stdout)
+        assert document['status'] == 404, 'The error document must retain HTTP 404'
+        assert document['headers'].get('content-type', '').split(';')[0] == 'text/html', 'Expected an HTML error document'
+        assert 'x-accel-redirect' not in document['headers'], 'An error document must be an ordinary HTTP response'
+        assert document['sha256'] == page['sha256'], 'APIs and Sites must ship identical error documents'
         assert get(api_url + '/places/api/places?limit=1'), 'Places must read the database'
         if args.revision:
             status = get(api_url + '/content/status', body=True)

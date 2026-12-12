@@ -10,7 +10,7 @@ import {
   type CollectiblesState,
   AssetCard,
   NameActions,
-  EmptyMessage,
+  EmptyState,
   BackpackUpperBody,
   GeneralGrid,
   GeneralMapPin,
@@ -106,12 +106,14 @@ export function ProfileAssetsScreen({ profile, own, tabs, onTab }: ProfileAssets
             kind: "empty",
             label: "No assets yet",
             children: (
-              <EmptyMessage
-                icon={<BackpackUpperBody size={56} />}
+              <EmptyState
+                size="lg"
+                iconWash
+                icon={<BackpackUpperBody size={48} />}
                 title="No assets yet"
                 subtitle="Go to the Shop and start creating your unique look"
-                action={
-                  <Button href={SHOP_HREF} onClick={routerClick(SHOP_HREF)} size="md">
+                actions={
+                  <Button href={SHOP_HREF} onClick={routerClick(SHOP_HREF)} size="lg">
                     Go to the Shop
                   </Button>
                 }

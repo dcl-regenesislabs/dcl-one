@@ -115,6 +115,36 @@ jobs:
           strip target/${{ matrix.target }}/release/headless target/${{ matrix.target }}/release/dcl_deno_ipc
           strip ../../../apps/bevy-explorer/dist/headless/${{ matrix.target }}/headless \
             ../../../apps/bevy-explorer/dist/headless/${{ matrix.target }}/dcl_deno_ipc
+      - name: Verify the ARM64 scene host in its runtime image
+        if: matrix.platform == 'linux-arm64'
+        working-directory: apps/bevy-explorer
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          image="bevy-headless-arm64:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          probe="scene-probe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          engine="scene-engine-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker logs "$engine" 2>&1 || true; docker rm -f "$engine" "$probe" >/dev/null 2>&1 || true' EXIT
+          cp dist/headless/"$TARGET"/{headless,dcl_deno_ipc,LICENSE} dist/headless/
+          docker build --build-arg "VCS_REF=$GITHUB_SHA" -f Dockerfile.headless -t "$image" .
+          test "$(docker image inspect "$image" --format '{{.Architecture}}')" = arm64
+          # Match the scene pod's UID and writable mounts. Keep Docker's default seccomp profile.
+          flags=(--user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges
+            --network none --tmpfs /data:rw,nosuid,nodev,noexec,uid=65532,gid=65532,size=1g
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m)
+          timeout 90 docker run --name "$probe" --init "${flags[@]}" --entrypoint /usr/local/bin/dcl_deno_ipc \
+            "$image" --sandbox-self-test --require | tee scene-probe.json
+          jq -e '.holds and .ubuntuCaBundleReadable and .status.seccomp and .status.noNewPrivs' scene-probe.json
+          # Keep stdin open as the supervisor does. The engine's timeout ends this network-isolated boot.
+          docker run --name "$engine" -di "${flags[@]}" "$image" --orchestrated \
+            --scene-host-sandbox require --realm http://127.0.0.1:1 --timeout 20
+          test "$(timeout 90 docker wait "$engine")" = 0
+          docker logs "$engine" | sed -n 's/^@bevy-ctl //p' | jq -se '
+            any(.[]; .type == "starting" and .sceneHostSandbox.mode == "require") and
+            any(.[]; .type == "scene-host-sandbox" and .mode == "require" and .seccomp and .noNewPrivs and
+                (.landlock == "fullyEnforced" or .landlock == "partiallyEnforced"))'
       - name: Smoke test
         if: matrix.platform != 'macos-amd64'
         shell: bash

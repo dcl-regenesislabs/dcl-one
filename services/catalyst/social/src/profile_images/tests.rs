@@ -123,6 +123,21 @@ async fn get_image(
     (status, ct, retry_after, bytes)
 }
 
+/// The status and `Cache-Control` of an image request.
+async fn cache_control(app: &Router, path: &str) -> (StatusCode, Option<String>) {
+    let resp = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cc = resp
+        .headers()
+        .get("cache-control")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    (resp.status(), cc)
+}
+
 /// A profile deployment with the given content files; returns its id.
 async fn seed_profile(pool: &PgPool, entity: &str, files: &[(&str, &str)]) -> i32 {
     let id: i32 = sqlx::query_scalar(
@@ -240,11 +255,17 @@ async fn snapshots_are_served_from_the_profile_entity_content_files() {
         StatusCode::NOT_FOUND,
         "the file is listed (any case) but the blob is absent"
     );
-    let (status, _, _, _) = get_image(&app, &format!("/entities/{}/face.png", fake_cid())).await;
+    let (status, cc) = cache_control(&app, &format!("/entities/{}/face.png", fake_cid())).await;
     assert_eq!(
-        status,
-        StatusCode::NOT_FOUND,
-        "an entity this node does not hold"
+        (status, cc.as_deref()),
+        (StatusCode::NOT_FOUND, Some("no-store")),
+        "an entity this node does not hold, perhaps not yet: no cache may keep that answer"
+    );
+    let (status, cc) = cache_control(&app, &format!("/entities/{entity}/face.png")).await;
+    assert_eq!(
+        (status, cc.as_deref()),
+        (StatusCode::OK, Some("public, max-age=86400")),
+        "an image keeps its day"
     );
 
     // A blob the store holds under another entity type is not a profile image.
@@ -265,8 +286,27 @@ async fn snapshots_are_served_from_the_profile_entity_content_files() {
         .execute(&pool)
         .await
         .unwrap();
-    let (status, _, _, _) = get_image(&app, &format!("/entities/{scene}/face.png")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, cc) = cache_control(&app, &format!("/entities/{scene}/face.png")).await;
+    assert_eq!(
+        (status, cc.as_deref()),
+        (StatusCode::NOT_FOUND, Some("no-store"))
+    );
+
+    // A withheld entity answers as one with no image, and no cache keeps that
+    // either: releasing it takes effect at once.
+    store.denylist().add(&entity);
+    let (status, cc) = cache_control(&app, &format!("/entities/{entity}/face.png")).await;
+    assert_eq!(
+        (status, cc.as_deref()),
+        (StatusCode::NOT_FOUND, Some("no-store"))
+    );
+    let (_, _, _, withheld) = get_image(&app, &format!("/entities/{entity}/body.png")).await;
+    let (_, _, _, missing) = get_image(&app, &format!("/entities/{bare}/body.png")).await;
+    assert_eq!(
+        withheld, missing,
+        "a withheld entity reads as one without an image"
+    );
+    store.denylist().remove(&entity);
 
     for id in [id, bare_id, missing_id, scene_id] {
         unseed(&pool, id).await;
@@ -282,8 +322,11 @@ async fn an_unreadable_store_answers_503_not_404() {
         scratch.storage("down").await,
         Settings::for_tests(scratch.temp("down-cache")),
     );
-    let (status, _, _, _) = get_image(&app, &format!("/entities/{}/face.png", fake_cid())).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, cc) = cache_control(&app, &format!("/entities/{}/face.png", fake_cid())).await;
+    assert_eq!(
+        (status, cc.as_deref()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("no-store"))
+    );
 }
 
 async fn spawn_origin(handler: axum::routing::MethodRouter) -> std::net::SocketAddr {

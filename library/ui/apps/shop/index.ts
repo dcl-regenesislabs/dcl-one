@@ -20,6 +20,12 @@ export {
   type ShopBuyManaOutcome,
   type ShopBuyManaStep
 } from './ShopBuyManaDialog'
+export {
+  SHOP_MANA_ON_ITS_WAY,
+  ShopManaNotice,
+  shopManaNoticeActionClass,
+  type ShopManaNoticeProps
+} from './ShopManaNotice'
 export { ShopCatalogueFilters, type ShopCatalogueFiltersProps } from './ShopCatalogueFilters'
 export {
   ShopLandFilters,
@@ -68,6 +74,7 @@ export {
 export { ShopFittingRoom } from './ShopFittingRoom'
 
 export { ShopLandCard } from './ShopPropertyCards'
+export type { ShopLandAerialShot } from './ShopLandAerial'
 export { ShopNameCard } from './ui/ShopNameCard'
 export { ShopNamesTabs, type ShopNamesSection, type ShopNamesTabsProps } from './names/ShopNamesTabs'
 export {
@@ -79,6 +86,7 @@ export {
 } from './names/ShopNamesHero'
 export { ShopNamesWhy } from './names/ShopNamesWhy'
 export { ShopNameCardArt } from './names/ShopNameCardArt'
+export { ShopCreditsCardArt } from './credits/ShopCreditsCardArt'
 export {
   NAME_PRICE_SLIDER_MAX,
   ShopNamesFilters,
@@ -114,3 +122,29 @@ export {
 } from './ShopPaymentMethodStep'
 // The full-colour Credits coin (library/ui/assets), for an app's own Credits price.
 export { default as shopCreditsCoinUrl } from '../../assets/credits-coin.svg'
+export { HolidayLights } from './holiday/HolidayLights'
+export { Snowfall, type SnowArea, type SnowDepth } from './holiday/Snowfall'
+export {
+  SHOP_ACTIVITY_PAGE,
+  SHOP_LISTING_SORTS,
+  SHOP_OWNER_SORTS,
+  SHOP_OFFER_SORTS,
+  ShopActivityFooter,
+  ShopActivityListings,
+  ShopActivityOwners,
+  ShopActivityOffers,
+  ShopItemActivity,
+  ShopLatestSales,
+  type ShopActivityTab,
+  type ShopListingSort,
+  type ShopOwnerSort,
+  type ShopOfferSort,
+  type ShopActivityNetwork,
+  type ShopActivityListingRow,
+  type ShopActivityOwnerRow,
+  type ShopActivityOfferRow,
+  type ShopSaleRow,
+  type ShopActivityProfile
+} from './ShopItemActivity'
+export { ShopSuggestedReason, type ShopSuggestedReasonCategory } from './ShopSuggestedReason'
+export { ShopBuyGuideDialog, type ShopBuyGuideDialogProps, type ShopBuyGuideNetwork } from './ShopBuyGuideDialog'

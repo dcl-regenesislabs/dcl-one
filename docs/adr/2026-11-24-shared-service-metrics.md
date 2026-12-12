@@ -29,7 +29,7 @@ A scrape reports observations made by one running process. For example, a Builde
 | `catalyst index` | `INDEX_METRICS_BIND` | `127.0.0.1:5008/metrics` |
 | `catalyst profile-images` | `PROFILE_IMAGES_METRICS_BIND` | `127.0.0.1:5009/metrics` |
 
-Serve and index enforce a loopback bind. Pulse, the message router and profile-images default to loopback and also accept other bind addresses. For those roles, restrict access to the configured socket at deployment. The message router and profile-images also serve their health checks on that listener (`/health/live`, `/health/ready`). Every listener made by `Registry::listen` answers `/health` with `OK`.
+Serve and index enforce a loopback bind. Pulse, the message router and profile-images default to loopback and also accept other bind addresses. For those roles, restrict access to the configured socket at deployment. The message router also serves its health checks on that listener (`/health/live`, `/health/ready`), and profile-images its readiness on `/health`. Every listener made by `Registry::listen` answers `/health` with `OK`; one made by `Registry::listen_with` answers the `/health` the process gives it.
 
 For a collector sharing the network namespace of one instance of each role, the following Prometheus configuration uses the default path `/metrics`. In a fleet, discover each replica and preserve its identity in the target labels. Local development stacks can assign different ports.
 
@@ -58,7 +58,7 @@ Before deploying, inventory queries and alerts using the old Stats, connector or
 
 Stage the private scrape targets in service discovery before the rollout. As each replica is upgraded, verify its target is up and a known HTTP request increments the new series. Switch its dashboards and alerts to the new job and remove its application scrape targets in the same rollout. The upgraded replica immediately stops serving `/social-rpc/metrics`, `/archipelago-ea-stats/metrics`, `/archipelago-ea-ws-connector/metrics`, `/camera-reel-service/metrics` and configured aliases.
 
-For Stats, connector and Camera Reel, migrate request counts from `http_requests_total{handler,code,method}` to `dcl_http_requests_total{component,route,status_code,method}`. Select `component="stats"`, `"connector"` or `"camera-reel"`. Use `dcl_http_request_duration_seconds` for latency and `dcl_http_request_declared_size_bytes` for requests carrying a valid Content-Length. Review bucket-based latency alerts, especially Camera Reel's former 60-second bucket. The new histogram's largest finite bound is 30 seconds. Social and Worlds continue to publish their existing HTTP families on the process scrape. For Social WebSocket admission alerts, `dcl_ws_admission_rejections_total{reason="authentication"}` counts invalid credentials. Query `reason="unavailable"` for verifier outages.
+For Stats, connector and Camera Reel, migrate request counts from `http_requests_total{handler,code,method}` to `dcl_http_requests_total{component,route,status_code,method}`. Select `component="stats"`, `"connector"` or `"camera-reel"`. Use `dcl_http_request_duration_seconds` for latency and `dcl_http_request_declared_size_bytes` for requests carrying a valid Content-Length. Review bucket-based latency alerts, especially Camera Reel's former 60-second bucket. The new histogram's largest finite bound is 30 seconds. Social's communities and RPC HTTP routes and Worlds continue to publish their existing HTTP families on the process scrape. Social's notifications, badges and events-notifier routes use the shared families, as listed below. For Social WebSocket admission alerts, `dcl_ws_admission_rejections_total{reason="authentication"}` counts invalid credentials. Query `reason="unavailable"` for verifier outages.
 
 ### Explore dashboards
 
@@ -87,6 +87,112 @@ Review histogram thresholds when migrating latency alerts.
   backend body has been read produces no backend outcome. Use shared HTTP metrics for
   local answers, cancellations and route-level error rates.
   The Registry worker's own processing metrics belong on that worker's scrape.
+
+### Notifications, badges and events-notifier
+
+Serve runs the notifications API and its delivery jobs, the badge processor and the Segment
+webhooks. The tables below map the series declared by the legacy services to the series on the
+serve scrape. The legacy declarations are
+[`notifications-workers` `inbox/src/metrics.ts` and `processor/src/metrics.ts`](https://github.com/decentraland/notifications-workers/tree/e2af2eec13a95fd71321822f35d140c6075d98d3)
+at `e2af2eec`,
+[`badges` `processor/src/metrics.ts`](https://github.com/decentraland/badges/blob/659e40a5006d83a3cce8bda46c47820f84c853ba/processor/src/metrics.ts)
+with its catalogue declarations in `common/src/metrics.ts` at `659e40a5`, and
+[`events-notifier` `src/metrics.ts`](https://github.com/decentraland/events-notifier/blob/1550a6e87e58000c92f35f93a75d78545db24edc/src/metrics.ts)
+at `1550a6e8`. The events-notifier declarations are the same at `5ceb8abc`. The families the
+three services took from shared packages are read at
+[`core-components`](https://github.com/decentraland/core-components/tree/4c8e35b0cf7f68e525a76fd8f67c2f67ab626d1b/components)
+`4c8e35b0` and `@well-known-components/logger` 3.1.3.
+
+Families shared by all three services. The HTTP rows apply to the notifications, badges and
+Segment webhook API routes. The processors' own status and probe paths are not carried.
+
+| Legacy series | Type and labels | Status | Notes |
+| --- | --- | --- | --- |
+| `http_requests_total` | counter `method`, `handler`, `code` | renamed `dcl_http_requests_total{component="social",route,method,status_code}` | `route` is the matched template including the `/notifications`, `/badges` or `/events-notifier` prefix. `status_code` replaces `code`, and is `cancelled` for an interrupted handler. |
+| `http_request_duration_seconds` | histogram `method`, `handler`, `code` | renamed `dcl_http_request_duration_seconds` | Same labels as the counter above. The largest finite bucket is 30 seconds. |
+| `http_request_size_bytes` | histogram `method`, `handler`, `code` | replaced by `dcl_http_request_declared_size_bytes` | Observed only for requests with a valid Content-Length. |
+| `dcl_db_query_duration_seconds` | histogram `query`, `status` | not carried | Queries run through `sqlx` directly, with no named-query wrapper to label them. |
+| `wkc_logger_logs_total` | counter `logger`, `level` | not carried | On serve this family counts only Social RPC's own loggers. |
+
+Badge processor:
+
+| Legacy series | Type and labels | Status | Notes |
+| --- | --- | --- | --- |
+| `presence_events_total` | counter `event_sub_type`, `outcome` | renamed `badges_presence_events_total{outcome}` | No `event_sub_type` label. The `outcome` values are the node's own, including `scene_not_synced` and `failed`. Check them before reusing an alert. |
+| `presence_grants_total` | counter | renamed `badges_presence_grants_total` | |
+| `presence_sweeper_passes_total` | counter `result` | replaced by `dcl_job_runs_total{worker="badges-presence-sweep",outcome}` | `outcome` is `success`, `error` or `panic`. |
+| `presence_sweeper_pass_duration_seconds` | histogram | replaced by `dcl_job_duration_seconds{worker="badges-presence-sweep"}` | Covers completed passes. Buckets are 0.01, 0.1, 1, 5, 30, 60, 300 and 1800 seconds. |
+| `presence_sweeper_visits_total` | counter `outcome` | not carried | |
+| `presence_sweeper_pruned_rows_total` | counter `table` | not carried | |
+| `presence_sweeper_prune_backlog` | gauge `table` | not carried | |
+| `presence_progress_interval_count` | histogram | not carried | |
+| `presence_progress_serialized_bytes` | histogram | not carried | |
+| `events_correctly_handled_count` | counter `event_type`, `event_sub_type` | not carried | The processor reads its sources in leased passes. Pass outcomes are in `dcl_job_runs_total{worker}`, with no count per event. |
+| `handler_failures_count` | counter `event_type`, `event_sub_type`, `badge_name` | not carried | As above. |
+| `processing_failures_count` | counter `event_type`, `event_sub_type` | not carried | As above. |
+| `skipped_old_events_count` | counter `event_type`, `event_sub_type` | not carried | As above. |
+| `events_processing_duration_seconds` | histogram | not carried | `dcl_job_duration_seconds{worker}` times whole passes, not single events. |
+| `badges_granted_count` | counter | not carried | Only presence grants are counted, in `badges_presence_grants_total`. |
+| `badge_grants_refused_total` | counter `badge_name` | not carried | |
+| `attached_observers_count` | gauge `event_type`, `event_sub_type`, `badge_name` | not carried | |
+| `available_badges` | gauge `badge_name`, `badge_category` | not carried | |
+| `badge_catalog_load_total` | counter `result` | not carried | |
+| `badge_catalog_invalid_row_total` | counter `reason` | not carried | |
+| `webhook_badges_event_delay_in_seconds_total` | counter `event_type` | not carried | Segment events reach the processor through `social.client_events`. Use `badges_processor_cursor_lag{source="client_events"}` for its backlog. |
+| `explorer_events_arriving_to_badges_count` | counter `event_type` | not carried | The webhook side is counted by `handled_explorer_events_count`. |
+| `end_to_end_event_delay_in_seconds_total` | counter `event_type` | not carried | As for `webhook_badges_event_delay_in_seconds_total`. |
+
+The processor also publishes series of its own. `badges_processor_cursor_lag{source}` gives
+how far each source cursor is behind its head: in ids for `client_events` and `deployments`, and
+in blocks for `sales:sale_event:matic`, `sales:trade_event:matic` and `sales:nft_event:matic`.
+`badges_processor_cursor_gaps{source}` and `badges_processor_cursor_oldest_gap_seconds{source}`
+count the open gaps of the `client_events` and `deployments` cursors and give the oldest one's age.
+`badges_presence_waiting_events`, `badges_presence_queue_oldest_seconds` and
+`badges_presence_queue_age_read_failures` describe the presence queue. Each leased job
+(`badges-client-events`, `badges-deployments`, `badges-sales`, `badges-recount`,
+`badges-presence` and `badges-presence-sweep`) reports `dcl_job_runs_total`,
+`dcl_job_duration_seconds`, `dcl_job_in_progress` and `dcl_job_last_success_timestamp_seconds`
+under its `worker` name.
+
+Notifications: `notifications-workers` declared only the shared families above. The delivery
+and retention jobs report the `dcl_job_*` families as `worker="notification-deliveries"` and
+`worker="notification-broadcast-retention"`. The disposable email domain refresh is not leased.
+It runs on every replica and reports them as `worker="notification-disposable-domains"`. The friend first-wear producer runs as
+`worker="friend-first-wear"` and reports its cursor in the `badges_processor_cursor_*` gauges
+under `source="friend_first_wear"`.
+
+Events-notifier:
+
+| Legacy series | Type and labels | Status | Notes |
+| --- | --- | --- | --- |
+| `handled_explorer_events_count` | counter `event_type` | same name | Counted when the event reports a time before Segment received it. |
+| `handled_web_events_count` | counter `event_type` | same name | |
+| `explorer_segment_event_delay_in_seconds_total` | counter `event_type` | renamed `explorer_segment_event_delay_in_seconds` (summary) | Query `explorer_segment_event_delay_in_seconds_sum` for the summed delay and `_count` for the observations. The summary also exposes quantiles. |
+| `segment_webhook_event_delay_in_seconds_total` | counter `event_type` | renamed `segment_webhook_event_delay_in_seconds` (summary) | Query `_sum` and `_count` as above. The measured quantity changed. Legacy added the event's `sentAt` minus Segment's `receivedAt` (`src/controllers/handlers/forward-explorer-events.ts`, with `timestamp` set to `sentAt` in `src/logic/event-parser.ts:307`). The node observes the webhook's receipt time minus `receivedAt`, the actual Segment-to-webhook delay. Old and new values are not comparable, so do not reuse legacy thresholds. |
+| `subgraph_ok_total`, `subgraph_errors_total`, `subgraph_query_duration_seconds` | `url`, and `kind` for errors | not carried | The notice producers read the node's chain indexes, not a subgraph. Serve emits these names for its other subgraph readers, with the `url` label redacted as the [Lambdas metrics](../../services/catalyst/docs/metrics/lambdas.md) describe. |
+
+### Repointing scrapes
+
+Remove the scrape targets of `notifications-workers` (inbox and processor), the badge processor
+and events-notifier, and their `/metrics` paths. Scrape the serve target at `SERVE_METRICS_BIND`
+(job `catalyst-serve`). `/metrics` is not public through the gateway. Then apply the renames above to the
+dashboards and alerts that read these series.
+
+Only the replica that holds a job's lease runs it, so badge processor, presence and notification
+delivery series appear on that replica's target. After a hand-off, they continue on the new
+holder's target. The webhook counters and HTTP families appear on whichever replica served the
+request. Sum counters across serve targets, for example
+`sum by (event_type) (rate(handled_explorer_events_count[5m]))`.
+
+The exporter does not expire idle series. After a hand-off, the former holder keeps exporting
+the last values of its gauges until it restarts: `badges_processor_cursor_*`, the presence queue
+gauges and `dcl_job_last_success_timestamp_seconds`. Aggregate these across serve targets
+instead of reading or alerting on them per target. For the last success, use
+`max by (worker) (dcl_job_last_success_timestamp_seconds)`, so
+`time() - max by (worker) (dcl_job_last_success_timestamp_seconds{worker="badges-client-events"})`
+gives the age of the newest successful pass. A `max` or `min` of a cursor or queue gauge can
+still return the former holder's stale value. Read those gauges from the target with the
+newest `dcl_job_last_success_timestamp_seconds` for the job that sets them.
 
 ## Recording and querying
 

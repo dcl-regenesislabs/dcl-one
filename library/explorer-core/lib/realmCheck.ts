@@ -3,13 +3,14 @@
 // no probe: the engine validates the destination before leaving the current realm.
 
 import { serviceUrl } from '@hud-host'
+import { isWorldName } from './trustedRealm'
 
 export type RealmCheck = 'ok' | 'not-found' | 'unreachable'
 
 const TIMEOUT_MS = 4000
 
 export function realmAboutUrl(realm: string): string {
-  const base = realm.endsWith('.dcl.eth') && !realm.startsWith('https://') ? `${serviceUrl('worldsServer')}/world/${realm}` : realm
+  const base = isWorldName(realm) ? `${serviceUrl('worldsServer')}/world/${realm}` : realm
   return `${base.replace(/\/+$/, '')}/about`
 }
 

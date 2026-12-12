@@ -1,4 +1,4 @@
-import { data, type RouterContextProvider } from "react-router";
+import { data, redirect, type RouterContextProvider } from "react-router";
 // The /shop route loaders: the page's SSR data (data/lib/shop/pages.server) with the session cookie
 // every sites document keeps. Caching is set by the routes' `headers` (shopHeaders): private, except the
 // cart document a shared cache may keep (shared-cart.ts).
@@ -17,6 +17,7 @@ export async function shopLoader(
   context: Readonly<RouterContextProvider>,
 ) {
   const load = await loadShopPage(page, { request, params });
+  if (load.redirect) throw redirect(load.redirect);
   // A document a shared cache may keep carries no session id.
   if (context.get(publicResponseContext)) return data(load.data, { status: load.status });
   const session = sidLoader(request, context);

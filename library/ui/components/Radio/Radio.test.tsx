@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Radio } from './Radio'
+import { Radio, RadioControl } from './Radio'
+import styles from './Radio.module.css'
 import { RadioLabel } from '../RadioLabel/RadioLabel'
 
 describe('Radio and RadioLabel', () => {
@@ -44,6 +45,32 @@ describe('Radio and RadioLabel', () => {
     it('should keep help outside the accessible name and selection target', async () => {
       await user.click(screen.getByRole('button', { name: 'Help' }))
       expect(screen.getByRole('radio', { name: 'Use default' })).not.toBeChecked()
+    })
+  })
+
+  describe('when it wears a look', () => {
+    it('should keep the ring markup when no look is given', () => {
+      const { container } = render(<Radio aria-label="Credits" name="pay" />)
+      expect(container.querySelector('[data-look]')).toBeNull()
+      expect(container.querySelector(`.${styles.ring}`)).not.toBeNull()
+      expect(container.querySelector(`.${styles.box}`)).toBeNull()
+    })
+
+    it('should draw the checkbox box on a native radio that still moves with the arrows', async () => {
+      const { container } = render(
+        <fieldset>
+          <legend>Pay with</legend>
+          <RadioControl look="check" variant="filled" aria-label="Credits" name="pay" value="credits" defaultChecked />
+          <RadioControl look="check" variant="filled" aria-label="MANA" name="pay" value="mana" />
+        </fieldset>
+      )
+      expect(container.querySelectorAll('[data-look="check"]')).toHaveLength(2)
+      expect(container.querySelector(`.${styles.ring}`)).toBeNull()
+      expect(container.querySelectorAll(`.${styles.box} svg`)).toHaveLength(2)
+      screen.getByRole('radio', { name: 'Credits' }).focus()
+      await user.keyboard('{ArrowDown}')
+      expect(screen.getByRole('radio', { name: 'MANA' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Credits' })).not.toBeChecked()
     })
   })
 })

@@ -316,6 +316,7 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
           ) : (
             <LandMap
               className="shop-lb-map__atlas"
+              satellite
               tiles={tiles.data?.tiles ?? null}
               layers={{ onSale: mapSale, forRent: mapRent, owned: showOwned ? ownedSets.mine : null, rented: ownedSets.rented }}
               center={center}

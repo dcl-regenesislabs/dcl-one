@@ -135,14 +135,35 @@ const PROFILE_REQUEST_BATCH: usize = 100;
 /// it). Live foreign players touch their entry every frame, so this only reaps departed
 /// peers and addresses scenes/ui asked about once.
 const PROFILE_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(300);
-/// How many times the image of a face that failed to load is asked for again.
-const FACE_RETRIES: u8 = 3;
-/// The wait before the first of them; each later wait is twice the one before (12, 24 and 48
-/// seconds). It has to be longer than the time for which the downloader answers a url that
-/// failed from memory (`RETRY_AFTER` in `ipfs`'s `failed_remotes`, 10 seconds), so that each
-/// ask is a request. A profile's face url is served as soon as the profile is deployed, and
-/// its image once the server has rendered it.
+/// How many times the image of a face that failed to load is asked for again. A profile's face
+/// url is served as soon as the profile is deployed, and its image once the server has drawn
+/// it, which takes from seconds to minutes with the drawing queue: ten asks, the wait doubling
+/// to a minute at most ([`face_retry_wait`]), cover about 8 minutes. Each ask is a reader's
+/// [`ProfileManager::get_image`], which keeps the entry from eviction, as no wait comes near
+/// [`PROFILE_EVICT_AFTER`]; a face no reader asks for again is evicted with its retries.
+const FACE_RETRIES: u8 = 10;
+/// The wait before the first of them. It has to be longer than the time for which the
+/// downloader answers a url that failed from memory (`RETRY_AFTER` in `ipfs`'s
+/// `failed_remotes`, 10 seconds), so that each ask is a request.
 const FACE_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+/// The longest wait between two of them.
+const FACE_RETRY_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(60);
+const _: () = assert!(
+    FACE_RETRY_WAIT_MAX.as_secs() < PROFILE_EVICT_AFTER.as_secs(),
+    "a face waiting for its next ask must not be evicted before the reader asks"
+);
+
+/// The wait before the ask that follows `retries` asks: [`FACE_RETRY_WAIT`], twice the one before
+/// after that, at most [`FACE_RETRY_WAIT_MAX`] (12, 24 and 48 seconds, then a minute).
+fn face_retry_wait(retries: u8) -> std::time::Duration {
+    FACE_RETRY_WAIT
+        .saturating_mul(1u32 << retries.min(16))
+        .min(FACE_RETRY_WAIT_MAX)
+}
+
+/// Last `ProfileEntry::revision` reconciled onto a `ForeignPlayer` entity.
+#[derive(Component)]
+struct SyncedProfileRevision(u64);
 
 /// Where held profile data came from. Declared in ascending order of authority so the
 /// derived `Ord` ranks them: an equal-version answer only displaces held data when it
@@ -174,6 +195,9 @@ struct ProfileEntry {
     announced: u32,
     /// best data we hold and where it came from
     data: Option<(Box<UserProfile>, ProfileSource)>,
+    /// [`ProfileCache::revision`] at the last write of `data`
+    /// ([`ProfileCache::data_written`]); 0 while unset
+    revision: u64,
     /// the most any reader has asked of this address
     wanted: ProfileTier,
     /// the compact tier's answer, held only while no full data is
@@ -254,7 +278,7 @@ impl ProfileEntry {
         self.face_retry = Some(FaceRetry {
             url: url.to_owned(),
             retries,
-            at: Some(now + FACE_RETRY_WAIT * (1 << retries)),
+            at: Some(now + face_retry_wait(retries)),
         });
         true
     }
@@ -435,7 +459,9 @@ pub struct ProfileCache {
     /// the compact source answered a compact POST as an unknown route: compact readers are
     /// served from full profiles for the rest of the session
     compact_unsupported: bool,
-    /// counts the writes of profile data, for a reader that keeps something made from it
+    /// counts the writes of profile data, for a reader that keeps something made from it. A
+    /// write of an entry's `data` also stamps the entry with the count
+    /// ([`Self::data_written`]).
     revision: u64,
 }
 
@@ -557,7 +583,18 @@ impl ProfileCache {
             entry.announced = profile.version;
             entry.data = Some((Box::new(profile), ProfileSource::Catalyst));
             entry.compact = None;
-            self.revision = self.revision.wrapping_add(1);
+            self.data_written(address);
+        }
+    }
+
+    /// Counts a write of the `data` held for `address` and stamps its entry with the count.
+    /// The count only grows, so a stamp never repeats one that its entry held before.
+    /// [`ProfileEntry::refetch_deployed`] changes `data` without a stamp: it lowers only the
+    /// version the cache ranks by, and a foreign player takes no profile older than its own.
+    fn data_written(&mut self, address: Address) {
+        self.revision = self.revision.wrapping_add(1);
+        if let Some(entry) = self.entries.get_mut(&address) {
+            entry.revision = self.revision;
         }
     }
 
@@ -573,7 +610,7 @@ impl ProfileCache {
             .touch(sender, ProfileTier::Full)
             .apply(profile, ProfileSource::Peer)
         {
-            self.revision = self.revision.wrapping_add(1);
+            self.data_written(sender);
         }
         true
     }
@@ -607,12 +644,9 @@ impl ProfileCache {
             return false;
         };
         entry.fetching = None;
+        let mut recorded = false;
         match result {
-            Ok(Some(profile)) => {
-                if entry.apply(profile, ProfileSource::Catalyst) {
-                    self.revision = self.revision.wrapping_add(1);
-                }
-            }
+            Ok(Some(profile)) => recorded = entry.apply(profile, ProfileSource::Catalyst),
             Ok(None) => debug!("catalyst has no profile for {address:#x}"),
             Err(e) => {
                 if entry.data.is_none() {
@@ -624,6 +658,9 @@ impl ProfileCache {
         }
         if !entry.satisfied() {
             entry.next_fetch = Some(now + PROFILE_FETCH_RETRY);
+        }
+        if recorded {
+            self.data_written(address);
         }
         true
     }
@@ -1435,7 +1472,12 @@ fn drive_profile_fetches(
 fn request_missing_profiles(
     mut commands: Commands,
     missing: Query<(Entity, &ForeignPlayer), Without<UserProfile>>,
-    versioned: Query<(Entity, &ForeignPlayer, &UserProfile)>,
+    mut versioned: Query<(
+        Entity,
+        &ForeignPlayer,
+        Ref<UserProfile>,
+        Option<&mut SyncedProfileRevision>,
+    )>,
     mut manager: ProfileManager,
     mut contexts: Query<&mut GlobalCrdtState>,
     transports: Query<&Transport>,
@@ -1445,30 +1487,43 @@ fn request_missing_profiles(
 
     // resolved players: push cache movement, but diff before any push — only real
     // changes reach the entity/scenes
-    for (ent, player, current) in versioned.iter() {
+    for (ent, player, current, synced) in versioned.iter_mut() {
         manager.announce(player.address, player.profile_version);
         let Some(entry) = manager.cache.entries.get_mut(&player.address) else {
             continue;
         };
+        let entry_rev = entry.revision;
 
-        if let Some(data) = entry.profile() {
-            if data.version >= current.version && data != current {
-                let was_guest = profile_is_guest(current);
-                let is_guest = profile_is_guest(data);
-                if was_guest != is_guest {
-                    if let Ok(mut global_crdt) = contexts.get_mut(player.context) {
-                        global_crdt.update_crdt(
-                            SceneComponentId::PLAYER_IDENTITY_DATA,
-                            CrdtType::LWW_ANY,
-                            player.scene_id,
-                            &PbPlayerIdentityData {
-                                address: format!("{:#x}", player.address),
-                                is_guest,
-                            },
-                        );
+        // compared only after a write of either side: the cache entry's data, or the
+        // entity's profile (a peer's response lands there without passing through here)
+        if current.is_changed() || synced.as_deref().is_none_or(|s| s.0 != entry_rev) {
+            if let Some(data) = entry.profile() {
+                if data.version >= current.version && *data != *current {
+                    let was_guest = profile_is_guest(&current);
+                    let is_guest = profile_is_guest(data);
+                    if was_guest != is_guest {
+                        if let Ok(mut global_crdt) = contexts.get_mut(player.context) {
+                            global_crdt.update_crdt(
+                                SceneComponentId::PLAYER_IDENTITY_DATA,
+                                CrdtType::LWW_ANY,
+                                player.scene_id,
+                                &PbPlayerIdentityData {
+                                    address: format!("{:#x}", player.address),
+                                    is_guest,
+                                },
+                            );
+                        }
                     }
+                    commands
+                        .entity(ent)
+                        .try_insert((data.clone(), SyncedProfileRevision(entry_rev)));
+                } else if let Some(mut synced) = synced {
+                    synced.0 = entry_rev;
+                } else {
+                    commands
+                        .entity(ent)
+                        .try_insert(SyncedProfileRevision(entry_rev));
                 }
-                commands.entity(ent).try_insert(data.clone());
             }
         }
 
@@ -1498,7 +1553,9 @@ fn request_missing_profiles(
                     },
                 );
             }
-            commands.entity(ent).try_insert(data.clone());
+            commands
+                .entity(ent)
+                .try_insert((data.clone(), SyncedProfileRevision(entry.revision)));
         }
 
         if entry.wants_p2p(now) && send_profile_request(player, &transports) {
@@ -3694,6 +3751,100 @@ mod tests {
         assert_eq!(cache.entries[&whole].face_url(), Some(""));
     }
 
+    /// Each write of `data` gives its own entry another stamp and leaves the other entries'
+    /// stamps; an answer the cache does not record, and a counted event that writes no `data`,
+    /// stamps nothing.
+    #[test]
+    fn each_write_of_profile_data_restamps_only_its_entry() {
+        let (own, peer, fetched, listed) = (
+            Address::repeat_byte(0xa1),
+            Address::repeat_byte(0xb2),
+            Address::repeat_byte(0xc3),
+            Address::repeat_byte(0xd4),
+        );
+        let now = web_time::Instant::now();
+        let mut cache = ProfileCache::default();
+        let stamps = |cache: &ProfileCache| {
+            [own, peer, fetched, listed].map(|address| cache.entries[&address].revision)
+        };
+        // only the entry at `written`, if any, has another stamp than in `held`
+        let restamped = |cache: &ProfileCache, held: &mut [u64; 4], written: Option<usize>| {
+            let current = stamps(cache);
+            for (index, (stamp, before)) in current.iter().zip(held.iter()).enumerate() {
+                assert_eq!(stamp != before, Some(index) == written, "entry {index}");
+            }
+            *held = current;
+        };
+
+        // an entry without data has no stamp
+        cache.touch(own, ProfileTier::Full);
+        cache.touch(peer, ProfileTier::Full);
+        cache.touch(fetched, ProfileTier::Full);
+        cache.touch(listed, ProfileTier::Compact);
+        let mut held = stamps(&cache);
+        assert_eq!(held, [0; 4]);
+
+        // each of the three writers of `data` restamps the entry that it wrote, and no other
+        cache.update(profile_of(own, 1, "own"));
+        restamped(&cache, &mut held, Some(0));
+        assert!(cache.update_from_peer(peer, profile_of(peer, 4, "peer")));
+        restamped(&cache, &mut held, Some(1));
+        assert!(cache.land(fetched, Ok(Some(profile_of(fetched, 2, "fetched"))), now));
+        restamped(&cache, &mut held, Some(2));
+
+        // an answer that is not recorded leaves the stamp
+        assert!(cache.update_from_peer(peer, profile_of(peer, 3, "stale")));
+        assert!(cache.land(fetched, Ok(Some(profile_of(fetched, 1, "lagging"))), now));
+        assert!(cache.land(fetched, Ok(None), now));
+        restamped(&cache, &mut held, None);
+
+        // a compact row and the wait for a face image are counted, and stamp no entry
+        cache.update(with_face_url(own, 2, "face"));
+        restamped(&cache, &mut held, Some(0));
+        let counted = cache.revision;
+        assert!(cache.land_compact(listed, Some(compact("row")), now));
+        assert!(cache.face_failed(own, now));
+        cache.sweep(now + FACE_RETRY_WAIT, Some(own));
+        assert!(cache.revision != counted);
+        restamped(&cache, &mut held, None);
+
+        // the start of a read-back is no write; its answer is one
+        cache.entries.get_mut(&own).unwrap().refetch_deployed(2);
+        cache.update(with_face_url(own, 2, "face"));
+        restamped(&cache, &mut held, None);
+        assert!(cache.land(own, Ok(Some(with_face_url(own, 2, "face"))), now));
+        restamped(&cache, &mut held, Some(0));
+    }
+
+    /// A peer's response writes a foreign player's profile without passing through
+    /// `request_missing_profiles`, and its cache entry does not change when the cache refuses
+    /// that copy. The next frame still compares the two and restores the cache's copy.
+    #[test]
+    fn a_profile_written_past_the_cache_is_compared_again() {
+        let mut app = super::bench::app(1);
+        let world = app.world_mut();
+        let held = super::bench::profile(super::bench::address(0));
+        world.resource_mut::<ProfileCache>().update(held.clone());
+        let mut system = IntoSystem::into_system(request_missing_profiles);
+        system.initialize(world);
+
+        // the player takes the cache's copy, and a steady frame leaves it
+        system.run((), world);
+        system.run((), world);
+        let player = world
+            .query_filtered::<Entity, With<ForeignPlayer>>()
+            .single(world)
+            .unwrap();
+        assert!(world.get::<UserProfile>(player) == Some(&held));
+
+        // another copy at the same version lands on the entity only
+        let mut peer_copy = held.clone();
+        peer_copy.base_url = "https://peer.example/other/".to_owned();
+        world.entity_mut(player).insert(peer_copy);
+        system.run((), world);
+        assert!(world.get::<UserProfile>(player) == Some(&held));
+    }
+
     fn with_face_url(address: Address, version: u32, face: &str) -> UserProfile {
         let mut profile = profile_of(address, version, "faced");
         profile.content.avatar.snapshots = Some(AvatarSnapshots {
@@ -3701,6 +3852,19 @@ mod tests {
             body: String::new(),
         });
         profile
+    }
+
+    /// The waits between the asks for a face whose image failed, in seconds: the first past the
+    /// downloader's memory of a failure, then doubling to a minute.
+    const FACE_WAITS_SECS: [u64; 10] = [12, 24, 48, 60, 60, 60, 60, 60, 60, 60];
+
+    #[test]
+    fn a_failed_face_is_asked_for_again_for_about_eight_minutes() {
+        let waits: Vec<u64> = (0..FACE_RETRIES)
+            .map(|retry| face_retry_wait(retry).as_secs())
+            .collect();
+        assert_eq!(waits, FACE_WAITS_SECS);
+        assert_eq!(waits.iter().sum::<u64>(), 504);
     }
 
     #[test]
@@ -3728,8 +3892,9 @@ mod tests {
             // a second report of the same failure changes nothing
             assert!(!cache.face_failed(own, now));
 
-            // each wait is twice the one before; until it ends the pass leaves the entry alone
-            let wait = FACE_RETRY_WAIT * (1 << retry);
+            // each wait is twice the one before, a minute at most; until it ends the pass leaves
+            // the entry alone
+            let wait = std::time::Duration::from_secs(FACE_WAITS_SECS[usize::from(retry)]);
             cache.sweep(now + wait - std::time::Duration::from_millis(1), Some(own));
             assert_eq!(cache.entries[&own].face_url(), Some(""));
             assert_eq!(cache.revision, revision);
@@ -3759,3 +3924,6 @@ mod tests {
         assert_eq!(cache.entries[&own].face_url(), Some("latest"));
     }
 }
+
+#[cfg(test)]
+mod bench;

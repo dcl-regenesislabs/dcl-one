@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderToString } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Tooltip } from './Tooltip'
 
 const box = (left: number, top: number, width: number, height: number) =>
@@ -930,6 +930,60 @@ describe('when a portal tip is open', () => {
 
     expect(screen.queryByRole('tooltip')).toBeNull()
     expect(wrapper).not.toHaveAttribute('aria-describedby')
+  })
+
+  describe('and keyboard focus opened it', () => {
+    // jsdom does not track keyboard modality: the focused element is the keyboard-focused one.
+    let restore: () => void
+    beforeEach(() => {
+      const matches = Element.prototype.matches
+      const spy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+        this: Element,
+        selector: string
+      ) {
+        return selector === ':focus-visible'
+          ? this === document.activeElement
+          : matches.call(this, selector)
+      })
+      restore = () => spy.mockRestore()
+    })
+    afterEach(() => restore())
+
+    it('stays open when the pointer passes over and leaves, and closes when focus leaves', async () => {
+      const user = userEvent.setup()
+      render(
+        <Tooltip label="Move" portal>
+          <button>Tool</button>
+        </Tooltip>
+      )
+      await user.tab()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Move')
+
+      await user.hover(screen.getByRole('button', { name: 'Tool' }))
+      await user.unhover(screen.getByRole('button', { name: 'Tool' }))
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Move')
+
+      act(() => screen.getByRole('button', { name: 'Tool' }).blur())
+      expect(screen.queryByRole('tooltip')).toBeNull()
+    })
+
+    it('stays closed after Escape when a delayed hover passes over and leaves', async () => {
+      const user = userEvent.setup()
+      render(
+        <Tooltip label="Move" portal enterDelay={30}>
+          <button>Tool</button>
+        </Tooltip>
+      )
+      await user.tab()
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('tooltip')).toBeNull()
+
+      await user.hover(screen.getByRole('button', { name: 'Tool' }))
+      await user.unhover(screen.getByRole('button', { name: 'Tool' }))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 80)))
+
+      expect(screen.queryByRole('tooltip')).toBeNull()
+    })
   })
 
   it('closes on a press outside the anchor and the tip', async () => {

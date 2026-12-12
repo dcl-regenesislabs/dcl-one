@@ -2,6 +2,7 @@
 
 - Status: Accepted for ownership, process boundaries, metric constraints and connector retention capacity
 - Date: 2026-11-10
+- Superseded in part by: [Pulse is the online authority](2026-12-10-pulse-is-the-online-authority.md) (proposed), for the heartbeat population and its observation and producer feeds.
 
 ## Decision
 

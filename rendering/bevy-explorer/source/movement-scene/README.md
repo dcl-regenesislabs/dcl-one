@@ -19,7 +19,7 @@ corepack pnpm@12.21.0 run build
 
 `build` bundles `src/index.ts` into `bin/game.js` and type-checks it.
 
-Like the bridge scene, the scene builds with the SDK published from the `experimental-bevy`
+The scene builds with the SDK published from the `experimental-bevy`
 branch of `decentraland/js-sdk-toolchain`, its final build (the version is in `package.json`).
 The SDK in `library/js-sdk-toolchain` does not export `AvatarMovement` or
 `AvatarMovementInfo`, and its `raycastSystem` has no `shape` or `includeWorld` option
@@ -44,7 +44,8 @@ reply's horizontal velocity and the move speed the animation reads (`src/horizon
 animator and its state machine (`src/animator.ts`, `src/character-animator.ts`), the animator's
 parameters as the scene derives them from the movement model, with the jump, glide, slope slide and
 emote rules and the gait of a move the engine makes itself (`src/animation-parameters.ts`), that
-move's emote rule (`src/emote.ts`), the movement sounds each tick lists, with the glider's opening
+move's emote rule (`src/emote.ts`), the 0.25 s blend out of standing when the animation turns
+non-idle, a playing emote included (`src/start-blend.ts`), the movement sounds each tick lists, with the glider's opening
 and closing timed with the clips that open and close it (`src/sounds.ts`), the glider's loops, their
 volumes and where they play (`src/glider-sound.ts`), and the files the scene preloads, which must
 hold every audio file under `assets/` (`src/index.ts`).

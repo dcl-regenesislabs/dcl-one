@@ -1,3 +1,4 @@
+use alloy_core::primitives::Address;
 use bevy::prelude::*;
 
 use common::{
@@ -5,7 +6,7 @@ use common::{
     movement_clip::ClipMotion,
     structs::{
         AvatarDynamicState, HeadSync, LocomotionSpeeds, MoveKind, PointAtSync, PrimaryUser,
-        SceneDrivenAnim,
+        SceneDrivenAnim, SceneDrivenAnimationRequest,
     },
 };
 use dcl_component::{
@@ -62,6 +63,258 @@ struct LastAnim {
     jump_count: JumpCount,
 }
 
+/// What the local player's client has on one frame, for [`PositionSender::frame`].
+pub struct PlayerFrame<'a> {
+    /// The engine clock, in seconds.
+    pub time: f64,
+    pub translation: Vec3,
+    pub rotation: Quat,
+    pub dynamics: &'a AvatarDynamicState,
+    /// The animation a scene plays on the player, if any.
+    pub scene_anim: Option<&'a SceneDrivenAnimationRequest>,
+    pub head_sync: HeadSync,
+    pub point_at: PointAtSync,
+    pub speeds: LocomotionSpeeds,
+}
+
+/// What one sent frame puts on the wire.
+pub struct Outgoing {
+    /// The movement, for Pulse.
+    pub movement: rfc4::Movement,
+    /// The scene-driven animation packet, for the avatar renderers, when there is animation state
+    /// to send.
+    pub scene_driven_animation: Option<rfc4::SceneDrivenAnimation>,
+    /// The player's position in wire coordinates, for Archipelago.
+    pub dcl_position: DclTranslation,
+}
+
+/// The local player's sender from frame to frame: which frames go out and what each carries.
+/// `broadcast_position` hands what it returns to the transports.
+#[derive(Default)]
+pub struct PositionSender {
+    last_position: (Vec3, Quat, Vec3),
+    last_head_sync: HeadSync,
+    last_point_at: PointAtSync,
+    pacer: MovementPacer,
+    last_anim: LastAnim,
+}
+
+impl PositionSender {
+    /// What goes out on `frame`, or `None` when the frame is not sent. `origin` names the player
+    /// on the animation packet; it is asked only when that packet goes out.
+    pub fn frame(
+        &mut self,
+        frame: PlayerFrame,
+        origin: impl FnOnce() -> Option<Address>,
+    ) -> Option<Outgoing> {
+        let PlayerFrame {
+            time,
+            translation,
+            rotation,
+            dynamics,
+            scene_anim,
+            head_sync,
+            point_at,
+            speeds,
+        } = frame;
+        let last_anim = &mut self.last_anim;
+
+        // Latch any single-frame seek from the scene so we still send it even if the
+        // broadcast cadence skipped the frame it was published on.
+        if let Some(seek) = scene_anim.and_then(|a| a.usable_seek()) {
+            last_anim.pending_seek = Some(seek);
+        }
+
+        // Latch new sound triggers from the scene. Scene owns the lifecycle: a new list
+        // (including a one-frame write that clears next frame) gets accumulated once per
+        // transition. Holding the same list across frames doesn't re-latch.
+        let current_sounds: &[String] = scene_anim.map(|a| a.sounds.as_slice()).unwrap_or(&[]);
+        if current_sounds != last_anim.last_seen_sounds.as_slice() {
+            last_anim
+                .pending_sounds
+                .extend(current_sounds.iter().cloned());
+            last_anim.last_seen_sounds = current_sounds.to_vec();
+        }
+
+        // the jump count updates every frame, before the send pacing, so that a jump clip shorter
+        // than the broadcast interval still counts
+        let grounded = landed(dynamics.ground_height);
+        let motion = match scene_anim {
+            Some(anim) if anim.movement_scene => ClipMotion::of_clip(&anim.src),
+            Some(anim) => ClipMotion::of_other_scene_clip(&anim.src),
+            None => ClipMotion::of_move_kind(dynamics.move_kind),
+        };
+        let jump_count = last_anim
+            .jump_count
+            .update(grounded, motion, dynamics.jump_time > 0.0);
+
+        // An anim change (e.g. jump → idle on landing) must go out promptly: when the
+        // player comes to rest, velocity/position stop changing, and without this
+        // bypass the transition would wait on the idle keepalive (`IDLE_KEEPALIVE_SECONDS`).
+        let current_hashes = scene_anim.map(|a| (a.scene_hash.clone(), a.content_hash.clone()));
+        let anim_changed = last_anim.announcer.changed(current_hashes.as_ref());
+        // Toggling either enabled flag, or a yaw/pitch delta past the threshold, breaks the
+        // keepalive and goes out at the next regular slot. Sub-threshold drift just rides the
+        // 1Hz keepalive.
+        let last_head_sync = &self.last_head_sync;
+        let head_changed = head_sync.yaw_enabled != last_head_sync.yaw_enabled
+            || head_sync.pitch_enabled != last_head_sync.pitch_enabled
+            || (head_sync.yaw_deg - last_head_sync.yaw_deg).abs() > HEAD_SYNC_EPSILON_DEG
+            || (head_sync.pitch_deg - last_head_sync.pitch_deg).abs() > HEAD_SYNC_EPSILON_DEG;
+        // Point-at toggling or any non-trivial coord change breaks the keepalive.
+        // No degree-style threshold: target coords can move continuously when the
+        // user drags, and the receiver visually integrates whatever it gets.
+        let last_point_at = &self.last_point_at;
+        let point_at_changed = point_at.is_pointing != last_point_at.is_pointing
+            || (point_at.is_pointing
+                && (point_at.target_world - last_point_at.target_world).length_squared() > 0.01);
+        // Pending seeks and the repeats of a clip change are ordinary movement, not edges: they
+        // ride the next regular slot. The latch above already holds the most recent seek.
+        let last_position = &self.last_position;
+        let velocity_change = (dynamics.velocity - last_position.2).length();
+        let moved = (translation - last_position.0).length_squared() >= 0.01
+            || rotation != last_position.1
+            || velocity_change >= 0.1
+            || last_anim.pending_seek.is_some()
+            || last_anim.announcer.repeat_pending()
+            || head_changed
+            || point_at_changed;
+        // A new clip, or a velocity change no ordinary acceleration makes (a jump impulse, a
+        // landing, an abrupt start, stop or turn), goes out on the frame it happens; the rest
+        // waits for its slot. The flags a packet carries are computed for the frame that is sent,
+        // so they travel with the edge.
+        let change = Change::since_last_send(anim_changed, velocity_change, moved);
+        if !self.pacer.should_send(time, change) {
+            return None;
+        }
+
+        let dcl_position = DclTranslation::from_bevy_translation(translation);
+
+        // Scene-driven animation carrier. The hash pair is sent on transition (new clip, or
+        // an empty `scene_hash` to clear a prior active anim), repeated on the next sends so one
+        // lost datagram doesn't leave a stale clip, and re-sent every ANIM_URN_KEEPALIVE seconds
+        // while active so late joiners pick it up (see `ClipAnnouncer`). The other
+        // fields ride along whenever an animation is active. `playback_time` is only sent
+        // when the scene explicitly requested a seek this frame. The nested message itself
+        // is only attached to the packet when there's something anim-related to say —
+        // that way a receiver that's not interested (or that never sees us transition out
+        // of an inactive state) costs no bytes.
+        let (scene_hash, content_hash) =
+            match last_anim
+                .announcer
+                .announce(time, current_hashes.as_ref(), ANIM_URN_KEEPALIVE)
+            {
+                Announcement::Clip((scene, content)) => {
+                    (Some(scene.clone()), Some(content.clone()))
+                }
+                // Transition active → none: signal clear with an empty scene_hash.
+                Announcement::Clear => (Some(String::new()), None),
+                Announcement::Nothing => (None, None),
+            };
+
+        // as this client plays them, so another player's client can play them too
+        let speed = scene_anim.map(|a| a.usable_speed());
+        let transition_seconds = scene_anim.map(|a| a.usable_transition_seconds());
+        let r#loop = scene_anim.map(|a| a.r#loop);
+        let idle = scene_anim.map(|a| a.idle);
+        // Render-only lean, carried so remotes can bank a tilted avatar. Rides along with an
+        // active anim, like speed/loop; receivers compose it on top of the yaw in rotation_y.
+        // Derived from the same composed rotation we extract yaw from above — `apply_rotation`
+        // baked the lean in as `from_euler(YXZ, yaw, pitch, roll)`, so `.1`/`.2` recover it.
+        let (tilt_pitch, tilt_roll) = match scene_anim {
+            Some(_) => {
+                let (_, pitch, roll) = rotation.to_euler(bevy::math::EulerRot::YXZ);
+                (Some(pitch.to_degrees()), Some(roll.to_degrees()))
+            }
+            None => (None, None),
+        };
+        // The latch above already mirrors the freshest `seek` seen since the last
+        // broadcast. Only send if there's an active anim to apply it to.
+        let playback_time = scene_anim.and(last_anim.pending_seek.take());
+        // Drain pending sounds on every broadcast. Sounds depend on `scene_hash` to
+        // identify their host scene, so only ship them while an anim is active.
+        let sound_content_hashes = if scene_anim.is_some() {
+            std::mem::take(&mut last_anim.pending_sounds)
+        } else {
+            last_anim.pending_sounds.clear();
+            Vec::new()
+        };
+
+        // Attach the nested message only when there's anim state to communicate — that is,
+        // when we have an active animation (ride-along, keepalive, or transition-in) or
+        // when we're transitioning out (scene_hash == Some("")). Otherwise leave it None
+        // so the field isn't serialized at all. The monotonic `sequence` is for ordering only;
+        // the receiver derives apply timing from our movement stream's server tick instead.
+        let scene_driven_animation = if scene_anim.is_some() || scene_hash.is_some() {
+            last_anim.sequence = last_anim.sequence.wrapping_add(1);
+            Some(rfc4::SceneDrivenAnimation {
+                scene_hash,
+                content_hash,
+                speed,
+                playback_time,
+                transition_seconds,
+                r#loop,
+                sound_content_hashes,
+                origin_address: origin().map(|a| format!("{a:#x}")),
+                idle,
+                tilt_pitch,
+                tilt_roll,
+                sequence: Some(last_anim.sequence),
+            })
+        } else {
+            None
+        };
+
+        let animation = wire_animation(dynamics.velocity, &speeds, grounded, motion, jump_count);
+
+        let movement = rfc4::Movement {
+            timestamp: time as f32,
+            position_x: dcl_position.0[0],
+            position_y: dcl_position.0[1],
+            position_z: dcl_position.0[2],
+            // Yaw in [0, 360). Pulse quantizes rotation_y over [0, 360] on the delta tier, so a
+            // negative angle clamps to 0 there and freezes remote rotation. The receiver maps it
+            // back with `from_rotation_y(-rotation_y)`.
+            rotation_y: (-rotation.to_euler(bevy::math::EulerRot::YXZ).0.to_degrees())
+                .rem_euclid(360.0),
+            // Raw velocity, which Pulse quantizes server-side.
+            // z is negated to match the receiver's `-velocity_z` DCL-space flip.
+            velocity_x: dynamics.velocity.x,
+            velocity_y: dynamics.velocity.y,
+            velocity_z: -dynamics.velocity.z,
+            slide_blend_value: 0.0,
+            is_long_jump: false,
+            is_emoting: dynamics.move_kind == MoveKind::Emote,
+            // Interpolation hint other clients read; this sender never teleports through it.
+            is_instant: false,
+            head_ik_yaw_enabled: head_sync.yaw_enabled,
+            head_ik_pitch_enabled: head_sync.pitch_enabled,
+            head_yaw: head_sync.yaw_deg,
+            head_pitch: head_sync.pitch_deg,
+            point_at_x: point_at.target_world.x,
+            point_at_y: point_at.target_world.y,
+            point_at_z: point_at.target_world.z,
+            is_pointing_at: point_at.is_pointing,
+            // Scene-driven animation no longer rides the movement — it goes out as its own packet.
+            scene_driven_animation: None,
+            // Receive-side only (the Pulse decoder stamps it); never set on the send path, so it
+            // stays out of the serialized packet.
+            position_precision: None,
+            ..animation
+        };
+
+        self.last_position = (translation, rotation, dynamics.velocity);
+        self.last_head_sync = head_sync;
+        self.last_point_at = point_at;
+        self.pacer.record_send(time);
+        Some(Outgoing {
+            movement,
+            scene_driven_animation,
+            dcl_position,
+        })
+    }
+}
+
 fn broadcast_position(
     player: Query<
         (
@@ -75,12 +328,8 @@ fn broadcast_position(
         With<PrimaryUser>,
     >,
     transports: Query<&Transport>,
-    mut last_position: Local<(Vec3, Quat, Vec3)>,
-    mut last_head_sync: Local<HeadSync>,
-    mut last_point_at: Local<PointAtSync>,
-    mut pacer: Local<MovementPacer>,
+    mut sender: Local<PositionSender>,
     mut last_index: Local<u32>,
-    mut last_anim: Local<LastAnim>,
     time: Res<Time>,
     wallet: Res<Wallet>,
 ) {
@@ -92,205 +341,24 @@ fn broadcast_position(
     let Ok((player, dynamics, scene_anim, head_sync, point_at, speeds)) = player.single() else {
         return;
     };
-    let head_sync = head_sync.copied().unwrap_or_default();
-    let point_at = point_at.copied().unwrap_or_default();
-    let time = time.elapsed_secs_f64();
-
-    // Latch any single-frame seek from the scene so we still send it even if the
-    // broadcast cadence skipped the frame it was published on.
-    if let Some(seek) = scene_anim
-        .and_then(|s| s.active.as_ref())
-        .and_then(|a| a.usable_seek())
-    {
-        last_anim.pending_seek = Some(seek);
-    }
-
-    // Latch new sound triggers from the scene. Scene owns the lifecycle: a new list
-    // (including a one-frame write that clears next frame) gets accumulated once per
-    // transition. Holding the same list across frames doesn't re-latch.
-    let current_sounds: &[String] = scene_anim
-        .and_then(|s| s.active.as_ref())
-        .map(|a| a.sounds.as_slice())
-        .unwrap_or(&[]);
-    if current_sounds != last_anim.last_seen_sounds.as_slice() {
-        last_anim
-            .pending_sounds
-            .extend(current_sounds.iter().cloned());
-        last_anim.last_seen_sounds = current_sounds.to_vec();
-    }
-
-    // the jump count updates every frame, before the send pacing, so that a jump clip shorter than
-    // the broadcast interval still counts
-    let grounded = landed(dynamics.ground_height);
-    let motion = match scene_anim.and_then(|s| s.active.as_ref()) {
-        Some(anim) if anim.movement_scene => ClipMotion::of_clip(&anim.src),
-        Some(anim) => ClipMotion::of_other_scene_clip(&anim.src),
-        None => ClipMotion::of_move_kind(dynamics.move_kind),
-    };
-    let jump_count = last_anim
-        .jump_count
-        .update(grounded, motion, dynamics.jump_time > 0.0);
-
     let (_, rotation, translation) = player.to_scale_rotation_translation();
-    // An anim change (e.g. jump → idle on landing) must go out promptly: when the
-    // player comes to rest, velocity/position stop changing, and without this
-    // bypass the transition would wait on the idle keepalive (`IDLE_KEEPALIVE_SECONDS`).
-    let current_hashes = scene_anim
-        .and_then(|s| s.active.as_ref())
-        .map(|a| (a.scene_hash.clone(), a.content_hash.clone()));
-    let anim_changed = last_anim.announcer.changed(current_hashes.as_ref());
-    // Toggling either enabled flag, or a yaw/pitch delta past the threshold, breaks the
-    // keepalive and goes out at the next regular slot. Sub-threshold drift just rides the
-    // 1Hz keepalive.
-    let head_changed = head_sync.yaw_enabled != last_head_sync.yaw_enabled
-        || head_sync.pitch_enabled != last_head_sync.pitch_enabled
-        || (head_sync.yaw_deg - last_head_sync.yaw_deg).abs() > HEAD_SYNC_EPSILON_DEG
-        || (head_sync.pitch_deg - last_head_sync.pitch_deg).abs() > HEAD_SYNC_EPSILON_DEG;
-    // Point-at toggling or any non-trivial coord change breaks the keepalive.
-    // No degree-style threshold: target coords can move continuously when the
-    // user drags, and the receiver visually integrates whatever it gets.
-    let point_at_changed = point_at.is_pointing != last_point_at.is_pointing
-        || (point_at.is_pointing
-            && (point_at.target_world - last_point_at.target_world).length_squared() > 0.01);
-    // Pending seeks and the repeats of a clip change are ordinary movement, not edges: they ride
-    // the next regular slot. The latch above already holds the most recent seek.
-    let velocity_change = (dynamics.velocity - last_position.2).length();
-    let moved = (translation - last_position.0).length_squared() >= 0.01
-        || rotation != last_position.1
-        || velocity_change >= 0.1
-        || last_anim.pending_seek.is_some()
-        || last_anim.announcer.repeat_pending()
-        || head_changed
-        || point_at_changed;
-    // A new clip, or a velocity change no ordinary acceleration makes (a jump impulse, a landing,
-    // an abrupt start, stop or turn), goes out on the frame it happens; the rest waits for its
-    // slot. The flags a packet carries are computed for the frame that is sent, so they travel
-    // with the edge.
-    let change = Change::since_last_send(anim_changed, velocity_change, moved);
-    if !pacer.should_send(time, change) {
+    let frame = PlayerFrame {
+        time: time.elapsed_secs_f64(),
+        translation,
+        rotation,
+        dynamics,
+        scene_anim: scene_anim.and_then(|s| s.active.as_ref()),
+        head_sync: head_sync.copied().unwrap_or_default(),
+        point_at: point_at.copied().unwrap_or_default(),
+        speeds: speeds.copied().unwrap_or_default(),
+    };
+    let Some(Outgoing {
+        movement: movement_uncompressed,
+        scene_driven_animation,
+        dcl_position,
+    }) = sender.frame(frame, || wallet.address())
+    else {
         return;
-    }
-
-    let dcl_position = DclTranslation::from_bevy_translation(translation);
-
-    // Scene-driven animation carrier. The hash pair is sent on transition (new clip, or
-    // an empty `scene_hash` to clear a prior active anim), repeated on the next sends so one
-    // lost datagram doesn't leave a stale clip, and re-sent every ANIM_URN_KEEPALIVE seconds
-    // while active so late joiners pick it up (see `ClipAnnouncer`). The other
-    // fields ride along whenever an animation is active. `playback_time` is only sent
-    // when the scene explicitly requested a seek this frame. The nested message itself
-    // is only attached to the packet when there's something anim-related to say —
-    // that way a receiver that's not interested (or that never sees us transition out
-    // of an inactive state) costs no bytes.
-    let active_anim = scene_anim.and_then(|s| s.active.as_ref());
-    let (scene_hash, content_hash) =
-        match last_anim
-            .announcer
-            .announce(time, current_hashes.as_ref(), ANIM_URN_KEEPALIVE)
-        {
-            Announcement::Clip((scene, content)) => (Some(scene.clone()), Some(content.clone())),
-            // Transition active → none: signal clear with an empty scene_hash.
-            Announcement::Clear => (Some(String::new()), None),
-            Announcement::Nothing => (None, None),
-        };
-
-    // as this client plays them, so another player's client can play them too
-    let speed = active_anim.map(|a| a.usable_speed());
-    let transition_seconds = active_anim.map(|a| a.usable_transition_seconds());
-    let r#loop = active_anim.map(|a| a.r#loop);
-    let idle = active_anim.map(|a| a.idle);
-    // Render-only lean, carried so remotes can bank a tilted avatar. Rides along with an
-    // active anim, like speed/loop; receivers compose it on top of the yaw in rotation_y.
-    // Derived from the same composed rotation we extract yaw from above — `apply_rotation`
-    // baked the lean in as `from_euler(YXZ, yaw, pitch, roll)`, so `.1`/`.2` recover it.
-    let (tilt_pitch, tilt_roll) = match active_anim {
-        Some(_) => {
-            let (_, pitch, roll) = rotation.to_euler(bevy::math::EulerRot::YXZ);
-            (Some(pitch.to_degrees()), Some(roll.to_degrees()))
-        }
-        None => (None, None),
-    };
-    // The latch above already mirrors the freshest `seek` seen since the last
-    // broadcast. Only send if there's an active anim to apply it to.
-    let playback_time = active_anim.and(last_anim.pending_seek.take());
-    // Drain pending sounds on every broadcast. Sounds depend on `scene_hash` to
-    // identify their host scene, so only ship them while an anim is active.
-    let sound_content_hashes = if active_anim.is_some() {
-        std::mem::take(&mut last_anim.pending_sounds)
-    } else {
-        last_anim.pending_sounds.clear();
-        Vec::new()
-    };
-
-    // Attach the nested message only when there's anim state to communicate — that is,
-    // when we have an active animation (ride-along, keepalive, or transition-in) or
-    // when we're transitioning out (scene_hash == Some("")). Otherwise leave it None
-    // so the field isn't serialized at all. The monotonic `sequence` is for ordering only;
-    // the receiver derives apply timing from our movement stream's server tick instead.
-    let scene_driven_animation = if active_anim.is_some() || scene_hash.is_some() {
-        last_anim.sequence = last_anim.sequence.wrapping_add(1);
-        Some(
-            dcl_component::proto_components::kernel::comms::rfc4::SceneDrivenAnimation {
-                scene_hash,
-                content_hash,
-                speed,
-                playback_time,
-                transition_seconds,
-                r#loop,
-                sound_content_hashes,
-                origin_address: wallet.address().map(|a| format!("{a:#x}")),
-                idle,
-                tilt_pitch,
-                tilt_roll,
-                sequence: Some(last_anim.sequence),
-            },
-        )
-    } else {
-        None
-    };
-
-    let animation = wire_animation(
-        dynamics.velocity,
-        &speeds.copied().unwrap_or_default(),
-        grounded,
-        motion,
-        jump_count,
-    );
-
-    let movement_uncompressed = dcl_component::proto_components::kernel::comms::rfc4::Movement {
-        timestamp: time as f32,
-        position_x: dcl_position.0[0],
-        position_y: dcl_position.0[1],
-        position_z: dcl_position.0[2],
-        // Yaw in [0, 360). Pulse quantizes rotation_y over [0, 360] on the delta tier, so a negative
-        // angle clamps to 0 there and freezes remote rotation. The receiver maps it back with
-        // `from_rotation_y(-rotation_y)`.
-        rotation_y: (-rotation.to_euler(bevy::math::EulerRot::YXZ).0.to_degrees())
-            .rem_euclid(360.0),
-        // Raw velocity, which Pulse quantizes server-side.
-        // z is negated to match the receiver's `-velocity_z` DCL-space flip.
-        velocity_x: dynamics.velocity.x,
-        velocity_y: dynamics.velocity.y,
-        velocity_z: -dynamics.velocity.z,
-        slide_blend_value: 0.0,
-        is_long_jump: false,
-        is_emoting: dynamics.move_kind == MoveKind::Emote,
-        // Interpolation hint other clients read; this sender never teleports through it.
-        is_instant: false,
-        head_ik_yaw_enabled: head_sync.yaw_enabled,
-        head_ik_pitch_enabled: head_sync.pitch_enabled,
-        head_yaw: head_sync.yaw_deg,
-        head_pitch: head_sync.pitch_deg,
-        point_at_x: point_at.target_world.x,
-        point_at_y: point_at.target_world.y,
-        point_at_z: point_at.target_world.z,
-        is_pointing_at: point_at.is_pointing,
-        // Scene-driven animation no longer rides the movement — it goes out as its own packet below.
-        scene_driven_animation: None,
-        // Receive-side only (the Pulse decoder stamps it); never set on the send path, so it stays
-        // out of the serialized packet.
-        position_precision: None,
-        ..animation
     };
 
     debug!("sending movement: {movement_uncompressed:?}");
@@ -344,11 +412,6 @@ fn broadcast_position(
             &packet,
         );
     }
-
-    *last_position = (translation, rotation, dynamics.velocity);
-    *last_head_sync = head_sync;
-    *last_point_at = point_at;
-    pacer.record_send(time);
 }
 
 #[cfg(test)]

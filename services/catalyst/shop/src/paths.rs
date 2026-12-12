@@ -107,6 +107,7 @@ pub const ALIASES: &[&str] = &[
     "PUT /shop-api/admin/campaigns/{id} /marketplace-api/v1/admin/campaigns/{id}",
     "DELETE /shop-api/admin/campaigns/{id} /marketplace-api/v1/admin/campaigns/{id}",
     "PUT /shop-api/admin/campaigns/{id}/collections /marketplace-api/v1/admin/campaigns/{id}/collections",
+    "PUT /shop-api/admin/campaigns/{id}/items /marketplace-api/v1/admin/campaigns/{id}/items",
     "GET /shop-api/v1/rentals-listings /v1/rentals-listings /signatures-api/v1/rentals-listings",
     "POST /shop-api/v1/rentals-listings /v1/rentals-listings /signatures-api/v1/rentals-listings",
     "PATCH /shop-api/v1/rentals-listings/{id} /v1/rentals-listings/{id} /signatures-api/v1/rentals-listings/{id}",
@@ -371,6 +372,10 @@ pub(crate) mod tests {
             .nest(
                 PREFIX,
                 crate::router(crate::States {
+                    campaign_images: Arc::new(crate::campaigns::images::ImageState {
+                        market: market.clone(),
+                        storage: outfits.storage.clone(),
+                    }),
                     market: market.clone(),
                     credits: credits.clone(),
                     economy: economy.clone(),

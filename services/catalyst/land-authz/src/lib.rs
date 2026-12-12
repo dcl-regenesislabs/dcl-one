@@ -272,6 +272,9 @@ pub struct LandAuthzState {
     pub(crate) retry_upper: AtomicU64,
     // Fetches remaining until the next batch probe; durable progress stays in PostgreSQL.
     pub(crate) single_timestamp_headers: AtomicUsize,
+    /// This process's walk of the token time fill ([`indexer::fill_token_times`]).
+    /// Losing it on restart costs one more walk, which writes nothing.
+    pub(crate) token_time_fill: parking_lot::Mutex<indexer::TokenTimeFill>,
 }
 
 pub type SharedState = Arc<LandAuthzState>;
@@ -372,6 +375,7 @@ impl LandAuthzState {
             replay_requested: AtomicBool::new(false),
             retry_upper: AtomicU64::new(u64::MAX),
             single_timestamp_headers: AtomicUsize::new(0),
+            token_time_fill: parking_lot::Mutex::new(indexer::TokenTimeFill::default()),
         }
     }
 

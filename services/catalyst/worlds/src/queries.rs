@@ -150,6 +150,38 @@ pub fn override_world(
     }
 }
 
+pub(crate) fn realm_label_key(label: &str) -> String {
+    label.trim_matches(' ').to_ascii_lowercase()
+}
+
+/// The deployed World entitled to advertise a label. A deployed canonical
+/// name wins. Among stored overrides, the oldest World row wins, with the
+/// World key breaking ties. The Pulse snapshot uses the same ordering.
+pub(crate) async fn realm_label_conflicts(
+    pool: &PgPool,
+    world: &str,
+    label: &str,
+    node_realm: &str,
+) -> AppResult<bool> {
+    let canonical = override_world(label, node_realm);
+    if canonical.as_ref().is_some_and(|name| name.key() == world) {
+        return Ok(false);
+    }
+    let owner: Option<String> = sqlx::query_scalar(
+        r#"SELECT w.name FROM worlds.worlds w
+           WHERE (w.name = $2 OR (w.realm_name_override IS NOT NULL
+                    AND lower(btrim(w.realm_name_override) COLLATE "C") = $1))
+             AND EXISTS (SELECT 1 FROM worlds.world_scenes s WHERE s.world_name = w.name)
+           ORDER BY (w.name IS DISTINCT FROM $2), w.created_at, w.name COLLATE "C"
+           LIMIT 1"#,
+    )
+    .bind(realm_label_key(label))
+    .bind(canonical.as_ref().map(|world| world.key()))
+    .fetch_optional(pool)
+    .await?;
+    Ok(owner.is_some_and(|owner| owner != world))
+}
+
 /// Whether `name`, as the realm name override of `world`, would send that
 /// world's visitors to another world's room on this node: it names another
 /// world ([`override_world`]) that has a scene here. A name no world here

@@ -15,6 +15,7 @@ import {
   type PlacesOrderBy,
   type PlacesResponse
 } from '@explorer-core/features/places/placesApi'
+import { FEATURED_CATEGORY } from './placeCategories'
 
 export type PlacesSection = 'all' | 'favourites' | 'my'
 export type PlacesSort = 'most_active' | 'like_score_best' | 'created_at' | 'name'
@@ -58,7 +59,9 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
   const [category, updateCategory] = useState('all')
   const [sort, updateSort] = useState<PlacesSort>('most_active')
   const [section, updateSection] = useState<PlacesSection>('all')
-  const effectiveSort = section === 'all' ? sort : 'most_active'
+  const featured = category === FEATURED_CATEGORY
+  // The curated set is read from the destinations feed alone, whatever sort was chosen before it.
+  const effectiveSort = section === 'all' && !featured ? sort : 'most_active'
   const personalAccount = section === 'all' ? undefined : account?.toLowerCase()
   const key = JSON.stringify([search.trim(), category, effectiveSort, section, personalAccount])
   const [page, setPage] = useState({ key, offset: 0 })
@@ -84,7 +87,7 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
     setError(null)
 
     const q = search.trim()
-    const categories = category === 'all' || category === 'featured' ? undefined : [category]
+    const categories = category === 'all' || featured ? undefined : [category]
 
     // /destinations only orders by activity; the other sorts read the older per-type endpoints.
     const legacySort = async (): Promise<Page> => {
@@ -98,7 +101,7 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
         const [p, w] = [orEmpty(ps), orEmpty(ws)]
         return { data: [...p.data, ...w.data], total: p.total + w.total, more: offset + p.data.length < p.total || offset + w.data.length < w.total }
       }
-      const response = await fetchPlaces({ ...args, only_pois: category === 'featured' ? true : undefined, categories })
+      const response = await fetchPlaces({ ...args, categories })
       return { data: response.data, total: response.total, more: offset + response.data.length < response.total }
     }
 
@@ -113,7 +116,7 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
         offset,
         search: q || undefined,
         categories,
-        only_highlighted: category === 'featured' || undefined,
+        only_highlighted: featured || undefined,
         only_favorites: section === 'favourites' || undefined,
         owner: section === 'my' ? login?.address : undefined
       }, login ?? undefined)
@@ -162,7 +165,7 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
     return () => {
       cancelled = true
     }
-  }, [search, category, effectiveSort, section, key, offset, attempt, personalAccount, report])
+  }, [search, category, featured, effectiveSort, section, key, offset, attempt, personalAccount, report])
 
   const current = resultKey === key
   const loadingMore = current && loading && offset > 0

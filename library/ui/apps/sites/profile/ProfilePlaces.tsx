@@ -1,13 +1,20 @@
 import { useId, type ReactNode } from 'react'
-import { Button, PlaceCard, Spinner, Tabs, TabsBar, type PlaceCardProps } from '../../../index'
+import {
+  Button,
+  EmptyState,
+  PlaceCard,
+  Spinner,
+  Tabs,
+  TabsBar,
+  type PlaceCardProps
+} from '../../../index'
 import {
   GeneralFavorites,
   GeneralMapPin,
   GeneralPublic,
-  GeneralVerified
+  GeneralVerifiedOutline
 } from '../../../foundations/icons'
 
-import { EmptyMessage } from './EmptyMessage'
 import styles from './ProfilePlaces.module.css'
 
 type PlacesView = 'places' | 'favorites'
@@ -34,23 +41,27 @@ export function PlacesOwnerEmpty({
   getNameHref: string
 }) {
   return hasClaimedName ? (
-    <EmptyMessage
-      icon={<GeneralMapPin size={56} />}
+    <EmptyState
+      size="lg"
+      iconWash
+      icon={<GeneralMapPin size={48} />}
       title={OWNER_EMPTY_TITLE}
       subtitle="My Places shows the spaces you own or manage in Decentraland. You already have a NAME: publish a World on it and it will appear here."
-      action={
-        <Button href={manageWorldHref} size="md" leadingIcon={<GeneralPublic size={20} />}>
+      actions={
+        <Button href={manageWorldHref} size="lg" leadingIcon={<GeneralPublic size={20} />}>
           Manage World
         </Button>
       }
     />
   ) : (
-    <EmptyMessage
-      icon={<GeneralMapPin size={56} />}
+    <EmptyState
+      size="lg"
+      iconWash
+      icon={<GeneralMapPin size={48} />}
       title={OWNER_EMPTY_TITLE}
       subtitle="My Places shows the spaces you own or manage in Decentraland. The easiest way to start is with a NAME, which unlocks your own World."
-      action={
-        <Button href={getNameHref} size="md" leadingIcon={<GeneralVerified size={20} />}>
+      actions={
+        <Button href={getNameHref} size="lg" leadingIcon={<GeneralVerifiedOutline size={20} />}>
           Get a name
         </Button>
       }
@@ -134,7 +145,7 @@ export function ProfilePlaces({
       <div {...panel}>
         <StatusLine state={state} />
         {state.kind === 'error' ? <div className={styles.errorAction}>{state.action}</div> : null}
-        {state.kind === 'empty' ? state.children : null}
+        {state.kind === 'empty' ? <div className={styles.empty}>{state.children}</div> : null}
         {state.kind === 'list' ? (
           <ul className={styles.grid}>
             {state.cards.map(({ id, ...card }) => (

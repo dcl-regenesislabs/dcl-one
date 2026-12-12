@@ -883,3 +883,427 @@ async fn content_type_migration_preserves_legacy_rows_and_retained_metadata() {
     );
     s.done().await;
 }
+
+/// The upload commits its row under the shared store lock: while an unlink batch holds the
+/// exclusive side it answers 503 and leaves no row; afterwards it restarts the age of an image
+/// already stored, so the collector's age floor covers it.
+#[tokio::test]
+async fn upload_commits_its_row_under_the_store_lock_and_restarts_a_stored_blobs_age() {
+    let mut settings = Settings::new(API_URL);
+    settings.writes_enabled = true;
+    let Some(mut s) = isolated_scratch(settings).await else {
+        return;
+    };
+    let owner_wallet = wallet();
+    let owner = s.owner(&owner_wallet.address);
+    let bytes = png(12, 8, 77);
+    let hash = s.hash(&hash_bytes_v1(&bytes));
+    s.state
+        .storage
+        .store(&hash, bytes.clone().into())
+        .await
+        .unwrap();
+    let blob = s.state.storage.file_path(&hash).await.unwrap().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&blob)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+        .unwrap();
+    let path = format!("{PREFIX}/api/images");
+    let upload = || async {
+        let (body, content_type) =
+            multipart(&bytes, "image/png", &metadata_json(&owner, ""), Some(false));
+        send(
+            s.app(),
+            "POST",
+            &path,
+            signed_headers(&owner_wallet, "post", &path, true).await,
+            Some((body, &content_type)),
+        )
+        .await
+    };
+
+    let collecting = crate::storage::gc::lock_store_exclusive(s.db().pool())
+        .await
+        .unwrap();
+    let (status, _, _) = upload().await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        s.db().get_user_images_count(&owner, false).await.unwrap(),
+        0,
+        "no row without its blobs"
+    );
+    collecting.rollback().await.unwrap();
+
+    let (status, _, body) = upload().await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = s
+        .db()
+        .get_image(json_of(&body)["image"]["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored.image_hash, hash);
+    s.hash(&stored.thumbnail_hash);
+    let age = std::fs::metadata(&blob)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .unwrap_or_default();
+    assert!(age < Duration::from_secs(600), "{age:?}");
+    s.done().await;
+}
+
+/// An upload of an image already stored whose age cannot be restarted answers 503 with
+/// `Retry-After` and leaves no row; the same upload succeeds once the refresh works.
+#[tokio::test]
+async fn an_upload_whose_stored_image_cannot_be_kept_is_retried_later() {
+    let mut settings = Settings::new(API_URL);
+    settings.writes_enabled = true;
+    let Some(mut s) = isolated_scratch(settings).await else {
+        return;
+    };
+    let owner_wallet = wallet();
+    let owner = s.owner(&owner_wallet.address);
+    let bytes = png(12, 8, 78);
+    let hash = s.hash(&hash_bytes_v1(&bytes));
+    s.state
+        .storage
+        .store(&hash, bytes.clone().into())
+        .await
+        .unwrap();
+    let path = format!("{PREFIX}/api/images");
+    let upload = || async {
+        let (body, content_type) =
+            multipart(&bytes, "image/png", &metadata_json(&owner, ""), Some(false));
+        send(
+            s.app(),
+            "POST",
+            &path,
+            signed_headers(&owner_wallet, "post", &path, true).await,
+            Some((body, &content_type)),
+        )
+        .await
+    };
+
+    s.state.storage.refuse_refresh(true);
+    let (status, headers, _) = upload().await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        headers[axum::http::header::RETRY_AFTER],
+        crate::storage::REFRESH_RETRY_AFTER_SECS
+            .to_string()
+            .as_str()
+    );
+    assert_eq!(
+        s.db().get_user_images_count(&owner, false).await.unwrap(),
+        0,
+        "no row without its blobs"
+    );
+
+    s.state.storage.refuse_refresh(false);
+    let (status, _, _) = upload().await;
+    assert_eq!(status, StatusCode::OK);
+    s.done().await;
+}
+
+async fn store_lock_waiters(pool: &sqlx::PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks
+         WHERE locktype = 'advisory' AND mode = 'ShareLock' AND NOT granted
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND (classid::bigint << 32 | objid::bigint) = $1",
+    )
+    .bind(crate::storage::gc::STORE_LOCK_KEY)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// At the cap less one, an upload that waits out the store lock answers 503 after the shared
+/// wait, writes no blob and rolls its row back; a second upload of the same owner queued behind
+/// its owner lock then takes the last slot.
+#[tokio::test]
+async fn an_upload_that_times_out_on_the_store_lock_frees_the_last_slot() {
+    let mut settings = Settings::new(API_URL);
+    settings.writes_enabled = true;
+    settings.max_images_per_user = 1;
+    let Some(pool) = catalyst_db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let mut s = scratch_on(pool, settings).await;
+    let owner_wallet = Arc::new(wallet());
+    let owner = s.owner(&owner_wallet.address);
+    let path = format!("{PREFIX}/api/images");
+    let first = png(14, 9, 201);
+    let second = png(15, 9, 202);
+    let first_hash = s.hash(&hash_bytes_v1(&first));
+    let router = s.app();
+    let upload = |bytes: Vec<u8>| {
+        let app = router.clone();
+        let (owner, owner_wallet, path) = (owner.clone(), owner_wallet.clone(), path.clone());
+        async move {
+            let (body, content_type) =
+                multipart(&bytes, "image/png", &metadata_json(&owner, ""), Some(false));
+            let headers = signed_headers(&owner_wallet, "post", &path, true).await;
+            let started = std::time::Instant::now();
+            let (status, _, body) =
+                send(app, "POST", &path, headers, Some((body, &content_type))).await;
+            (status, body, started.elapsed())
+        }
+    };
+
+    let collecting = crate::storage::gc::lock_store_exclusive(s.db().pool())
+        .await
+        .unwrap();
+    let timing_out = tokio::spawn(upload(first));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while store_lock_waiters(s.db().pool()).await == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the upload never waited on the store lock");
+    let queued = tokio::spawn(upload(second));
+    let (status, _, waited) = timing_out.await.unwrap();
+    collecting.rollback().await.unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(waited >= crate::storage::gc::SHARED_LOCK_WAIT, "{waited:?}");
+    assert!(
+        !s.state.storage.exist(&first_hash).await.unwrap(),
+        "no blob is written before the store lock"
+    );
+
+    let (status, body, _) = queued.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let body = json_of(&body);
+    assert_eq!(body["currentImages"], 1);
+    let stored = s
+        .db()
+        .get_image(body["image"]["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    s.hash(&stored.image_hash);
+    s.hash(&stored.thumbnail_hash);
+    assert_eq!(
+        s.db().get_user_images_count(&owner, false).await.unwrap(),
+        1
+    );
+    s.done().await;
+}
+
+/// Two uploads racing for the last slot: one commits, the other is refused at the insert and
+/// never touches the store.
+#[tokio::test]
+async fn two_uploads_racing_for_the_last_slot_commit_one() {
+    let mut settings = Settings::new(API_URL);
+    settings.writes_enabled = true;
+    settings.max_images_per_user = 2;
+    let Some(pool) = catalyst_db::scratch::isolated_pool(8).await else {
+        return;
+    };
+    let mut s = scratch_on(pool, settings).await;
+    let owner_wallet = Arc::new(wallet());
+    let owner = s.owner(&owner_wallet.address);
+    let path = format!("{PREFIX}/api/images");
+    let router = s.app();
+    let upload = |bytes: Vec<u8>| {
+        let app = router.clone();
+        let (owner, owner_wallet, path) = (owner.clone(), owner_wallet.clone(), path.clone());
+        async move {
+            let (body, content_type) =
+                multipart(&bytes, "image/png", &metadata_json(&owner, ""), Some(false));
+            let headers = signed_headers(&owner_wallet, "post", &path, true).await;
+            let (status, _, body) =
+                send(app, "POST", &path, headers, Some((body, &content_type))).await;
+            (status, body)
+        }
+    };
+
+    let (status, body) = upload(png(16, 9, 203)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json_of(&body)["currentImages"], 1);
+
+    let racers = [png(17, 9, 204), png(18, 9, 205)];
+    let hashes: Vec<String> = racers.iter().map(|b| s.hash(&hash_bytes_v1(b))).collect();
+    let (a, b) = tokio::join!(upload(racers[0].clone()), upload(racers[1].clone()));
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::FORBIDDEN]);
+    assert_eq!(
+        s.db().get_user_images_count(&owner, false).await.unwrap(),
+        2
+    );
+    let won = usize::from(b.0 == StatusCode::OK);
+    assert!(s.state.storage.exist(&hashes[won]).await.unwrap());
+    assert!(
+        !s.state.storage.exist(&hashes[1 - won]).await.unwrap(),
+        "a refused upload writes no blob"
+    );
+    let (status, _) = upload(png(19, 9, 206)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "at the cap");
+    s.done().await;
+}
+
+/// The image stored, then the thumbnail refused: 500 and no row. The image blob is an orphan the
+/// collector takes once it passes the age floor.
+#[tokio::test]
+async fn an_image_stored_before_a_failed_thumbnail_is_collected_later() {
+    let mut settings = Settings::new(API_URL);
+    settings.writes_enabled = true;
+    let Some(pool) = catalyst_db::scratch::isolated_pool(6).await else {
+        return;
+    };
+    let mut s = scratch_on(pool, settings).await;
+    let owner_wallet = wallet();
+    let owner = s.owner(&owner_wallet.address);
+    let path = format!("{PREFIX}/api/images");
+    let bytes = png(20, 9, 207);
+    let image_hash = s.hash(&hash_bytes_v1(&bytes));
+    let thumbnail = crate::handlers::images::thumbnail_of(&bytes, image::ImageFormat::Png).unwrap();
+    let thumbnail_hash = s.hash(&hash_bytes_v1(&thumbnail));
+    // A directory where the thumbnail goes: its store fails after the image's succeeded.
+    let blocked =
+        crate::storage::resolve_file_path(s.state.storage.root(), &thumbnail_hash).unwrap();
+    std::fs::create_dir_all(&blocked).unwrap();
+
+    let (body, content_type) =
+        multipart(&bytes, "image/png", &metadata_json(&owner, ""), Some(false));
+    let (status, _, _) = send(
+        s.app(),
+        "POST",
+        &path,
+        signed_headers(&owner_wallet, "post", &path, true).await,
+        Some((body, &content_type)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        s.db().get_user_images_count(&owner, false).await.unwrap(),
+        0,
+        "the row rolled back"
+    );
+    let orphan = s
+        .state
+        .storage
+        .file_path(&image_hash)
+        .await
+        .unwrap()
+        .unwrap();
+    std::fs::remove_dir(&blocked).unwrap();
+
+    let options = crate::storage::gc::GcOptions {
+        dry_run: false,
+        min_age: crate::storage::gc::MIN_ORPHAN_AGE,
+        allow_empty_reference_set: true,
+    };
+    let young = crate::storage::gc::collect(s.db().pool(), &s.state.storage, &[], options)
+        .await
+        .unwrap();
+    assert_eq!(young.removed, 0, "younger than the age floor");
+    assert!(orphan.exists());
+    std::fs::File::options()
+        .write(true)
+        .open(&orphan)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+        .unwrap();
+    let aged = crate::storage::gc::collect(s.db().pool(), &s.state.storage, &[], options)
+        .await
+        .unwrap();
+    assert_eq!(aged.removed, 1);
+    assert!(!s.state.storage.exist(&image_hash).await.unwrap());
+    s.done().await;
+}
+
+/// An upload whose row the database refuses writes no blob; one whose commit fails answers
+/// 500 and leaves no row for the blobs it wrote. Either way the same upload goes through once
+/// the database takes it, and the slot was not spent.
+#[tokio::test]
+async fn an_upload_whose_row_is_refused_or_not_committed_leaves_no_row() {
+    let mut settings = Settings::new(API_URL);
+    settings.writes_enabled = true;
+    settings.max_images_per_user = 1;
+    let Some(mut s) = isolated_scratch(settings).await else {
+        return;
+    };
+    let w = wallet();
+    let owner = s.owner(&w.address);
+    let path = format!("{PREFIX}/api/images");
+    let bytes = png(16, 9, 203);
+    let image_hash = s.hash(&hash_bytes_v1(&bytes));
+    let (body, content_type) =
+        multipart(&bytes, "image/png", &metadata_json(&owner, ""), Some(false));
+    let upload = || async {
+        let headers = signed_headers(&w, "post", &path, true).await;
+        let (status, _, answer) = send(
+            s.app(),
+            "POST",
+            &path,
+            headers,
+            Some((body.clone(), &content_type)),
+        )
+        .await;
+        (status, json_of(&answer))
+    };
+    let pool = s.db().pool().clone();
+    let run = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        }
+    };
+    run(
+        "CREATE FUNCTION camera_reel.refuse_image() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$",
+    )
+    .await;
+
+    // The insert itself fails: nothing reaches the store.
+    run(
+        "CREATE TRIGGER refuse_insert BEFORE INSERT ON camera_reel.images \
+         FOR EACH ROW EXECUTE FUNCTION camera_reel.refuse_image()",
+    )
+    .await;
+    assert_eq!(
+        upload().await,
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "message": "failed to store image metadata" })
+        )
+    );
+    assert!(!s.state.storage.exist(&image_hash).await.unwrap());
+    assert_eq!(s.count(&owner).await, 0);
+    run("DROP TRIGGER refuse_insert ON camera_reel.images").await;
+
+    // The commit fails after both blobs were written: the row is rolled back.
+    run(
+        "CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON camera_reel.images \
+         DEFERRABLE INITIALLY DEFERRED \
+         FOR EACH ROW EXECUTE FUNCTION camera_reel.refuse_image()",
+    )
+    .await;
+    assert_eq!(
+        upload().await,
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "message": "failed to upload image" })
+        )
+    );
+    assert!(s.state.storage.exist(&image_hash).await.unwrap());
+    assert_eq!(s.count(&owner).await, 0);
+    run("DROP TRIGGER refuse_commit ON camera_reel.images").await;
+
+    let (status, answer) = upload().await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["currentImages"], 1);
+    let stored = s
+        .db()
+        .get_image(answer["image"]["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored.image_hash, image_hash);
+    s.hash(&stored.thumbnail_hash);
+    s.done().await;
+}

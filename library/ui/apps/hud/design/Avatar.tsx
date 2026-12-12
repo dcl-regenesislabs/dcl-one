@@ -6,8 +6,9 @@ import { nativeProfileImage } from '@hud-host'
 import { ProfilePic } from '@dcl/one-ui'
 
 /** A failed picture is probed again after each of these: a fresh profile's snapshot URL is published
- *  before the server has rendered it (~10-15 s), and nothing says when it lands. */
-const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 32_000]
+ *  before the server has drawn it, which takes from seconds to minutes with the drawing queue, and
+ *  nothing says when it lands: ten retries, 10 s doubling to a minute at most, about 8 minutes in all. */
+const RETRY_DELAYS_MS = [10_000, 20_000, 40_000, ...Array<number>(7).fill(60_000)]
 
 // Failed pictures, shared by every Avatar showing the same URL: one probe per retry, and a load
 // (the probe's, or an <img> that was still in flight) puts the picture back up everywhere at once.

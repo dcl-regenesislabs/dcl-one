@@ -93,6 +93,25 @@
     height: 56.437px;
   }
 
+  /* size=regular (item-card regular, 4678:85460, as the cart-item and the purchase draw it at 137 and 150px): the NAME
+     in body/md-strong and DCL.ETH in body/xs, and the regular flap with its verified badge, 37.74% of the card's
+     width and 37.6% of its height in its corner (51.7 by 52.3px at 137 by 139). */
+  .art[data-size='regular'] .name {
+    font-size: var(--dcl-font-size-body-md-strong);
+    line-height: 1.5;
+  }
+
+  .art[data-size='regular'] .domain {
+    font-size: var(--dcl-font-size-body-xs);
+  }
+
+  .flapRegular {
+    top: 0;
+    left: 0;
+    width: 37.74%;
+    height: 37.6%;
+  }
+
   .shine {
     position: absolute;
     /* Drawn at twice its size and scaled by half: Chrome snaps a box's edges to whole CSS pixels, so a 2.5px

@@ -48,6 +48,35 @@
     "notes": "world_row without user_count: the answer to an admin write."
   },
   {
+    "id": "places.$defs.poi_row", "area": "places", "request": {"method": "GET", "path": "-"},
+    "expected": {
+      "status": 0, "content_type": "application/json",
+      "body": {
+        "item_keys": ["position", "entity_id", "title", "description", "enabled", "created_by", "created_at", "updated_at"]
+      },
+      "body_match": "shape"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1070-1080"]},
+    "harness": {"skip": "definitions shared by the places entries; not a request"},
+    "notes": "A POI row returned by /api/pois."
+  },
+  {
+    "id": "places.$defs.report_row", "area": "places", "request": {"method": "GET", "path": "-"},
+    "expected": {
+      "status": 0, "content_type": "application/json",
+      "body": {
+        "item_keys": [
+          "id", "entity_id", "reporter", "signed_url", "filename", "payload", "status", "resolution",
+          "moderator_notes", "resolved_by", "resolved_at", "created_at"
+        ]
+      },
+      "body_match": "shape"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:133-147"]},
+    "harness": {"skip": "definitions shared by the places entries; not a request"},
+    "notes": "A place report row returned by /api/reports and PATCH /api/reports/{id}."
+  },
+  {
     "id": "places.patch_favorites.set", "area": "places",
     "request": {
       "method": "PATCH", "path": "/api/places/{place_id}/favorites", "body": {"favorites": true},
@@ -3529,5 +3558,301 @@
       "refs": ["@dcl/crypto-middleware@6.3.0 dist/verify.js:100-103,151,195-204"]
     },
     "harness": {"signature": "invalid"}
+  },
+  {
+    "id": "places.patch_disable.disable", "area": "places",
+    "request": {
+      "method": "PATCH", "path": "/api/places/{place_id}/disable",
+      "body": {"disabled": true, "reason": "moderation"}, "auth": "bearer:places-admin"
+    },
+    "expected": {
+      "status": 200, "content_type": "application/json",
+      "body": {"ok": true, "data": {"id": "{place_id}", "disabled": true}}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:617-650"]}
+  },
+  {
+    "id": "places.patch_disable.enable", "area": "places",
+    "request": {
+      "method": "PATCH", "path": "/api/places/{place_id}/disable", "body": {"disabled": false},
+      "auth": "bearer:places-admin"
+    },
+    "expected": {
+      "status": 200, "content_type": "application/json",
+      "body": {"ok": true, "data": {"id": "{place_id}", "disabled": false}}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:617-650"]},
+    "harness": {"place_id": "disabled"}
+  },
+  {
+    "id": "places.patch_disable.no_auth", "area": "places",
+    "request": {"method": "PATCH", "path": "/api/places/{place_id}/disable", "body": {"disabled": true}},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:175-196,617-620"]}
+  },
+  {
+    "id": "places.patch_disable.missing", "area": "places",
+    "request": {
+      "method": "PATCH", "path": "/api/places/{place_id}/disable", "body": {"disabled": true},
+      "auth": "bearer:places-admin"
+    },
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "Not found place \"{place_id}\"", "code": "not_found"},
+      "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:638-646"]},
+    "harness": {"place_id": "missing"}
+  },
+  {
+    "id": "pois.get.ok", "area": "places",
+    "request": {"method": "GET", "path": "/api/pois", "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data"], "data_type": "array", "item_keys": "places.$defs.poi_row",
+        "invariants": ["data.length == 1", "every item.position == '10,10'", "every item.enabled == true"]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1102-1124"]}
+  },
+  {
+    "id": "pois.get.no_auth", "area": "places", "request": {"method": "GET", "path": "/api/pois"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:175-196,1102-1105"]}
+  },
+  {
+    "id": "pois.post.ok", "area": "places",
+    "request": {
+      "method": "POST", "path": "/api/pois", "body": {"position": "15,15", "enabled": true},
+      "auth": "bearer:places-admin"
+    },
+    "expected": {
+      "status": 200, "content_type": "application/json", "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data"], "data_type": "object", "item_keys": "places.$defs.poi_row",
+        "invariants": ["data.position == '15,15' && data.enabled == true"]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1133-1154"]}
+  },
+  {
+    "id": "pois.post.empty_position", "area": "places",
+    "request": {"method": "POST", "path": "/api/pois", "body": {"position": "  "}, "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 400, "content_type": "application/json",
+      "body": {"ok": false, "error": "position is required", "code": "bad_request"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1139-1142"]}
+  },
+  {
+    "id": "pois.post.no_auth", "area": "places",
+    "request": {"method": "POST", "path": "/api/pois", "body": {"position": "15,15"}},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:175-196,1133-1137"]}
+  },
+  {
+    "id": "pois.patch.ok", "area": "places",
+    "request": {"method": "PATCH", "path": "/api/pois/10,10", "body": {"enabled": false}, "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data"], "data_type": "object", "item_keys": "places.$defs.poi_row",
+        "invariants": ["data.position == '10,10' && data.enabled == false"]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1162-1180"]}
+  },
+  {
+    "id": "pois.patch.missing", "area": "places",
+    "request": {"method": "PATCH", "path": "/api/pois/99,99", "body": {"enabled": false}, "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "POI \"99,99\" not found", "code": "not_found"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1169-1171"]}
+  },
+  {
+    "id": "pois.patch.no_auth", "area": "places",
+    "request": {"method": "PATCH", "path": "/api/pois/10,10", "body": {"enabled": false}},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:175-196,1162-1167"]}
+  },
+  {
+    "id": "pois.delete.ok", "area": "places",
+    "request": {"method": "DELETE", "path": "/api/pois/10,10", "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body": {"ok": true, "data": {"position": "10,10"}},
+      "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1182-1195"]}
+  },
+  {
+    "id": "pois.delete.missing", "area": "places",
+    "request": {"method": "DELETE", "path": "/api/pois/99,99", "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "POI \"99,99\" not found", "code": "not_found"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:1188-1190"]}
+  },
+  {
+    "id": "pois.delete.no_auth", "area": "places", "request": {"method": "DELETE", "path": "/api/pois/10,10"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/admin.rs:175-196,1182-1186"]}
+  },
+  {
+    "id": "reports.get.ok", "area": "places",
+    "request": {"method": "GET", "path": "/api/reports", "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data", "total"], "data_type": "array", "item_keys": "places.$defs.report_row",
+        "invariants": [
+          "total == 1", "data.length == 1", "every item.id == 1", "every item.status == 'open'",
+          "every item.filename == 'harness-report-open.json'"
+        ]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:401-445"]}
+  },
+  {
+    "id": "reports.get.no_auth", "area": "places", "request": {"method": "GET", "path": "/api/reports"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {
+      "kind": "accepted",
+      "refs": [
+        "services/catalyst/explore/src/places/admin.rs:175-196",
+        "services/catalyst/explore/src/places/reports.rs:402-406"
+      ]
+    }
+  },
+  {
+    "id": "reports.patch.resolve", "area": "places",
+    "request": {
+      "method": "PATCH", "path": "/api/reports/1",
+      "body": {"notes": "handled", "resolution": "warning", "resolved_by": "moderator", "status": "resolved"},
+      "auth": "bearer:places-admin"
+    },
+    "expected": {
+      "status": 200, "content_type": "application/json", "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data"], "data_type": "object", "item_keys": "places.$defs.report_row",
+        "invariants": [
+          "data.id == 1 && data.status == 'resolved' && data.resolution == 'warning' && data.moderator_notes == 'handled' && data.resolved_by == 'moderator'"
+        ]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:458-500"]}
+  },
+  {
+    "id": "reports.patch.invalid_status", "area": "places",
+    "request": {"method": "PATCH", "path": "/api/reports/1", "body": {"status": "bogus"}, "auth": "bearer:places-admin"},
+    "expected": {
+      "status": 400, "content_type": "application/json",
+      "body": {
+        "ok": false, "error": "status must be one of: open, resolved, dismissed, actioned",
+        "code": "bad_request"
+      },
+      "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:477-482"]}
+  },
+  {
+    "id": "reports.patch.missing", "area": "places",
+    "request": {
+      "method": "PATCH", "path": "/api/reports/999", "body": {"status": "resolved"},
+      "auth": "bearer:places-admin"
+    },
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "Report 999 not found", "code": "not_found"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:496-498"]}
+  },
+  {
+    "id": "reports.patch.no_auth", "area": "places",
+    "request": {"method": "PATCH", "path": "/api/reports/1", "body": {"status": "resolved"}},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {
+      "kind": "accepted",
+      "refs": [
+        "services/catalyst/explore/src/places/admin.rs:175-196",
+        "services/catalyst/explore/src/places/reports.rs:458-463"
+      ]
+    }
+  },
+  {
+    "id": "report.upload.capability_ok", "area": "places",
+    "request": {
+      "method": "PUT", "path": "/api/report/upload/harness-report-open.json",
+      "query": {"token": "0123456789abcdef0123456789abcdef"},
+      "body": {"details": "uploaded", "reason": "spam"}
+    },
+    "expected": {"status": 200, "content_type": "application/json", "body": {"ok": true}, "body_match": "exact"},
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:330-373"]}
+  },
+  {
+    "id": "report.upload.signed_user_ok", "area": "places",
+    "request": {
+      "method": "PUT", "path": "/api/report/upload/harness-report-open.json", "body": {"reason": "spam"},
+      "auth": "signed:user"
+    },
+    "expected": {"status": 200, "content_type": "application/json", "body": {"ok": true}, "body_match": "exact"},
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:358-391"]}
+  },
+  {
+    "id": "report.upload.no_auth", "area": "places",
+    "request": {"method": "PUT", "path": "/api/report/upload/harness-report-open.json", "body": {"reason": "spam"}},
+    "expected": {
+      "status": 400, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid Auth Chain", "code": "bad_request"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:375-377"]}
+  },
+  {
+    "id": "report.upload.wrong_reporter_404", "area": "places",
+    "request": {
+      "method": "PUT", "path": "/api/report/upload/harness-report-open.json", "body": {"reason": "spam"},
+      "auth": "signed:owner"
+    },
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "report not found", "code": "not_found"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:378-389"]}
+  },
+  {
+    "id": "report.upload.missing_404", "area": "places",
+    "request": {
+      "method": "PUT", "path": "/api/report/upload/missing-report.json", "body": {"reason": "spam"},
+      "auth": "signed:user"
+    },
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "report not found", "code": "not_found"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/reports.rs:378-389"]}
   }
 ]

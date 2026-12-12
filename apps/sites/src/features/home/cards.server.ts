@@ -1,8 +1,5 @@
 import { SITES_LANGUAGES, type WhatsOnCardData } from "@dcl/one-ui";
-import {
-  getAvatarBackgroundColor,
-  getDisplayName,
-} from "@web-core/profile/avatarColor";
+import { getDisplayName } from "@web-core/profile/avatarColor";
 import type {
   LiveNowCard,
   Profile,
@@ -10,11 +7,8 @@ import type {
 import { homeEventHref } from "./links";
 import { formatHomeStarted } from "./locale";
 
-// The reference's cards: a place card
-// opens its place page and an event card its event page; the creator's profile names, faces and
-// colours the "by" row; Genesis Plaza shows the Decentraland logo on the Foundation's colour.
-
-const FOUNDATION_COLOR = "#9d76e3";
+// A place card opens its place page and an event card its event page; the creator's profile names
+// the "by" row.
 
 type HomeLiveCard = Omit<WhatsOnCardData, "started"> & {
   started?: { dateTime: string; labels: Record<string, string> };
@@ -29,12 +23,6 @@ export function whatsOnCards(
     const address = card.creatorAddress?.toLowerCase();
     const profile = address ? profiles[address] : undefined;
     const name = profile?.name ?? card.creatorName;
-    const color =
-      card.isGenesisPlaza && !profile
-        ? FOUNDATION_COLOR
-        : getAvatarBackgroundColor(
-            getDisplayName(name, profile?.hasClaimedName, card.creatorAddress),
-          );
     const startedAt = card.startedAt ? Date.parse(card.startedAt) : NaN;
     const minutes = Math.floor((now - startedAt) / 60_000);
     const started = Number.isFinite(minutes) && minutes >= 0
@@ -75,9 +63,6 @@ export function whatsOnCards(
         ? {
             name,
             href: profile && address ? `/profile/${address}` : undefined,
-            avatarUrl: profile?.face ?? undefined,
-            foundation: card.isGenesisPlaza && !profile?.face,
-            color,
           }
         : undefined,
     };

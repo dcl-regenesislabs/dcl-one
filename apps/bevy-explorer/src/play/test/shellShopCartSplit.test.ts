@@ -169,7 +169,7 @@ function page(
       client: () => w.shop.client,
       fetchItem: async (contract, itemId) => ({ id: `listing-${itemId}`, name: `Item ${itemId}`, creator: BOOK.creator, contractAddress: contract, itemId, chainId: 137, rarity: 'epic', category: 'wearable', wearableCategory: 'upper_body', available: 10 }) as unknown as CatalogItem,
       offers: () => async (queries, session) => Object.fromEntries(queries.map((q) => [q.key, offerFor(q.asset, session)])),
-      balance: async () => ({ balanceCents: cents as UsdCents, credits: Math.floor(cents / 10) }),
+      balance: async () => ({ balanceCents: cents as UsdCents, credits: Math.floor(cents / 10), cardPurchases: 'open' as const }),
       resolvers: () => ({ trade: async () => null, store: async () => ({ priceWei: w.price.wei, available: 10 }) }),
       reader: () => w.chain,
       primeFlags: async () => {},
@@ -807,7 +807,8 @@ describe('a cart paid with Credits and MANA together', () => {
       const m = await p.until('method')
       w.price.wei = (BigInt(PRICE) - 1n).toString()
       m.handlers.onPay?.('split')
-      expect((await p.until('failed')).view).toMatchObject({ message: expect.stringContaining('The price changed') })
+      // Settlement stops it first: the mint is held to the MANA quote, paid either way.
+      expect((await p.until('failed')).view).toMatchObject({ message: expect.stringContaining('price changed') })
       expect(authorizations(w)).toHaveLength(0)
       expect(w.relay.posts).toHaveLength(0)
     })

@@ -333,7 +333,9 @@ mod tests {
 
     /// Every non-test source file that stores into the blob Storage, with
     /// the plane whose switch gates the write; `mirror` is a read-through
-    /// copy of upstream bytes, fetched again on a miss.
+    /// copy of upstream bytes, fetched again on a miss, and `derived` a
+    /// document computed from this node's own rows, stored whatever the
+    /// switches say and computed again on a miss.
     #[cfg(unix)]
     const STORAGE_WRITERS: &[(&str, &str)] = &[
         ("builder/src/items/upload.rs", "create"),
@@ -349,7 +351,9 @@ mod tests {
         ("explore/src/api/posters.rs", "mirror"),
         ("explore/src/api/satellite.rs", "mirror"),
         ("explore/src/api/world_manifest.rs", "mirror"),
+        ("explore/src/api/world_manifest/native.rs", "derived"),
         ("explore/src/events/posters.rs", "data"),
+        ("shop/src/campaigns/images.rs", "data"),
         ("shop/src/outfits/store.rs", "data"),
         ("social/src/communities/fed_content.rs", "social"),
         ("social/src/communities/thumbnail.rs", "social"),
@@ -466,7 +470,7 @@ mod tests {
         let planes = Switches::default().planes().map(|(plane, _, _)| plane);
         for (file, plane) in STORAGE_WRITERS {
             assert!(
-                *plane == "mirror" || planes.contains(plane),
+                ["mirror", "derived"].contains(plane) || planes.contains(plane),
                 "{file} names {plane}, which is not a write plane"
             );
         }

@@ -9,6 +9,9 @@
 //! Only the `latin` subset of a Fontsource family is loaded for now; other characters fall
 //! through to the built-in fonts via glyph fallback.
 //!
+//! Chinese characters and kana are drawn from one more face, Noto Sans SC, which is fetched the
+//! first time a text has one ([`SceneFontServer::cjk_face`]).
+//!
 //! Text is handed reserved handles which are filled once the source arrives, so a text
 //! entity never has to be re-evaluated when a font lands or fails: bevy's text systems wait
 //! for the handle to load, and on failure the handle is filled with the fallback font's data.
@@ -17,7 +20,7 @@
 //! face's vertical metrics, and the vertical padding a text block needs so glyph ink reaching
 //! beyond the line box (deep descenders, tall swashes) is not clipped.
 
-use std::{path::PathBuf, time::Duration};
+use std::{fmt::Display, path::PathBuf, time::Duration};
 
 use anyhow::anyhow;
 use bevy::{
@@ -76,6 +79,23 @@ impl FamilyKey {
 pub struct SceneFonts {
     families: HashMap<FamilyKey, SceneFontFamily>,
     builtin_metrics: HashMap<FontName, FamilyMetrics>,
+    cjk: Option<Slot>,
+}
+
+/// The version is pinned so the url-hashed cache stays valid.
+const CJK_FACE_URL: &str =
+    "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-sc@5.3.2/chinese-simplified-400-normal.ttf";
+
+/// Whether `c` is drawn from the Chinese face where the text's own face lacks it. Only blocks
+/// the file has characters of: a text waits for the fetch on any character named here.
+pub(crate) fn is_cjk(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3000}'..='\u{30ff}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ff00}'..='\u{ff60}'
+            | '\u{ffe0}'..='\u{ffe6}'
+    )
 }
 
 struct SceneFontFamily {
@@ -199,6 +219,38 @@ enum SlotSource {
     Done,
 }
 
+impl Slot {
+    /// Fills the handle once the source has landed: with its data, or `fallback`'s where it
+    /// failed or the slot has no source of its own.
+    fn settle(
+        &mut self,
+        name: impl Display,
+        fallback: &Handle<Font>,
+        assets: &mut Assets<Font>,
+        ipfas: &IpfsAssetServer,
+    ) {
+        let font = match &self.source {
+            SlotSource::Loading(source) => match ipfas.load_state(source.id()) {
+                LoadState::Loaded => {
+                    debug!("font {name} loaded");
+                    assets.get(source.id()).cloned()
+                }
+                LoadState::Failed(e) => {
+                    warn!("font {name} failed to load: {e}");
+                    assets.get(fallback.id()).cloned()
+                }
+                _ => None,
+            },
+            SlotSource::Fallback => assets.get(fallback.id()).cloned(),
+            SlotSource::Pending | SlotSource::Done => None,
+        };
+        if let Some(font) = font {
+            assets.insert(self.handle.id(), font);
+            self.source = SlotSource::Done;
+        }
+    }
+}
+
 /// The built-in family a scene's `font` is drawn in, and falls back to when its `font_src`
 /// gives no face. The sans-serif one is scene text's own; the engine's UI has another.
 fn builtin_family(font: ProtoFont) -> FontName {
@@ -232,6 +284,26 @@ impl SceneFontServer<'_, '_> {
 
     pub fn assets(&self) -> &Assets<Font> {
         &self.assets
+    }
+
+    pub(crate) fn requested_cjk_face(&self) -> Option<AssetId<Font>> {
+        self.families.cjk.as_ref().map(|slot| slot.handle.id())
+    }
+
+    /// The Chinese face. The first call starts its fetch; the handle has data once that ends,
+    /// the sans-serif scene face's if it failed.
+    pub(crate) fn cjk_face(&mut self) -> Handle<Font> {
+        if let Some(slot) = &self.families.cjk {
+            return slot.handle.clone();
+        }
+        let path = IpfsPath::new_from_url(CJK_FACE_URL, "ttf");
+        let source = self.ipfas.asset_server().load::<Font>(PathBuf::from(&path));
+        let handle = self.assets.reserve_handle();
+        self.families.cjk = Some(Slot {
+            handle: handle.clone(),
+            source: SlotSource::Loading(source),
+        });
+        handle
     }
 
     pub fn family(
@@ -460,6 +532,11 @@ fn update_scene_fonts(mut fonts: SceneFontServer, scenes: Query<(), With<Rendere
         .families
         .retain(|key, _| scenes.contains(key.scene));
 
+    if let Some(slot) = families.cjk.as_mut() {
+        let fallback = user_font(FontName::SceneSans, WeightName::Regular);
+        slot.settle("for Chinese text", &fallback, assets, ipfas);
+    }
+
     for (key, family) in families.families.iter_mut() {
         // stage transitions
         match &mut family.stage {
@@ -527,35 +604,10 @@ fn update_scene_fonts(mut fonts: SceneFontServer, scenes: Query<(), With<Rendere
         }
 
         // fill handles whose sources have landed
-        let mut landed = Vec::default();
-        for (weight, slot) in family.slots.iter() {
-            match &slot.source {
-                SlotSource::Loading(source) => match ipfas.load_state(source.id()) {
-                    LoadState::Loaded => {
-                        debug!("font `{}` ({weight:?}) loaded", key.src);
-                        landed.push((*weight, Ok(source.id())));
-                    }
-                    LoadState::Failed(e) => {
-                        warn!("font `{}` ({weight:?}) failed to load: {e}", key.src);
-                        landed.push((*weight, Err(())));
-                    }
-                    _ => (),
-                },
-                SlotSource::Fallback => landed.push((*weight, Err(()))),
-                _ => (),
-            }
-        }
-        for (weight, source) in landed {
-            let font = match source {
-                Ok(id) => assets.get(id).cloned(),
-                Err(()) => assets.get(user_font(family.fallback, weight).id()).cloned(),
-            };
-            let Some(font) = font else {
-                continue;
-            };
-            let slot = family.slots.get_mut(&weight).unwrap();
-            assets.insert(slot.handle.id(), font);
-            slot.source = SlotSource::Done;
+        for (weight, slot) in family.slots.iter_mut() {
+            let name = format_args!("`{}` ({weight:?})", key.src);
+            let fallback = user_font(family.fallback, *weight);
+            slot.settle(name, &fallback, assets, ipfas);
         }
     }
 }

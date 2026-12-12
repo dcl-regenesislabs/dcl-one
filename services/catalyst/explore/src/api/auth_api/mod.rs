@@ -448,7 +448,7 @@ where
     }
 }
 
-fn invalid_json_body() -> Response {
+pub(super) fn invalid_json_body() -> Response {
     (
         StatusCode::BAD_REQUEST,
         Json(json!({ "error": "Bad request", "message": "Invalid JSON body" })),
@@ -2559,7 +2559,12 @@ mod tests {
         });
         let body = serde_json::to_vec(&json!({ "identity": identity })).unwrap();
         let unsigned = call(&app, json_post("/auth-api/identities", body.clone())).await;
-        assert_eq!(unsigned.0, StatusCode::UNAUTHORIZED, "{}", unsigned.1);
+        assert_eq!(
+            (unsigned.0, unsigned.1["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("Invalid Auth Chain")),
+            "{}",
+            unsigned.1
+        );
 
         let headers = crate::shared::signed_fetch::test_support::signed_headers(
             "post",
@@ -3307,7 +3312,6 @@ mod tests {
             "/auth-api/requests",
             "/auth-api/requests/test",
             "/auth-api/v2/requests/test/outcome",
-            "/auth-api/identities",
         ] {
             for request in [
                 json_post(uri, b"{".to_vec()),
@@ -3326,6 +3330,62 @@ mod tests {
                 );
             }
         }
+        let signed = crate::shared::signed_fetch::test_support::signed_headers(
+            "post",
+            "/auth-api/identities",
+            "{}",
+            true,
+        )
+        .await;
+        for mut request in [
+            json_post("/auth-api/identities", b"{".to_vec()),
+            json_post("/auth-api/identities", b"[]".to_vec()),
+            Request::builder()
+                .method("POST")
+                .uri("/auth-api/identities")
+                .body(Body::from("{}"))
+                .unwrap(),
+        ] {
+            request.headers_mut().extend(signed.clone());
+            let (status, body) = call(&app, request).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body,
+                json!({ "error": "Bad request", "message": "Invalid JSON body" })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn unsigned_identity_posts_fail_auth_before_json_parsing() {
+        let state = crate::api::tests_support::state_without_db().await;
+        let app = app(&state);
+        for request in [
+            json_post("/auth-api/identities", b"{}".to_vec()),
+            json_post("/auth-api/identities", b"{".to_vec()),
+            json_post("/auth-api/identities", b"[]".to_vec()),
+        ] {
+            let (status, body) = call(&app, request).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body,
+                json!({
+                    "error": "Invalid Auth Chain",
+                    "message": "This endpoint requires a signed fetch request. See ADR-44.",
+                })
+            );
+        }
+        let bad_sig = crate::shared::signed_fetch::test_support::signed_headers(
+            "post",
+            "/auth-api/wrong",
+            "{}",
+            true,
+        )
+        .await;
+        let mut req = json_post("/auth-api/identities", b"{".to_vec());
+        req.headers_mut().extend(bad_sig);
+        let (status, body) = call(&app, req).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     }
 
     #[tokio::test]

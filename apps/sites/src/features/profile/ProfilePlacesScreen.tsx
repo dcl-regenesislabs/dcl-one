@@ -6,7 +6,7 @@ import {
   PlacesOwnerEmpty,
   ProfilePlaces,
   type PlacesPanelState,
-  EmptyMessage,
+  EmptyState,
   GeneralFavorites,
   Button,
   JumpInCTA,
@@ -130,11 +130,13 @@ export function ProfilePlacesScreen({ profile, profileReady, own, tabs, onTab, s
           kind: "empty",
           title: "Nothing saved yet",
           children: (
-            <EmptyMessage
-              icon={<GeneralFavorites size={56} />}
+            <EmptyState
+              size="lg"
+              iconWash
+              icon={<GeneralFavorites size={48} />}
               title="Nothing saved yet"
               subtitle="Add favorite Places by tapping the heart on a place card or the map in Decentraland. You'll find them all here."
-              action={<JumpInCTA href={EXPLORE_PLACES_HREF} size="md" label="Explore places" />}
+              actions={<JumpInCTA href={EXPLORE_PLACES_HREF} size="lg" label="Explore places" />}
             />
           ),
         }

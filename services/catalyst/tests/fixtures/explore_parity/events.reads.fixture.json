@@ -1883,5 +1883,37 @@
       ]
     },
     "notes": "status() is mounted without an extra handler, so data is exactly {image, version, timestamp}; image/version come from the IMAGE env (`events:<ts>` default). dcl-one's accepted answer: the router's `status` handler (`explore/src/lib.rs`) adds `catalogue`, `configured_mirrors` and `mirrors`, the node's mirror state (ADR 2026-11-05, 'Supersets kept')."
+  },
+  {
+    "id": "events.get_moderation.ok", "area": "events",
+    "request": {"method": "GET", "path": "/api/events/moderation", "auth": "bearer:events-admin"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body": null, "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data"], "data_type": "array", "item_keys": "events.$defs.event_record",
+        "optional_keys": ["previous_place_id"],
+        "invariants": ["data.length == 2", "every item.approved == false"]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/events/handlers.rs:766-789"]},
+    "notes": "dcl-one-only admin moderation queue; lists pending and rejected seeded events."
+  },
+  {
+    "id": "events.get_moderation.no_auth", "area": "events",
+    "request": {"method": "GET", "path": "/api/events/moderation"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/events/handlers.rs:771-779"]}
+  },
+  {
+    "id": "events.get_moderation.unconfigured", "area": "events",
+    "request": {"method": "GET", "path": "/api/events/moderation", "auth": "bearer:unconfigured"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Admin token not configured", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/events/handlers.rs:771-779"]}
   }
 ]

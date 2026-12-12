@@ -321,16 +321,22 @@
   cursor: default;
 }
 
-/* Explore Nearby LAND: Figma shop-carousel's header (heading, View all) over the cards, both 64px in from the
-   section so the arrows sit in the margins, and its cards 305px wide (Figma's 305.8), five to a desktop row. */
+/* Explore Nearby LAND: Figma shop-carousel's header (heading, View all) over the cards, both flush with the
+   land-preview's left edge (the arrows reach into the page's gutter), and its cards 305px wide (Figma's 305.8),
+   five to a desktop row. */
 .shop-landpdp__nearby {
   display: flex;
   flex-direction: column;
   gap: var(--dcl-space-12);
-  padding-inline: var(--dcl-space-64);
 }
 .shop-landpdp__nearby [data-testid="land-card"] {
   width: 305px;
+}
+/* Where the page's margin is 16px, the arrows come inside the row, so the next one is not cut at the page's edge. */
+@media (max-width: 768px) {
+  .shop-landpdp__nearby {
+    --paged-rail-arrow-outset: 0px;
+  }
 }
 .shop-landpdp__section-head {
   display: flex;

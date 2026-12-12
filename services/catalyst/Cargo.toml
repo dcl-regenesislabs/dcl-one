@@ -85,13 +85,14 @@ members = [
     "../../library/dcl-*",
     "../../apps/dcl-scene-cli",
 ]
-exclude = ["../../library/vendor/rusty_enet", "cast-bot"]
-# The upstream Explorer, vendored ENet and asset converter build independently.
+exclude = ["../../library/vendor/rusty_enet", "../../library/vendor/basisu", "cast-bot"]
+# The upstream Explorer, vendored ENet and Basis Universal transcoder, and asset converter build independently.
 
 [workspace.package]
 version = "0.1.0"
 
-# Every member declares `[lints] workspace = true`.
+# Every member declares `[lints] workspace = true`, but library/dcl-satellite-tiles: the Explorer workspace builds it
+# too, so it inherits nothing and spells these lints out.
 [workspace.lints.rust]
 unsafe_code = "deny"
 
@@ -120,6 +121,7 @@ dcl-livekit-token = { path = "../../library/dcl-livekit-token" }
 dcl-preview-tunnel = { path = "../../library/dcl-preview-tunnel" }
 dcl-preview-tunnel-protocol = { path = "../../library/dcl-preview-tunnel-protocol" }
 dcl-scene-authoring = { path = "../../library/dcl-scene-authoring" }
+dcl-satellite-tiles = { path = "../../library/dcl-satellite-tiles" }
 dcl-scene-cli = { path = "../../apps/dcl-scene-cli" }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["multipart", "ws"] }

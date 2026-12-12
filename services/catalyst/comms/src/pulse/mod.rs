@@ -6,7 +6,8 @@
 //! process placement (AGENTS.md, "Ownership"): the loop is latency-sensitive
 //! and owns a UDP socket, so it runs as `catalyst pulse` in its own process
 //! ([`env::run_from_env`]), with the `PULSE_*` environment contract the old
-//! executable documented ([`env::ENV_DOCS`]). Pulse persists nothing and
+//! executable documented ([`env::ENV_DOCS`]). Pulse persists only its
+//! consumed-handshake replay journal ([`hardening::HandshakeReplayPolicy`]) and
 //! imports nothing from the gatekeeper: the admission proof of the
 //! application relay is minted and verified by comms from the claim/proof
 //! types in [`crate::protocol::room_authority`].

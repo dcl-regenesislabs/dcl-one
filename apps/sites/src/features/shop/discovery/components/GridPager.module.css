@@ -1,0 +1,11 @@
+/* The pager under a card grid stands 32px clear of the cards (24px on a phone, where browselayout.css narrows the
+   grid), counted to its controls: the catalogue pager pads its controls by space-4 for the focus ring and the arrow
+   glyph (Pager.module.css). */
+.pager {
+  margin-top: calc(var(--dcl-space-32) - var(--dcl-space-4));
+}
+@media (max-width: 720px) {
+  .pager {
+    margin-top: calc(var(--dcl-space-24) - var(--dcl-space-4));
+  }
+}

@@ -64,7 +64,7 @@ address, which `/create` then takes for its base: a `LAMBDAS_URL` outside
 
 Every chain source the builder reads must serve that chain:
 
-- `BUILDER_POLYGON_RPC_URL`: the receipt check, the deployment check and the
+- `RPC_ENDPOINT_POLYGON`: the receipt check, the deployment check and the
   rarities read ask its `eth_chainId` and answer 503 when it names another
   chain.
 - The curation committee is the node's own committee index, read at the
@@ -125,12 +125,15 @@ the curation queue from that copy and the collections index's curations.
   with a replay start or stop block, lists no queue and answers its
   committee alone. Handing the index `matic` on the node's own Polygon
   chain is what gives such a node its queue.
-- `BUILDER_POLYGON_RPC_URL`: an `https` JSON-RPC of the builder's Polygon
-  chain on a public host, with the `finalized` block tag. It verifies publication receipts, reads the
-  rarities' prices and checks a collection's contract before a save that
-  changes its address, a delete and a publish. Unset, the publication and
-  rarities routes answer 503, and so does every route whose contract check
-  can no longer tell.
+- `RPC_ENDPOINT_POLYGON`: the node's Polygon JSON-RPC, which the shop also
+  uses; unset, it defaults to Decentraland's public RPC for `ETH_NETWORK`
+  under the `mirror` posture or none. The builder uses it only when it is
+  `https` to a public host with the `finalized` block tag. It verifies
+  publication receipts, reads the rarities' prices and checks a
+  collection's contract before a save that changes its address, a delete
+  and a publish. Unset, or not `https` to a public host, the publication
+  and rarities routes answer 503, and so does every route whose contract
+  check can no longer tell; the node logs a warning and still starts.
 - The third-party registry: the shop's registry index on every chain,
   `MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED` on, with a Polygon
   JSON-RPC for its walk, caught up and publishing. While the index is off,
@@ -159,7 +162,7 @@ the curation queue from that copy and the collections index's curations.
 - `CREATE_WRITES_ENABLED=true` opens the writes; off, each answers 503, and
   the builder's jobs (the terms forward to the warehouse and the
   validation-request sweep) change no row and call no outside service.
-- `STORAGE_ROOT_FOLDER/item-files` holds item files and videos, apart from
+- `STORAGE_ROOT_FOLDER/item-files` (or `STORAGE_ITEM_FILES_DIR`, [storage](storage.md)) holds item files and videos, apart from
   the content tree, so no content or worlds route serves them. The next
   section bounds what each wallet, source address and the whole node may
   store and send there.
@@ -417,7 +420,7 @@ A node needs these to serve it, beside what a purchase with credits needs
 | `EXTERNAL_CALL_SIGNER_ROLE` for that key's address | On the node's CreditsManager, granted by its admin: `grantRole(keccak256("EXTERNAL_CALL_SIGNER_ROLE"), <signer address>)` | 503 naming the missing role |
 | `createCollection` allowed as a custom external call | On the node's CreditsManager, by its admin: `allowCustomExternalCall(<CollectionManager>, 0x35a629c2, true)` | 503 naming the missing allowance |
 | A publication credit life at least the app's 15-minute call window | `CREDITS_PUBLICATION_TTL_SECONDS` of 900 or more (default 1800) | 503 naming the setting |
-| The rarities and the collections copy | `BUILDER_POLYGON_RPC_URL` and the Polygon catalogue, as the builder's own routes need them | 503 |
+| The rarities and the collections copy | `RPC_ENDPOINT_POLYGON` and the Polygon catalogue, as the builder's own routes need them | 503 |
 
 The CollectionManager is `0x9d32aac179153a991e832550d9f96441ea27763a` on
 Polygon and `0x5309ae874fc4eb21adcd63f8b6c3f766cc3b1849` on Amoy. The node

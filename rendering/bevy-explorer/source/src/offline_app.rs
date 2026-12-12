@@ -34,6 +34,16 @@ use crate::headless::scene_runtime_resources;
 /// The app, booted into `realm` (a catalyst root) with content resolved at `content_server`
 /// instead of the realm's advertised content server.
 pub fn offline_app(config: AppConfig, realm: &str, content_server: String) -> App {
+    offline_app_with_comms(config, realm, content_server, CommsPlugin)
+}
+
+/// Supply only the local scene state when an offline tool must never open a multiplayer session.
+pub fn offline_app_with_comms(
+    config: AppConfig,
+    realm: &str,
+    content_server: String,
+    comms: impl Plugin,
+) -> App {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -107,7 +117,7 @@ pub fn offline_app(config: AppConfig, realm: &str, content_server: String) -> Ap
         .add_plugins(SceneBoundPlugin)
         .add_plugins(SceneRunnerPlugin)
         .add_plugins(crate::client_window_focus::ClientWindowFocusPlugin)
-        .add_plugins(CommsPlugin)
+        .add_plugins(comms)
         .add_plugins(RestrictedActionsPlugin)
         .add_plugins(DclImposterPlugin {
             zip_output: None,

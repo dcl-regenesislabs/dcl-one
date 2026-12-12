@@ -10,7 +10,7 @@
 // | TestSwitchPlacesTabs          | Explore, Favorites, My Places: the cards change instead of a "(N)" counter | Partial |
 // | TestSearchPlaces              | the query is a word of the first card read, not "Genesis Plaza"; the field is emptied by typing, not by its clear button | Partial |
 // | TestOpenPlaceDetail           | not written yet: a card opens the place's detail                      | Gap     |
-// | TestFilterPlacesByCategory    | the art chip, not chip 3; the card list differs, not the first card     | Partial |
+// | TestFilterPlacesByCategory    | the art chip, not chip 3; the card list differs, not the first card. Added: the featured chip lists Featured cards only and turns Filter & Sort off | Partial |
 // | TestOpenPlacesFilterDropdown  | the Filter & Sort list (Most active, Most liked, Newest, Name), not Trending, Most Active and Compatible Only | Partial |
 import assert from 'node:assert/strict'
 import { spec, type Explorer } from '../driver/index.ts'
@@ -28,6 +28,8 @@ const SEARCH = { name: 'Search places', role: 'searchbox' } as const
 const RESULTS = { name: 'Places results', role: 'region' } as const
 const CATEGORY = 'art'
 const ANY_CATEGORY = 'all'
+/** The chip of the curated places, each of whose cards carries the Featured ribbon. */
+const FEATURED = 'featured'
 const SORT = { name: 'Filter & Sort', role: 'button' } as const
 const SORT_OPTIONS = ['Most active', 'Most liked', 'Newest', 'Name'] as const
 
@@ -119,6 +121,16 @@ scenario('choosing a category reloads the cards and all restores them', async ({
   await explorer.hud.click({ name: ANY_CATEGORY, role: 'button' })
   const restored = await waitForCards(explorer, 'the places after the all chip was chosen')
   assert.ok(!sameList(restored, category), 'The all chip should bring the places back')
+
+  // the curated places come in their own order, so sorting is off while their chip is chosen
+  await explorer.hud.click({ name: FEATURED, role: 'button' })
+  const featured = await loadedCards(explorer)
+  const others = featured.filter((card) => !card.startsWith('Featured '))
+  assert.deepEqual(others, [], 'The featured chip should list only places that carry the Featured ribbon')
+  assert.equal((await explorer.hud.get(SORT)).disabled, true, 'Filter & Sort should be off while the featured chip is chosen')
+  await explorer.hud.click({ name: ANY_CATEGORY, role: 'button' })
+  await waitForCards(explorer, 'the places after the featured chip was left')
+  assert.equal((await explorer.hud.get(SORT)).disabled, false, 'Filter & Sort should be back with the all chip')
   await closePage(explorer, 'places')
 })
 

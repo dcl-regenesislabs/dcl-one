@@ -2,7 +2,6 @@
 // help. The bar places it and closes it; the page actions and their keys come in by props, and a
 // row whose action the bar does not pass is not drawn. The help rows open their page in a new tab.
 
-import { Icon } from '../../../design'
 import { bugReportUrl } from '@explorer-core/lib/bugReport'
 import { track } from '@explorer-core/lib/analytics'
 import { siteUrl } from '@hud-host'
@@ -22,8 +21,6 @@ export interface SystemPanelProps {
   onSettings: () => void
   /** Open the settings on the key and mouse controls. */
   onControls?: () => void
-  /** Open the scene editor, where this build offers it. */
-  onCreate?: () => void
   /** Called after a row's action, so the bar closes the panel. */
   onClose: () => void
 }
@@ -38,7 +35,7 @@ const openTab = (url: string): void => {
   window.open(url, '_blank', 'noopener')
 }
 
-export function SystemPanel({ settingsKey, controlsKey, onSettings, onControls, onCreate, onClose }: SystemPanelProps): React.JSX.Element {
+export function SystemPanel({ settingsKey, controlsKey, onSettings, onControls, onClose }: SystemPanelProps): React.JSX.Element {
   const pick = (act: () => void) => (): void => {
     act()
     onClose()
@@ -48,7 +45,6 @@ export function SystemPanel({ settingsKey, controlsKey, onSettings, onControls, 
       <MenuList>
         <MenuRow icon={art(settingsIcon)} label="Settings" hint={settingsKey} onClick={pick(onSettings)} />
         {onControls != null && <MenuRow icon={art(controlsIcon)} label="Mouse / Key Controls" hint={controlsKey} onClick={pick(onControls)} />}
-        {onCreate != null && <MenuRow icon={<Icon name="create" size={22} />} label="Create" onClick={pick(onCreate)} />}
       </MenuList>
       <MenuDivider />
       <MenuList>

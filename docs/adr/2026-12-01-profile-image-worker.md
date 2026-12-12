@@ -41,7 +41,8 @@ event bus and no separate service for social events.
   it gives its runs 20 s to finish and gives the jobs of the others back, not counted and
   due at once, so a restart or a deploy waits for no lease and uses up no attempt. It has no API
   of its own: it reads and writes PostgreSQL and the blob store directly, as `serve` does,
-  so it runs where it can open the node's `STORAGE_ROOT_FOLDER`.
+  so it runs where it can open the node's blob store, from the same `STORAGE_*` settings as
+  `serve`.
 - **`serve` never starts a renderer.** With `PROFILE_IMAGES_RENDER_ENABLED`, a request that
   finds nothing stored queues a job at the readers' priority and waits for the stored
   picture within its budget. Only a reader who waits is ahead of deployments: when the budget
@@ -68,6 +69,24 @@ event bus and no separate service for social events.
   colours): that entity's pictures are stored for this one. A wearable counts by its URN,
   not its content, so one redeployed under the same URN keeps the pictures drawn with its
   old content until the picture budget drops them.
+- **With an origin, only the profiles deployed here are drawn.** A node with
+  `PROFILE_IMAGES_ORIGIN_URL` mirrors a network whose pictures that origin draws. Before it
+  draws, and before it reuses another entity's pictures, the worker asks the sync sources,
+  the peers sync and the read-through read (the DAO catalyst list when sync reads one, in
+  place of `SYNC_SOURCE`, which the read-through still reads), for the entity file
+  (`GET {source}/contents/{entity}`, with sync's client); a source holds the profile when it
+  answers with that file, whose hash is the entity id. A profile a source holds closes
+  `skipped` (counted as `origin` in
+  `profile_images_jobs_total`), and `/profile-images` serves the origin's picture, or none
+  while the origin has none. A profile no source holds is drawn once one source answered 404
+  and the others had 2 s more to start a 2xx (one that has started finishes within its own
+  limit), so a source that is down or stalls does not hold back the profiles deployed here; when none answers,
+  the job goes back uncounted, as after a failed download. Without an origin, or on a node that
+  takes no profile from `SYNC_SOURCE` (neither sync nor the read-through on, or no peer named),
+  every profile is drawn. A claim asks only about profiles the checks that need no source
+  left open, four at a time, each of every source at once, and waits 25 s at most, inside its
+  lease; a profile not asked by then goes back
+  uncounted, to the next claim (metric outcome `not_asked`).
 - **A failure costs the avatar, not the batch.** The renderer writes nothing for a run that
   holds an avatar it refuses, and nothing when it crashes. Each entry of such a shared run
   runs again alone, uncounted. Alone, a job is retried after 60 s, then 120 s, and ends
@@ -107,7 +126,17 @@ event bus and no separate service for social events.
   share of a real sync flush is not measured.
 - Where a worker runs, a sync writes a job for every profile entity it stores, replaced
   ones included; the worker closes those `superseded` without a render, and `serve`'s hourly
-  retention pass drops them a day later.
+  retention pass drops them a day later. With an origin, each current one costs the worker
+  a request to each sync source (about 3.6 KB each) instead of a render. While a
+  source is down, a profile only it holds yet (the others behind it) is drawn here, and its
+  stored pictures then win over the origin's. While no source answers, the profiles deployed
+  here go back as after a failed download (counted as `unsure` in
+  `profile_images_jobs_total`); after about two hours of that their runs count, and they can
+  end `failed` until a reader's request reopens them. A peer that kept a copy of this node's
+  profiles (by syncing from it or proxying it) would hold them too, and they would get no
+  picture; sync's peers take nothing from a mirror.
+  A reader reopening a job left to the origin costs no request: the worker remembers what
+  the sources hold, until the set of sources changes.
 - A database no worker serves collects no jobs; a reader's request still queues one. After
   a worker stops, deployments keep queuing for seven days and their jobs are dropped seven
   days after that.
@@ -135,11 +164,16 @@ event bus and no separate service for social events.
     backlog;
   - each worker takes a full batch, so workers do not split a small backlog between them;
   - after a renderer that could not start, a worker claims nothing for a minute;
-  - every worker needs the node's blob store directory. How several worker pods share it
-    is not settled here.
-- The worker answers health checks on its metrics listener, as the message router does:
-  `/health/live` while the process is up, `/health/ready` only once its loop has reached the
-  database and not after a renderer that could not start, until one starts again. The
+  - every worker needs the node's blob store directory, so its pods mount the same shared
+    content volume as `serve`: a `ReadWriteMany` volume, such as the Amazon S3 Files mount of the
+    [node volume layout](2026-11-24-node-volume-layout.md), which every pod on any node reads
+    and writes. A volume only one node can attach (`ReadWriteOnce`) would keep every worker
+    on the node that holds it, and cap them at that node's capacity.
+- The worker answers one health check on its metrics listener, `/health`
+  ([readiness](2026-11-24-serve-readiness.md#one-health-endpoint-per-process)): 200 only once
+  its loop has reached the database and not after a renderer that could not start, until one
+  starts again. `/health/ready` gives the same answer and `/health/live` answers while the
+  process is up, until the deployments that probe those paths move to `/health`. The
   listener may bind another address than loopback, so a cluster can probe and scrape it.
 - A picture drawn here does not age out: `PROFILE_IMAGES_CACHE_TTL_SECONDS` now applies to
   copies of the origin's pictures only. `PROFILE_IMAGES_CACHE_MAX_BYTES` still bounds both

@@ -42,92 +42,329 @@
   grid-template-columns: 400px 1fr;
 }
 
-/* Left column — Create / Invites / My Communities. */
+/* Left column, 20px in from its edges: Create in an 84px band, Invites & Requests in a 60px
+   band between two hairlines, then My Communities, whose rows alone scroll. Plates are 12px-round;
+   none fade. */
 .side {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   min-height: 0;
-  padding: 18px 30px 24px;
-  overflow-y: auto;
-  background: rgba(22, 0, 44, 0.22);
+  padding: 0 20px;
+  overflow: hidden;
+  background: var(--scrim-25);
 }
+/* A dark plate under a 2px white outline, the add icon before its label. */
 .createBtn {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
   height: 46px;
-  margin-bottom: 14px;
+  margin: 19px 0;
+  padding: 0;
   border: 2px solid var(--text);
-  border-radius: 12px;
-  background: rgba(22, 0, 44, 0.55);
+  border-radius: var(--r-md);
+  background: var(--scrim-60);
   color: var(--text);
   font-family: inherit;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
   cursor: pointer;
 }
 .createBtn:hover {
-  background: var(--white-10);
+  background: var(--wash-3);
 }
-.sideSection {
+.createBtn:active {
+  background: var(--scrim-70);
+}
+.invitesSlot {
   flex: none;
-  width: calc(100% + 60px);
-  height: 61px;
-  margin: 0 -30px 12px;
-  padding: 0 30px;
-  border-top: 1px solid var(--white-10);
-  border-bottom: 1px solid var(--white-10);
+  display: flex;
+  align-items: center;
+  height: 62px;
+  margin: 0 -20px;
+  padding: 0 10px;
+  border-top: 1px solid var(--wash-3);
+  border-bottom: 1px solid var(--wash-3);
 }
 .myHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 30px;
+  margin: 11px 0 12px;
 }
+/* VIEW ALL (BACK once it shows them): white text by a ruby arrow, underlined while hovered. */
 .viewAll {
-  border: none;
-  background: none;
-  padding: 0;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  color: var(--brand);
-  cursor: pointer;
-}
-.viewAll:hover {
-  text-decoration: underline;
-}
-.sideHead {
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ink-6);
-}
-.sideEmpty {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-45);
-}
-.sideRow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: var(--r-control);
+  gap: 5px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+/* The underline is drawn under the text, out of its box, so the label stays centred on the arrow. */
+.viewAllLabel {
+  line-height: 17px;
+  text-decoration: underline 1.5px transparent;
+  text-underline-offset: 3px;
+}
+.viewAll:hover .viewAllLabel {
+  text-decoration-color: var(--text);
+}
+.viewAll:active .viewAllLabel {
+  text-decoration-color: transparent;
+}
+.chevron {
+  color: var(--brand);
+}
+.sideHead {
+  font-size: var(--type-18);
+  font-weight: var(--fw-semibold);
+  color: var(--white);
+}
+/* My Communities' rows, 340px wide and 10px apart, which scroll under a 14px bar 8px from the
+   column's edge: a 40% black thumb with a snow outline and round ends, on no track. The 4px inset
+   keeps a row's focus ring inside the scroller. */
+.sideList {
+  flex: 1;
+  min-height: 0;
+  margin: -4px -12px 0 -4px;
+  padding: 4px 18px 24px 4px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.sideList::-webkit-scrollbar {
+  width: 14px;
+}
+.sideList::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sideList::-webkit-scrollbar-thumb {
+  border: 1px solid var(--text);
+  border-radius: 10px;
+  background: var(--black-40);
+}
+/* Firefox has no ::-webkit-scrollbar: a thin snow bar there. */
+@supports not selector(::-webkit-scrollbar) {
+  .sideList {
+    scrollbar-width: thin;
+    scrollbar-color: var(--text) transparent;
+  }
+}
+/* One of My Communities: an 80px row, clear until hovered or pressed. */
+.sideRow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 80px;
+  margin-bottom: 10px;
+  border-radius: var(--r-md);
   cursor: pointer;
 }
 .sideRow:hover {
-  background: var(--fill-2);
+  background: var(--wash-5);
+}
+.sideRow:active {
+  background: var(--wash-3);
+}
+/* The name over the role and requests line, 2px apart, 10px clear of the row's right edge. */
+.sideTexts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 10px;
+}
+.sideRow:last-child {
+  margin-bottom: 0;
 }
 .sideName {
   overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: 20px;
   color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* An owner's or moderator's line: the role on a faint 6px-round plate, then the requests received. */
+.sideMeta {
+  display: flex;
+  align-items: center;
+  gap: 6.5px;
+  height: 20px;
+  font-size: var(--type-12);
+  font-weight: var(--fw-regular);
+  white-space: nowrap;
+}
+.role {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  background: var(--wash-2);
+  color: var(--text);
+}
+/* "N Requests Received" in half white, a 6px ruby dot after it. */
+.requests {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--white-50);
+}
+.requestsDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+}
+/* The picture, with the stream's mark 7px in from its top left corner. */
+.sideThumbBox {
+  position: relative;
+  flex: none;
+}
+/* The stream's mark as text, for the row's description. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* In the stream: its listening mark on a dark 8px-round plate. */
+.listening {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 3px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+/* Live: the green stream mark, the players mark and the listeners, half white, on the same plate. */
+.listeners {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px 0 3px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.listenersStream {
+  color: var(--voice-live);
+}
+.listenersPlayers {
+  color: var(--white-50);
+}
+.listenersCount {
+  margin-left: 2px;
+  color: var(--white-50);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  line-height: 12px;
+}
+/* No communities: the "Discover Communities" panel in place of the section, its title 182px under
+   the Invites & Requests band, the artwork over a violet glow, and three tips below. */
+.discover {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 182px;
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+  text-align: center;
+}
+/* The glow: a 267 x 310 ellipse of 80% violet, blurred, from 16px under the title's top. */
+.discover::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 198px;
+  left: 50%;
+  width: 267px;
+  height: 310px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dcl-brand-violet) 80%, transparent);
+  filter: blur(100px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.discoverTitle {
+  font-size: var(--type-24);
+  line-height: 29px;
+}
+.discoverSubtitle {
+  font-size: var(--type-16);
+  line-height: 19px;
+}
+.discoverArt {
+  width: 314px;
+  height: 218px;
+  margin-top: 44px;
+}
+.discoverTips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 56px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* A 330 x 39 plate, square on the left under a 4px cerise bar, 6px-round on the right. */
+.discoverTip {
+  display: flex;
+  align-items: center;
+  width: 330px;
+  height: 39px;
+  padding-left: 16px;
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: var(--communities-tip-rim) left / 4px 100% no-repeat, var(--wash-3);
+  font-size: var(--type-16);
+  font-weight: var(--fw-regular);
+  text-align: left;
+  white-space: nowrap;
+}
+/* A community's picture, or its initial on its colour, in a 12px-round square. */
+.thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sideThumb {
+  width: 80px;
+  height: 80px;
+  font-size: var(--type-32);
 }
 
 /* Browse grid. */
@@ -148,31 +385,43 @@
   align-items: center;
   gap: 10px;
   height: 80px;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: var(--type-18);
+  font-weight: var(--fw-semibold);
+  color: var(--white);
 }
 .count {
   color: var(--text);
 }
+/* A 40px dark plate with the back arrow. */
 .back {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
-  border-radius: var(--r-pill);
-  background: var(--white-10);
+  border-radius: var(--r-md);
+  background: var(--scrim-40);
   color: var(--text);
-  font-family: inherit;
-  font-size: 18px;
-  line-height: 1;
   cursor: pointer;
 }
 .back:hover {
-  background: var(--fill-2);
+  background: var(--wash-3);
+}
+.back:active {
+  background: var(--scrim-70);
+}
+.createBtn:focus-visible,
+.invitesBtn:focus-visible,
+.viewAll:focus-visible,
+.sideRow:focus-visible,
+.back:focus-visible,
+.requestsGroupHead:focus-visible,
+.requestCardMain:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 .grid {
   display: grid;
@@ -227,38 +476,36 @@
   padding: 0 0 24px;
 }
 
-/* The sidebar's Invites & Requests: opens the section, with the count of what waits on the user. */
+/* The sidebar's Invites & Requests: opens the section, with the count of what waits on the user.
+   A clear 46px plate reaching 10px past the column, its label on the column's left edge (with
+   Create and My Communities) and its ruby arrow 17px from the right. */
 .invitesBtn {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12px;
   width: 100%;
+  height: 46px;
+  padding: 0 17px 0 10px;
+  border: none;
+  border-radius: var(--r-md);
   background: none;
-  border-top: none;
-  border-left: none;
-  border-right: none;
   font: inherit;
   text-align: left;
   cursor: pointer;
   color: var(--text);
 }
-.invitesChevron {
-  margin-left: 12px;
-  color: var(--brand);
-  font-size: 22px;
-  line-height: 1;
+.invitesBtn:hover {
+  background: var(--wash-5);
+}
+.invitesBtn:active {
+  background: var(--wash-3);
 }
 .invitesBtn > :nth-child(2) {
   margin-left: auto;
 }
-.invitesBtn:hover,
-.invitesBtn[aria-pressed='true'] {
-  color: var(--text);
-}
-/* the column's heading style, its colour the button's */
 .invitesLabel {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: var(--type-18);
+  font-weight: var(--fw-semibold);
 }
 
 /* An invited card's Accept and Reject. */
@@ -268,46 +515,149 @@
   gap: var(--dcl-space-4);
 }
 
-/* The section: Invites, Requests Received, Requests Sent. */
+/* The section: Invites, Requests Received, Requests Sent, 40px apart, each title 20px over its list. */
 .invitesSection {
-  padding-bottom: 24px;
+  padding: 20px 0 24px;
 }
 .invitesHead {
-  margin: 4px 0 12px;
-  font-size: var(--fs-md);
-  font-weight: 700;
-  color: var(--text);
+  margin: 40px 0 20px;
+  font-size: var(--type-18);
+  font-weight: var(--fw-semibold);
+  line-height: 22px;
+  color: var(--white);
+}
+.invitesHead:first-child {
+  margin-top: 0;
 }
 
-/* One community's requests received: its header (opens the card), then its members. */
+/* One community's requests received: its header (opens the card), then its members, 15px apart. */
 .requestsGroup {
-  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  margin-bottom: 40px;
 }
+/* A clear 50px row: the community's picture, its name over its count. */
 .requestsGroupHead {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  padding: 6px 0;
-  margin-bottom: 8px;
+  align-self: flex-start;
+  height: 50px;
+  padding: 0 10px 0 0;
   background: none;
   border: none;
+  border-radius: var(--r-md);
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
+.requestsGroupHead:hover {
+  background: var(--wash-5);
+}
+.requestsGroupHead:active {
+  background: var(--wash-3);
+}
+.requestsGroupThumb {
+  width: 50px;
+  height: 50px;
+  font-size: var(--type-20);
+}
+.requestsGroupTexts {
+  display: flex;
+  flex-direction: column;
+}
 .requestsGroupName {
-  font-weight: 700;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: 20px;
 }
 .requestsGroupCount {
-  color: var(--ink-45);
-  font-size: var(--fs-sm);
+  color: var(--white-50);
+  font-size: var(--type-14);
+  font-weight: var(--fw-regular);
+  line-height: 17px;
 }
+/* The requests, on the community cards' five tracks, 15px apart. */
 .requestsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 15px;
+}
+/* A 165px card, 40% black and 12px-round: the member's 50px picture, 10px over their name, and
+   REJECT and ACCEPT side by side, 14px apart, 16px from its edges. */
+.requestCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 165px;
+  padding: 16px;
+  border-radius: var(--r-md);
+  background: var(--black-40);
+}
+.requestCardMain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.requestCardName {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: 19px;
+}
+.requestCardBase {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.requestCardTag {
+  flex: none;
+  margin-left: 2px;
+  color: var(--text-dim);
+}
+.requestCardActions {
+  display: flex;
+  gap: 14px;
+  width: 100%;
+}
+.requestCardBtn.requestCardBtn {
+  flex: 1;
+  min-width: 0;
+  padding-inline: var(--dcl-space-8);
+}
+/* The member menu: hidden until the card is hovered, focused within or its menu is open. */
+.requestCardMenu {
+  position: absolute;
+  top: 10px;
+  right: 6px;
+  opacity: 0;
+}
+.requestCard:hover .requestCardMenu,
+.requestCard:focus-within .requestCardMenu,
+.requestCardActive .requestCardMenu {
+  opacity: 1;
+}
+.requestCardMenu:disabled {
+  cursor: default;
+  opacity: 0.4;
 }
 
 /* Clear of the section modal's close button, on its 68 px header line. */
@@ -316,6 +666,7 @@
   margin-bottom: 0;
   padding-right: 82px;
 }
-.compact .grid {
+.compact .grid,
+.compact .requestsGrid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

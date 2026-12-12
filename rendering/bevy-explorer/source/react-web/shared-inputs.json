@@ -21166,7 +21166,7 @@
     },
     {
       "path": "library/ui/apps/sites/index.ts",
-      "sha256": "9074f15c6909798ab252691f8966ae17b6c81eae6edab5c17fb95b0909126664"
+      "sha256": "bb1311fb54fccc0c81497d8e16176c87ff07fed094229c7126c36c798cf09a7d"
     },
     {
       "path": "library/ui/apps/sites/invite/InviteLanding.module.css",
@@ -21238,7 +21238,7 @@
     },
     {
       "path": "library/ui/apps/sites/places/JumpInModal.tsx",
-      "sha256": "9ebd9fd04e5ccc27d67451d05b9e42c904b5d1126f573fcd58c8aaa256c11038"
+      "sha256": "3988dea80fb8a76e5fb0d212d65718ef6b739399163603051d4285494251e25b"
     },
     {
       "path": "library/ui/apps/sites/places/LiveNow.module.css",
@@ -21250,11 +21250,11 @@
     },
     {
       "path": "library/ui/apps/sites/places/PlaceDetail.module.css",
-      "sha256": "43d1d7e7291bd94ad9b8cf80994d8eff89975009e64f264041f22006c6e98fc9"
+      "sha256": "da9264308fe8c07ab5842a48465962af1864a20d4d6cfa58891f18bc70be3925"
     },
     {
       "path": "library/ui/apps/sites/places/PlaceDetail.tsx",
-      "sha256": "7160905f93d052c9b450deb251ca9ec76c6f5536c8f552ed9bdd9253a1b36e7d"
+      "sha256": "44f40c38da6cfec7c42fe544ed1af3e2214acc3e29824576a448d763b88fbc7f"
     },
     {
       "path": "library/ui/apps/sites/places/PlaceGrid.module.css",
@@ -21266,7 +21266,7 @@
     },
     {
       "path": "library/ui/apps/sites/places/PlaceRating.tsx",
-      "sha256": "d32cd3901c2397359212f040b3d285aa3214689fcd8396758ea319449b79de9f"
+      "sha256": "c3b9a9469e3bfbfbed2a36f8ef1beb0ae72a7e2171033ab9d308bf5f769aae40"
     },
     {
       "path": "library/ui/apps/sites/places/PlaceShareMenu.tsx",
@@ -21291,6 +21291,10 @@
     {
       "path": "library/ui/apps/sites/places/cards/types.ts",
       "sha256": "90c7d404d3d0bb4001d50963b5359d7bc194f69c658d98162809808b7fd6d398"
+    },
+    {
+      "path": "library/ui/apps/sites/places/foundation.svg",
+      "sha256": "158bb70c604e6c8d77ce57dbe050a7b523c9e3f63c0b10692515aff13744c0c5"
     },
     {
       "path": "library/ui/apps/sites/press/PressKit.module.css",
@@ -79350,6 +79354,36 @@
     },
     {
       "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/apps/sites/places/PlaceRating.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/apps/sites/places/PlaceRating.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/apps/sites/places/PlaceRating.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/apps/sites/places/foundation.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/apps/sites/places/foundation.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/apps/sites/places/foundation.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
       "to": "library/ui/components/Button/Button.tsx",
       "kind": "native:runtime"
     },
@@ -79376,6 +79410,21 @@
     {
       "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
       "to": "library/ui/components/InputField/InputFieldWebControls.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/components/JumpInCTA/JumpInCTA.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/components/JumpInCTA/JumpInCTA.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/PlaceDetail.tsx",
+      "to": "library/ui/components/JumpInCTA/JumpInCTA.tsx",
       "kind": "test:runtime"
     },
     {
@@ -102856,6 +102905,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
       "to": "library/ui/apps/sites/assets/weekly-rituals/wednesday.webp",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/sites/places/foundation.svg",
       "kind": "test:asset"
     },
     {

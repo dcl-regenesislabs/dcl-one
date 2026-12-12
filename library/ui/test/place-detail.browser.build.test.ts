@@ -5,7 +5,7 @@ import { productionBrowser } from './production-browser.helpers'
 const browser = productionBrowser('test/consumer/place-detail-browser.tsx')
 
 describe('when a populated place opens on desktop', () => {
-  it('should keep the scene viewer visible beside chat inside the scrolling detail', async () => {
+  it('should show one cover and no viewer when only players are present', async () => {
     await browser.session.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 900,
@@ -15,23 +15,39 @@ describe('when a populated place opens on desktop', () => {
     await browser.session.navigate(browser.origin)
     await browser.session.send('Page.bringToFront')
     await expect
-      .poll(() =>
-        browser.evaluate(
-          "Boolean(document.querySelector('dialog[open] section[aria-label] button'))"
-        )
-      )
+      .poll(() => browser.evaluate("Boolean(document.querySelector('dialog[open] [data-web]'))"))
       .toBe(true)
+    expect(
+      await browser.evaluate(
+        `[document.querySelectorAll('dialog [data-web]').length,document.querySelectorAll('[style*="--cover"]').length,document.body.innerText.includes('In-World Chat')]`
+      )
+    ).toEqual([1, 0, false])
+  })
+
+  it('should keep the live event viewer beside chat on its own page', async () => {
+    await browser.session.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await browser.session.navigate(browser.origin + '?live')
+    await browser.session.send('Page.bringToFront')
+    await expect
+      .poll(() => browser.evaluate("Boolean(document.querySelector('section[aria-label] button'))"))
+      .toBe(true)
+    expect(await browser.evaluate("Boolean(document.querySelector('dialog'))")).toBe(false)
     const layout = await browser.evaluate<{
       height: number
       beside: boolean
       reachable: boolean
     }>(`(async () => {
-      const viewer = document.querySelector('dialog section[aria-label="Genesis Plaza"]')
+      const viewer = document.querySelector('section[aria-label="Genesis Plaza"]')
       const button = viewer.querySelector('button')
       button.scrollIntoView({ block: 'center' })
       await new Promise(resolve => requestAnimationFrame(resolve))
       const scene = viewer.getBoundingClientRect()
-      const chat = [...document.querySelectorAll('dialog h2')].find(h => h.textContent === 'In-World Chat').getBoundingClientRect()
+      const chat = [...document.querySelectorAll('h2')].find(h => h.textContent === 'In-World Chat').getBoundingClientRect()
       const box = button.getBoundingClientRect()
       return {
         height: scene.height,

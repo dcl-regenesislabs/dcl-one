@@ -42,7 +42,7 @@ type JumpInModalProps = {
   onClose: () => void
   pageContent?: boolean
   viewerActions?: PlaceRatingProps
-  location?: ReactNode
+  rating?: ReactNode
   onCreator?: () => void
   retryTravel?: () => void
   children?: ReactNode
@@ -52,7 +52,7 @@ type JumpInModalProps = {
 
 const COPIED_MS = 2000
 
-const placesNumber = new Intl.NumberFormat('en-US', {
+export const placesNumber = new Intl.NumberFormat('en-US', {
   notation: 'compact',
   maximumFractionDigits: 1
 })
@@ -69,7 +69,7 @@ function JumpInModal({
   onClose,
   onJumpIn,
   viewerActions,
-  location,
+  rating,
   onCreator,
   retryTravel,
   children,
@@ -116,7 +116,7 @@ function JumpInModal({
           favorites={place.favorites != null ? placesNumber.format(place.favorites) : undefined}
           parcels={place.parcels}
           updated={Number.isFinite(updated) ? placesDate.format(updated) : undefined}
-          location={location ?? place.coords}
+          location={place.coords}
           creator={
             place.creator && (
               <p className={styles.creatorRow}>
@@ -134,9 +134,10 @@ function JumpInModal({
           }
           actions={
             <>
-              {place.id && viewerActions && (
-                <PlaceRating place={{ id: place.id }} {...viewerActions} />
-              )}
+              {rating ??
+                (place.id && viewerActions && (
+                  <PlaceRating place={{ id: place.id }} {...viewerActions} />
+                ))}
               <span className={styles.copyWrap}>
                 <PlaceShareMenu
                   title={place.title}

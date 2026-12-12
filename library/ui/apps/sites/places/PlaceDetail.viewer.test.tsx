@@ -14,6 +14,7 @@ type Props = ComponentProps<typeof PlaceDetail>
 type Write = Mock<(id: string, value: boolean | null) => Promise<void>>
 const place = {
   id: 'plaza',
+  live: true,
   title: 'Genesis Plaza',
   coords: '-3,-2',
   description: '',
@@ -96,9 +97,7 @@ describe('PlaceDetail rating and saving', () => {
 
     it('should show the saved count and leave the unrated percentage empty', () => {
       expect(screen.queryByLabelText('Like rate')).toBeNull()
-      expect(screen.getByRole('heading', { name: 'FAVORITES' }).parentElement).toHaveTextContent(
-        '1'
-      )
+      expect(screen.getByLabelText('Favorites')).toHaveTextContent('1')
     })
   })
 

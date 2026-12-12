@@ -30,14 +30,20 @@
 }
 
 /* MUI Typography sets its letter-spacing in em on each text, so it scales with the text's own size. */
-.title {
+.title,
+.by,
+.infoLabel,
+.infoText {
   letter-spacing: 0.00938em;
 }
 
-.liveScene {
-  display: grid;
-  flex: none;
-  gap: var(--dcl-space-16);
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-24);
+  width: 100%;
+  margin: 0 auto;
+  padding: var(--dcl-space-24) var(--dcl-space-16) var(--dcl-space-48);
 }
 
 .viewer {
@@ -49,6 +55,16 @@
   overflow: hidden;
 }
 
+.viewerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-16);
+  padding: var(--header-pad);
+  background-color: var(--dcl-neutrals-shadow);
+}
+
 .title {
   font-size: clamp(var(--dcl-font-size-heading-3), 1.667vw, var(--dcl-font-size-heading-1));
   font-weight: 600;
@@ -57,6 +73,71 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.headerRight {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-16);
+}
+
+.creatorRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.avatar {
+  width: clamp(22px, 1.458vw, 28px);
+  height: clamp(22px, 1.458vw, 28px);
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  background-color: var(--avatar-bg);
+}
+
+.by {
+  font-size: clamp(var(--dcl-font-size-button-lg), 1.042vw, var(--dcl-font-size-heading-4));
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--dcl-neutrals-snow);
+  white-space: nowrap;
+}
+
+.creatorName {
+  color: var(--dcl-primary-primary);
+}
+
+.location {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  padding: var(--dcl-space-4) var(--dcl-space-8);
+  border-radius: var(--dcl-radius-sm);
+  font-size: clamp(var(--dcl-font-size-body-xs), 0.729vw, var(--dcl-font-size-body-sm));
+  font-weight: 400;
+  line-height: 1.43;
+  color: var(--dcl-neutrals-snow);
+  text-decoration: none;
+}
+
+.location[href]:hover {
+  text-decoration: underline;
+}
+
+.location:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+}
+
+.pin {
+  height: clamp(13px, 0.833vw, 16px);
+  width: auto;
+  flex-shrink: 0;
+  color: var(--dcl-neutrals-snow);
 }
 
 .watcher {
@@ -113,11 +194,24 @@
   gap: var(--dcl-space-16);
 }
 
+/* The like, dislike and favorite buttons (Buttons / CardActionButton) with the counts; the reference has no such
+   row, so its spacing and text are the foundations tokens. In the bar it takes the left side. */
 .rating {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dcl-space-8);
+}
+
+.ratingCounts {
+  margin-right: auto;
+  display: flex;
+  gap: var(--dcl-space-12);
+  margin-left: var(--dcl-space-8);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.5;
+  color: var(--dcl-neutrals-snow);
+  white-space: nowrap;
 }
 
 .chatColumn {
@@ -252,6 +346,33 @@
   text-decoration: underline;
 }
 
+.info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  width: 100%;
+  border-radius: clamp(var(--dcl-radius-lg), 1.25vw, var(--dcl-radius-xl));
+  padding: clamp(var(--dcl-space-16), 1.25vw, var(--dcl-space-24))
+    clamp(20px, 1.667vw, var(--dcl-space-32));
+  background: var(--panel);
+}
+
+.infoLabel {
+  font-size: var(--text-size);
+  font-weight: 600;
+  line-height: 1.75;
+  text-transform: uppercase;
+  color: var(--dcl-neutrals-silver);
+}
+
+.infoText {
+  font-size: var(--text-size);
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--dcl-neutrals-white);
+  white-space: pre-wrap;
+}
+
 .pickerRow {
   display: flex;
   flex-wrap: wrap;
@@ -303,22 +424,37 @@
     padding: 10px 0;
   }
 }
-
 @media (min-width: 900px) {
   .page {
     padding-top: var(--dcl-space-96);
   }
 
-  .liveScene {
+  .content {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(300px, 22.97vw, 441px);
+    grid-template-rows: auto auto;
+    max-width: 85.6vw;
+    padding: var(--dcl-space-32) 0 var(--dcl-space-64);
+  }
+
+  .viewer {
+    grid-column: 1;
+    grid-row: 1;
   }
 
   .chatColumn {
-    min-height: 420px;
+    grid-column: 2;
+    grid-row: 1;
+    height: auto;
   }
 
   .chat {
     position: absolute;
     inset: 0;
+  }
+
+  .info {
+    grid-column: 1;
+    grid-row: 2;
   }
 }

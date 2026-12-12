@@ -145,6 +145,7 @@ export { JumpInModal, type JumpInModalPlace } from './places/JumpInModal'
 export { LiveNow as PlacesLiveNow } from './places/LiveNow'
 export {
   PlaceDetail,
+  showsLiveScene,
   type PlaceDetailCreator,
   type PlaceDetailProps,
   type SceneChatView

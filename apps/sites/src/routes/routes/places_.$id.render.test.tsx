@@ -45,7 +45,7 @@ const IDENTITY: AuthIdentity = {
 };
 const PLACE_ID = "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb";
 
-const GENESIS_PLACE = { id: PLACE_ID, title: "New Scene 12", base_position: "34,17", positions: ["34,17"], world: false, world_name: null as string | null, contact_name: "Studio", owner: "0x296fa4213a6a88590328008dd5f5b535cf37bd66", like_rate: 0.874 as number | null, favorites: 135 };
+const GENESIS_PLACE = { live: undefined as boolean | undefined, id: PLACE_ID, title: "New Scene 12", base_position: "34,17", positions: ["34,17"], world: false, world_name: null as string | null, contact_name: "Studio", owner: "0x296fa4213a6a88590328008dd5f5b535cf37bd66", like_rate: 0.874 as number | null, favorites: 135 };
 
 function renderRoute(travel: PlaceTravel = { playBase: "/play/", jumpHref: "/play/?position=34%2C17&realm=fixture" }, place = GENESIS_PLACE, scenes: WorldScene[] = [], liveEvent?: { placeId: string; name: string }) {
   seen.props = null;
@@ -86,6 +86,7 @@ describe("/places/:id", () => {
     expect(props.livePlayers).toBe(3);
     expect(props.mobile).toBe(false);
     expect(props.place?.live).toBe(false);
+    expect(vi.mocked(useSceneChat).mock.calls).toEqual([[null]]);
   });
 
   it("keeps client history out of the initial server markup", () => {
@@ -155,7 +156,7 @@ describe("/places/:id likes and favorites", () => {
 
   it("the scene chat stays a guest: it gets the room's target and nothing of the visitor's session", () => {
     signIn();
-    renderRoute();
+    renderRoute(undefined, { ...GENESIS_PLACE, live: true });
     expect(vi.mocked(useSceneChat).mock.calls).toEqual([[{ location: "34,17" }]]);
     expect(seen.props!.chat).toEqual({ status: "loading", messages: [] });
   });

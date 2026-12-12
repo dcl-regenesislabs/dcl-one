@@ -1,7 +1,7 @@
 import { redirect, useFetcher, useLocation, useNavigate, useNavigation } from "react-router";
 import { useState } from "react";
 
-import { Button, PlaceDetail } from "@dcl/one-ui";
+import { Button, PlaceDetail, showsLiveScene } from "@dcl/one-ui";
 import { isPlaceholderThumbnail } from "@web-core/place-view";
 import SitesLayout from "@/features/components/chrome/SitesLayout";
 
@@ -71,10 +71,13 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
   // A picked scene of a world is where Jump in lands; until one is picked it is the world's own entry.
   const picked = sceneId === null ? undefined : scenes.find((s) => s.entityId === sceneId);
   const jumpHref = picked && place?.world_name ? sceneTravelHref(place.world_name, picked.base, travel?.playBase) : travel?.jumpHref;
-  // The chat joins the scene's room only where the live view renders it: a desktop visitor with players in the scene.
+  // The destinations feed carries running events; a direct detail may have no event information.
+  const listedEvent = location.state?.liveEvent;
+  const listingHasEvent = Boolean(hydrated && place && listedEvent?.placeId === place.id);
+  const live = place?.live ?? listingHasEvent;
   // It reads as a guest: the visitor's signer is for the like and favorite writes only. A world place never joins:
   // the node counts each participant of a world's scene rooms against the world's player limit.
-  const chat = useSceneChat(place && !place.world && place.base_position && !mobile && (livePlayers ?? 0) > 0 ? { location: place.base_position } : null);
+  const chat = useSceneChat(place && !place.world && place.base_position && showsLiveScene(mobile, livePlayers ?? 0, live) ? { location: place.base_position } : null);
   const creator = usePlaceDetailCreator(place);
   const chatView = usePlaceDetailChat(place?.world ? WORLD_CHAT : chat);
   usePageView(placePageView(place));
@@ -108,9 +111,6 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
     );
   }
 
-  // The destinations feed carries running events; a direct detail may have no event information.
-  const listedEvent = location.state?.liveEvent;
-  const listingHasEvent = Boolean(hydrated && place && listedEvent?.placeId === place.id);
   const launchError = travel?.launchError;
   return (
     <SitesLayout active="explore" overlayNav>
@@ -129,7 +129,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
                   worldName: place.world_name,
                   approval: place.like_rate == null ? null : Math.round(place.like_rate * 100),
                   favorites: place.favorites ?? 0,
-                  live: place.live ?? listingHasEvent,
+                  live,
                   liveName: place.live_event_name ?? (listingHasEvent ? listedEvent.name : undefined),
                   visits: place.user_visits,
                   categories: place.categories,

@@ -70,6 +70,12 @@ it("shows the selected destination's live event with no visitors", () => {
   expect(screen.queryByLabelText(/online$/)).toBeNull();
 });
 
+it("opens the standalone scene for a populated live destination", async () => {
+  mount(7, undefined, { placeId: PLACE_ID, name: "Encore" });
+  expect(await screen.findByRole("button", { name: /Explore the scene/i })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("keeps another place's event off a populated detail", () => {
   mount(7, undefined, { placeId: "another-place", name: "Encore" });
   expect(screen.queryByText("LIVE")).toBeNull();

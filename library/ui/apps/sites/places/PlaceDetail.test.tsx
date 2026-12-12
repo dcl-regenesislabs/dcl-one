@@ -8,6 +8,7 @@ type Props = Parameters<typeof PlaceDetail>[0]
 
 const place = {
   id: 'p1',
+  live: true,
   title: 'Meta GamiMall',
   coords: '1,95',
   description: 'Shops and games',
@@ -48,7 +49,7 @@ describe('PlaceDetail', () => {
     })
 
     it('should render the viewer with the place title and creator', () => {
-      const viewer = screen.getByRole('dialog', { name: 'Meta GamiMall' })
+      const viewer = screen.getByRole('region', { name: 'Meta GamiMall' })
       expect(
         within(viewer).getByRole('heading', { level: 1, name: 'Meta GamiMall' })
       ).toBeInTheDocument()
@@ -76,17 +77,17 @@ describe('PlaceDetail', () => {
     })
 
     it('should say what to expect', () => {
-      expect(screen.getByRole('heading', { name: 'DESCRIPTION' })).toBeInTheDocument()
+      expect(screen.getByText('What to expect')).toBeInTheDocument()
       expect(screen.getByText(place.description)).toBeInTheDocument()
     })
 
-    it('should keep the live watcher and chat inside the place dialog', () => {
-      const dialog = within(screen.getByRole('dialog', { name: place.title }))
-      expect(dialog.getAllByRole('heading', { name: place.title })).toHaveLength(1)
-      expect(dialog.getByRole('region', { name: place.title })).toContainElement(
-        dialog.getByRole('button', { name: 'Explore the scene' })
+    it('should show a single standalone viewer with chat and no place dialog', () => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getAllByRole('heading', { name: place.title })).toHaveLength(1)
+      expect(screen.getByRole('region', { name: place.title })).toContainElement(
+        screen.getByRole('button', { name: 'Explore the scene' })
       )
-      expect(dialog.getByRole('heading', { name: 'In-World Chat' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'In-World Chat' })).toBeInTheDocument()
     })
 
     describe('and the visitor explores the scene', () => {
@@ -324,7 +325,7 @@ describe('PlaceDetail', () => {
     let dialog: HTMLElement
 
     beforeEach(() => {
-      mount({ livePlayers: 0 })
+      mount({ livePlayers: 0, place: { ...place, live: false } })
       dialog = screen.getByRole('dialog', { name: 'Meta GamiMall' })
     })
 
@@ -407,6 +408,18 @@ describe('PlaceDetail', () => {
     })
   })
 
+  it.each([false, undefined])(
+    'keeps a populated place with live=%s in the standard dialog',
+    (live) => {
+      mount({ place: { ...place, live } })
+      const dialog = screen.getByRole('dialog', { name: place.title })
+      expect(within(dialog).getByLabelText('6 online')).toBeInTheDocument()
+      expect(screen.queryByText('In-World Chat')).toBeNull()
+      expect(screen.queryByText('Explore the scene')).toBeNull()
+      expect(document.querySelector('[style*="--cover"]')).toBeNull()
+    }
+  )
+
   describe('when the visitor is on a phone', () => {
     beforeEach(() => {
       mount({ mobile: true })
@@ -422,8 +435,8 @@ describe('PlaceDetail', () => {
       expect(screen.getByRole('button', { name: 'Back to Places' })).toBeInTheDocument()
     })
 
-    it('should show people online without marking a non-event live', () => {
-      expect(screen.queryByText('LIVE')).toBeNull()
+    it('should show both the running event and the people online', () => {
+      expect(screen.getByText('LIVE')).toBeInTheDocument()
       expect(screen.getByLabelText('6 online')).toHaveTextContent('6')
     })
   })

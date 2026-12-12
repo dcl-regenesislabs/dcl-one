@@ -24,7 +24,7 @@ const glyph = { focusable: false, 'aria-hidden': true } as const
  * The like, dislike and favorite buttons for the current account. A press shows at once and is then saved by the
  * host; a save that fails (signed out included) puts the button back. Without the host's writes there are no buttons.
  */
-export function PlaceRating({
+export function usePlaceRating({
   place,
   viewer = null,
   viewerLoading,
@@ -93,4 +93,8 @@ export function PlaceRating({
       {loading && <Spinner size={16} variant="light" label="Loading saved place actions" />}
     </div>
   )
+}
+
+export function PlaceRating(props: PlaceRatingProps & { place: { id: string } }) {
+  return usePlaceRating(props)
 }

@@ -9,6 +9,7 @@ createRoot(document.getElementById('root')!).render(
   <PlaceDetail
     place={{
       id: 'plaza',
+      live: query.has('live'),
       title: 'Genesis Plaza',
       coords: '0,0',
       description: query.has('long') ? 'Welcome '.repeat(260) : 'Welcome'

@@ -2,7 +2,10 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '../../../components/Button/Button'
 import { WebSelect } from '../../../components/InputField/InputFieldWebControls'
-import { JumpInModal } from './JumpInModal'
+import { JumpInCTA } from '../../../components/JumpInCTA/JumpInCTA'
+import foundationLogo from './foundation.svg'
+import { usePlaceRating } from './PlaceRating'
+import { JumpInModal, placesNumber } from './JumpInModal'
 import { textClasses } from '../../../text-styles'
 import type { PlaceCardCreator } from './cards/types'
 import styles from './PlaceDetail.module.css'
@@ -79,6 +82,38 @@ type SceneChatView = {
 }
 
 const CHAT_LOADING: SceneChatView = { status: 'loading', messages: [] }
+
+function PinGlyph() {
+  return (
+    <svg className={styles.pin} viewBox="0 0 15 15" fill="none" aria-hidden="true">
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+        d="M11.082 10.394C10.3068 11.565 9.41232 12.6461 8.90834 13.2307C8.21939 14.0298 6.99075 14.0298 6.3018 13.2307C5.79782 12.6461 4.90333 11.565 4.12816 10.394C3.74091 9.80902 3.36728 9.1775 3.08668 8.55678C2.81567 7.95727 2.58267 7.26354 2.58267 6.58317C2.58267 3.79361 4.81361 1.5 7.60507 1.5C10.3965 1.5 12.6275 3.79361 12.6275 6.58317C12.6275 7.26354 12.3945 7.95727 12.1235 8.55678C11.8429 9.1775 11.4692 9.80902 11.082 10.394ZM8.00374 12.4508C7.79124 12.6973 7.4189 12.6973 7.2064 12.4508C6.22605 11.3137 3.77702 8.30103 3.77702 6.58317C3.77702 4.43544 5.4909 2.69436 7.60507 2.69436C9.71924 2.69436 11.4331 4.43544 11.4331 6.58317C11.4331 8.30103 8.98409 11.3137 8.00374 12.4508Z"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        fill="currentColor"
+        d="M7.6043 7.95758C8.35176 7.95758 8.9577 7.34202 8.9577 6.58269C8.9577 5.82336 8.35176 5.20781 7.6043 5.20781C6.85683 5.20781 6.25089 5.82336 6.25089 6.58269C6.25089 7.34202 6.85683 7.95758 7.6043 7.95758Z"
+      />
+    </svg>
+  )
+}
+
+function Avatar({ creator }: { creator: PlaceDetailCreator }) {
+  const avatar = creator.foundation ? foundationLogo : creator.avatarUrl
+  if (!avatar) return null
+  return (
+    <img
+      className={styles.avatar}
+      src={avatar}
+      alt=""
+      style={{ '--avatar-bg': creator.avatarBackground } as CSSProperties}
+    />
+  )
+}
 
 // A quote or a backslash is escaped and a line break is removed, so the address cannot end the string and add CSS.
 const coverStyle = (cover?: string | null) =>
@@ -185,7 +220,17 @@ function SceneChatPanel({
   )
 }
 
-function SceneWatcher({ place, jumpHref }: { place: PlaceDetailData; jumpHref?: string }) {
+function SceneWatcher({
+  place,
+  jumpHref,
+  onJumpIn,
+  rating
+}: {
+  place: PlaceDetailData
+  jumpHref?: string
+  onJumpIn?: () => void
+  rating?: ReactNode
+}) {
   const [launched, setLaunched] = useState(false)
   return (
     <div className={styles.watcher}>
@@ -202,6 +247,15 @@ function SceneWatcher({ place, jumpHref }: { place: PlaceDetailData; jumpHref?: 
         )}
       </div>
       <div className={styles.controls}>
+        {rating}
+        <div className={styles.ratingCounts}>
+          {place.approval != null && <span aria-label="Like rate">{place.approval}% likes</span>}
+          {place.favorites != null && (
+            <span>
+              Favorites <span aria-label="Favorites">{placesNumber.format(place.favorites)}</span>
+            </span>
+          )}
+        </div>
         <div className={styles.controlButtons}>
           {launched ? (
             <Button variant="inverse" size="md" onClick={() => setLaunched(false)}>
@@ -216,6 +270,11 @@ function SceneWatcher({ place, jumpHref }: { place: PlaceDetailData; jumpHref?: 
             >
               Explore the scene
             </Button>
+          )}
+          {jumpHref ? (
+            <JumpInCTA href={jumpHref} onClick={onJumpIn} size="md" />
+          ) : (
+            <JumpInCTA onClick={onJumpIn} size="md" />
           )}
         </div>
       </div>
@@ -249,6 +308,10 @@ function ScenePicker({ options, value, onChange }: ScenePickerProps) {
   )
 }
 
+export function showsLiveScene(mobile: boolean, livePlayers: number, live?: boolean) {
+  return !mobile && livePlayers > 0 && live === true
+}
+
 function PlaceDetail({
   place,
   creator,
@@ -269,6 +332,15 @@ function PlaceDetail({
   onLike,
   onFavorite
 }: PlaceDetailProps) {
+  const rating = usePlaceRating({
+    place,
+    viewer,
+    viewerLoading,
+    onViewerRetry,
+    account,
+    onLike,
+    onFavorite
+  })
   const creatorAddress = creator?.address
   if (notFound || !place) {
     return (
@@ -282,54 +354,91 @@ function PlaceDetail({
       </div>
     )
   }
-  const watching = !mobile && livePlayers > 0
   const location = place.world ? place.worldName || '' : place.coords
+  const showPicker = scenePicker !== undefined && scenePicker.options.length > 1
+  if (!showsLiveScene(mobile, livePlayers, place.live))
+    return (
+      <div className={styles.page}>
+        <JumpInModal
+          pageContent
+          labels={detailLabels}
+          place={{
+            ...place,
+            image: place.image ?? null,
+            creator,
+            coords: location,
+            jumpHref,
+            users: livePlayers
+          }}
+          onCreator={creatorAddress && onCreator ? () => onCreator(creatorAddress) : undefined}
+          onClose={onClose ?? noop}
+          onJumpIn={onJumpIn}
+          retryTravel={onJumpIn}
+          rating={rating}
+        >
+          {detailSlot}
+          {showPicker && <ScenePicker {...scenePicker} />}
+        </JumpInModal>
+      </div>
+    )
   return (
     <div className={styles.page}>
-      <JumpInModal
-        pageContent
-        labels={detailLabels}
-        place={{
-          ...place,
-          image: place.image ?? null,
-          creator,
-          coords: location,
-          jumpHref,
-          users: livePlayers
-        }}
-        location={
-          watching && jumpHref ? (
-            <a
-              href={jumpHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Jump into ${location} (opens in a new tab)`}
-            >
-              {location}
-            </a>
-          ) : (
-            location
-          )
-        }
-        onCreator={creatorAddress && onCreator ? () => onCreator(creatorAddress) : undefined}
-        onClose={onClose ?? noop}
-        onJumpIn={onJumpIn}
-        retryTravel={onJumpIn}
-        viewerActions={{ viewer, viewerLoading, onViewerRetry, account, onLike, onFavorite }}
-      >
-        {detailSlot}
-        {scenePicker && scenePicker.options.length > 1 && <ScenePicker {...scenePicker} />}
-        {watching && (
-          <div className={styles.liveScene}>
-            <section className={styles.viewer} aria-label={place.title}>
-              <SceneWatcher place={place} jumpHref={jumpHref} />
-            </section>
-            <div className={styles.chatColumn}>
-              <SceneChatPanel chat={chat} title={place.title} jumpHref={jumpHref} />
+      <div className={styles.content}>
+        <section className={styles.viewer} aria-label={place.title}>
+          <div className={styles.viewerHeader}>
+            <h1 className={styles.title}>{place.title}</h1>
+            <div className={styles.headerRight}>
+              {creator?.name && (
+                <div className={styles.creatorRow}>
+                  <Avatar creator={creator} />
+                  <p className={styles.by}>
+                    By{' '}
+                    {creatorAddress && onCreator ? (
+                      <span className={styles.creatorName}>
+                        <Button variant="inline" onClick={() => onCreator(creatorAddress)}>
+                          {creator.name}
+                        </Button>
+                      </span>
+                    ) : (
+                      <span className={styles.creatorName}>{creator.name}</span>
+                    )}
+                  </p>
+                </div>
+              )}
+              {location && (
+                <a
+                  className={styles.location}
+                  href={jumpHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={jumpHref ? `Jump into ${location} (opens in a new tab)` : undefined}
+                >
+                  <PinGlyph />
+                  {location}
+                </a>
+              )}
             </div>
           </div>
+          <SceneWatcher place={place} jumpHref={jumpHref} onJumpIn={onJumpIn} rating={rating} />
+        </section>
+
+        <div className={styles.chatColumn}>
+          <SceneChatPanel chat={chat} title={place.title} jumpHref={jumpHref} />
+        </div>
+
+        {(place.description || detailSlot || showPicker) && (
+          <div className={styles.info}>
+            {detailSlot}
+            {showPicker && <ScenePicker {...scenePicker} />}
+            {place.description && (
+              <>
+                <p className={styles.infoLabel}>What to expect</p>
+                <p className={styles.infoText}>{place.description}</p>
+              </>
+            )}
+          </div>
         )}
-      </JumpInModal>
+      </div>
     </div>
   )
 }

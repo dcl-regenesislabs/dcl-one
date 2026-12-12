@@ -9,7 +9,6 @@ in these pages are relative to `source/`, the engine workspace.
 - [Contributing](contributing.md): scope, diffs, tests, PR descriptions, dependencies (never `cargo update`), review.
 - [Reviewing engine changes](review.md): the review bar for engine code, rule by rule, with severities.
 - [Running an automated engine review](review-procedure.md): neighbouring PRs, two passes and one merged review.
-- [Where things belong](placement.md): which part of the engine owns each kind of decision.
 - [Reuse what exists: worked examples](reuse-examples.md): duplicates the engine has had, by kind, with the search that finds each.
 - [Scheduling](scheduling.md): the frame, the scene loop, PostUpdate, and where a new system goes.
 - [Code style](code-style.md): lean into the ECS; state, cleanup, async, errors, logging.

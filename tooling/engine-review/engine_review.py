@@ -155,6 +155,69 @@ def cmd_score(a):
                     dup += 1
                     hit += m == 'yes'
         print(f'| {v} | {hit} of {dup} | {hit_all} of {dup_all} | {blocked} of {approved} |')
+    if {'main', 'new'} <= set(variants):
+        verdict(exam, judged)
+
+
+def dup_hits(case, marks):
+    return sum(1 for f, m in zip(case['blocking'], marks) if f['duplicate'] and m == 'yes')
+
+
+def verdict(exam, judged):
+    gain = better = worse = extra_blocks = 0
+    for j in judged:
+        case = exam.get(j['pr'])
+        if not case or not {'main', 'new'} <= set(j['marks']):
+            continue
+        if case['split'] == 'approved':
+            extra_blocks += (j['verdicts']['new'] == 'REQUEST_CHANGES') - (j['verdicts']['main'] == 'REQUEST_CHANGES')
+        elif case['split'] == 'held-out':
+            d = dup_hits(case, j['marks']['new']) - dup_hits(case, j['marks']['main'])
+            gain += d
+            better += d > 0
+            worse += d < 0
+    ok = gain >= 2 and better > worse and extra_blocks <= 1
+    print()
+    print(f'New finds {gain:+d} duplicates; better on {better} held-out PRs, worse on {worse}; '
+          f'{extra_blocks:+d} approved PRs blocked. {"PASS" if ok else "FAIL"}: a change passes with at least '
+          f'2 more duplicates, better on more PRs than worse, and at most 1 more approved PR blocked.')
+
+
+def rules_tree(ref='origin/main'):
+    return git('rev-parse', ref + ':' + ENGINE + 'docs/guidelines')
+
+
+def cmd_baseline(a):
+    exam = json.load(open(EXAM))
+    if a.save:
+        judged = {j['pr']: j for j in json.load(open(a.save))}
+        v = a.variant
+        exam['baseline'] = {'rules_tree': rules_tree(a.ref), 'model': a.model,
+                            'judged': [{'pr': p, 'marks': {'main': j['marks'][v]}, 'verdicts': {'main': j['verdicts'][v]}}
+                                       for p, j in sorted(judged.items()) if v in j['marks']]}
+        with open(EXAM, 'w') as f:
+            json.dump(exam, f, indent=1, ensure_ascii=False)
+            f.write('\n')
+        print(f"saved {len(exam['baseline']['judged'])} cases for rules tree {exam['baseline']['rules_tree'][:10]}")
+        return
+    base = exam.get('baseline') or {}
+    same = base.get('rules_tree') == rules_tree() and base.get('model') == a.model
+    have = {j['pr'] for j in base.get('judged', [])} if same else set()
+    held = sorted((c for c in exam['cases'] if c['split'] == 'held-out'), key=lambda c: -c['pr'])
+    if a.areas:
+        touched = set(a.areas.split(','))
+        near = [c for c in held if touched & set(c.get('areas', []))]
+        rest = [c for c in held if c not in near]
+        held = near + rest[:max(0, a.min_held_out - len(near))]
+    wanted = held[:a.held_out]
+    wanted += sorted((c for c in exam['cases'] if c['split'] == 'approved'), key=lambda c: -c['pr'])[:a.approved]
+    todo = [c['pr'] for c in wanted if c['pr'] not in have]
+    passes = 1 if a.quick else 2
+    reviews = len(wanted) * passes + len(todo) * passes
+    print(json.dumps({'cases': [c['pr'] for c in wanted], 'main_reviews_needed_for': todo,
+                      'reviews': reviews, 'judgments': len(wanted),
+                      'estimate': f'about {reviews} reviews and {len(wanted)} judgments; on the plan this was measured on, '
+                                  f'100 reviews used about 70% of one 5-hour usage window'}, indent=1))
 
 
 def main():
@@ -169,8 +232,18 @@ def main():
     c.add_argument('--since', help='YYYY-MM-DD; defaults to the exam mark')
     k = s.add_parser('score', help='table of a judged exam run')
     k.add_argument('judged', help='JSON list of {pr, marks: {variant: [yes|partial|no per blocking finding]}, verdicts: {variant: verdict}}')
+    b = s.add_parser('baseline', help='plan an exam run, reusing the current rules results when the rules on main have not changed')
+    b.add_argument('--save', help='judged.json of a run: store the results of one variant as the baseline')
+    b.add_argument('--model', required=True, help='the reviewer model; stored results are reused only for the same model')
+    b.add_argument('--variant', default='main', help='variant to store: main, or new when the proposal is committed')
+    b.add_argument('--ref', default='origin/main', help='commit whose guidelines those results were measured with, e.g. HEAD for a proposal')
+    b.add_argument('--held-out', type=int, default=25, help='held-out cases to include, newest first')
+    b.add_argument('--areas', help='comma-separated engine areas the change is about; keeps the held-out cases that touch them')
+    b.add_argument('--min-held-out', type=int, default=10, help='with --areas, fill up to this many held-out cases with the newest others')
+    b.add_argument('--approved', type=int, default=5, help='approved cases to include, newest first')
+    b.add_argument('--quick', action='store_true', help='one review per variant instead of two')
     a = p.parse_args()
-    {'history': cmd_history, 'collect': cmd_collect, 'score': cmd_score}[a.cmd](a)
+    {'history': cmd_history, 'collect': cmd_collect, 'score': cmd_score, 'baseline': cmd_baseline}[a.cmd](a)
 
 
 if __name__ == '__main__':

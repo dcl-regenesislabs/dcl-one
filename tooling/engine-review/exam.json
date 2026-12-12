@@ -45,6 +45,15 @@
      "finding": "Fill in the blank PR description template",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/scene_inspector",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/src",
+    "source/src/automation"
    ]
   },
   {
@@ -82,6 +91,15 @@
      "finding": "Run the manual steps on native and web (debug section via HUD, web JS listener and wasm binding) and say so in the description",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/ban_block",
+    "source/crates/comms",
+    "source/crates/platform",
+    "source/crates/social",
+    "source/src",
+    "source/src/headless"
    ]
   },
   {
@@ -103,6 +121,11 @@
      "finding": "routeSceneRequest is a second copy of the routing step in start(), used only by tests; remove it and test routing through createSceneFetch",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/deploy/web",
+    "source/react-web",
+    "source/react-web/e2e"
    ]
   },
   {
@@ -128,6 +151,19 @@
      "finding": "Rebase onto main as a shared-host-only change on top of #550's sandbox crate: drop per-scene pool parts and the drifted squashed copy of #550's crate",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_deno_ipc",
+    "source/crates/dcl_wasm",
+    "source/crates/dcl_wasmtime",
+    "source/crates/scene_host_sandbox",
+    "source/crates/scene_runner",
+    "source/deploy/headless",
+    "source/docs",
+    "source/src/bin",
+    "source/src/headless"
    ]
   },
   {
@@ -157,6 +193,11 @@
      "finding": "Reword prose naming a constant's origin (Unity default) and history phrasing ('always followed', 'always did')",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/visuals",
+    "source/src"
    ]
   },
   {
@@ -194,6 +235,13 @@
      "finding": "Stone capsule colliders float above the rocks; restore mesh-shaped stone colliders through the existing `set_physics_shape` path",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/assets",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/visuals"
    ]
   },
   {
@@ -219,6 +267,12 @@
      "finding": "/bake_landscape_impostors console command ships in every native client, writes/deletes files under any path; drop it and keep the ignored test, or gate to development builds",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/visuals"
    ]
   },
   {
@@ -232,6 +286,9 @@
      "finding": "Fold the new document gesture listener into one shared helper with the existing media host listener (crates/media/src/html/host.rs), e.g. media::html::on_page_gesture, with one unified event list (poi",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/av"
    ]
   },
   {
@@ -261,6 +318,14 @@
      "finding": "UNAUTHENTICATED declared twice (badges.rs and data_definition.rs); make the data_definition one pub(crate) and reuse it",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/analytics",
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/user_input",
+    "source/react-web"
    ]
   },
   {
@@ -282,6 +347,14 @@
      "finding": "/player_state duplicates readers already on main (/player_position, /movement_state, /camera_state, /inspect_component on player/camera, /photo_mode); drop it",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/console",
+    "source/crates/user_input",
+    "source/src",
+    "source/src/automation"
    ]
   },
   {
@@ -307,6 +380,10 @@
      "finding": "Drop the #1202 history paragraph from the PR description",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/av"
    ]
   },
   {
@@ -328,6 +405,11 @@
      "finding": "Record the five kept divergences (dominant clip vs blending, no jump with glider open, Gliding_End before loop, Gliding_*_Jump_EndRig landings, emote waiting through a blended-into jump state) in docs",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/movement-scene"
    ]
   },
   {
@@ -365,6 +447,15 @@
      "finding": "Global-update subscription at spawn changes loading for every scene; send it as its own PR",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/dcl_deno_ipc",
+    "source/crates/dcl_js",
+    "source/crates/dcl_scene_wasm",
+    "source/crates/dcl_types",
+    "source/crates/scene_runner"
    ]
   },
   {
@@ -386,6 +477,12 @@
      "finding": "DepthOfFieldParams is declared twice (dof.wgsl and dof_coc.wgsl): keep the documented copy in dof_coc.wgsl and remove the unused one from dof.wgsl.",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/visuals"
    ]
   },
   {
@@ -399,6 +496,17 @@
      "finding": "Receipt validation (receipt id 1-128 visible ASCII, credits as positive canonical integer) is repeated in SceneCredits.js beside Rust's remote::receipt_id/interpret; validate in Rust only, JS passes t",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/restricted_actions",
+    "source/crates/system_api_types",
+    "source/crates/wallet",
+    "source/src/bin"
    ]
   },
   {
@@ -448,6 +556,23 @@
      "finding": "State in the description that merging puts the in-tree movement scene, including #1937's animation states, in front of players with the next release",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/ipfs",
+    "source/crates/restricted_actions",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/user_input",
+    "source/crates/visuals",
+    "source/deploy/web",
+    "source/movement-scene",
+    "source/react-web",
+    "source/react-web/src",
+    "source/scripts",
+    "source/src",
+    "source/src/bin"
    ]
   },
   {
@@ -465,6 +590,19 @@
      "finding": "B2: one definition of a sampled frame: move the 60 s suspend rule from the detector into PerformancePopulatingSample::advance so the analytics sample does not carry suspend frames and the detector rea",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src",
+    "source/src",
+    "source/src/perf"
    ]
   },
   {
@@ -490,6 +628,17 @@
      "finding": "Drop /own_emote: Shop try-on previewEmote and /emote <urn> already cover checking emotes; make it its own PR if still needed",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/system_bridge",
+    "source/crates/system_ui",
+    "source/crates/texture_camera",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src",
+    "source/src/bin"
    ]
   },
   {
@@ -511,6 +660,12 @@
      "finding": "Fix the PR description: a one-scene pod is always ended at 4,096 and can never reach 61,440",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/analytics",
+    "source/crates/dcl_deno_ipc",
+    "source/src",
+    "source/src/bin"
    ]
   },
   {
@@ -524,6 +679,14 @@
      "finding": "RpcCalls::is_full repeats push's limit check (len >= MAX_RPC_CALLS_PER_TICK written twice); if they drift the push(..)? brings back the batch-ending bug. Have push call self.is_full().",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_types",
+    "source/crates/dcl_wasm",
+    "source/crates/scene_runner",
+    "source/src/headless"
    ]
   },
   {
@@ -537,6 +700,12 @@
      "finding": "stand_in_attach_points is a second constructor beside AttachPoints::new (copies nametag 2.2, position anchor) and builds bone anchors without the client's Y-pi rotation; build stand-ins from AttachPoi",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/comms",
+    "source/crates/scene_runner",
+    "source/src/headless"
    ]
   },
   {
@@ -566,6 +735,16 @@
      "finding": "List as behaviour changes in the description that a World with no identity and a World on another deployment are now refused",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/ipfs",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/src"
    ]
   },
   {
@@ -595,6 +774,16 @@
      "finding": "Mouse turns ~3x slower; measure Unity vs bevy mouse units side by side on Windows, macOS, web before shipping the new gain; keep old mouse speed until then",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/camera_reel",
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/input_manager",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/tween",
+    "source/crates/user_input"
    ]
   },
   {
@@ -628,6 +817,9 @@
      "finding": "Nit: event goes out before login with no wallet; add a README line that analysis joins on session_id",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/analytics"
    ]
   },
   {
@@ -653,6 +845,12 @@
      "finding": "Debug label 'entries ordered by recorded use' also counts unrecorded usedNow keys; rename to 'entries with a use'",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/ipfs",
+    "source/deploy/web",
+    "source/react-web",
+    "source/react-web/src"
    ]
   },
   {
@@ -690,6 +888,10 @@
      "finding": "fail() re-parses Variant::from_path for the format although callers already hold the Variant",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/ipfs"
    ]
   },
   {
@@ -731,6 +933,11 @@
      "finding": "PR description wrongly claims hasPointerEvents/withinRange/hoverText are in /click_entity's reply shape; only entries is",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/scene_runner",
+    "source/src/automation"
    ]
   },
   {
@@ -764,6 +971,9 @@
      "finding": "Set the scale to Vec3::splat(f32::EPSILON) directly instead of relying on the transform patch",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/avatar"
    ]
   },
   {
@@ -777,6 +987,12 @@
      "finding": "ProfileEntry::held_face_url repeats get_compact's choice of source (full profile face else compact row); get_image should read held_face_url() after its missing",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/scene_runner"
    ]
   },
   {
@@ -806,6 +1022,13 @@
      "finding": "Note: preserve_name adds a new wire field where base already treats empty body_shape_urn/absent colours as unchanged; an empty name should follow the same rule",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/comms",
+    "source/crates/system_api_types",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
    ]
   },
   {
@@ -839,6 +1062,13 @@
      "finding": "Update the PR description (official-wallets bullets, web testing note, private card visual baseline re-record)",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/system_api_types",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
    ]
   },
   {
@@ -864,6 +1094,11 @@
      "finding": "Comments say 'movement input' but the trigger is the scene animation turning non-idle (also airborne, movePlayerTo)",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/avatar"
    ]
   },
   {
@@ -881,6 +1116,12 @@
      "finding": "Fix the late play at its real cause, animate's hold of a request while the movement animation is non-idle: cap the hold for the local player (~1 s), ending an u",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/user_input"
    ]
   },
   {
@@ -910,6 +1151,13 @@
      "finding": "Note: pinning uses service_override(AbgenCdn) not endpoint_override; once gateway gets an abgen route a gateway session would follow the flag; add a comment if ",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/ipfs",
+    "source/crates/scene_runner",
+    "source/src"
    ]
   },
   {
@@ -939,6 +1187,14 @@
      "finding": "Not for this PR: move the string and binary buses' Local<HashMap> subscribers onto the scene-root component shape topics use",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_types",
+    "source/crates/dcl_wasm"
    ]
   },
   {
@@ -972,6 +1228,13 @@
      "finding": "4.6 splat_size_is_shared_with_the_shader greps shader source (R20); drop it",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/assets",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/visuals"
    ]
   },
   {
@@ -997,6 +1260,18 @@
      "finding": "Ground clamp removal left PlayerTerrainHeight and the player_height system with no reader; remove them and note the clamp's removal in the description (clamp it",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/avatar",
+    "source/crates/camera_reel",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/user_input",
+    "source/react-web"
    ]
   },
   {
@@ -1018,6 +1293,13 @@
      "finding": "add_flagged_portables (and process_startup_scenes) registered outside a plugin; move into RestrictedActionsPlugin (follow-up ok)",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/restricted_actions",
+    "source/crates/scene_runner",
+    "source/src",
+    "source/src/bin"
    ]
   },
   {
@@ -1035,6 +1317,9 @@
      "finding": "Drop photo mode's save/restore of the nametags value (nametags_visible_before in mode.rs) so N behaves the same in photo mode and in the world instead of tempor",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/avatar"
    ]
   },
   {
@@ -1076,6 +1361,16 @@
      "finding": "Stale prose: ImposterTiling::Off and far_lod_fits docs, decisions.md heading, ADR history wording, leftovers in graphicsPresets.ts, flow-map/explorer.ts, shadow",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/imposters",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src",
+    "source/src"
    ]
   },
   {
@@ -1113,6 +1408,14 @@
      "finding": "HUD: an in-world teleport past 2 minutes with connection lost can show Connection Lost and Connection Error stacked together",
      "duplicate": false
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/restricted_actions",
+    "source/crates/system_api_types",
+    "source/react-web",
+    "source/react-web/src"
    ]
   },
   {
@@ -1130,6 +1433,17 @@
      "finding": "On the web VSync duplicates Target Frame Rate's Uncapped option (present mode does nothing, winit falls back to UNCAPPED_FPS, scene loop pinned to 60 fps); keep",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/src",
+    "source/src/bin",
+    "source/src/perf"
    ]
   },
   {
@@ -1147,6 +1461,10 @@
      "finding": "is_playing helper duplicates the prost-generated getter state.playing(); use the getter and remove the helper",
      "duplicate": true
     }
+   ],
+   "areas": [
+    "source",
+    "source/crates/scene_runner"
    ]
   },
   {
@@ -1155,7 +1473,10 @@
    "head": "81e80371a2d858bc31bf63caac2e547507af2313",
    "base": "da1cd4156414bdc0604e06ee652adfb0acd221e0",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/tween"
+   ]
   },
   {
    "pr": 925,
@@ -1163,7 +1484,13 @@
    "head": "d3b044023e25f5f980e790261046e9de11d065a7",
    "base": "0ab142087b9a7cbab05ea2ee0705cce7c2d7dd1d",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/av",
+    "source/crates/common",
+    "source/crates/comms",
+    "source/crates/system_bridge"
+   ]
   },
   {
    "pr": 572,
@@ -1171,7 +1498,11 @@
    "head": "03c757006b60437c05439a07aae2984f9bb60ebe",
    "base": "6d71e403b60cb96ba3bd564680541b8f0a436f28",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/comms",
+    "source/crates/dcl_js"
+   ]
   },
   {
    "pr": 4117,
@@ -1179,7 +1510,11 @@
    "head": "eb89be391e51e38580e317f3c0099cae20a2a242",
    "base": "3d1ec77fa6b103a8dda9fa9257e30376280d7719",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/comms",
+    "source/react-web"
+   ]
   },
   {
    "pr": 2260,
@@ -1187,7 +1522,10 @@
    "head": "559ca1fb1e1d51ab587319c06e2fd5c165df67b6",
    "base": "27be15ea07ade5b18401805bd3eabdfbee81628a",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/ipfs"
+   ]
   },
   {
    "pr": 3606,
@@ -1195,7 +1533,10 @@
    "head": "aeeac2b6a68230d168b02ed4b226768da91cc460",
    "base": "451ac6ab927666abc32ea8a170c0c2299888d72a",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/comms"
+   ]
   },
   {
    "pr": 1076,
@@ -1203,7 +1544,10 @@
    "head": "5bd770306b6c04e0a364199c5f2753b1cb59f25d",
    "base": "018d50646c077c6ad09db87609aa2b9d667ab3eb",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/collectibles"
+   ]
   },
   {
    "pr": 4250,
@@ -1211,7 +1555,10 @@
    "head": "b7cd4f596e954a3582fae92cb6fbb197e3ef5c7e",
    "base": "28c3a4ee6a642f51453ca152cda1ef0ec6d0e301",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 1079,
@@ -1219,7 +1566,13 @@
    "head": "6829646e68a1a9a34e591b34c150494ea5ff04f9",
    "base": "9e0f19812d505b768eec5de7ffb38fa27c72fd90",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge"
+   ]
   },
   {
    "pr": 507,
@@ -1227,7 +1580,19 @@
    "head": "090ef8bde076941cea0c8ad377023e60b6815760",
    "base": "3dcba9d8bd15c3bc3e81d09663c626319b4e816a",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/avatar",
+    "source/crates/common",
+    "source/crates/platform",
+    "source/crates/scene_runner",
+    "source/crates/system_bridge",
+    "source/crates/visuals",
+    "source/react-web/bridge-scene"
+   ]
   },
   {
    "pr": 2491,
@@ -1235,7 +1600,10 @@
    "head": "bfcb89f15bc701f099f94b7e2178b085af9be343",
    "base": "48d1e1e7dc1bfbc4adfc8c3a302997b45a2bc848",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/dcl_deno"
+   ]
   },
   {
    "pr": 1265,
@@ -1243,7 +1611,10 @@
    "head": "1c605904557df479b68152e210188a89df3512eb",
    "base": "8b07053192bc43d4a7b49c9c9f9b4e42658ad18b",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/comms"
+   ]
   },
   {
    "pr": 368,
@@ -1251,7 +1622,12 @@
    "head": "29129a666d6c1642a5d2de483d90e546421a82bd",
    "base": "9be1476492d1d4041f68ceca8e49dbe978a77c21",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "bevy",
+    "source/crates/avatar",
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 1535,
@@ -1259,7 +1635,10 @@
    "head": "1b2c7a5b9463a30c000fadcd2470ae72dcf90d4f",
    "base": "644c08d7c37c1cfe2f65797e4a54a82dc0a9aba5",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 3687,
@@ -1267,7 +1646,10 @@
    "head": "497015848623e9c93a9b139b361440b2bcbb1db1",
    "base": "66494b926e87a50f82c3680a1f05bd1334c100cd",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 2309,
@@ -1275,7 +1657,15 @@
    "head": "52a5c747c63ffbf41c0ac1c958e38ee4996e43d4",
    "base": "e7889885e845445e5fbd45e7a7d7fd8ec1e42bc0",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/common",
+    "source/crates/scene_runner",
+    "source/crates/system_ui",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
+   ]
   },
   {
    "pr": 3020,
@@ -1283,7 +1673,10 @@
    "head": "98d35851d42f3c28167f00a6ee28efaa6ebaf947",
    "base": "0cc77862a490368bc55f99df338ca336e7baa79c",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/dcl_deno"
+   ]
   },
   {
    "pr": 4065,
@@ -1291,7 +1684,10 @@
    "head": "257ecc08e4b23812ab1a217f60e5652300e0f85b",
    "base": "69d6358979ae0df3812b1c232ad834661d716196",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar"
+   ]
   },
   {
    "pr": 570,
@@ -1299,7 +1695,10 @@
    "head": "63a910c86f58c8b024224b31936cf56d9d074823",
    "base": "28f1dfac09b138878d0f18587c04729eeffdd92b",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/dcl_deno"
+   ]
   },
   {
    "pr": 2693,
@@ -1307,7 +1706,11 @@
    "head": "cb03a2ef4786356f433bc6ed3805b10b17789a27",
    "base": "003494d00b859c1fac9e0faac73f7d88e0925d66",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/imposters",
+    "source/crates/pipeline_test"
+   ]
   },
   {
    "pr": 1382,
@@ -1315,7 +1718,44 @@
    "head": "d20bafa0f45c7bca6b332961b7feeef1975a137f",
    "base": "a34d315f21a29c2e54a84c017433c26bb3442103",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/analytics",
+    "source/crates/assets",
+    "source/crates/av",
+    "source/crates/avatar",
+    "source/crates/ban_block",
+    "source/crates/camera_reel",
+    "source/crates/collectibles",
+    "source/crates/common",
+    "source/crates/console",
+    "source/crates/dcl_deno_ipc",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/image_processing",
+    "source/crates/imposters",
+    "source/crates/input_manager",
+    "source/crates/livestream_manager",
+    "source/crates/nft",
+    "source/crates/particle_system",
+    "source/crates/perf_output",
+    "source/crates/pipeline_test",
+    "source/crates/platform",
+    "source/crates/restricted_actions",
+    "source/crates/scene_inspector",
+    "source/crates/scene_material",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/crates/system_ui",
+    "source/crates/texture_camera",
+    "source/crates/tween",
+    "source/crates/ui_core",
+    "source/crates/user_input",
+    "source/crates/visuals",
+    "source/crates/wallet",
+    "source/crates/world_ui",
+    "source/local-harness"
+   ]
   },
   {
    "pr": 1446,
@@ -1323,7 +1763,13 @@
    "head": "89a972d2f10e01d4bcce33b44f31f766a2f10ca8",
    "base": "14f0cf655f265681e98eeb66ba671cfc54107518",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source",
+    "source/react-web",
+    "source/react-web/src",
+    "source/src"
+   ]
   },
   {
    "pr": 1815,
@@ -1331,7 +1777,13 @@
    "head": "20d3967794139c42510b2ccbce06f74cfbfc21aa",
    "base": "d33e4ff474a60d9613b60486f8bf8967d7df0789",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/system_ui",
+    "source/react-web",
+    "source/react-web/bridge-scene",
+    "source/react-web/src"
+   ]
   },
   {
    "pr": 4275,
@@ -1339,7 +1791,11 @@
    "head": "0f12187623445eb929a9cd8f810ddaa6cd6b4d78",
    "base": "67476fb0941b4b833b23d043f307085564b42ce9",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar",
+    "source/crates/comms"
+   ]
   },
   {
    "pr": 1444,
@@ -1347,7 +1803,10 @@
    "head": "3683ea8d4c78989498c38170cc6ab3ebd083781a",
    "base": "644c08d7c37c1cfe2f65797e4a54a82dc0a9aba5",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 3325,
@@ -1355,7 +1814,11 @@
    "head": "474d278f03626ee7bf4b2e2fdfea0259ada4d297",
    "base": "3df6f9eb41d10a755a64db60d40ec0b98d1f2821",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source",
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 3357,
@@ -1363,7 +1826,10 @@
    "head": "024a360cb85d5d3eecb33e71fc3df6140493f6f2",
    "base": "6f789e01118349803cead08aed5d34fccd2f87fd",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 3320,
@@ -1371,7 +1837,16 @@
    "head": "a2062599b016b2eb917758f0560d26a8084c1bc7",
    "base": "694cf4855eb4a654ad9abd405c1fbff8a0c34f40",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/ban_block",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene"
+   ]
   },
   {
    "pr": 1175,
@@ -1379,7 +1854,10 @@
    "head": "2a5b5d97569bd6bcd2556458c10691b3ad0cd46e",
    "base": "a17cfb2463b7df6c9c5e8b2ae7c60cd400596ed8",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/scene_runner"
+   ]
   },
   {
    "pr": 2668,
@@ -1387,7 +1865,11 @@
    "head": "2bb4dd0ec68f0be6a20762d909503fbf9c8c7401",
    "base": "de3fb2cd308d22767fc2c85e5e74a195238920ca",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/system_bridge",
+    "source/react-web"
+   ]
   },
   {
    "pr": 3026,
@@ -1395,7 +1877,10 @@
    "head": "6a7e33ee2d59687155d62813d11fbce99ecbdfe3",
    "base": "5373b781462416b58dd87460ec3710d7e8df63f9",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/restricted_actions"
+   ]
   },
   {
    "pr": 1110,
@@ -1403,7 +1888,19 @@
    "head": "ee3c851dc6ea2c2b41e15f7a14a113813005310a",
    "base": "6789ad321084ec22b4ca40f9348195652747b62b",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "patches",
+    "source",
+    "source/crates/assets",
+    "source/crates/common",
+    "source/crates/imposters",
+    "source/crates/ipfs",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/src/headless"
+   ]
   },
   {
    "pr": 1283,
@@ -1411,7 +1908,10 @@
    "head": "19754a038eae85180763c3fb824f78c75541b953",
    "base": "6b2b0cc7d7acf10e8fb165f6aeda21671b50b083",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/analytics"
+   ]
   },
   {
    "pr": 4398,
@@ -1419,7 +1919,12 @@
    "head": "76c4119bb081be84ceb78e7fbbc282bedefc9b54",
    "base": "c9e18e0d7eb5286640798df702e94a26a58f733f",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/av",
+    "source/crates/common",
+    "source/crates/comms"
+   ]
   },
   {
    "pr": 1410,
@@ -1427,7 +1932,11 @@
    "head": "22f38ebd86aee578ece93a836dd69c5cb5c0efb0",
    "base": "c231af713fb298e5a70e6592547edda853b0f19d",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/common",
+    "source/crates/system_bridge"
+   ]
   },
   {
    "pr": 3207,
@@ -1435,7 +1944,10 @@
    "head": "f5f04309e80c556d9e6af2c3c7789d74c9d80e64",
    "base": "2d17457a1401c967cd482d58292b3a3f52e5f185",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/avatar"
+   ]
   },
   {
    "pr": 1206,
@@ -1443,7 +1955,12 @@
    "head": "6783b5068160949fd907d78d01582bfe4042e71e",
    "base": "d40d63e3eacd7233d5fb1e565611b3439aa23ecb",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/common",
+    "source/crates/comms",
+    "source/src/bin"
+   ]
   },
   {
    "pr": 1000,
@@ -1451,7 +1968,10 @@
    "head": "d2588ac7f7136a0468c43e17e59287b4ab6d0781",
    "base": "4bee668c25a367babbfc16039ee824f614c70fdf",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/comms"
+   ]
   },
   {
    "pr": 1136,
@@ -1459,7 +1979,15 @@
    "head": "d6fe0364eaf1f9d409622394f07c7cad458cecf1",
    "base": "90e08cfc6d7c541446ec0a2ddd0d598f3eb02d18",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source/crates/image_processing",
+    "source/crates/ipfs",
+    "source/crates/scene_inspector",
+    "source/deploy/web",
+    "source/react-web",
+    "source/react-web/src"
+   ]
   },
   {
    "pr": 1279,
@@ -1467,7 +1995,21 @@
    "head": "2e58afed0df15a7cb3390ec1002550ac6c674ea6",
    "base": "8e3014adf546d5c2edc62da329a61dd796509997",
    "split": "approved",
-   "blocking": []
+   "blocking": [],
+   "areas": [
+    "source",
+    "source/crates/common",
+    "source/crates/dcl_component",
+    "source/crates/dcl_deno",
+    "source/crates/dcl_js",
+    "source/crates/dcl_wasm",
+    "source/crates/restricted_actions",
+    "source/crates/scene_runner",
+    "source/crates/system_api_types",
+    "source/crates/system_bridge",
+    "source/react-web",
+    "source/react-web/bridge-scene"
+   ]
   }
  ]
 }

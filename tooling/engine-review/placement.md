@@ -1,8 +1,9 @@
-# Where things belong
+# Where things belong (candidate)
 
-Which part of the engine owns each kind of decision or data, and where pull requests have put it
-by mistake; a piece that decides one of these outside its owner is a P1 finding ([R3](review.md))
-and moves to the owner. Paths are relative to `rendering/bevy-explorer/`.
+A candidate map of which part of the engine owns each kind of decision, written from the code owner's past
+findings. Reviewers do not read it: on the review exam it found no more duplicates than the rules without it.
+[engine-review-learn](../../.claude/skills/engine-review-learn/SKILL.md) may improve it and measure it again; it
+moves beside the review rules only after it passes. Paths are relative to `rendering/bevy-explorer/`.
 
 ## Avatars
 

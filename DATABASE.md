@@ -7369,6 +7369,22 @@ Invariants:
   can choose another join. A rebuild and the refresh route never read that set. The refresh
   route, which folds one listing over every block, makes one
   `rental_event_signature_idx` probe for that listing's signature instead.
+- An incremental fold first asks whether the venue's log holds a row past
+  its block (`EXISTS` on `shop.rental_event`'s primary key range,
+  `network, block_number > since`, the venue as a filter). Every listing the
+  verdict query revisits needs such a row, so without one the fold reads and
+  writes no listing. It records the Sepolia owner generation only when
+  missing or changed and always checks ownership before commit. A rebuild, including a Sepolia owner
+  generation's first fold, always runs the verdict query.
+- Every statement in the fold's transaction, and in the refresh route's
+  one-listing fold, is planned for its own values
+  (`plan_cache_mode = force_custom_plan`). A statement prepared on a pooled
+  connection may switch to a generic plan after its fifth execution there,
+  and a generic plan cannot see the bounds: the probe above would read the
+  whole of `shop.rental_event` instead of the range past `since`, the verdict
+  query would probe the event log once per rentals row of the venue, every
+  status included, and the one-listing fold would scan the venue's rentals
+  instead of reading its one row.
 - The fold's `cancelled` verdict never rewrites a listing that is already
   cancelled. The fold reads its verdicts before it writes them, so a listing
   the job cancelled in between keeps the job's reason and stays closed on a

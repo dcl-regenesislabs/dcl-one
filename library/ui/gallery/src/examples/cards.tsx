@@ -28,8 +28,10 @@ import {
   GeneralReminderOn,
   JumpInCTA,
   MenusShare,
+  Modal,
   Photo,
   PlaceCard,
+  PlaceDetailPanel,
   ProfilePic,
   ShopCard,
   ShopCardFavorite,
@@ -176,6 +178,38 @@ function EventExample({
 }
 
 const eventWidth = { width: 340, maxWidth: '100%' }
+
+function PlaceDetailPreview() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Open place details</Button>
+      <Modal
+        open={open}
+        layout="detail"
+        title="Genesis Plaza"
+        className={layout.placeDetails}
+        mobileBackLabel="Back to gallery"
+        onClose={() => setOpen(false)}
+        image={
+          <PlaceDetailPanel
+            title="Genesis Plaza"
+            image={covers.plaza}
+            description="Welcome to Genesis Plaza."
+            location="0,0"
+            online={2}
+            parcels={4}
+            categoryIds={['social']}
+            favorites="12"
+            likeRate="98%"
+            visits="813"
+            travel={<JumpInCTA href="#genesis" label="Jump in" />}
+          />
+        }
+      />
+    </>
+  )
+}
 
 const attendees = Object.entries(people).map(([id, person]) => ({
   id,
@@ -631,6 +665,13 @@ export const cardEntries: GalleryEntry[] = [
         )
       }
     ]
+  },
+  {
+    name: 'PlaceDetailPanel',
+    group: 'Cards',
+    summary: 'A place’s live activity, actions and destination.',
+    components: ['PlaceDetailPanel'],
+    examples: [{ id: 'details', title: 'Place details', render: () => <PlaceDetailPreview /> }]
   },
   {
     name: 'PlaceCard',

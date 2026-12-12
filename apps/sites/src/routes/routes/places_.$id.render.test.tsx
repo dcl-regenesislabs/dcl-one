@@ -47,7 +47,7 @@ const PLACE_ID = "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb";
 
 const GENESIS_PLACE = { id: PLACE_ID, title: "New Scene 12", base_position: "34,17", positions: ["34,17"], world: false, world_name: null as string | null, contact_name: "Studio", owner: "0x296fa4213a6a88590328008dd5f5b535cf37bd66", like_rate: 0.874 as number | null, favorites: 135 };
 
-function renderRoute(travel: PlaceTravel = { playBase: "/play/", jumpHref: "/play/?position=34%2C17&realm=fixture" }, place = GENESIS_PLACE, scenes: WorldScene[] = []) {
+function renderRoute(travel: PlaceTravel = { playBase: "/play/", jumpHref: "/play/?position=34%2C17&realm=fixture" }, place = GENESIS_PLACE, scenes: WorldScene[] = [], liveEvent?: { placeId: string; name: string }) {
   seen.props = null;
   const loaderData = {
     place,
@@ -61,7 +61,7 @@ function renderRoute(travel: PlaceTravel = { playBase: "/play/", jumpHref: "/pla
   // The exported route reads its loader data from the data router, so seed one with it.
   const router = createMemoryRouter(
     [{ id: "place", path: "/places/:id", Component: PlaceDetailRoute as never }],
-    { initialEntries: [`/places/${PLACE_ID}`], hydrationData: { loaderData: { place: loaderData } } },
+    { initialEntries: [{ pathname: `/places/${PLACE_ID}`, state: { liveEvent } }], hydrationData: { loaderData: { place: loaderData } } },
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderToString(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
@@ -85,6 +85,12 @@ describe("/places/:id", () => {
     expect(props.creator).toMatchObject({ name: "Studio", address: GENESIS_PLACE.owner });
     expect(props.livePlayers).toBe(3);
     expect(props.mobile).toBe(false);
+    expect(props.place?.live).toBe(false);
+  });
+
+  it("keeps client history out of the initial server markup", () => {
+    const event = { placeId: PLACE_ID, name: "Encore" };
+    expect(renderRoute(undefined, undefined, [], event).place?.live).toBe(false);
   });
 });
 

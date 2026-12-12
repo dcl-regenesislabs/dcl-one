@@ -6,9 +6,9 @@ import { isPlaceholderThumbnail } from "@web-core/place-view";
 import SitesLayout from "@/features/components/chrome/SitesLayout";
 
 import UpstreamUnavailable from "@/features/components/UpstreamUnavailable";
-import { openSignIn } from "@/features/components/auth/signin-store";
 import { useAuth } from "@/data/lib/auth/context";
-import { usePlaceViewer } from "@/features/places/usePlaceViewer";
+import { usePlacesHydrated } from "@/features/places/hooks";
+import { usePlaceDetailViewer } from "@/features/places/usePlaceViewer";
 import { loadPlace } from "@/data/lib/catalyst/places/index.server";
 import { sceneTravelHref } from "@/data/lib/catalyst/places/world-scenes";
 import { loadPlaceDetail } from "@/features/explorer/place-detail.server";
@@ -51,12 +51,6 @@ export function headers({ loaderHeaders, parentHeaders }: Route.HeadersArgs) {
   return headers;
 }
 
-// Likes and favorites are the visitor's own signed writes; signed out, they open sign-in and the button reverts.
-function signInFirst(): Promise<never> {
-  openSignIn();
-  return Promise.reject(new Error("Sign in to rate or save places."));
-}
-
 // A world's pane, which never joins a room (see `fetchSceneRoom`).
 const WORLD_CHAT: SceneChat = { status: "unavailable", messages: [] };
 
@@ -64,11 +58,12 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
   const { place, sid, unavailable, livePlayers, scenes, mobile } = loaderData;
   const { identity, isConnected } = useAuth();
   const signer = isConnected ? identity : null;
-  const { query: viewer, write } = usePlaceViewer(signer, place?.id);
+  const viewer = usePlaceDetailViewer(signer, place?.id);
   const [sceneId, setSceneId] = useState<string | null>(null);
   const navigate = useNavigate();
   const navigation = useNavigation();
   const location = useLocation();
+  const hydrated = usePlacesHydrated();
   const retry = useFetcher<Route.ComponentProps["loaderData"]>({ key: `place-travel:${location.key}` });
   const travel = retry.data?.place && retry.data.place.id === place?.id
     ? retry.data.travel
@@ -113,6 +108,9 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
     );
   }
 
+  // The destinations feed carries running events; a direct detail may have no event information.
+  const listedEvent = location.state?.liveEvent;
+  const listingHasEvent = Boolean(hydrated && place && listedEvent?.placeId === place.id);
   const launchError = travel?.launchError;
   return (
     <SitesLayout active="explore" overlayNav>
@@ -131,6 +129,12 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
                   worldName: place.world_name,
                   approval: place.like_rate == null ? null : Math.round(place.like_rate * 100),
                   favorites: place.favorites ?? 0,
+                  live: place.live ?? listingHasEvent,
+                  liveName: place.live_event_name ?? (listingHasEvent ? listedEvent.name : undefined),
+                  visits: place.user_visits,
+                  categories: place.categories,
+                  parcels: place.positions.length,
+                  updatedAt: place.updated_at,
                 }
               : undefined
           }
@@ -142,12 +146,7 @@ export default function PlaceDetailRoute({ loaderData }: Route.ComponentProps) {
           onCreator={(address) => navigate(`/profile/${address}`)}
           jumpHref={jumpHref}
           chat={chatView}
-          viewer={viewer.data ?? null}
-          viewerLoading={viewer.isFetching}
-          onViewerRetry={viewer.isError && !viewer.isFetching ? () => void viewer.refetch() : undefined}
-          account={signer?.signer ?? null}
-          onLike={(_, liked) => (signer ? write({ liked }) : signInFirst())}
-          onFavorite={(_, favorite) => (signer ? write({ favorite }) : signInFirst())}
+          {...viewer}
           onJumpIn={() => {
             if (!place) return;
             onTravel(place.id, jumpHref, launchError);

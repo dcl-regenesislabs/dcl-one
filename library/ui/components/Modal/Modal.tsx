@@ -41,9 +41,8 @@ export type ModalProps = Omit<
   layout?:
     'message' | 'gallery' | 'drawer' | 'sheet' | 'detail' | 'scene' | 'list' | 'titled' | 'purchase'
   /**
-   * `scene` only: the dialog is the page's main content, such as a place's own page. It is
-   * server-rendered shown, so it paints before the page hydrates, its title is the page's `h1`, and
-   * on a phone (below 600px) it sits in the page flow, without a backdrop or a scroll lock.
+   * For `detail` and `scene`, render the dialog open in the initial document with its title as the
+   * page's h1. A `scene` stays in the page flow below 600px. A `detail` opens modal on every viewport.
    */
   pageContent?: boolean
   /** A closed dialog keeps its children mounted without locking scroll or taking focus. */
@@ -199,6 +198,7 @@ export function Modal({
 
   const inPage = pageContent && layout === 'scene'
   const detailed = layout === 'detail' || layout === 'scene'
+  const serverOpen = pageContent && detailed
   const titled = layout === 'titled'
   const purchase = layout === 'purchase'
   // The titled layout keeps its actions in the content column, 32px under the rest, as its design does.
@@ -210,7 +210,7 @@ export function Modal({
       </div>
     ) : null
   // A page's own card names the page too, so its title is the page's main heading.
-  const Heading = inPage ? 'h1' : 'h2'
+  const Heading = serverOpen ? 'h1' : 'h2'
   const heading = (
     <Heading
       id={titleId}
@@ -244,7 +244,7 @@ export function Modal({
         return
       }
       if (modal) return
-      if (inPage) hide(dialog)
+      if (serverOpen) hide(dialog)
       modal = true
       // The scrollbar's width becomes padding, so hiding it does not shift the page.
       const scrollbar = window.innerWidth - root.clientWidth
@@ -262,7 +262,7 @@ export function Modal({
       const target = returnTo?.isConnected ? returnTo : returnFocusFallbackRef?.current
       if (target?.isConnected) target.focus()
     }
-  }, [dialog, returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage, open])
+  }, [dialog, returnFocusRef, returnFocusFallbackRef, initialFocusRef, inPage, open, serverOpen])
 
   useEffect(() => {
     if (!dialog || !open) return
@@ -295,12 +295,12 @@ export function Modal({
       ref={setDialog}
       className={[styles.root, className].filter(Boolean).join(' ')}
       data-layout={layout === 'message' ? undefined : layout}
-      data-page={inPage || undefined}
+      data-page={serverOpen || undefined}
       data-mobile-navigation={(layout === 'detail' && Boolean(mobileBackLabel)) || undefined}
       // The purchase card ends 16px under its actions and 32px under its children without them.
       data-actions={(purchase && actions != null) || undefined}
       // A page dialog is server-rendered shown; the effect then decides between the page and the top layer.
-      open={(open && inPage) || undefined}
+      open={(open && serverOpen) || undefined}
       aria-labelledby={titleId}
       aria-describedby={describedByIds || undefined}
       onKeyDown={(event) => {

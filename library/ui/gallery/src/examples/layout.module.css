@@ -363,3 +363,9 @@
   width: 200px;
   height: 200px;
 }
+
+@media (min-width: 768px) {
+  .placeDetails {
+    --place-scale: min(calc((100vw - 48px) / 1180px), 0.74);
+  }
+}

@@ -42,11 +42,11 @@ const IDENTITY: AuthIdentity = {
 const PLACE_ID = "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb";
 const PLACE = { id: PLACE_ID, title: "New Scene 12", base_position: "34,17", positions: ["34,17"], world: false, world_name: null, contact_name: "Studio", owner: null, like_rate: 0.874, favorites: 135 };
 
-function mount(livePlayers = 0, client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })) {
+function mount(livePlayers = 0, client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } }), liveEvent?: { placeId: string; name: string }) {
   const loaderData = { place: PLACE, scenes: [], sid: "sid-1", unavailable: false, travel: { playBase: "/play/", jumpHref: "/play/?position=34%2C17" }, livePlayers, mobile: false };
   const router = createMemoryRouter(
     [{ id: "place", path: "/places/:id", Component: PlaceDetailRoute as never }],
-    { initialEntries: [`/places/${PLACE_ID}`], hydrationData: { loaderData: { place: loaderData } } },
+    { initialEntries: [{ pathname: `/places/${PLACE_ID}`, state: { liveEvent } }], hydrationData: { loaderData: { place: loaderData } } },
   );
   return render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
 }
@@ -63,6 +63,18 @@ beforeEach(() => {
   auth.isConnected = false;
 });
 afterEach(cleanup);
+
+it("shows the selected destination's live event with no visitors", () => {
+  mount(0, undefined, { placeId: PLACE_ID, name: "Encore" });
+  expect(screen.getByLabelText("Live: Encore").textContent).toBe("LIVE");
+  expect(screen.queryByLabelText(/online$/)).toBeNull();
+});
+
+it("keeps another place's event off a populated detail", () => {
+  mount(7, undefined, { placeId: "another-place", name: "Encore" });
+  expect(screen.queryByText("LIVE")).toBeNull();
+  expect(screen.getByLabelText("7 online").textContent).toBe("7");
+});
 
 it("keeps the Places search through a failed travel retry and a successful one", async () => {
   const user = userEvent.setup();
@@ -92,6 +104,7 @@ it("keeps the Places search through a failed travel retry and a successful one",
   expect(screen.getByRole("alert").textContent).toContain("Travel is temporarily unavailable.");
   await user.click(button("Retry travel"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry travel" })).toBeNull());
+  expect(loader.mock.calls.map(([{ request }]) => new URL(request.url).searchParams.get("retry_travel"))).toEqual(["load", "load"]);
   await user.click(button("Close"));
   expect(await screen.findByText("/places?search=scene")).toBeTruthy();
 });
@@ -99,7 +112,8 @@ it("keeps the Places search through a failed travel retry and a successful one",
 it("signed out, the page shows the counts, reads nothing, and a press opens sign-in and goes back", async () => {
   const user = userEvent.setup();
   mount();
-  expect(screen.getByRole("group", { name: "Rate and save this place" }).textContent).toBe("87% likes135 favorites");
+  expect(screen.getByLabelText("Like rate").textContent).toBe("87%");
+  expect(screen.getByRole("heading", { name: "FAVORITES" }).parentElement?.textContent).toBe("FAVORITES135");
   for (const name of ["Like", "Dislike", "Favorite"]) {
     await user.click(button(name));
     await waitFor(() => expect(pressed()).toEqual(["false", "false", "false"]));

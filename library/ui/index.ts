@@ -87,6 +87,10 @@ export * from './components/BlogBanner/BlogBanner'
 export * from './components/CampaignBanner/CampaignBanner'
 export * from './components/BlogCard/BlogCard'
 export * from './components/PlaceCard/PlaceCard'
+export {
+  PlaceDetailPanel,
+  type PlaceDetailPanelProps
+} from './components/PlaceDetailPanel/PlaceDetailPanel'
 export { Photo, type PhotoProps } from './components/Photo/Photo'
 export * from './components/SearchBar/SearchBar'
 export * from './components/ShopCard/ShopCard'

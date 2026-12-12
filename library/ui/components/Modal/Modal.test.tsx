@@ -788,11 +788,34 @@ describe("when the modal is a page's own content", () => {
     expect(showModal).toHaveBeenCalledTimes(1)
   })
 
-  it('should ignore pageContent outside the scene layout', () => {
+  it('should render the canonical detail open with its page heading before hydration', () => {
     const html = renderToString(
       <Modal layout="detail" pageContent title="Genesis Plaza" onClose={vi.fn()} />
     )
+    expect(html).toMatch(/<dialog[^>]* open/)
+    expect(html).toMatch(/<h1[^>]*>Genesis Plaza<\/h1>/)
+  })
+  it('should promote a canonical detail to a native modal on a phone', () => {
+    phone = true
+    const onClose = vi.fn()
+    render(
+      <Modal
+        layout="detail"
+        pageContent
+        mobileBackLabel="Back to Places"
+        title="Genesis Plaza"
+        onClose={onClose}
+      />
+    )
+    expect(showModal).toHaveBeenCalledTimes(1)
+    expect(show).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Places' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('should leave an ordinary detail closed in the server document', () => {
+    const html = renderToString(<Modal layout="detail" title="Party" onClose={vi.fn()} />)
     expect(html).not.toMatch(/<dialog[^>]* open/)
-    expect(html).toMatch(/<h2[^>]*>Genesis Plaza<\/h2>/)
+    expect(html).toMatch(/<h2[^>]*>Party<\/h2>/)
   })
 })

@@ -181,6 +181,16 @@ describe("when mapping a destination to a card", () => {
       place = destination({ description: "Come by" });
     });
 
+    it.each([
+      { user_count: 3, live: false, live_event_name: null },
+      { user_count: 0, live: true, live_event_name: "Encore" },
+    ])("keeps event status independent of the $user_count visitors", (fields) => {
+      const row = destination(fields);
+      expect(modalPlace(row, placeCard(row, DESKTOP), "https://example.org")).toMatchObject({
+        users: fields.user_count, live: fields.live, liveName: fields.live_event_name ?? undefined,
+      });
+    });
+
     it("should give the modal an absolute share link", () => {
       expect(modalPlace(place, placeCard(place, DESKTOP), "https://example.org")).toMatchObject({
         shareUrl: "https://example.org/places/plaza",

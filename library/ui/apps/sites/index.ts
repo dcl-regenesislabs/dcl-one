@@ -140,6 +140,7 @@ export {
   type LegalTocEntry
 } from './legal/LegalPageLayout'
 export { ExploreBand, type ExploreBandLabels } from './places/ExploreBand'
+export { PlaceShareMenu } from './places/PlaceShareMenu'
 export { JumpInModal, type JumpInModalPlace } from './places/JumpInModal'
 export { LiveNow as PlacesLiveNow } from './places/LiveNow'
 export {

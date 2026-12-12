@@ -1171,13 +1171,18 @@ describe("Places page", () => {
         ).toMatch(/^\/play/);
       });
 
+      it("should send a signed-out visitor to sign-in before rating or saving", async () => {
+        for (const action of ["Like", "Dislike", "Favorite"]) await user.click(within(dialog).getByRole("button", { name: action }));
+        expect(openSignIn).toHaveBeenCalledTimes(3);
+      });
+
       it("should show the description", () => {
         expect(within(dialog).getByText("Come by")).toBeTruthy();
       });
 
-      it("should open the shared scene dialog and close on Escape, returning focus to the card", () => {
+      it("should open the shared place dialog and close on Escape, returning focus to the card", () => {
         expect(dialog.tagName).toBe("DIALOG");
-        expect(dialog.getAttribute("data-layout")).toBe("scene");
+        expect(dialog.getAttribute("data-layout")).toBe("detail");
         // The native dialog keeps focus inside in a browser; jsdom does not move it, so Escape goes to the dialog.
         fireEvent.keyDown(dialog, { key: "Escape" });
         expect(screen.queryByRole("dialog")).toBeNull();
@@ -1197,10 +1202,12 @@ describe("Places page", () => {
       });
 
       it("should stay silent when the clipboard refuses and confirm once it accepts", async () => {
-        await user.click(screen.getByRole("button", { name: "Copy link" }));
+        await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share Quiet" }));
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
         await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
         expect(screen.queryByText("Copied!")).toBeNull();
-        await user.click(screen.getByRole("button", { name: "Copy link" }));
+        await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share Quiet" }));
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
         expect(await screen.findByText("Copied!")).toBeTruthy();
         expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/places/plaza`);
       });

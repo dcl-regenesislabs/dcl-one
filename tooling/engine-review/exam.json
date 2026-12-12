@@ -4,10 +4,335 @@
   "note": "engine PRs reviewed by the code owner up to this date are in history.jsonl"
  },
  "baseline": {
-  "rules": "main at the run",
-  "duplicates_found_two_reviews": {
-   "held-out": "20 of 43"
-  }
+  "rules_tree": "1c3ac975826f3e1e99d50e2f850da1f5136f84e0",
+  "model": "claude-sonnet-5-5",
+  "judged": [
+   {
+    "pr": 325,
+    "marks": {
+     "main": [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 472,
+    "marks": {
+     "main": [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "yes",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 525,
+    "marks": {
+     "main": [
+      "no",
+      "partial",
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 563,
+    "marks": {
+     "main": [
+      "no",
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 731,
+    "marks": {
+     "main": [
+      "partial",
+      "yes",
+      "no",
+      "yes",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 770,
+    "marks": {
+     "main": [
+      "yes",
+      "partial",
+      "yes",
+      "partial",
+      "no",
+      "partial",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 771,
+    "marks": {
+     "main": [
+      "yes",
+      "no",
+      "partial",
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 902,
+    "marks": {
+     "main": [
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 957,
+    "marks": {
+     "main": [
+      "yes",
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 1802,
+    "marks": {
+     "main": [
+      "partial",
+      "no",
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 1803,
+    "marks": {
+     "main": [
+      "yes",
+      "partial",
+      "yes",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 1937,
+    "marks": {
+     "main": [
+      "yes",
+      "yes",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 2188,
+    "marks": {
+     "main": [
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 2331,
+    "marks": {
+     "main": [
+      "yes",
+      "no",
+      "partial"
+     ]
+    },
+    "verdicts": {
+     "main": "REQUEST_CHANGES"
+    }
+   },
+   {
+    "pr": 2444,
+    "marks": {
+     "main": [
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 3007,
+    "marks": {
+     "main": [
+      "yes",
+      "yes",
+      "yes",
+      "partial",
+      "partial",
+      "yes",
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 3220,
+    "marks": {
+     "main": [
+      "yes",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 3744,
+    "marks": {
+     "main": [
+      "no",
+      "partial",
+      "partial",
+      "partial"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 3922,
+    "marks": {
+     "main": [
+      "partial",
+      "no",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 3979,
+    "marks": {
+     "main": [
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 3983,
+    "marks": {
+     "main": [
+      "yes"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 4032,
+    "marks": {
+     "main": [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "partial"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   },
+   {
+    "pr": 4323,
+    "marks": {
+     "main": [
+      "partial",
+      "yes",
+      "yes",
+      "partial",
+      "no"
+     ]
+    },
+    "verdicts": {
+     "main": "APPROVE"
+    }
+   }
+  ]
  },
  "cases": [
   {

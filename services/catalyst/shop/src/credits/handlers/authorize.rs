@@ -15,8 +15,9 @@
 //! - `POST /credits/authorize/submitted`: stamp the transaction the credit
 //!   was submitted in (`{recorded}`);
 //! - `GET /credits/usage-index/status`: the index's cursor and readiness;
-//! - `GET /credits/credits-name-route`: NAME registration with credits stays
-//!   unavailable (503 naming the missing executor; docs/shop/CONTRACTS.md).
+//! - `GET /credits/credits-name-route`: the cross-chain route a NAME credit
+//!   pays through, checked and co-signed (`credits::name_route`); 503 naming
+//!   what is missing while NAME routes are off.
 //!
 //! The idempotency key of an authorization is derived from the signer, the
 //! lines and the signed-fetch timestamp, so a retried request replays the
@@ -38,9 +39,7 @@ use sha2::{Digest, Sha256};
 
 use super::signer_from;
 use crate::credits::SharedState;
-use crate::credits::batch::{
-    self, AuthorizeError, NAME_EXECUTOR_CONFIGURE, NAME_EXECUTOR_SOURCE, ValidatedLine,
-};
+use crate::credits::batch::{self, AuthorizeError, ValidatedLine};
 use crate::credits::digest::{bytes32_hex, parse_bytes32};
 use crate::credits::errors::ApiError;
 use crate::credits::history::releases_at_seconds;
@@ -360,19 +359,19 @@ pub async fn submitted(
     Ok(Json(SubmittedOut { recorded }))
 }
 
-/// `GET /credits/credits-name-route`: no executor builds a NAME registration
-/// on chain yet, so the credits route is unavailable and says so.
+/// `GET /credits/credits-name-route?name&chainId&provider`: the route the
+/// signer's NAME credit pays through (`credits::name_route::issue`).
 pub async fn name_credit_route(
     State(state): State<SharedState>,
     original: OriginalUri,
     headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    signer_from(&state, &headers, "get", "/credits-name-route", &original).await?;
-    Err(ApiError::source_unavailable(
-        NAME_EXECUTOR_SOURCE,
-        NAME_EXECUTOR_CONFIGURE,
-        "NAME registration with credits is unavailable: no executor builds the registration on chain (docs/shop/CONTRACTS.md, \"NAME credits\"); register the NAME with MANA",
-    ))
+    axum::extract::Query(query): axum::extract::Query<crate::credits::name_route::Query>,
+) -> Result<Json<Value>, crate::credits::name_route::RouteError> {
+    let signer = signer_from(&state, &headers, "get", "/credits-name-route", &original).await?;
+    let now_s = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0);
+    crate::credits::name_route::issue(&state, signer.as_str(), &query, now_s)
+        .await
+        .map(Json)
 }
 
 /// `GET /credits/usage-index/status`: the cursor row, readiness and what the

@@ -1215,12 +1215,12 @@ fn credit_settled(call: &ExternalCall) -> Result<Vec<(AssetId, ContractRef)>, Re
                 target: venue.contract,
                 selector: *selector,
             }),
-            CustomEffect::Opaque | CustomEffect::CollectionPublication { .. } => {
-                Err(Refusal::UndecodedCustomCall {
-                    target: venue.contract,
-                    selector: *selector,
-                })
-            }
+            CustomEffect::Opaque
+            | CustomEffect::CollectionPublication { .. }
+            | CustomEffect::NameRoute => Err(Refusal::UndecodedCustomCall {
+                target: venue.contract,
+                selector: *selector,
+            }),
         },
     }
 }

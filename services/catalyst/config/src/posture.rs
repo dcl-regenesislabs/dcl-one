@@ -571,6 +571,13 @@ const ROWS: &[Row] = &[
     ),
     mirrored("polls", "PRICE_POLL_ENABLED"),
     upstream("polls", "COINGECKO_URL", "https://api.coingecko.com/api/v3"),
+    // The bridge quote a NAME paid with credits needs; without it no NAME route
+    // is issued.
+    upstream(
+        "upstreams",
+        "CREDITS_NAME_ROUTE_ACROSS_API_URL",
+        "https://app.across.to/api",
+    ),
     upstream(
         "polls",
         "PRICE_FALLBACK_SOURCES",

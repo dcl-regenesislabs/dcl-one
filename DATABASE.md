@@ -6690,6 +6690,41 @@ the sweep, and is listed in the wallet's purchases, as any authorization.
 Step `0099_credits_publication_fee_line` widens the two `CHECK`s of an applied
 database; it changes no row.
 
+## Credits NAME route workload
+
+A buyer pays a NAME with one credit (`sale_kind = 'primary_name_registration'`,
+`asset_kind = 'name'`, `asset_chain_id` 1, `registered_name` as typed),
+reserved like any purchase authorization, and then asks for the route it pays
+through (`GET /credits/credits-name-route`, `shop/src/credits/name_route`).
+Each answered route is one row of `credits.name_routes`: the manager's hash of
+the co-signed custom external call (`call_hash`, the primary key), the sender,
+chain and manager it was signed for, the NAME, Across's quote id and the
+call's expiry. No route body or signature is kept. A buyer asks for a route a
+few times per NAME (a retry takes a new quote, at most 10 a minute per wallet),
+so the table holds about one row per NAME bought, each for its 10-minute life
+plus a day.
+
+The row is written after every refusal (the request, the names index, the
+issuance gate, the rate and the route's checks) and before the co-signature,
+in one `INSERT` by primary key. The relay reads and spends it in one
+statement before it relays a `useCredits` to the NAME executor
+(`name_route::guard_relayed`): an `UPDATE ... SET relayed_at` by `call_hash`
+that matches the sender, chain and manager, an unexpired `expires_at`, a null
+`relayed_at`, and the authorization of the call's one credit by `id` with a
+`primary_name_registration` line naming the same NAME (case-insensitive).
+Two relays of one route race on that row lock; the second finds `relayed_at`
+set and is refused. The row is spent before the transaction is simulated, so
+a send that fails takes a new route rather than freeing this one.
+
+The maintenance tick purges rows a day past `expires_at`, oldest first, in
+batches of the captcha purge's size, by `name_routes_expires_idx`.
+
+Invariants: a route row names one sender, chain and manager, and is relayed at
+most once and only before its expiry. It references no authorization by key:
+the relay joins the credit's authorization when it spends the route, so either
+can expire or be purged first. No migration step: the table is new, created by
+the schema's object pass.
+
 ## Relayer nonce lock
 
 Every Shop direct signer (`shop/src/evm/signer.rs`: the relay signer, the

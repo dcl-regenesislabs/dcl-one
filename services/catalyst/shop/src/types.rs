@@ -943,6 +943,12 @@ pub enum CustomEffect {
     /// accepts it only for the authorization this node issued for the same
     /// call (`credits::publication::guard_relayed`).
     CollectionPublication { creator: EvmAddress },
+    /// `execute` on dcl-one's own NAME executor (the contract registry's
+    /// `RegisterNameCrossChainExecutor_DCL_ONE`): a cross-chain NAME route.
+    /// Its forwarded route is not decoded here; the asset rule refuses it and
+    /// the relay accepts it only for a route this node checked and co-signed
+    /// for the same sender and call (`credits::name_route::guard_relayed`).
+    NameRoute,
     /// Arguments nobody decoded: never spendable with credits.
     Opaque,
 }

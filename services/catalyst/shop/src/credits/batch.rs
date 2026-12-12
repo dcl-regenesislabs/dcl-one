@@ -55,9 +55,9 @@ pub const DEFAULT_TTL_SECONDS: u64 = 300;
 pub const DEFAULT_CAP_HEADROOM_PCT: u32 = 100;
 /// Upstream `USD_CREDIT_BUFFER_BPS` default.
 pub const DEFAULT_ORACLE_BUFFER_BPS: u32 = 200;
-/// The unavailable-source name of NAME credits (docs/shop/CONTRACTS.md).
+/// The unavailable-source name of NAME credits (`name_route`).
 pub const NAME_EXECUTOR_SOURCE: &str = "credits-name-executor";
-pub const NAME_EXECUTOR_CONFIGURE: &str = "CREDITS_NAME_EXECUTOR";
+pub const NAME_EXECUTOR_CONFIGURE: &str = super::name_route::CONFIGURE;
 
 /// `CollectionStore` per chain (docs/shop/CONTRACTS.md, "Addresses").
 pub fn collection_store(chain_id: ChainId) -> Option<EvmAddress> {
@@ -583,6 +583,90 @@ fn refuse_own_sale(
 /// The refusal of a line that would pay the buyer's own wallet.
 pub(crate) const OWN_SALE: &str = "credits cannot buy an item from the buyer's own wallet";
 
+/// A NAME line's facts: registered on Ethereum through the controller with
+/// MANA, or with credits through dcl-one's NAME executor on the credits chain
+/// (`name_route`), only while this node issues NAME routes. Held, it is taken;
+/// unknown to the names index, incomplete.
+async fn name_facts(
+    state: &State,
+    session: Session,
+    chain_id: ChainId,
+    label: NameLabel,
+) -> Result<Facts, LineError> {
+    let routes = match &state.name_routes {
+        super::name_route::Availability::On(routes) => routes,
+        super::name_route::Availability::Off(why) => {
+            return Err(LineError::Unavailable(format!(
+                "NAME registration with credits is unavailable ({why}); register the NAME with MANA"
+            )));
+        }
+    };
+    if routes.chain_id != chain_id.0 {
+        return Err(LineError::Policy(Refusal::WrongChain {
+            expected: chain_id,
+            got: ChainId(routes.chain_id),
+        }));
+    }
+    let registrar = ContractRef {
+        chain_id: ChainId::ETHEREUM,
+        contract: EvmAddress::new(NAME_REGISTRAR),
+    };
+    let asset = crate::types::AssetId::name(registrar, &label);
+    let token = match state.name_holders.as_ref() {
+        None => Lookup::Unknown,
+        Some(holders) => match holders.is_held(label.as_str()).await {
+            Ok(true) => return Err(LineError::Policy(Refusal::NameTaken { asset })),
+            Ok(false) => Lookup::Absent,
+            Err(why) => {
+                tracing::warn!(error = %why, "the names index cannot say whether a NAME is free");
+                Lookup::Unknown
+            }
+        },
+    };
+    Ok(Facts {
+        session,
+        offer: Offer::NameRegistration {
+            label,
+            registrar,
+            mana_venue: ContractRef {
+                chain_id: ChainId::ETHEREUM,
+                contract: EvmAddress::new(routes.pins.controller),
+            },
+            credits_venue: ContractRef {
+                chain_id,
+                contract: EvmAddress::new(routes.executor),
+            },
+            price: ManaWei::new(super::name_route::route::NAME_PRICE_WEI),
+        },
+        contract: Lookup::Found(ContractRole::NameRegistrar),
+        item: Lookup::Absent,
+        token,
+    })
+}
+
+/// The NAME registrar on Ethereum (`policy_entry::static_role`).
+const NAME_REGISTRAR: Address =
+    alloy_primitives::address!("0x2a187453064356c898cae034eaed119e1663acb8");
+
+/// Why [`name_facts`] gives no facts, before the line's index is known.
+enum LineError {
+    Unavailable(String),
+    Policy(Refusal),
+}
+
+impl LineError {
+    fn at(self, index: usize) -> AuthorizeError {
+        match self {
+            Self::Unavailable(message) => AuthorizeError::Unavailable {
+                source: NAME_EXECUTOR_SOURCE,
+                configure: NAME_EXECUTOR_CONFIGURE,
+                message,
+            },
+            Self::Policy(refusal) => AuthorizeError::Policy { index, refusal },
+        }
+    }
+}
+
 /// Whether paying `payee` pays the signed-in buyer.
 pub(crate) fn pays_buyer(session: Session, payee: EvmAddress) -> bool {
     matches!(session, Session::Web3 { wallet } | Session::Web2 { account: wallet } if wallet == payee)
@@ -602,15 +686,16 @@ pub(super) async fn derive_line(
     let (facts, record_identity): (Facts, (Option<String>, Option<String>)) = if let Some(label) =
         &v.registered_name
     {
-        let _ = NameLabel::parse(label).map_err(|_| AuthorizeError::Line {
+        let label = NameLabel::parse(label).map_err(|_| AuthorizeError::Line {
             index,
             message: "\"name\" must be 2-15 alphanumeric characters".to_string(),
         })?;
-        return Err(AuthorizeError::Unavailable {
-            source: NAME_EXECUTOR_SOURCE,
-            configure: NAME_EXECUTOR_CONFIGURE,
-            message: "NAME registration with credits is unavailable: no executor builds the registration on chain yet (docs/shop/CONTRACTS.md); register the NAME with MANA".to_string(),
-        });
+        (
+            name_facts(state, session, chain_id, label)
+                .await
+                .map_err(|e| e.at(index))?,
+            (None, None),
+        )
     } else if let Some(trade_id) = &v.trade_id {
         let (trade, trade_type) = match state.pricing.fetch_trade(trade_id).await? {
             TradeLookup::Open(json) => (

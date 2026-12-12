@@ -849,6 +849,33 @@ CREATE TABLE credits.usage_settlements (
 -- A credit's settlements (the purchases history's txHash and settled MANA, the reconciler's per-credit sum).
 CREATE INDEX usage_settlements_authorization_idx ON credits.usage_settlements (authorization_id, block_number, log_index);
 
+-- The NAME routes this node co-signed (src/credits/name_route): `call_hash` is
+-- the manager's own identity hash of the custom external call,
+-- `keccak256(abi.encode(sender, chainid, manager, externalCall))`, so a call
+-- that differs in any field is another hash. The relay accepts a `useCredits`
+-- to the NAME executor only for a row of its sender, chain and manager, before
+-- `expires_at`, and once (`relayed_at`). No route body or signature is kept.
+-- The maintenance tick purges rows a day past their expiry.
+CREATE TABLE credits.name_routes (
+    call_hash text NOT NULL,
+    sender text NOT NULL,
+    chain_id bigint NOT NULL,
+    manager text NOT NULL,
+    name text NOT NULL,
+    quote_id text NOT NULL,
+    expires_at timestamp without time zone NOT NULL,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    relayed_at timestamp without time zone,
+    CONSTRAINT name_routes_pkey PRIMARY KEY (call_hash),
+    CONSTRAINT name_routes_call_hash_check CHECK (call_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT name_routes_sender_check CHECK (sender ~ '^0x[0-9a-f]{40}$'),
+    CONSTRAINT name_routes_manager_check CHECK (manager ~ '^0x[0-9a-f]{40}$'),
+    CONSTRAINT name_routes_name_check CHECK (name ~ '^[A-Za-z0-9]{2,15}$')
+);
+
+-- The maintenance tick's purge (expires_at < a day ago, oldest first).
+CREATE INDEX name_routes_expires_idx ON credits.name_routes (expires_at);
+
 -- The revocation outbox: a credit hash to `revokeCredits` on the manager
 -- (docs/shop/CONTRACTS.md: as soon as a credit's first CreditUsed is
 -- indexed, and on a refund), drained by the `credits-revocations` job with

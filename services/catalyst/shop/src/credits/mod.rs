@@ -101,6 +101,7 @@ pub mod maintenance;
 pub mod mana_payments;
 pub mod metrics;
 pub mod money;
+pub mod name_route;
 pub mod orders;
 pub mod packs;
 pub mod pricing;
@@ -290,6 +291,16 @@ pub struct RawSettings {
     pub credits_revoker_key: Option<String>,
     /// `CREDITS_EXTERNAL_CALL_SIGNER_KEY_FILE` (the plain variable is refused): the `EXTERNAL_CALL_SIGNER_ROLE` signer of the `createCollection` call a publication credit pays for; unset, the publication authorization answers 503.
     pub credits_external_call_signer_key: Option<String>,
+    /// `CREDITS_NAME_ROUTE_RECOVERY`: where a NAME route's leftovers go on Ethereum; unset, NAME routes are off (`name_route`).
+    pub name_route_recovery: Option<String>,
+    /// `CREDITS_NAME_ROUTE_ACROSS_API_URL` (empty; Across's public API under the mirror posture).
+    pub name_route_across_api_url: String,
+    /// `CREDITS_NAME_ROUTE_ACROSS_INTEGRATOR_ID` (`0xdc1d`).
+    pub name_route_across_integrator_id: String,
+    /// `CREDITS_NAME_ROUTE_MAX_OVERHEAD_MANA` (40): below the NAME price.
+    pub name_route_max_overhead_mana: u32,
+    /// `CREDITS_NAME_ROUTE_RATE_TOLERANCE_BPS` (1000).
+    pub name_route_rate_tolerance_bps: u32,
     /// `CREDITS_TRIAL_MODE` (false): a closed trial (`trial.rs`).
     pub trial_mode: bool,
     /// `CREDITS_TRIAL_BUYERS` (or `_FILE`): the trial's buyers.
@@ -355,6 +366,11 @@ impl Default for RawSettings {
             credit_buffer_bps: batch::DEFAULT_ORACLE_BUFFER_BPS,
             credits_revoker_key: None,
             credits_external_call_signer_key: None,
+            name_route_recovery: None,
+            name_route_across_api_url: String::new(),
+            name_route_across_integrator_id: name_route::across::DEFAULT_INTEGRATOR_ID.to_string(),
+            name_route_max_overhead_mana: name_route::DEFAULT_MAX_OVERHEAD_MANA,
+            name_route_rate_tolerance_bps: name_route::DEFAULT_RATE_TOLERANCE_BPS,
             trial_mode: false,
             trial_buyers: None,
             shop_base_url: crate::subscriptions::DEFAULT_SHOP_BASE_URL.to_string(),
@@ -427,6 +443,8 @@ pub struct Settings {
     pub credit_buffer_bps: u32,
     pub credits_revoker_key: Option<String>,
     pub credits_external_call_signer_key: Option<String>,
+    /// The NAME route's own settings (`name_route`); its signer is `credits_external_call_signer_key`.
+    pub name_route: name_route::Settings,
     /// `Some` under `CREDITS_TRIAL_MODE`: only these buyers get new credit authorizations, and
     /// the MANA top-up routes refuse.
     pub trial: Option<trial::TrialBuyers>,
@@ -619,6 +637,13 @@ impl Settings {
         if !(30..=3600).contains(&raw.credit_publication_ttl_seconds) {
             anyhow::bail!("CREDITS_PUBLICATION_TTL_SECONDS must be between 30 and 3600");
         }
+        let name_route = name_route::Settings::parse(
+            raw.name_route_recovery.as_deref(),
+            &raw.name_route_across_api_url,
+            &raw.name_route_across_integrator_id,
+            raw.name_route_max_overhead_mana,
+            raw.name_route_rate_tolerance_bps,
+        )?;
         let credits_revoker_key = non_empty(raw.credits_revoker_key);
         if credits_revoker_key.is_some() && !usage.is_configured() {
             tracing::warn!(
@@ -746,6 +771,7 @@ impl Settings {
             credit_buffer_bps: raw.credit_buffer_bps,
             credits_revoker_key,
             credits_external_call_signer_key: non_empty(raw.credits_external_call_signer_key),
+            name_route,
             trial,
             shop_base_url: non_empty(Some(raw.shop_base_url))
                 .unwrap_or_else(|| crate::subscriptions::DEFAULT_SHOP_BASE_URL.to_string())
@@ -874,6 +900,11 @@ pub struct State {
     /// The builder's publications ([`publication::Publications`]); unattached, a publication authorization
     /// answers 503.
     pub(crate) publications: std::sync::OnceLock<Arc<dyn publication::Publications>>,
+    /// NAME registration with credits ([`name_route`]): on only when fully configured.
+    pub name_routes: name_route::Availability,
+    /// Who holds a NAME: the market's authorizing names index; none, NAME
+    /// credits and routes cannot say a NAME is free and refuse.
+    pub(crate) name_holders: Option<Arc<dyn name_route::NameHolders>>,
 }
 
 pub type SharedState = Arc<State>;
@@ -887,6 +918,13 @@ impl State {
         eip1654: Option<Arc<dyn Eip1654Validator>>,
     ) -> Self {
         let dapps_flags = sources.market.as_ref().map(|m| m.dapps_flags());
+        let name_holders = sources
+            .market
+            .as_ref()
+            .and_then(|m| m.authorizing_names.clone())
+            .map(|names| {
+                Arc::new(name_route::IndexHolders(names)) as Arc<dyn name_route::NameHolders>
+            });
         let market: Arc<dyn pricing::Market> = Arc::new(pricing::LocalMarket {
             pool: pool.clone(),
             market: sources.market,
@@ -899,6 +937,13 @@ impl State {
         };
         let mut state = Self::with_sources(pool, http, settings, market, mana_payments, eip1654);
         state.dapps_flags = dapps_flags;
+        state.name_holders = name_holders;
+        match &state.name_routes {
+            name_route::Availability::On(routes) => {
+                tracing::info!(executor = %routes.executor, manager = %routes.manager, "NAME routes with credits are on");
+            }
+            name_route::Availability::Off(why) => tracing::info!("{why}"),
+        }
         state
     }
 
@@ -987,6 +1032,7 @@ impl State {
             ),
         };
         let card_profiles = Arc::new(card_admission::CanonicalProfiles(http.clone()));
+        let name_routes = name_route::NameRoutes::from_settings(&settings, http.clone());
         let goal_flags = goals::flags::Flags::new(settings.goal_flags_source.clone(), http);
         Self {
             goal_flags,
@@ -1014,6 +1060,8 @@ impl State {
             publications: std::sync::OnceLock::new(),
             balance_changes: stream::BalanceChanges::default(),
             receipts: std::sync::OnceLock::new(),
+            name_routes,
+            name_holders: None,
         }
     }
 
@@ -1058,6 +1106,23 @@ impl State {
     /// Attaches this node's builder, which prices a publication; `false` when one is already attached.
     pub fn attach_publications(&self, publications: Arc<dyn publication::Publications>) -> bool {
         self.publications.set(publications).is_ok()
+    }
+
+    /// The tests' NAME routes over `quotes` in place of Across.
+    #[cfg(test)]
+    pub(crate) fn with_name_route_quotes(
+        mut self,
+        quotes: Arc<dyn name_route::across::Quotes>,
+    ) -> Self {
+        self.name_routes = name_route::NameRoutes::configured(&self.settings, quotes);
+        self
+    }
+
+    /// The tests' NAME holders in place of the names index.
+    #[cfg(test)]
+    pub(crate) fn with_name_holders(mut self, holders: Arc<dyn name_route::NameHolders>) -> Self {
+        self.name_holders = Some(holders);
+        self
     }
 
     /// The tests' gate in place of the chain read.

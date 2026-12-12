@@ -1,8 +1,8 @@
 //! The `credits-fulfillment-maintenance` job: each tick expires stale credit
 //! authorizations (`credits.authorizations`, the expiry bound of
 //! `usage::expiry_bound_sql`), queues the alerts that expiry shows
-//! (`alerts::expiry_ctes`) and purges expired captcha challenges, in one
-//! statement ([`TICK_SQL`]). Every node runs it; one process at a time holds
+//! (`alerts::expiry_ctes`) and purges expired captcha challenges and NAME
+//! routes (`credits.name_routes`), in one statement ([`TICK_SQL`]). Every node runs it; one process at a time holds
 //! the lease.
 
 use std::time::Duration;
@@ -28,11 +28,15 @@ pub const CAPTCHA_PURGE_BATCH: i64 = 5_000;
 pub(crate) static TICK_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!("WITH {}, purged AS (
         DELETE FROM credits.captcha_challenges WHERE ctid = ANY (ARRAY(
-            SELECT ctid FROM credits.captcha_challenges WHERE expires_at < $2 ORDER BY expires_at LIMIT $3)) RETURNING 1)
+            SELECT ctid FROM credits.captcha_challenges WHERE expires_at < $2 ORDER BY expires_at LIMIT $3)) RETURNING 1),
+        routes_purged AS (
+        DELETE FROM credits.name_routes WHERE ctid = ANY (ARRAY(
+            SELECT ctid FROM credits.name_routes WHERE expires_at < $2 ORDER BY expires_at LIMIT $3)) RETURNING 1)
         SELECT count(*) FILTER (WHERE status='expired') AS expired,
                count(*) FILTER (WHERE status='released') AS released,
                (SELECT count(*) FROM submitted_unconsumed) + (SELECT count(*) FROM repeated_expiry) AS alerted,
-               (SELECT count(*) FROM purged) AS captcha_purged FROM expired",
+               (SELECT count(*) FROM purged) AS captcha_purged,
+               (SELECT count(*) FROM routes_purged) AS routes_purged FROM expired",
         super::alerts::expiry_ctes("$1", "$4"))
 });
 
@@ -66,6 +70,7 @@ pub async fn run_once(credits: &Credits) -> Result<(), ApiError> {
     let released: i64 = row.get("released");
     let alerted: i64 = row.get("alerted");
     let captcha_purged: i64 = row.get("captcha_purged");
+    let routes_purged: i64 = row.get("routes_purged");
     metrics::pledges(Pledge::Expired, u64::try_from(expired).unwrap_or(0));
     metrics::pledges(Pledge::Released, u64::try_from(released).unwrap_or(0));
     if expired > 0 || released > 0 {
@@ -80,6 +85,9 @@ pub async fn run_once(credits: &Credits) -> Result<(), ApiError> {
     }
     if captcha_purged > 0 {
         tracing::info!(captcha_purged, "purged expired captcha challenges");
+    }
+    if routes_purged > 0 {
+        tracing::info!(routes_purged, "purged expired NAME routes");
     }
     Ok(())
 }

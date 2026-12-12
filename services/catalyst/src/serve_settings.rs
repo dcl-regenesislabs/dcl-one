@@ -107,6 +107,14 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         credit_buffer_bps: config.shop.credits_oracle_buffer_bps,
         credits_revoker_key: non_empty(&config.shop.credits_revoker_key),
         credits_external_call_signer_key: non_empty(&config.shop.credits_external_call_signer_key),
+        name_route_recovery: non_empty(&config.shop.credits_name_route_recovery),
+        name_route_across_api_url: config.shop.credits_name_route_across_api_url.clone(),
+        name_route_across_integrator_id: config
+            .shop
+            .credits_name_route_across_integrator_id
+            .clone(),
+        name_route_max_overhead_mana: config.shop.credits_name_route_max_overhead_mana,
+        name_route_rate_tolerance_bps: config.shop.credits_name_route_rate_tolerance_bps,
         trial_mode: config.shop.credits_trial_mode,
         trial_buyers: non_empty(&config.shop.credits_trial_buyers),
         shop_base_url: config.shop.shop_base_url.clone(),

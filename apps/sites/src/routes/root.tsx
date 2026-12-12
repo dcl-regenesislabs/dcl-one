@@ -218,7 +218,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const homeData = useRouteLoaderData("routes/_index") as { locale?: SitesLocale } | undefined;
   const downloadSuccess = useRouteLoaderData("routes/download_success") as { locale?: SitesLocale } | undefined;
   const locale = downloadSuccess?.locale ?? selectedLocale ?? homeData?.locale ?? data?.locale ?? "en";
-  const localized = useMatches().some(({ handle }) => (handle as SitesLocaleHandle | undefined)?.sitesLocalized === true);
+  const matches = useMatches();
+  const path = matches.at(-1)?.pathname ?? "/";
+  const mobileDialogMotion = !isShopPath(path) && !/^\/play(?:\/|$)/.test(path);
+  const localized = matches.some(({ handle }) => (handle as SitesLocaleHandle | undefined)?.sitesLocalized === true);
   const publicEnv = JSON.stringify({
     thirdwebClientId: data?.thirdwebClientId ?? "",
     walletConnectProjectId: data?.walletConnectProjectId ?? "",
@@ -266,7 +269,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Meta />
         <Links />
       </head>
-      <body>
+      <body data-mobile-dialog-motion={mobileDialogMotion || undefined}>
         <SitesLocaleContext.Provider value={{ locale, onSelect: setLocale }}>
           <ThumbnailPublicBase.Provider value={data?.publicPageBase ?? ""}>
             {children}

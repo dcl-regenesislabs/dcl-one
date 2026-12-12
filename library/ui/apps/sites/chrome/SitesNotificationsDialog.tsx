@@ -9,6 +9,7 @@ import {
 } from '../../../foundations/icons/notifications'
 import { EventEntry, eventEntryBadge } from '../../../components/EventEntry/EventEntry'
 import { NotificationsPanel } from '../../../components/NotificationsPanel/NotificationsPanel'
+import { useMobileDialogMotion } from '../../../components/Modal/useMobileDialogMotion'
 import { CloseButton } from '../../../components/CloseButton/CloseButton'
 import type { NavBarLinkProps } from '../../../components/NavBar/NavBar'
 import styles from './SitesNotificationsDialog.module.css'
@@ -93,6 +94,8 @@ export default function SitesNotificationsDialog({
       if (opener?.isConnected) opener.focus()
     }
   }, [isPopover])
+  const leave = useMobileDialogMotion(ref, !isPopover)
+  const dismiss = () => leave(onClose)
   return (
     <dialog
       ref={ref}
@@ -104,11 +107,11 @@ export default function SitesNotificationsDialog({
         if (isPopover || event.key !== 'Escape' || event.defaultPrevented) return
         event.preventDefault()
         event.stopPropagation()
-        onClose()
+        dismiss()
       }}
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        dismiss()
       }}
       onClick={(event) => {
         if (isPopover || event.target !== event.currentTarget) return
@@ -119,7 +122,7 @@ export default function SitesNotificationsDialog({
           event.clientY < box.top ||
           event.clientY > box.bottom
         )
-          onClose()
+          dismiss()
       }}
     >
       <NotificationsPanel
@@ -133,7 +136,7 @@ export default function SitesNotificationsDialog({
             aria-label="Close"
             onClick={() => {
               if (isPopover && openerRef.current?.isConnected) openerRef.current.focus()
-              onClose()
+              dismiss()
             }}
           />
         }

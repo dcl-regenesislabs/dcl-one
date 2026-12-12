@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { useMobileDialogMotion } from '@dcl/one-ui'
 import { createPortal } from 'react-dom'
 import { portalRoot } from '../../portalRoot'
 import { CloseIcon } from '../Icons'
@@ -81,11 +82,13 @@ export function Modal({
   testId = 'modal'
 }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  const leave = useMobileDialogMotion(dialogRef, true, closeDisabled)
+  const dismiss = () => leave(onClose)
   const depth = useContext(ModalDepthContext)
 
   // Latest-value refs so the document-level listeners never rebind mid-interaction.
   const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  closeRef.current = dismiss
   const closeDisabledRef = useRef(closeDisabled)
   closeDisabledRef.current = closeDisabled
 
@@ -147,14 +150,14 @@ export function Modal({
       aria-label={t('modal.close')}
       data-testid={`${testId}-close`}
       disabled={closeDisabled}
-      onClick={onClose}
+      onClick={dismiss}
     >
       <CloseIcon fontSize="small" />
     </button>
   )
 
   return createPortal(
-    <div className={styles.scrim} data-testid={`${testId}-scrim`} onClick={() => !closeDisabled && onClose()}>
+    <div className={styles.scrim} data-testid={`${testId}-scrim`} onClick={() => !closeDisabled && dismiss()}>
       <div
         className={styles.dialog}
         ref={dialogRef}

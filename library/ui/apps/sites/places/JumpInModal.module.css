@@ -12,6 +12,15 @@
     height: 100dvh;
     border-radius: 0;
     margin: 0;
+    overflow: hidden;
+  }
+
+  /* Scroll the place content between the navigation and travel controls. */
+  .dialog[data-layout='detail'] > div:has(> [data-web]) {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scroll-padding-bottom: calc(46px + var(--dcl-space-32) + var(--dcl-space-4));
   }
 }
 

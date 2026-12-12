@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMobileDialogMotion } from '@dcl/one-ui'
 import { createPortal } from 'react-dom'
 import { portalRoot } from '../../../portalRoot'
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, InfoOutlinedIcon } from '../../Icons'
@@ -137,6 +138,7 @@ export function CreatorSaleModal({
   const [stripEdges, setStripEdges] = useState({ start: true, end: true })
   const whenPicker = useRef<RangePickerHandle>(null)
   const card = useRef<HTMLDivElement>(null)
+  const leave = useMobileDialogMotion(card)
   const body = useRef<HTMLDivElement>(null)
   const whenTrigger = useRef<HTMLButtonElement>(null)
   // Where the calendar floats: over the page, on the trigger's box, so opening it never grows the card.
@@ -312,6 +314,10 @@ export function CreatorSaleModal({
 
   /** Every way out goes through here: leaving without a discount is the funnel's drop-off, and from which step. */
   function onClose() {
+    leave(finishClose)
+  }
+
+  function finishClose() {
     // With a wallet prompt still open the discount may yet be created: that is not a drop-off.
     if (!created && !unsettled.current) {
       track(DISCOUNT_ABANDONED_EVENT, {

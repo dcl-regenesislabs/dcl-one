@@ -270,6 +270,7 @@
     flex-direction: column;
     align-items: stretch;
     height: auto;
+    max-height: none;
     gap: var(--dcl-space-24);
     padding: var(--dcl-space-16);
     overflow: hidden;
@@ -293,6 +294,20 @@
     padding: 0 0 var(--dcl-space-24);
     overflow: visible;
     mask-image: none;
+  }
+  /* Reserve the XL travel row and both insets so the last detail can scroll above it. */
+  dialog .panel[data-web]:has(.travel:not(:empty)) {
+    --travel-height: 46px;
+    padding-bottom: calc(var(--travel-height) + var(--dcl-space-32));
+  }
+  dialog .panel[data-web] .travel:not(:empty) {
+    position: fixed;
+    z-index: 1;
+    inset: auto 0 0;
+    min-height: var(--travel-height);
+    padding: var(--dcl-space-16);
+    padding-bottom: calc(var(--dcl-space-16) + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, var(--dcl-background-web-dark) var(--dcl-space-16));
   }
   .panel[data-web] .facts > .section {
     width: auto;

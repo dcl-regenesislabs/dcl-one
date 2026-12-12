@@ -11750,6 +11750,10 @@
         {
           "name": "ModalSingleCTA.figma.ts",
           "kind": "regular"
+        },
+        {
+          "name": "useMobileDialogMotion.ts",
+          "kind": "regular"
         }
       ]
     },
@@ -20794,7 +20798,7 @@
     },
     {
       "path": "library/ui/apps/sites/chrome/SitesNotificationsDialog.tsx",
-      "sha256": "d44eeda372f111bbfc0ecbea588c6b24ceabe8858103bc29039687c014c29804"
+      "sha256": "3372209c81cc9da1e3a2b8c6e4db356675972c1c50ac937583410d6625dde34e"
     },
     {
       "path": "library/ui/apps/sites/chrome/SitesSectionNavigation.module.css",
@@ -21230,7 +21234,7 @@
     },
     {
       "path": "library/ui/apps/sites/places/JumpInModal.module.css",
-      "sha256": "41dcb9cefa216eb12856b9a316bad944fd4c69de5f362f77481a1079322ccd59"
+      "sha256": "550c4a3d35fe983d90839b9b6bddcab886a28d467863648b5e8429afec14188d"
     },
     {
       "path": "library/ui/apps/sites/places/JumpInModal.tsx",
@@ -22078,11 +22082,15 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.module.css",
-      "sha256": "7969de48a32fbe3975d5d1d19c1f270470660c9225e28856ed2dd1acc4d995ea"
+      "sha256": "eb8839e747c1d514c7193f0df214bbe0c507f4b7663a9e94be7e7a5ce6c175eb"
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "04ff01492c079da28dc10cd7be89f814fe9d9f64cf766569c12f98c0243edcf4"
+      "sha256": "41dcba64f64e27d089757370b4c649a144369ad05b85c264595b147478e951d2"
+    },
+    {
+      "path": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "sha256": "d3fa1ee65eca53ea110e353c989754377dd88a1cefb2318ce9e0cd4c5608af24"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
@@ -22258,7 +22266,7 @@
     },
     {
       "path": "library/ui/components/PlaceDetailPanel/PlaceDetailPanel.module.css",
-      "sha256": "28e005838b449b8836f4d700439b40b7d98bef48c3eec68283cc016fa7db819b"
+      "sha256": "56b3c706a8052da1cada47201917ef85050d48889aae99408e1268dc0413fead"
     },
     {
       "path": "library/ui/components/PlaceDetailPanel/PlaceDetailPanel.tsx",
@@ -22746,7 +22754,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "f242c76ceae38cc916484c6a9044937750f398d1d163fb8dc481a99dfd72d34c"
+      "sha256": "ef51ac47781ff52cfeb4724f176e87c122e0cfed9d43ff5b7ef0ad11b7b10ffd"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -72967,6 +72975,21 @@
     },
     {
       "from": "library/ui/apps/sites/chrome/SitesNotificationsDialog.tsx",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/chrome/SitesNotificationsDialog.tsx",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/chrome/SitesNotificationsDialog.tsx",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/chrome/SitesNotificationsDialog.tsx",
       "to": "library/ui/components/NotificationsPanel/NotificationsPanel.tsx",
       "kind": "native:runtime"
     },
@@ -83932,6 +83955,21 @@
     },
     {
       "from": "library/ui/components/Modal/Modal.tsx",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/Modal/Modal.tsx",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/Modal/Modal.tsx",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/Modal/Modal.tsx",
       "to": "library/ui/components/NavArrow/NavArrow.tsx",
       "kind": "native:runtime"
     },
@@ -88053,6 +88091,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
       "kind": "test:runtime"
     },
     {
@@ -95073,6 +95126,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/Modal/useMobileDialogMotion.ts",
       "kind": "type"
     },
     {

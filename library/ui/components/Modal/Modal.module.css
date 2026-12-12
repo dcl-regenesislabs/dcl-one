@@ -300,6 +300,11 @@
       );
     }
 
+    /* The full-screen dialog receives initial focus. Its controls keep their keyboard rings. */
+    .root[data-mobile-navigation]:focus-visible {
+      outline: none;
+    }
+
     .root[data-mobile-navigation] > .close {
       display: none;
     }
@@ -603,5 +608,38 @@
     .divider {
       background: CanvasText;
     }
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  :global(body[data-mobile-dialog-motion]) .root[open][data-page][data-mobile-navigation] {
+    animation: enterDetail 240ms ease-out;
+  }
+
+  /* A server-rendered dialog moves to the top layer during hydration. Start sliding there. */
+  :global(body[data-mobile-dialog-motion])
+    .root[open][data-page][data-mobile-navigation]:not(:modal) {
+    animation-delay: 600ms;
+    animation-fill-mode: backwards;
+  }
+
+  :global(html[data-leaving-detail])::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+
+  :global(html[data-leaving-detail])::view-transition-old(root) {
+    z-index: 1;
+    animation: enterDetail 190ms ease-out reverse both;
+    mix-blend-mode: normal;
+  }
+}
+
+@keyframes enterDetail {
+  from {
+    translate: 100vw 0;
+  }
+  to {
+    translate: 0 0;
   }
 }

@@ -14,7 +14,8 @@
 //!   deposit's `outputAmount`, and `outputAmount` must be worth the NAME price
 //!   at this node's MANA/USD rate, less a tolerance. So a dishonest response
 //!   cannot deposit dust and keep the rest: either the whole `useCredits`
-//!   reverts and no credit is spent, or the deposit carries the NAME's value.
+//!   reverts and no credit is spent, or the deposit carries the NAME's value,
+//!   less at most the rate tolerance.
 //! - **Destination (Ethereum).** The handler runs the calls atomically and
 //!   sends the fill token to `fallbackRecipient` when one reverts. Our three
 //!   calls (`approve`, `register`, the balance sweep to our recovery address)

@@ -21,7 +21,7 @@ const BENEFICIARY: Address = address!("0x000000000000000000000000000000000000dea
 const NAME: &str = "dclonefixture1";
 /// The MANA/USD feed's round when the quote was made (round updated at
 /// 1797100625, read on Polygon): 0.04974284 USD per MANA, 8 decimals.
-const RATE_AT_QUOTE: U256 = uint!(4974284_U256);
+pub(super) const RATE_AT_QUOTE: U256 = uint!(4974284_U256);
 const QUOTE_EXPIRY: u64 = 1797100700;
 
 pub(super) fn recorded() -> Value {

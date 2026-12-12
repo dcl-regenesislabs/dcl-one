@@ -17,7 +17,7 @@ use sqlx::PgPool;
 
 use super::across::{Quote, QuoteRequest, Quotes};
 use super::route::{self, POLYGON_TO_ETHEREUM, Pins, SwapAndDepositData};
-use super::route_tests::rebound;
+use super::route_tests::{RATE_AT_QUOTE, rebound};
 use super::{Availability, NameHolders, NameRoutes, Settings as RouteSettings, TEST_EXECUTOR};
 use crate::credits::digest::{ExternalCallIdentity, parse_bytes32};
 use crate::credits::settlement::{FixedGate, IssuanceGate};
@@ -1061,8 +1061,8 @@ fn the_shops_route_vector_is_the_one_this_node_builds() {
         to: POLYGON_TO_ETHEREUM.periphery,
         chain_id: 137,
         data: rebound(
-            TEST_EXECUTOR,
-            RECOVERY,
+            routes.executor,
+            routes.recovery,
             name,
             beneficiary,
             1_797_120_000,
@@ -1071,12 +1071,30 @@ fn the_shops_route_vector_is_the_one_this_node_builds() {
         expires_at: Some(expires_at),
         expected_fill_time: 7,
     };
+    // The fee buffer `issue` would sign: the one the route's own check answers.
+    let terms = route::Terms {
+        executor: routes.executor,
+        recovery: routes.recovery,
+        name: name.to_string(),
+        beneficiary,
+        max_overhead_wei: routes.max_overhead_wei,
+        min_output_amount: route::min_output_amount(RATE_AT_QUOTE, 8, 6, routes.rate_tolerance_bps)
+            .unwrap(),
+        expires_at,
+        tag: routes.tag,
+    };
+    let checked = route::check(&routes.pins, &terms, quote.to, quote.chain_id, &quote.data)
+        .expect("the vector's route passes the node's checks");
+    assert!(
+        checked.fee_buffer_wei > route::MIN_FEE_BUFFER_WEI,
+        "the recorded route needs more than the floor"
+    );
     let call = super::signed_call(
         &routes,
         beneficiary,
         name,
         &quote,
-        route::MIN_FEE_BUFFER_WEI,
+        checked.fee_buffer_wei,
         expires_at,
         [0x11; 16],
     );

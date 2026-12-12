@@ -7,6 +7,7 @@ patches under `patches/`. The web HUD under `source/react-web/` is reviewed agai
 
 Each rule below names the guideline it rests on. Read the guidelines from the head of `main`,
 not from the PR branch: a branch cut before a rule landed is still reviewed against it.
+An automated reviewer runs these rules as [the review procedure](review-procedure.md) describes.
 
 ## What a review covers
 
@@ -90,6 +91,9 @@ Reading the diff does not settle R3; search the workspace at the merge base:
   HUD, or twice in Rust, is a duplicate even when the two copies agree today.
 - Check the kinds of piece in [reuse examples](reuse-examples.md), the duplicates this engine
   has already had.
+- Check [where things belong](placement.md): which part of the engine owns each kind of
+  decision. A new piece that decides something another part owns is a P1 finding, and the fix
+  moves it to the owner.
 - The fix folds the new piece into the existing one. Moving the existing callers onto the new
   piece is the fix only when the PR removes the old one.
 - Two places that decide the same fact are a P1 duplicate however small, because they drift: a

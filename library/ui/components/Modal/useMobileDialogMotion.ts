@@ -11,32 +11,24 @@ function canSlide(panel: HTMLElement) {
 const right = { translate: '100vw 0' }
 const rest = { translate: '0px 0px' }
 
-// A detail URL replaces the list. Slide its snapshot over the restored list, including the header.
-function dismissPage(close: () => void, settled: () => void) {
-  const root = document.documentElement
-  root.dataset.leavingDetail = ''
-  let release: () => void
-  const restored = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const transition = document.startViewTransition(() => {
-    close()
-    return restored
-  })
-  // A cancelled navigation must never leave the page frozen.
-  const timeout = window.setTimeout(() => {
-    transition.skipTransition()
-    release()
-  }, 1000)
-  const reset = () => {
-    clearTimeout(timeout)
-    delete root.dataset.leavingDetail
-    settled()
-  }
-  void transition.finished.then(reset, reset)
+// Navigation removes a page dialog. Keep its inert surface over the restored list for the exit.
+// Android can resize the viewport during Back, which cancels document view transitions.
+function pageExit(panel: HTMLDialogElement) {
+  const offsets = [panel, ...panel.children].map((element) => [element, element.scrollTop] as const)
   return () => {
-    clearTimeout(timeout)
-    release()
+    if (panel.isConnected || !canSlide(panel)) return
+    panel.inert = true
+    panel.dataset.exiting = ''
+    panel.open = true
+    document.body.append(panel)
+    for (const [element, offset] of offsets) element.scrollTop = offset
+    const exit = panel.animate([rest, right], {
+      duration: 190,
+      easing: 'ease-in',
+      fill: 'forwards'
+    })
+    const remove = () => panel.remove()
+    void exit.finished.then(remove, remove)
   }
 }
 
@@ -87,12 +79,18 @@ export function useMobileDialogMotion(
         return
       }
       if (
-        panel.matches('dialog[data-page][data-mobile-navigation]') &&
-        typeof document.startViewTransition === 'function'
+        panel instanceof HTMLDialogElement &&
+        panel.matches(':modal[data-page][data-mobile-navigation]')
       ) {
-        pending.current = dismissPage(close, () => {
+        const leave = pageExit(panel)
+        const timer = window.setTimeout(() => {
           pending.current = null
-        })
+        }, 1500)
+        pending.current = () => {
+          clearTimeout(timer)
+          leave()
+        }
+        close()
         return
       }
       if (panel instanceof HTMLDialogElement && !panel.matches(':modal')) {

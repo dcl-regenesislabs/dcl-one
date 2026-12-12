@@ -225,17 +225,23 @@ describe('when Back restores a Sites page', () => {
       button.click()
       button.click()
       for(let frame=0;frame<100;frame++) {
-        const old = document.getAnimations().find(a=>a.effect.pseudoElement === '::view-transition-old(root)')
+        const old = document.querySelector('dialog[data-exiting]')
         if(old) {
-          const frames = old.effect.getKeyframes()
+          const exit = old.getAnimations()[0]
+          exit.pause()
+          exit.currentTime = 100
+          const midway = old.getBoundingClientRect().x
+          dispatchEvent(new Event('resize'))
+          exit.finish()
+          await new Promise(r => requestAnimationFrame(r))
           return [document.querySelector('nav')?.textContent, document.body.dataset.closes,
-            old.effect.getTiming().direction,frames[0].translate,frames.at(-1).translate]
+            old.inert, midway > 0 && midway < innerWidth, old.isConnected]
         }
         await new Promise(r=>requestAnimationFrame(r))
       }
       return 'missing transition'
     })()`)
-    expect(result).toEqual(['Places', '1', 'reverse', '390px', '0px'])
+    expect(result).toEqual(['Places', '1', true, true, false])
   })
 })
 

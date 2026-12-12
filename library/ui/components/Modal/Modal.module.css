@@ -623,15 +623,11 @@
     animation-fill-mode: backwards;
   }
 
-  :global(html[data-leaving-detail])::view-transition-new(root) {
+  :global(body[data-mobile-dialog-motion])
+    .root[open][data-page][data-mobile-navigation][data-exiting] {
     animation: none;
-    mix-blend-mode: normal;
-  }
-
-  :global(html[data-leaving-detail])::view-transition-old(root) {
-    z-index: 1;
-    animation: enterDetail 190ms ease-out reverse both;
-    mix-blend-mode: normal;
+    pointer-events: none;
+    z-index: 1300;
   }
 }
 

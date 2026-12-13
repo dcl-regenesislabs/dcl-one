@@ -41,7 +41,7 @@ use crate::{
         clock::{ClockFloor, CLOCK_ROLLBACK_SECS},
         curve::{EdgeMode, PoseSampler, RenderedPose},
         delay::{DelayController, PlayheadStep, Tier},
-        state::{Announced, Locomotion, StateSampler},
+        legacy_animation::{Announced, Locomotion, StateSampler},
         Pose, Sample, SampleKind,
     },
 };

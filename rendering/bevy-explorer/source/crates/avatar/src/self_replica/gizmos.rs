@@ -302,7 +302,7 @@ pub(super) fn draw_trajectory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote_timeline::state::Announced;
+    use crate::remote_timeline::legacy_animation::Announced;
 
     /// A state of the regular stream at `s` server seconds, `x` metres east, walking east at
     /// 2 m/s.

@@ -3,6 +3,9 @@
 //! points the playhead has reached. The state changes in the frame the playhead passes a point,
 //! the frame the body is drawn there, so the take-off clip starts as the body leaves the ground
 //! and the landing ends the jump as the body reaches it.
+//!
+//! The state picks the clips `animate` chooses from an avatar's own motion: what is shown of a
+//! sender that announces no animation, or whose announced clip cannot be played.
 
 use super::{buffer::Point, delay::PlayheadStep};
 

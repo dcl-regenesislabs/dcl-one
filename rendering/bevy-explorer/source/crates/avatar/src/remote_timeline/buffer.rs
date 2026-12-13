@@ -3,7 +3,7 @@ use bevy::math::Vec3;
 use super::{
     curve::{sender_speed, CLOSING_SHARE},
     delay::Tier,
-    state::Announced,
+    legacy_animation::Announced,
     wrap_angle, Sample, SampleKind,
 };
 

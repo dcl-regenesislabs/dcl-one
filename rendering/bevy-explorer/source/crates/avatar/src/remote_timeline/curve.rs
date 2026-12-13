@@ -1614,7 +1614,7 @@ mod tests {
             Inserted,
         },
         delay::Tier,
-        state::Announced,
+        legacy_animation::Announced,
         Pose, SampleKind,
     };
 

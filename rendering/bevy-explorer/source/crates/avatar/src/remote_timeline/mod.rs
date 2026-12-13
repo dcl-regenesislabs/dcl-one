@@ -13,9 +13,9 @@
 //!   server-time order and resolves them into the points of its path.
 //! - [`PoseSampler`](curve::PoseSampler) (one per avatar) reads that path at the playhead and
 //!   hides corrections of the path under an offset that decays.
-//! - [`StateSampler`](state::StateSampler) (one per avatar) steps the movement state (grounded,
-//!   the announced jump, air jump or glide, the take-off) as the playhead passes the points, and
-//!   reads the sender's gait blend at the playhead.
+//! - [`StateSampler`](legacy_animation::StateSampler) (one per avatar) steps the movement state
+//!   (grounded, the announced jump, air jump or glide, the take-off) as the playhead passes the
+//!   points, and reads the sender's gait blend at the playhead.
 //!
 //! Plain arithmetic on seconds and vectors, no ECS: the receiver systems own the samples and
 //! call in.
@@ -26,7 +26,7 @@ pub(crate) mod buffer;
 pub(crate) mod clock;
 pub(crate) mod curve;
 pub(crate) mod delay;
-pub(crate) mod state;
+pub(crate) mod legacy_animation;
 
 /// Why a sample was sent. Only a regular delta is stamped close to its send time; every other
 /// kind can carry the server time of an older state (a standing player's full state can be
@@ -57,7 +57,7 @@ pub(crate) struct Pose {
     pub(crate) grounded: bool,
     /// The sender's jump count as sent: a change is a jump impulse, an edge of the path.
     pub(crate) jump_count: u32,
-    pub(crate) announced: state::Announced,
+    pub(crate) announced: legacy_animation::Announced,
     /// The sender's `movement_blend`, 0 to 3 over idle, walk, jog and run. `None` where the
     /// server sends none (the far tier).
     pub(crate) movement_blend: Option<f32>,

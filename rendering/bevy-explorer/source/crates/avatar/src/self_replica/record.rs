@@ -25,7 +25,7 @@ use common::structs::MoveKind;
 use serde_json::{json, Value};
 
 use crate::foreign_dynamics::{PlaybackProbe, RemoteGait};
-use crate::remote_timeline::{buffer::Point, state::Announced};
+use crate::remote_timeline::{buffer::Point, legacy_animation::Announced};
 
 use super::{loopback::LoopbackStats, move_kind_name, server::CLOCK_START_MS};
 

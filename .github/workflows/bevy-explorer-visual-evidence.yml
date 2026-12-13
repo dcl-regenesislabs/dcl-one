@@ -1,0 +1,50 @@
+# Asks engine pull requests that change what is drawn on screen for before/after pictures.
+name: Bevy Explorer / visual evidence
+'on':
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    # The engine paths that change rendering: the only list of them.
+    paths:
+      - 'rendering/bevy-explorer/source/**/*.wgsl'
+      - 'rendering/bevy-explorer/source/crates/visuals/**'
+      - 'rendering/bevy-explorer/source/crates/scene_material/**'
+      - 'rendering/bevy-explorer/source/crates/imposters/**'
+      - 'rendering/bevy-explorer/source/crates/particle_system/**'
+      - 'rendering/bevy-explorer/source/crates/avatar/src/mask_material.rs'
+      - 'rendering/bevy-explorer/source/crates/avatar/src/material_cache.rs'
+      - 'rendering/bevy-explorer/source/crates/avatar/src/hover_glow.rs'
+      - 'rendering/bevy-explorer/source/crates/avatar/src/nametag/material.rs'
+      - 'rendering/bevy-explorer/source/crates/avatar/src/reaction/material.rs'
+      - 'rendering/bevy-explorer/source/crates/scene_runner/src/update_world/material.rs'
+      - 'rendering/bevy-explorer/source/crates/scene_runner/src/update_world/material/**'
+      - 'rendering/bevy-explorer/source/crates/scene_runner/src/update_world/mesh_renderer/**'
+      - 'rendering/bevy-explorer/source/crates/scene_runner/src/update_world/lights.rs'
+      - 'rendering/bevy-explorer/source/crates/scene_runner/src/update_world/post_processing.rs'
+      - '!rendering/bevy-explorer/source/**/tests.rs'
+      - '!rendering/bevy-explorer/source/**/tests/**'
+permissions: {}
+jobs:
+  evidence:
+    name: Before/after pictures
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Check the description for a picture or video
+        # The description is untrusted text: it reaches the script only as an environment value.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'no-visual-change') }}
+        run: |
+          set -euo pipefail
+          if [ "$SKIP" = true ]; then
+            echo "::notice::Skipped by the no-visual-change label."
+            exit 0
+          fi
+          # HTML comments are dropped so the template's hidden text never counts.
+          visible=$(printf '%s' "${PR_BODY:-}" | perl -0777 -pe 's/<!--.*?-->//gs')
+          if printf '%s' "$visible" | grep -qiE '!\[[^]]*\]\([^)]+\)|<img[[:space:]]|<video[[:space:]]|github\.com/user-attachments/|user-images\.githubusercontent\.com/'; then
+            echo "Found a picture or video in the description."
+            exit 0
+          fi
+          echo "::error::This change affects what the engine draws: add before/after screenshots or a video to the description, or the no-visual-change label if nothing on screen changes."
+          exit 1

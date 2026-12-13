@@ -8,7 +8,8 @@ results. -->
 <!-- Include or link to evidence that shows what was wrong or missing before
 this change. For example, share a test that fails on the base branch, a
 screenshot of the old behavior, or a baseline measurement. Explain what
-you expected, what the evidence shows, and why the difference mattered. -->
+you expected, what the evidence shows, and why the difference mattered.
+Engine changes to what is drawn on screen need before/after screenshots or a video. -->
 
 ## What does this PR change?
 

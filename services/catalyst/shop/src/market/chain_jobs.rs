@@ -2046,10 +2046,7 @@ mod tests {
         assert!(rpc.head_block().await.is_err());
         let until = sup.cooldowns.until(&url).unwrap();
         let now = Instant::now();
-        let budget = Budget {
-            remaining: 3,
-            first_window_used: true,
-        };
+        let budget = Budget::strict(3, 0);
         for (i, p) in sup.projections.iter().enumerate() {
             let mut s = slot(p, Some(checkpoint(50)), now);
             fall_back(&mut s, budget, now);

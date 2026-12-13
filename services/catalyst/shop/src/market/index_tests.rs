@@ -14160,20 +14160,8 @@ mod supervisor {
         assert_eq!(
             budgets,
             vec![
-                (
-                    0,
-                    chain_walk::Budget {
-                        remaining: 0,
-                        first_window_used: true
-                    }
-                ),
-                (
-                    1,
-                    chain_walk::Budget {
-                        remaining: 3,
-                        first_window_used: true
-                    }
-                ),
+                (0, chain_walk::Budget::strict(0, 0)),
+                (1, chain_walk::Budget::strict(3, 0)),
             ],
             "three windows paid at two and one requests each"
         );
@@ -14194,10 +14182,7 @@ mod supervisor {
             &settings,
             &holdings[0],
             None,
-            chain_walk::Budget {
-                remaining: 0,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(0, 0),
             None,
             &|_| {},
         )
@@ -14218,10 +14203,7 @@ mod supervisor {
             &settings,
             &holdings[1],
             None,
-            chain_walk::Budget {
-                remaining: 0,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(0, 0),
             None,
             &|_| {},
         )
@@ -14241,10 +14223,7 @@ mod supervisor {
             &settings,
             &holdings[1],
             None,
-            chain_walk::Budget {
-                remaining: 3,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(3, 0),
             None,
             &|_| {},
         )
@@ -17900,10 +17879,7 @@ mod compare_sources_tests {
                 &settings,
                 &Arc::default(),
                 None,
-                chain_walk::Budget {
-                    remaining: 0,
-                    first_window_used: true,
-                },
+                chain_walk::Budget::strict(0, 0),
                 None,
                 &|_| {},
             )

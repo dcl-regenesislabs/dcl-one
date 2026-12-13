@@ -31,13 +31,13 @@ impl ScanRange {
     }
 }
 
-/// What a logical pass may still spend on log reads, and whether its first
-/// window (which runs even over the budget, so every pass progresses) was
-/// already read. A member of a shared walk carries it into its fallback.
+/// Remaining allowance for log reads. A fresh Shop pass may exceed it
+/// on the first paid window. A strict pass must always stay within it.
+/// A member of a shared walk carries its allowance into its fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    pub remaining: usize,
-    pub first_window_used: bool,
+    remaining: usize,
+    first_window_used: bool,
 }
 
 impl Budget {
@@ -55,6 +55,10 @@ impl Budget {
             remaining: limit.saturating_sub(spent),
             first_window_used: true,
         }
+    }
+
+    pub fn remaining(self) -> usize {
+        self.remaining
     }
 
     /// Even empty filters need a remaining slot after the first paid read.
@@ -87,14 +91,11 @@ mod tests {
 
     #[test]
     fn fallback_never_replenishes_the_first_window_allowance() {
-        let mut budget = Budget {
-            remaining: 1,
-            first_window_used: false,
-        };
+        let mut budget = Budget::fresh(1);
         budget.charge(0);
         assert!(budget.admits(usize::MAX));
         budget.charge(usize::MAX);
-        assert_eq!(budget.remaining, 0);
+        assert_eq!(budget.remaining(), 0);
         assert!(!budget.admits(1));
         budget.charge(0);
         assert!(!budget.admits(0));
@@ -102,10 +103,7 @@ mod tests {
 
     #[test]
     fn paid_lanes_and_windows_leave_only_the_unspent_budget() {
-        let mut budget = Budget {
-            remaining: 5,
-            first_window_used: false,
-        };
+        let mut budget = Budget::fresh(5);
         budget.charge(2);
         assert!(budget.admits(3));
         assert!(!budget.admits(4));

@@ -2891,7 +2891,7 @@ async fn walk(
         .transpose()?;
     ix.begin_pass();
     // A fallback must retain its remaining budget, including zero.
-    let mut reader = Backfill::new(source, budget.remaining, &mut chunk, durable, cancel);
+    let mut reader = Backfill::new(source, budget.remaining(), &mut chunk, durable, cancel);
     let spent = match ix.lanes(pool, owner, &mut reader).await {
         Ok(()) => reader.spent,
         Err(e) if e.downcast_ref::<Diverged>().is_some() => {
@@ -2987,7 +2987,7 @@ async fn walk(
         out.elapsed_ms = casts::millis(started.elapsed());
         return Ok(out);
     }
-    let mut remaining = budget.remaining;
+    let mut remaining = budget.remaining();
     if owner.verify_sales
         && let Some(hash) = expected.1.as_deref()
     {

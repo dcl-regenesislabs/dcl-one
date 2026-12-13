@@ -1271,7 +1271,11 @@ pub async fn mark_folded(
         );
         return Ok(false);
     }
-    owner.check(&mut tx).await?;
+    // A successful update already checked the fence and holds the row
+    // through the catalogue hook. Only a miss can conceal a lost owner.
+    if !published {
+        owner.check(&mut tx).await?;
+    }
     tx.commit().await?;
     Ok(published)
 }

@@ -23,11 +23,6 @@ CODE_SUFFIXES = {'.rs', '.wgsl', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 HASH_COMMENT_SUFFIXES = {'.toml', '.yml', '.yaml', '.sh', '.py', '.nix'}
 JS_SUFFIXES = {'.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 CONST_SUFFIXES = {'.rs', '.wgsl'} | JS_SUFFIXES
-
-
-def family(path):
-    """Rust and WGSL can share a constant, and JS/TS can; a mirror across the two cannot be shared."""
-    return 'js' if Path(path).suffix.lower() in JS_SUFFIXES else 'rust'
 RUST_CONST = re.compile(r'(?m)^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Z][A-Z0-9_]+)\s*:[^=;]*=')
 WGSL_CONST = re.compile(r'(?m)^[ \t]*const\s+([A-Z][A-Z0-9_]+)\s*(?::[^=;]*)?=')
 # Per-file state, empty lists and references to another constant are not shared values.
@@ -37,14 +32,16 @@ SYNC_NOTE = re.compile(r'\bmust\s+(?:match|equal|mirror)|\bkeep\w*\s+(?:\w+\s+)?
 TEST_PART = re.compile(r'(^|[_-])(tests?|fixtures?|__tests__)($|[_-])|\.(test|spec)$')
 TEST_ITEM = re.compile(r'#\s*\[\s*(?:cfg\s*\(\s*(?:all\s*\(\s*)?test\b|(?:\w+\s*::\s*)*test\b)')
 CFG_START = re.compile(r'\bcfg(?:_attr)?\s*!?\s*\(')
-TEST_FEATURE = re.compile(r'\bfeature\s*=\s*"[^"]*test[^"]*"', re.I)
+TEST_NAME = r'(?:[\w-]*[-_])?tests?(?:[-_][\w-]*)?'
+TEST_FEATURE = re.compile(r'\bfeature\s*=\s*"' + TEST_NAME + '"', re.I)
 WGSL_READ = re.compile(r'\b(?:include_str!|read_to_string)\s*\(')
 SHADER_SEARCH = re.compile(r'\b(\w*(?:shader|wgsl)\w*)\s*\.\s*contains\s*\(', re.I)
-# Advisory: the other client may be named where the public-prose rule allows it, so these only warn.
-ADVISORY = {'other-client'}
+# Warnings only: the public-prose rule allows accurate client facts, and some mirrors cannot share a constant.
+ADVISORY = {'other-client', 'repeated-const-note'}
 CHECKS = {
     'other-client': 'names the other Decentraland client: apply the public-prose rule in docs/guidelines/contributing.md',
     'repeated-const': 'reuse the existing constant instead of a copy kept in step by hand',
+    'repeated-const-note': 'a value kept in step by hand: reuse one constant where both sides can reach it',
     'test-feature': 'a cargo feature for tests: test through the shipped code path instead (review rule R17)',
     'shader-text-test': 'a test reads shader text: write a pipeline-compile test instead (review rule R20)',
 }
@@ -52,6 +49,11 @@ CHECKS = {
 _spec = importlib.util.spec_from_file_location('bevy_dead_code_check', Path(__file__).with_name('bevy-dead-code-check.py'))
 _dead_code = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_dead_code)
+
+
+def family(path):
+    """Rust and WGSL can share a constant, and JS/TS can; a mirror across the two cannot be shared."""
+    return 'js' if Path(path).suffix.lower() in JS_SUFFIXES else 'rust'
 
 
 def git(root, *args):
@@ -65,9 +67,10 @@ def in_scope(path):
 def added_lines(root, base):
     """Map each Explorer path the diff from `base` to the working tree adds lines to, to those line numbers."""
     diff = git(root, 'diff', '-U0', '--find-renames', '--no-color', '--no-ext-diff', base, '--', EXPLORER)
-    added, path = {}, None
+    added, path, previous = {}, None, ''
     for line in diff.splitlines():
-        if line.startswith('+++ '):
+        header, previous = previous.startswith('--- '), line
+        if header and line.startswith('+++ '):
             path = line[6:] if line.startswith('+++ b/') else None
         elif line.startswith('@@') and path:
             start, _, count = re.match(r'@@ -\S+ \+(\d+)(,(\d+))? @@', line).groups()
@@ -87,10 +90,11 @@ def moved_lines(root, base):
     diff = git(root, '-c', 'color.diff.new=green', '-c', 'color.diff.newMoved=cyan', '-c', 'color.diff.meta=normal',
                '-c', 'color.diff.frag=normal', 'diff', '-U0', '--find-renames', '--no-ext-diff', '--color=always',
                '--color-moved=plain', '--color-moved-ws=allow-indentation-change', base, '--', EXPLORER)
-    moved, path, number = {}, None, 0
+    moved, path, number, previous = {}, None, 0, ''
     for raw in diff.splitlines():
         line = ANSI.sub('', raw)
-        if line.startswith('+++ '):
+        header, previous = previous.startswith('--- '), line
+        if header and line.startswith('+++ '):
             path = line[6:] if line.startswith('+++ b/') else None
         elif line.startswith('@@') and path:
             number = int(re.match(r'@@ -\S+ \+(\d+)', line).group(1))
@@ -215,7 +219,7 @@ def check_test_feature(path, lines, added):
             header = re.match(r'\s*\[([^\]]+)\]', line)
             if header:
                 table = header.group(1).strip()
-            elif number in added and table == 'features' and re.match(r'\s*"?[\w-]*test[\w-]*"?\s*=', line, re.I):
+            elif number in added and table == 'features' and re.match(r'\s*"?' + TEST_NAME + r'"?\s*=', line, re.I):
                 yield number, 'test-feature'
     elif path.startswith(SOURCE) and suffix(path) == '.rs':
         code = '\n'.join(lines)
@@ -247,15 +251,13 @@ def check_shader_text(path, code, added, tests):
 
 
 def check_repeated_consts(files, added):
-    """Hits for an added const whose name and value another file of its family defines, or an added sync note
-    beside a Rust or WGSL const that has no mirror in JS/TS."""
+    """Blocking hits for an added const whose name and value another file of its family defines, and warnings
+    for an added sync note beside a const, since a mirror across languages or repositories cannot be shared."""
     defined = {}
     for path, (_, code, tests) in files.items():
         for name, value, number in constants(path, code):
             if not is_test(tests, number):
                 defined.setdefault((name, value), []).append((path, number))
-    mirrored = {(path, number) for places in defined.values() if len({family(p) for p, _ in places}) > 1
-                for path, number in places}
     for places in defined.values():
         for path, number in places:
             others = [f'{other}:{line}' for other, line in places if other != path and family(other) == family(path)]
@@ -265,13 +267,10 @@ def check_repeated_consts(files, added):
         if path not in files:
             continue
         lines, code, tests = files[path]
-        if family(path) == 'js':
-            continue
-        starts = {number for _, _, number in constants(path, code)
-                  if not is_test(tests, number) and (path, number) not in mirrored}
+        starts = {number for _, _, number in constants(path, code) if not is_test(tests, number)}
         for number in numbers:
             if SYNC_NOTE.search(comment_text(path, lines[number - 1])) and starts & set(range(number, number + 4)):
-                yield path, number, 'repeated-const', ''
+                yield path, number, 'repeated-const-note', ''
 
 
 def read(root, path):
@@ -311,6 +310,10 @@ def hits(root, added):
     return sorted(set(found))
 
 
+def exit_status(found):
+    return 1 if any(hit[2] not in ADVISORY for hit in found) else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', type=Path, default=ROOT)
@@ -332,7 +335,7 @@ def main():
         for check in CHECKS:
             print(f'{check}: {sum(1 for hit in found if hit[2] == check)}')
         return 0
-    return 1 if any(hit[2] not in ADVISORY for hit in found) else 0
+    return exit_status(found)
 
 
 if __name__ == '__main__':

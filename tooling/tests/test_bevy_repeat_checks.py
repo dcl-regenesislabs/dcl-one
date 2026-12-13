@@ -1,7 +1,9 @@
 """Each repeat check fires on an added line and leaves existing code alone."""
 import importlib.util
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -76,6 +78,20 @@ SPLIT = {
 }
 
 
+NOTES = {
+    SOURCE + 'crates/ipfs/src/web_cache.rs': "// must match the worker's CONTENT_CACHE_KEY_MAX\nconst USED_KEY_MAX: usize = 2048;\n",
+    SOURCE + 'deploy/web/service_worker.js': '// keep in sync with USED_KEY_MAX\nconst CONTENT_CACHE_KEY_MAX = 2048;\n',
+    SOURCE + 'deploy/web/a.js': '// keep in sync with b.js\nconst RETRY_MS = 500;\n',
+    SOURCE + 'deploy/web/b.js': 'const RETRY_DELAY = 500;\n',
+    SOURCE + 'crates/ipfs/src/latest.rs': '#[cfg(feature = "latest")]\nfn newest() {}\n',
+}
+
+
+def run(root):
+    script = Path(__file__).parents[1] / 'bevy-repeat-checks.py'
+    return subprocess.run([sys.executable, script, '--root', root, '--base', 'HEAD'], capture_output=True, text=True)
+
+
 def commit(root, files):
     write(root, files)
     git(root, 'init', '-q')
@@ -113,14 +129,35 @@ class RepeatChecksTest(unittest.TestCase):
             ('Cargo.toml', 6, 'test-feature'),
             ('crates/b/src/lib.rs', 2, 'other-client'),
             ('crates/b/src/lib.rs', 3, 'repeated-const'),
-            ('crates/b/src/lib.rs', 4, 'repeated-const'),
+            ('crates/b/src/lib.rs', 4, 'repeated-const-note'),
             ('crates/b/src/lib.rs', 7, 'test-feature'),
             ('crates/b/src/lib.rs', 14, 'shader-text-test'),
             ('crates/b/src/lib.rs', 15, 'shader-text-test'),
+            ('crates/c/src/abi.rs', 1, 'repeated-const-note'),
             ('crates/c/src/lib.rs', 2, 'repeated-const'),
+            ('deploy/web/guest.js', 1, 'repeated-const-note'),
         ])
         self.assertIn((SOURCE + 'crates/a/src/lib.rs', 2, 'other-client', ''), listed)
-        self.assertEqual(check.ADVISORY, {'other-client'})
+        self.assertEqual(check.exit_status(found), 1)
+
+    def test_sync_notes_only_warn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commit(root, BASE)
+            write(root, NOTES)
+            git(root, 'add', '.')
+            result = run(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(sorted(re.findall(r'::warning file=(\S+?),line=(\d+)::\[([\w-]+)\]', result.stdout)), [
+                (SOURCE + 'crates/ipfs/src/web_cache.rs', '1', 'repeated-const-note'),
+                (SOURCE + 'deploy/web/a.js', '1', 'repeated-const-note'),
+                (SOURCE + 'deploy/web/service_worker.js', '1', 'repeated-const-note'),
+            ])
+            write(root, {SOURCE + 'crates/x/src/lib.rs': 'const LIMIT: u32 = 4u;\n'})
+            git(root, 'add', '.')
+            result = run(root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('crates/x/src/lib.rs:1: [repeated-const]', result.stderr)
 
 
 if __name__ == '__main__':

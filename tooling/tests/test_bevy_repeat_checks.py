@@ -40,6 +40,8 @@ ADDED = {
         '    }\n'
         '}\n'),
     SOURCE + 'crates/c/src/lib.rs': 'static CELL: OnceLock<u8> = OnceLock::new();\nconst LIMIT: u32 = 4u;\n',
+    SOURCE + 'crates/c/src/abi.rs': '// must match guest.js\npub const EVENT_PING: u32 = 4;\n',
+    SOURCE + 'deploy/web/guest.js': '// must match abi.rs\nconst EVENT_PING = 4;\n',
     'rendering/bevy-explorer/docs/guidelines/decisions.md': '# Decisions\nUnity does the same.\n',
     'rendering/bevy-explorer/docs/guidelines/running.md': 'See [Porting](porting-from-unity.md); Foo.cs differs.\n',
 }

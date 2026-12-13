@@ -23,6 +23,11 @@ CODE_SUFFIXES = {'.rs', '.wgsl', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 HASH_COMMENT_SUFFIXES = {'.toml', '.yml', '.yaml', '.sh', '.py', '.nix'}
 JS_SUFFIXES = {'.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 CONST_SUFFIXES = {'.rs', '.wgsl'} | JS_SUFFIXES
+
+
+def family(path):
+    """Rust and WGSL can share a constant, and JS/TS can; a mirror across the two cannot be shared."""
+    return 'js' if Path(path).suffix.lower() in JS_SUFFIXES else 'rust'
 RUST_CONST = re.compile(r'(?m)^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Z][A-Z0-9_]+)\s*:[^=;]*=')
 WGSL_CONST = re.compile(r'(?m)^[ \t]*const\s+([A-Z][A-Z0-9_]+)\s*(?::[^=;]*)?=')
 # Per-file state, empty lists and references to another constant are not shared values.
@@ -242,22 +247,28 @@ def check_shader_text(path, code, added, tests):
 
 
 def check_repeated_consts(files, added):
-    """Hits for an added const whose name and value another file defines, or an added sync note beside a const."""
+    """Hits for an added const whose name and value another file of its family defines, or an added sync note
+    beside a Rust or WGSL const that has no mirror in JS/TS."""
     defined = {}
     for path, (_, code, tests) in files.items():
         for name, value, number in constants(path, code):
             if not is_test(tests, number):
                 defined.setdefault((name, value), []).append((path, number))
+    mirrored = {(path, number) for places in defined.values() if len({family(p) for p, _ in places}) > 1
+                for path, number in places}
     for places in defined.values():
         for path, number in places:
-            others = [f'{other}:{line}' for other, line in places if other != path]
+            others = [f'{other}:{line}' for other, line in places if other != path and family(other) == family(path)]
             if number in added.get(path, ()) and others:
                 yield path, number, 'repeated-const', f'same name and value at {others[0]}'
     for path, numbers in added.items():
         if path not in files:
             continue
         lines, code, tests = files[path]
-        starts = {number for _, _, number in constants(path, code) if not is_test(tests, number)}
+        if family(path) == 'js':
+            continue
+        starts = {number for _, _, number in constants(path, code)
+                  if not is_test(tests, number) and (path, number) not in mirrored}
         for number in numbers:
             if SYNC_NOTE.search(comment_text(path, lines[number - 1])) and starts & set(range(number, number + 4)):
                 yield path, number, 'repeated-const', ''

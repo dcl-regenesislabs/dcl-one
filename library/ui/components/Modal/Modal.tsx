@@ -92,6 +92,8 @@ export type ModalProps = Omit<
   closeLabel?: string
   /** A routable detail fills the phone viewport and uses this localized back control. */
   mobileBackLabel?: string
+  /** Uses the desktop cover close. Without a focused trigger, a desktop detail opens with focus on its title. */
+  desktopDetailClose?: 'cover'
   /** Where focus goes when the dialog closes. Defaults to the element that had focus when it opened. */
   returnFocusRef?: RefObject<HTMLElement | null>
   /** Where focus goes if the opener or designated return element was removed while open. */
@@ -103,6 +105,7 @@ export type ModalProps = Omit<
 // The width below which a `pageContent` dialog sits in the page instead of above it. Modal.module.css
 // repeats it for the in-page and pre-hydration styles; change the three together.
 const PAGE_ON_PHONE = '(max-width: 599.95px)'
+const DETAIL_DESKTOP = '(min-width: 768px)'
 const nativeDialogs = new Set<HTMLDialogElement>()
 
 function isOutside(dialog: HTMLDialogElement, x: number, y: number) {
@@ -159,6 +162,7 @@ export function Modal({
   closeButton = true,
   closeLabel = 'Close',
   mobileBackLabel,
+  desktopDetailClose,
   returnFocusRef,
   returnFocusFallbackRef,
   initialFocusRef,
@@ -192,6 +196,7 @@ export function Modal({
   // Set when a forced close only dismissed an overlay: the control to focus again once the dialog reopens.
   const reopenAfterCancel = useRef<{ focus: HTMLElement | null } | null>(null)
   const titleId = useId()
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const descriptionId = useId()
   const dismiss = () => {
     if (dismissible) onClose()
@@ -199,6 +204,7 @@ export function Modal({
 
   const inPage = pageContent && layout === 'scene'
   const detailed = layout === 'detail' || layout === 'scene'
+  const desktopCoverClose = layout === 'detail' && desktopDetailClose === 'cover'
   const titled = layout === 'titled'
   const purchase = layout === 'purchase'
   // The titled layout keeps its actions in the content column, 32px under the rest, as its design does.
@@ -214,6 +220,7 @@ export function Modal({
   const heading = (
     <Heading
       id={titleId}
+      ref={desktopCoverClose ? titleRef : undefined}
       className={styles.title}
       data-hidden={titleHidden || layout === 'gallery' || detailed || undefined}
     >
@@ -225,6 +232,7 @@ export function Modal({
     if (!dialog || !open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const returnTo = returnFocusRef?.current ?? opener
+    const title = titleRef.current
     const root = document.documentElement
     const { overflow, paddingRight } = root.style
     let modal = false
@@ -250,14 +258,30 @@ export function Modal({
       const scrollbar = window.innerWidth - root.clientWidth
       root.style.overflow = 'hidden'
       if (scrollbar > 0) root.style.paddingRight = `${scrollbar}px`
+      const initialFocus = initialFocusRef?.current
+      const focusTitle =
+        !initialFocus &&
+        title &&
+        (!opener || opener === document.body || opener === root) &&
+        window.matchMedia?.(DETAIL_DESKTOP).matches
+      if (focusTitle) {
+        title.tabIndex = -1
+        title.setAttribute('autofocus', '')
+      }
       show(dialog)
-      initialFocusRef?.current?.focus()
+      if (focusTitle) {
+        title.removeAttribute('autofocus')
+        if (document.activeElement !== title) title.focus({ preventScroll: true })
+      } else if (initialFocus) {
+        initialFocus.focus()
+      }
     }
     place()
     phone?.addEventListener('change', place)
     return () => {
       phone?.removeEventListener('change', place)
       hide(dialog)
+      title?.removeAttribute('tabindex')
       unlock()
       const target = returnTo?.isConnected ? returnTo : returnFocusFallbackRef?.current
       if (target?.isConnected) target.focus()
@@ -368,6 +392,7 @@ export function Modal({
       }}
     >
       <ModalPortalContext.Provider value={modal}>
+        {desktopCoverClose ? heading : null}
         {titled ? (
           <div className={styles.titleBar}>
             {hasSubtitle ? (
@@ -410,7 +435,10 @@ export function Modal({
         ) : closeButton ? (
           <CloseButton
             {...(detailed
-              ? ({ variant: 'filled' } as const)
+              ? ({
+                  variant: 'filled',
+                  appearance: desktopCoverClose ? 'desktop-cover' : undefined
+                } as const)
               : layout === 'sheet'
                 ? ({ variant: 'thick', size: 'lg' } as const)
                 : ({ variant: 'plain' } as const))}
@@ -431,7 +459,7 @@ export function Modal({
           />
         ) : null}
         {/* A cover carries its own visible title, so the hidden one is read first, before it. */}
-        {detailed ? heading : null}
+        {detailed && !desktopCoverClose ? heading : null}
         {image != null ? <div className={styles.image}>{image}</div> : null}
         <div className={styles.body}>
           {(detailed || titled || purchase) && description == null ? null : (

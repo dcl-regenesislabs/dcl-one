@@ -1475,6 +1475,24 @@ export const feedbackEntries: GalleryEntry[] = [
             </Alert>
           </div>
         )
+      },
+      {
+        id: 'control',
+        title: 'With a button at its end',
+        render: () => (
+          <div className={layout.purchaseSurface}>
+            <Alert
+              tone="warning"
+              control={
+                <Button size="sm" variant="secondary">
+                  Buy ETH
+                </Button>
+              }
+            >
+              You need more ETH for the new fee.
+            </Alert>
+          </div>
+        )
       }
     ]
   },

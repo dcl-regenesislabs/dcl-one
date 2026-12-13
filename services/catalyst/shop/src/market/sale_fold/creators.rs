@@ -1,16 +1,18 @@
 //! At a store mint the public seller is the collection creator. A creator
 //! can transfer creatorship multiple times in a block. Read the end state by
 //! canonical block hash and undo each later change using its old address.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 use alloy_primitives::keccak256;
 use anyhow::{Context, ensure};
-use serde_json::json;
+use futures::StreamExt;
+use futures::stream::FuturesOrdered;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 
 use super::{ChainNet, Rpc, chain_walk};
-use crate::chain_index::rpc::{RpcLog, hex_to_i64};
+use crate::chain_index::rpc::{BlockHeader, RpcLog, hex_to_i64};
 use crate::market::casts;
 
 static CHANGED: LazyLock<String> = LazyLock::new(|| {
@@ -41,6 +43,36 @@ const MINTS: &str = "WITH pending AS (
      WHERE e.kind='store'
      ORDER BY a.block_number,a.contract_address,l.issue_log";
 
+type Mint = (i64, i32, i32, String, i32);
+
+/// One batch's `creator()` calls and `CreatorshipTransferred` logs, each
+/// group's at its block hash, with the answers keyed by request id.
+async fn read<'g>(
+    rpc: &Rpc<'_>,
+    headers: &HashMap<u64, BlockHeader>,
+    selector: &str,
+    batch: &'g [&'g [Mint]],
+) -> anyhow::Result<(&'g [&'g [Mint]], BTreeMap<usize, Value>)> {
+    let mut requests = Vec::new();
+    for (i, g) in batch.iter().enumerate() {
+        let m = &g[0];
+        let hash = &headers[&casts::to_u64(m.0)?].hash;
+        requests.push(json!({"jsonrpc":"2.0","id":2*i,"method":"eth_call",
+            "params":[{"to":m.3,"data":selector},{"blockHash":hash,"requireCanonical":true}]}));
+        requests.push(json!({"jsonrpc":"2.0","id":2*i+1,"method":"eth_getLogs",
+            "params":[{"blockHash":hash,"address":m.3,"topics":[*CHANGED]}]}));
+    }
+    let mut answers = BTreeMap::new();
+    for a in rpc.batch(&requests).await? {
+        let id = casts::to_usize(a["id"].as_u64().context("creator response id")?);
+        ensure!(
+            id < requests.len() && answers.insert(id, a).is_none(),
+            "duplicate or invalid creator response"
+        );
+    }
+    Ok((batch, answers))
+}
+
 pub(super) async fn write(
     c: &mut PgConnection,
     rpc: &Rpc<'_>,
@@ -48,7 +80,6 @@ pub(super) async fn write(
     from: i64,
     to: i64,
 ) -> anyhow::Result<(Vec<i64>, bool)> {
-    type Mint = (i64, i32, i32, String, i32);
     if net != ChainNet::Matic {
         return Ok((Vec::new(), false));
     }
@@ -77,24 +108,22 @@ pub(super) async fn write(
         .await?;
     let selector = format!("0x{}", hex::encode(&keccak256("creator()")[..4]));
     let groups: Vec<_> = mints.chunk_by(|a, b| a.0 == b.0 && a.3 == b.3).collect();
-    for batch in groups.chunks(16) {
-        let mut requests = Vec::new();
-        for (i, g) in batch.iter().enumerate() {
-            let m = &g[0];
-            let hash = &headers[&casts::to_u64(m.0)?].hash;
-            requests.push(json!({"jsonrpc":"2.0","id":2*i,"method":"eth_call",
-                "params":[{"to":m.3,"data":selector},{"blockHash":hash,"requireCanonical":true}]}));
-            requests.push(json!({"jsonrpc":"2.0","id":2*i+1,"method":"eth_getLogs",
-                "params":[{"blockHash":hash,"address":m.3,"topics":[*CHANGED]}]}));
+    // Up to `RPC_READS_IN_FLIGHT` batches are read at once; each is applied
+    // in batch order once its own answers are in.
+    let mut batches = groups.chunks(16);
+    let mut reads = FuturesOrdered::new();
+    loop {
+        while reads.len() < super::RPC_READS_IN_FLIGHT
+            && let Some(batch) = batches.next()
+        {
+            reads.push_back(read(rpc, &headers, &selector, batch));
         }
-        let mut answers = BTreeMap::new();
-        for a in rpc.batch(&requests).await? {
-            let id = casts::to_usize(a["id"].as_u64().context("creator response id")?);
-            ensure!(
-                id < requests.len() && answers.insert(id, a).is_none(),
-                "duplicate or invalid creator response"
-            );
-        }
+        // Only next() polls the queued reads. Applying this result can wait
+        // on SQL locks while the next response's 60 s deadline keeps running.
+        let Some(answered) = reads.next().await else {
+            break;
+        };
+        let (batch, answers) = answered?;
         'collection: for (i, g) in batch.iter().enumerate() {
             let m = &g[0];
             let hash = &headers[&casts::to_u64(m.0)?].hash;

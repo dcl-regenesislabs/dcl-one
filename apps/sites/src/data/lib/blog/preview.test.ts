@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CMS_POSTS, FIRST_POST_BODY, installFakeCms, post, requestedUrls } from "./cms.test-utils";
+import { category, CMS_CATEGORIES, CMS_POSTS, FIRST_POST_BODY, installFakeCms, post, requestedUrls } from "./cms.test-utils";
 import type { CmsEntry } from "./normalize";
 import { BLOG_PREVIEW_TIMEOUT_MS, CONTENTFUL_PREVIEW_URL, loadBlogPreview, parsePreviewParams, PREVIEW_HEADERS, type BlogPreviewData } from "./preview";
 
@@ -22,10 +22,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const isPreview = (url: URL) => url.origin === CONTENTFUL_PREVIEW_URL;
 
 /** The fake cms-server plus a fake preview API answering `preview(url, init)`. */
-function installPreview(preview: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
+function installPreview(preview: (url: URL, init?: RequestInit) => Response | Promise<Response>, categories?: () => CmsEntry[]) {
   let lastInit: RequestInit | undefined;
   const fetchMock = installFakeCms(undefined, {
     fail: (url) => (isPreview(url) ? (undefined as never) : undefined),
+    ...(categories ? { categories } : {}),
   });
   const cms = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (input, init) => {
@@ -49,13 +50,18 @@ describe("parsePreviewParams", () => {
     ["a short token", { token: "short" }],
     ["a token with a separator", { token: `${TOKEN}&x=1` }],
     ["no id", { contentful_id: "" }],
-    ["an id with a slash", { contentful_id: "a/b" }],
+    ["an id too long", { contentful_id: "a".repeat(201) }],
+    ["an id with a control character", { contentful_id: "a\u0000b" }],
     ["no environment", { contentful_env: "" }],
     ["an environment that climbs the path", { contentful_env: "../../spaces/other" }],
     ["an environment that is a parent step", { contentful_env: ".." }],
     ["an environment that is a current step", { contentful_env: "." }],
   ])("should refuse %s", (_name, extra) => {
     expect(parsePreviewParams(new URL(valid(extra).url).searchParams)).toBeNull();
+  });
+
+  it.each(["post.with.dots", "a/b", "año-2026"])("should accept the slug %s, which only goes into the query string", (id) => {
+    expect(parsePreviewParams(new URL(valid({ contentful_id: id }).url).searchParams)?.id).toBe(id);
   });
 
   it("should keep an environment name that only contains dots", () => {
@@ -84,6 +90,18 @@ describe("loadBlogPreview", () => {
       expect(Object.keys(data.post.assets)).toEqual(["body-image"]);
       expect(data.publishedDate).toBe("2026-12-01T10:00:00Z");
       expect(data.categories.map((c) => c.slug)).toEqual(["platform", "announcements"]);
+    });
+
+    it("should reload the categories once when the draft names one created after the last read", async () => {
+      let categories = CMS_CATEGORIES;
+      let draft = DRAFT;
+      installPreview(() => json({ items: [draft], total: 1 }), () => categories);
+      await loadBlogPreview(valid());
+      // The CMS gains a category and the draft moves to it, while the memoized list still lacks it.
+      categories = [...CMS_CATEGORIES, category("cat-fresh", "fresh", "Fresh")];
+      draft = post({ id: "d1", slug: "draft-post", title: "Draft Post", category: "cat-fresh", date: "2026-12-01T10:00:00Z" });
+      const data = (await loadBlogPreview(valid())).payload as BlogPreviewData;
+      expect(data.post.category).toMatchObject({ slug: "fresh" });
     });
 
     it("should send the token as a bearer header and never in the URL", async () => {

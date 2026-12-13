@@ -25,9 +25,11 @@ export const PREVIEW_HEADERS: Readonly<Record<string, string>> = {
   "X-Robots-Tag": "noindex, nofollow",
 };
 
-// The ids are path segments and query values of the upstream URL: only the characters Contentful
-// uses for them, so nothing in the link can change which host or path is asked.
-const SLUG = /^[A-Za-z0-9_-]{1,200}$/;
+// The environment and the token reach the upstream URL's path and header: only the characters Contentful uses
+// for them, so nothing in the link can change which host or path is asked.
+// The post's slug only goes into the query string (`fields.id`), where any character is safe: it is held to a
+// length and kept free of control characters, as any slug the CMS stores may be asked for.
+const SLUG = /^[^\u0000-\u001f\u007f]{1,200}$/;
 // `.` and `..` alone are path steps, not names: they would move the request off the environment.
 const ENVIRONMENT = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,64}$/;
 const TOKEN = /^[A-Za-z0-9_-]{16,256}$/;

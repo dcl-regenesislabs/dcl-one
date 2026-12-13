@@ -36,6 +36,16 @@ describe("when searching featured assets", () => {
     expect(results.parentElement?.querySelector('[aria-hidden="true"][class*="web"]')).not.toBeNull();
   });
 
+  it("should not restart a running search when the saved value changes", async () => {
+    vi.mocked(searchFeaturedAssets).mockClear();
+    await user.type(screen.getByRole("textbox", { name: "Search featured items or collections" }), "music");
+    await screen.findByRole("group", { name: "Featured asset results" });
+    const calls = vi.mocked(searchFeaturedAssets).mock.calls.length;
+    view.rerender(<FeaturedAssetPicker value={asset.urn} onChange={onChange} />);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(vi.mocked(searchFeaturedAssets).mock.calls.length).toBe(calls);
+  });
+
   describe("and a selected result has a catalogue thumbnail", () => {
     beforeEach(async () => {
       asset = { ...asset, thumbnail: "/assets/featured-wearable.png", rarity: "mythic" };
@@ -50,6 +60,12 @@ describe("when searching featured assets", () => {
       expect(card.querySelector("img")?.getAttribute("src")).toBe(asset.thumbnail);
       expect(card.dataset.rarity).toBe("mythic");
       expect(screen.queryByRole("group", { name: "Featured asset results" })).toBeNull();
+    });
+
+    it("should name the rarity as the Shop shows it, not with the raw API value", () => {
+      const card = screen.getByRole("article", { name: asset.name });
+      expect(card.textContent).toContain("Mythic");
+      expect(card.textContent).not.toContain("mythic");
     });
   });
 

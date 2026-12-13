@@ -7004,6 +7004,26 @@
           "kind": "regular"
         },
         {
+          "name": "ShopEthereumChecks.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopEthereumPay.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopEthereumPay.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopEthereumReview.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopEthereumSend.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopFavorites.module.css",
           "kind": "regular"
         },
@@ -7473,6 +7493,14 @@
         },
         {
           "name": "session.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shopEthereumFunds.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shopEthereumFunds.ts",
           "kind": "regular"
         },
         {
@@ -18001,7 +18029,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/profile/Passport.tsx",
-      "sha256": "ccc723ec59dc5c38ad4706aad28bac6cf853bb9a855508e700824b2c8ab58ba9"
+      "sha256": "46b5284733c994e2ffaf8975c64958643a7e9ba7535395405d493b118633dd1d"
     },
     {
       "path": "library/ui/apps/hud/features/profile/PassportAvatar.module.css",
@@ -18085,7 +18113,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "4f21b50e826ed98eaee3bae6de7811bcde24229d20c98fb5af10fd23d725edbb"
+      "sha256": "02a7f5611a958cb4f4a2f039b98fe8eeb09826b5899f23362d636a8fafc71163"
     },
     {
       "path": "library/ui/apps/hud/features/session/walletLoginError.ts",
@@ -18977,7 +19005,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/passport.container.test.tsx",
-      "sha256": "02d4233a7b539af7fbe6a81c4e0511176004829f1553b5b825e3c9d0080e5043"
+      "sha256": "c12e19812c785cc3fff269e75758838e8fb656200670c09c904befcfd3de3d9c"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/passportAvatar.test.tsx",
@@ -19061,7 +19089,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/shopRequest.test.tsx",
-      "sha256": "0bca12c99b80e9040ed7b69acb1f4020296de2b75ed89430a0fb84d47c34731f"
+      "sha256": "4ea1f7bfb57d2f596f89c3a5d0dcb1a658869e88228ec44ff5ae489c3434aef1"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/sidebar.test.tsx",
@@ -19414,6 +19442,22 @@
     {
       "path": "library/ui/apps/shop/ShopDetailBadges.module.css",
       "sha256": "f6daa906f06130c4611ed85a77e73cdd89fdc6db5709766599963df377878cf0"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "sha256": "9bc4bf025018cc09d21ecc07310e6ef72fee85110084edbcea8c128f947c2d3f"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "sha256": "84dd6854315105c5a2b91e72f4a234a1fa626b2dac0349289076dc7f92e77b72"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "sha256": "526993e01d36f9010c0f26c24c1e14f495e9e06931b903b37bcf7ee9ef3b045d"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "sha256": "24cbad4a5de98e046463b78e78649ba263fbac9d28d80363730342767592586c"
     },
     {
       "path": "library/ui/apps/shop/ShopFavorites.module.css",
@@ -19865,7 +19909,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "16dbda75303b75d93e3a0702a0370f6d46c6a37752169f699b17fef2dbe39c12"
+      "sha256": "bcaf6d3caa3f0178bf6fc0d61936458a82491414ceb8596ee2d037f445d8a4bb"
     },
     {
       "path": "library/ui/apps/shop/names/ShopNameCardArt.module.css",
@@ -19902,6 +19946,10 @@
     {
       "path": "library/ui/apps/shop/names/ShopNamesWhy.tsx",
       "sha256": "a2576a128bed8ce518d8163f59106d71243c431a4400150af9d7547faa1ba7bc"
+    },
+    {
+      "path": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "sha256": "4ea59fb6e6475f1a9b9e881e17825fe16f56f2394a5668f291255957968ffccb"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopHome.module.css",
@@ -20917,7 +20965,7 @@
     },
     {
       "path": "library/ui/apps/sites/events/DetailModal.tsx",
-      "sha256": "9c3e3f92523d733ab6dfa8bb0f9b8d8f67b48ddad1ab6384f20760ce73917291"
+      "sha256": "09979aa517fb7bdbbce2ed954922aca54c20f43f193a20e21d326b4f68b99df3"
     },
     {
       "path": "library/ui/apps/sites/events/EventsPage.module.css",
@@ -21025,7 +21073,7 @@
     },
     {
       "path": "library/ui/apps/sites/events/messages.ts",
-      "sha256": "0d61683606b028f77f4214423dab51e330783fdfd2fa0c75a3292e845eb069ac"
+      "sha256": "3d996f701f5c293cb6b398a09cba9af0548d48560960d55fed5c8306ecba1394"
     },
     {
       "path": "library/ui/apps/sites/events/types.ts",
@@ -21517,11 +21565,11 @@
     },
     {
       "path": "library/ui/components/Alert/Alert.module.css",
-      "sha256": "df0395a62a51f9b06a9f2800e2a693e51456c0dffe26a66636d6048c1adf85f4"
+      "sha256": "7b4e0d78cb2b0cdbc02c87329b769241a6046fa344e91c3b157de5f01a63ecb8"
     },
     {
       "path": "library/ui/components/Alert/Alert.tsx",
-      "sha256": "7fa84d00a10b5124dceaa7ed1d392822ec0cd52cc4a57c3096036c52b9a0c94d"
+      "sha256": "06651f234c950da781daf3b3932255e7af6a27af7ea08cbc61b7adc62f266220"
     },
     {
       "path": "library/ui/components/AnimatedBackground/AnimatedBackground.module.css",
@@ -21725,11 +21773,11 @@
     },
     {
       "path": "library/ui/components/CloseButton/CloseButton.module.css",
-      "sha256": "c26b4feb7833ce31cdd3be1ffadcae4a174d02d2a5226dff15b242034e42128f"
+      "sha256": "3353c8377d54fb0ef5708e41cb095f612ef3e32ef7b8a592671273befc1c9504"
     },
     {
       "path": "library/ui/components/CloseButton/CloseButton.tsx",
-      "sha256": "f2ce0b4f8e8fc332c790f190a99eed828930da230c6f9c044bf9954ba3b1e626"
+      "sha256": "69c8a09201cc1fb13e8ae8f9cec1a74ff15fc49f9389b2aa82074d06bf699b83"
     },
     {
       "path": "library/ui/components/CodeInput/CodeInput.module.css",
@@ -21853,7 +21901,7 @@
     },
     {
       "path": "library/ui/components/DateRangePicker/DateRangePicker.tsx",
-      "sha256": "c021c8c376dc77754dff4a9dea88fa0349bf10425a86e3f621151ecafd73d5c1"
+      "sha256": "a9919ea02f238ec22586a8e7538f1332c168565dc6853279ff7eac0ace42b23c"
     },
     {
       "path": "library/ui/components/DclLogo/DclLogo.tsx",
@@ -22049,7 +22097,7 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "d35a3eed9623c9f5169714544ab1f8c2351b93741e8c168c7376f09a8db1679a"
+      "sha256": "72b7a6a971ec296d8dfcab196d15a814fee4989a934542c561f18bf718b7478d"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
@@ -22141,7 +22189,7 @@
     },
     {
       "path": "library/ui/components/PagedRail/PagedRail.module.css",
-      "sha256": "5746de29c4da3342972f347b1330fdf53fef4ea898e245e417158e532fca74a4"
+      "sha256": "2cf342355a36f6a26f07e7cc2391018820edb46f0e191d374bd1e88a529b9148"
     },
     {
       "path": "library/ui/components/PagedRail/PagedRail.tsx",
@@ -22445,7 +22493,7 @@
     },
     {
       "path": "library/ui/components/Switch/Switch.tsx",
-      "sha256": "2d8b05cdbbc2338d8a453491828daafe9db003c2c63844e9ba0ed3746cd920d4"
+      "sha256": "97d3b227a39e9051513d55bb457621bd14b1e5fe4ab60d4923737bb3f079b8f8"
     },
     {
       "path": "library/ui/components/Table/Table.module.css",
@@ -22541,7 +22589,7 @@
     },
     {
       "path": "library/ui/components/VideoCard/VideoCard.tsx",
-      "sha256": "9ad2c05f5505c381dc09c65db569e979d11eb57a5ca17ee633b59e974ef44450"
+      "sha256": "f141ae5809ffb47b931f015ac67ed2bf482a1e6ec93e1d3eb483a83a0927f22e"
     },
     {
       "path": "library/ui/components/VoiceBars/VoiceBars.module.css",
@@ -66925,6 +66973,441 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "to": "library/ui/foundations/typography/text-styles.module.css",
+      "kind": "native:composes"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "to": "library/ui/foundations/typography/text-styles.module.css",
+      "kind": "production:composes"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "to": "library/ui/foundations/typography/text-styles.module.css",
+      "kind": "test:composes"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/ItemThumb/ItemThumb.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/ItemThumb/ItemThumb.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/ItemThumb/ItemThumb.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/ManaAmount/ManaAmount.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/ManaAmount/ManaAmount.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/ManaAmount/ManaAmount.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopBuyManaDialog.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopCataloguePrice.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopCataloguePrice.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopCataloguePrice.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/ShopEthereumPay.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/assets/modal/illustration-error.png",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/assets/modal/illustration-error.png",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/assets/modal/illustration-error.png",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Alert/Alert.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Alert/Alert.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Alert/Alert.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/CartItem/CartItem.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/CartItem/CartItem.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/CartItem/CartItem.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/ItemThumb/ItemThumb.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/ItemThumb/ItemThumb.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/ItemThumb/ItemThumb.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopFavorites.tsx",
       "to": "library/ui/apps/shop/ShopFavorites.module.css",
       "kind": "native:runtime"
@@ -69761,6 +70244,51 @@
     },
     {
       "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopFavorites.tsx",
       "kind": "native:runtime"
     },
@@ -70361,6 +70889,21 @@
     },
     {
       "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ui/ShopNameCard.tsx",
       "kind": "native:runtime"
     },
@@ -70927,6 +71470,21 @@
     {
       "from": "library/ui/apps/shop/names/ShopNamesWhy.tsx",
       "to": "library/ui/apps/shop/names/ShopNamesWhy.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/shopEthereumFunds.ts",
+      "to": "library/shop/model/money.ts",
       "kind": "test:runtime"
     },
     {
@@ -93351,6 +93909,21 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopEthereumChecks.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopEthereumReview.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopEthereumSend.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopFavorites.tsx",
       "kind": "type"
     },
@@ -93557,6 +94130,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/names/ShopNamesWhy.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/shopEthereumFunds.ts",
       "kind": "type"
     },
     {

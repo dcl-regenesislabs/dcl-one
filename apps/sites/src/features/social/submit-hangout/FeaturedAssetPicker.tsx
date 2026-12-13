@@ -11,6 +11,7 @@ import {
   useEventsCopy,
 } from "@dcl/one-ui";
 import { highlightMatches } from "@shop/discovery/lib/highlight";
+import { rarityLabel } from "@shop/discovery/lib/rarity";
 import { shortAddress } from "@shop/model/address";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -31,6 +32,11 @@ export default function FeaturedAssetPicker({
 }) {
   const { text, errorText } = useEventsCopy();
   const searchField = useRef<HTMLInputElement>(null);
+  // The saved URN, read by a finished search to recover its asset: a ref, so a change to it never restarts the search.
+  const savedValue = useRef(value);
+  useEffect(() => {
+    savedValue.current = value;
+  }, [value]);
   const resultsScroller = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState(value);
   const [pickedAsset, setPickedAsset] = useState<FeaturedAsset | null>(null);
@@ -49,7 +55,7 @@ export default function FeaturedAssetPicker({
         (assets) => {
           if (controller.signal.aborted) return;
           setRead({ query: search, assets });
-          const savedAsset = assets.find((asset) => asset.urn === value);
+          const savedAsset = assets.find((asset) => asset.urn === savedValue.current);
           if (savedAsset) setPickedAsset(savedAsset);
         },
         (error: unknown) => {
@@ -68,7 +74,7 @@ export default function FeaturedAssetPicker({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [search, attempt, value]);
+  }, [search, attempt]);
   const current = read?.query === search ? read : null;
   const results = current?.assets ?? [];
   const selected =
@@ -102,6 +108,8 @@ export default function FeaturedAssetPicker({
             image={selected?.thumbnail ?? undefined}
             placeholder={<GeneralImage size={48} />}
             rarity={isRarity(selectedRarity) ? selectedRarity : undefined}
+            // The rarity's display name, as the Shop shows it, never the raw API value.
+            rarityLabel={isRarity(selectedRarity) ? rarityLabel(selectedRarity) : undefined}
             aria-label={selectedName}
           />
         </div>

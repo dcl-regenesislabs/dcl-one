@@ -689,17 +689,21 @@ export interface ShopState {
   openItem?: (urn: string, kind: ShopItemKind) => void
   /** Opens the host's purchase confirmation for one unit of an item (a collections-v2 item urn) over the HUD, no
    *  Shop opening, and resolves with how the opening went; `unavailable` for any other urn. `input` is how BUY was
-   *  pressed; `onBackpack` runs on the purchase's Go to backpack. Absent where this host cannot buy there. */
-  buyItem?: (urn: string, input?: 'pointer' | 'keyboard', onBackpack?: () => void) => Promise<ItemPurchaseOpening>
+   *  pressed; `onBackpack` runs on the purchase's Go to backpack while `signal` (the asking surface's life) lasts.
+   *  Absent where this host cannot buy there. */
+  buyItem?: (urn: string, input?: 'pointer' | 'keyboard', onBackpack?: () => void, signal?: AbortSignal) => Promise<ItemPurchaseOpening>
 }
 
 /** Which of the Shop's catalogues an item is in. */
 export type ShopItemKind = 'wearable' | 'emote'
-/** How opening a purchase over the HUD went: open (`opened`), another purchase holds the dialog (`busy`), or the host
- *  would not open it (`unavailable`). */
+/** How opening a purchase over the HUD went: open (`opened`), another purchase holds the dialog or an earlier one holding
+ *  the item is still settling, shown again (`busy`), or the host would not open it (`unavailable`). `onBackpack` runs on
+ *  the Go to backpack of the operation opened, or of the earlier one shown again: for a checkout of several parts, the
+ *  part holding the item, so only when that part is the last, which the checkout's Go to backpack is said on. */
 export type ItemPurchaseOpening = 'opened' | 'busy' | 'unavailable'
-/** Opens the host's purchase confirmation for one collection item over the HUD; `onBackpack` runs on its Go to backpack. */
-export type OpenItemPurchase = (item: ItemPurchaseItem, input?: 'pointer' | 'keyboard', onBackpack?: () => void) => Promise<ItemPurchaseOpening>
+/** Opens the host's purchase confirmation for one collection item over the HUD; `onBackpack` runs on its Go to backpack
+ *  until the purchase ends without one or `signal` aborts. */
+export type OpenItemPurchase = (item: ItemPurchaseItem, input?: 'pointer' | 'keyboard', onBackpack?: () => void, signal?: AbortSignal) => Promise<ItemPurchaseOpening>
 
 // Unity's minimap Night/Day footer: time of day, driven through the engine's `/time <hours> 0` and
 // `/time --day-cycle`.
@@ -3972,11 +3976,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   )
   // Buys an item another HUD surface sells where the player is (the passport's BUY): the host's purchase
   // confirmation over the HUD, no Shop opening. The host is fixed for the page.
-  const buyShopItem = useCallback((urn: string, input?: 'pointer' | 'keyboard', onBackpack?: () => void): Promise<ItemPurchaseOpening> => {
+  const buyShopItem = useCallback((urn: string, input?: 'pointer' | 'keyboard', onBackpack?: () => void, signal?: AbortSignal): Promise<ItemPurchaseOpening> => {
     const line = inWorldShopLine(urn)
     const open = hostRef.current.openItemPurchase
     if (line == null || open == null) return Promise.resolve('unavailable')
-    return new Promise<ItemPurchaseOpening>((resolve) => resolve(open(line, input, onBackpack))).catch((e: unknown) => {
+    return new Promise<ItemPurchaseOpening>((resolve) => resolve(open(line, input, onBackpack, signal))).catch((e: unknown) => {
       console.warn('[shop] the purchase could not open', e)
       return 'unavailable'
     })

@@ -46,7 +46,7 @@ use super::chain_walk::{
 use crate::chain_index::portal::admit::{Admission, AdmittedPortal};
 use crate::chain_index::portal::compare::AcceptedView;
 use crate::chain_index::portal::shadow::{Shadow, Shadowed};
-use crate::chain_index::rpc::{BlockHeader, Rpc, RpcLog};
+use crate::chain_index::rpc::{Rpc, RpcLog};
 use crate::jobs::LeaseControl;
 
 /// Where a projection stands: its last block, that block's hash, and whether
@@ -235,16 +235,58 @@ pub(crate) fn filter_of(groups: &[LogGroup]) -> Result<Filter, ()> {
     Ok(filter)
 }
 
-/// Whether `filter` takes `log`.
-pub(crate) fn takes(filter: &Filter, log: &RpcLog) -> bool {
-    match filter.get(&log.address.to_ascii_lowercase()) {
+/// Most endpoint strings are already lowercase. Normalize each key at most
+/// once while preserving the original log for the projection decoders.
+fn normalized(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(value.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    }
+}
+
+fn takes(filter: &Filter, address: &str, topic: Option<&str>) -> bool {
+    match filter.get(address) {
         None => false,
         Some(None) => true,
-        Some(Some(topics)) => log
-            .topics
-            .first()
-            .is_some_and(|t| topics.contains(&t.to_ascii_lowercase())),
+        Some(Some(topics)) => topic.is_some_and(|t| topics.contains(t)),
     }
+}
+
+/// Route in input order. Keep a single payload until a member needs its
+/// contiguous slice. The last recipient takes ownership, earlier ones copy
+/// only the logs they share. Member commits stay sequential.
+fn route(logs: Vec<RpcLog>, filters: &[&Filter]) -> impl Iterator<Item = Vec<RpcLog>> + use<> {
+    let mut routes = vec![Vec::new(); filters.len()];
+    let mut remaining = Vec::with_capacity(logs.len());
+    for log in logs {
+        let address = normalized(&log.address);
+        let topic = log.topics.first().map(|t| normalized(t));
+        let mut count = 0usize;
+        for (filter, indices) in filters.iter().zip(&mut routes) {
+            if takes(filter, &address, topic.as_deref()) {
+                indices.push(remaining.len());
+                count += 1;
+            }
+        }
+        if count != 0 {
+            remaining.push((Some(log), count));
+        }
+    }
+    routes.into_iter().map(move |indices| {
+        indices
+            .into_iter()
+            .map(|i| {
+                let (payload, count) = &mut remaining[i];
+                *count -= 1;
+                if *count == 0 {
+                    payload.take().expect("last recipient")
+                } else {
+                    payload.as_ref().expect("shared payload").clone()
+                }
+            })
+            .collect()
+    })
 }
 
 /// One read for all of `filters`: every address once, with the union of the
@@ -523,7 +565,7 @@ pub async fn walk_together(
         async move { chain_walk::safe_head(source_ref, net, &mut probe).await }
     })
     .await;
-    let (head, safe, finalized) = match heads {
+    let (head, safe, mut finalized) = match heads {
         Ok(h) => h,
         Err(e) => {
             for w in walking {
@@ -647,49 +689,33 @@ pub async fn walk_together(
         if walking.is_empty() {
             break;
         }
+        walking.sort_by_key(|w| w.member.slot);
         let filters: Vec<&Filter> = walking
             .iter()
             .map(|w| w.filter.as_ref().expect("set above"))
             .collect();
         let groups = union(&filters);
-        // The shared read, bracketed as a walk alone brackets it: the header
-        // at `to` before and after the logs, their times, the header at the
-        // window's actual end and the one at the checkpoint every member
-        // extends (they walk from the same one each window).
         let extends = walking[0].expected.clone();
-        let read = async {
-            let before = match finalized.as_ref().filter(|f| f.number == to) {
-                Some(f) => f.clone(),
-                None => source.header(to).await?.value,
-            };
-            let window = source
-                .window(next, to, &groups, &mut chunk)
-                .await
-                .with_context(|| format!("eth_getLogs [{next}, {to}]"))?;
-            let times = source
-                .block_times(&window.logs)
-                .await
-                .context("block times")?
-                .value;
-            let reached = if window.reached == to {
-                None
-            } else {
-                Some(source.header(window.reached).await?.value)
-            };
-            let predecessor = source.header(casts::to_u64(extends.0)?).await?.value;
-            let after = source.header(to).await?.value;
-            anyhow::ensure!(before == after, "chain changed while fetching window");
-            let header = reached.unwrap_or(after);
-            let reached_at = casts::to_i64(window.reached)?;
-            Ok::<_, anyhow::Error>((window, times, header, predecessor, reached_at))
-        }
+        let read = chain_walk::read_window(
+            &source,
+            next,
+            to,
+            &groups,
+            &mut chunk,
+            &mut finalized,
+            Some((extends.0, &extends.1)),
+        )
         .await;
-        let (window, times, header, predecessor, reached_at): (
-            _,
-            HashMap<i64, i64>,
-            BlockHeader,
-            BlockHeader,
-            i64,
+        let read = read.and_then(|r| Ok((casts::to_i64(r.window.reached)?, r)));
+        let (
+            reached_at,
+            chain_walk::VerifiedWindow {
+                window,
+                times,
+                header,
+                diverged,
+                ..
+            },
         ) = match read {
             Ok(r) => r,
             Err(e) => {
@@ -700,11 +726,11 @@ pub async fn walk_together(
                 return ends;
             }
         };
-        if predecessor.hash != extends.1 {
+        if diverged {
             // A stable bracket that finds the checkpoint on another branch:
             // evidence about every member's cursor. Nothing is committed;
             // each withdraws its publication and recovers in a pass alone.
-            tracing::warn!(block = extends.0, stored = %extends.1, chain = %predecessor.hash, "marketplace chain index: the checkpoint a shared walk extends is on another branch; its members recover alone");
+            tracing::warn!(block = extends.0, stored = %extends.1, "marketplace chain index: the checkpoint a shared walk extends is on another branch; its members recover alone");
             let withdrawn = futures::future::join_all(walking.into_iter().map(|w| async move {
                 let at = (w.expected.0, Some(w.expected.1.as_str()));
                 let done = timed(deadline, chain_walk::withdraw(pool, &w.owner, at)).await;
@@ -735,16 +761,9 @@ pub async fn walk_together(
             times: &times,
         });
         // Each member's share, committed in the fixed order.
-        walking.sort_by_key(|w| w.member.slot);
+        let shares = route(window.logs, &filters);
         let mut committed = Vec::new();
-        for mut w in walking {
-            let filter = w.filter.as_ref().expect("set above");
-            let owned: Vec<RpcLog> = window
-                .logs
-                .iter()
-                .filter(|l| takes(filter, l))
-                .cloned()
-                .collect();
+        for (mut w, owned) in walking.into_iter().zip(shares) {
             let ix = w.member.index.clone();
             let expected = (w.expected.0, Some(w.expected.1.as_str()));
             let written = timed(deadline, async {
@@ -892,27 +911,50 @@ mod tests {
         seen.dedup();
         assert_eq!(seen.len(), total, "{shared:?}");
         // What the shared read returns, as the endpoint answers it.
-        let read: Vec<&RpcLog> = logs.iter().filter(|l| reference(&shared, l)).collect();
-        for (groups, filter) in [(&first, &f1), (&second, &f2)] {
-            let split: Vec<u64> = read
-                .iter()
-                .filter(|l| takes(filter, l))
-                .map(|l| u64::from_str_radix(l.block_number.trim_start_matches("0x"), 16).unwrap())
-                .collect();
-            let alone: Vec<u64> = logs
-                .iter()
-                .filter(|l| reference(groups, l))
-                .map(|l| u64::from_str_radix(l.block_number.trim_start_matches("0x"), 16).unwrap())
-                .collect();
-            assert_eq!(split, alone, "{groups:?}");
+        let read: Vec<_> = logs
+            .iter()
+            .filter(|l| reference(&shared, l))
+            .cloned()
+            .collect();
+        let mut shares = route(read, &[&f1, &f2]);
+        for groups in [&first, &second] {
+            let split = shares.next().unwrap();
+            let key = |l: &RpcLog| (l.block_number.clone(), l.address.clone(), l.topics.clone());
+            assert_eq!(
+                split.iter().map(key).collect::<Vec<_>>(),
+                logs.iter()
+                    .filter(|l| reference(groups, l))
+                    .map(key)
+                    .collect::<Vec<_>>(),
+                "{groups:?}"
+            );
         }
+        assert!(shares.next().is_none());
+    }
+
+    #[test]
+    fn each_routed_log_moves_to_its_last_recipient() {
+        let only_a = filter_of(&[group(&["0xaa"], json!([["0xt1"]]))]).unwrap();
+        let both = filter_of(&[group(&["0xaa", "0xbb"], json!([]))]).unwrap();
+        let input = vec![
+            log("0xAA", "0xT1", 1),
+            log("0xcc", "0xt1", 2), // No recipient, between two routed payloads.
+            log("0xbb", "0xt2", 3),
+        ];
+        let pointers = [input[0].address.as_ptr(), input[2].address.as_ptr()];
+        let mut shares = route(input, &[&only_a, &only_a, &both]);
+        for _ in 0..2 {
+            let copy = shares.next().unwrap();
+            assert_eq!(copy.len(), 1);
+            assert_eq!(copy[0].address, "0xAA");
+            assert_ne!(copy[0].address.as_ptr(), pointers[0]);
+        }
+        let last = shares.next().unwrap();
         assert_eq!(
-            read.iter()
-                .filter(|l| takes(&f1, l) && takes(&f2, l))
-                .count(),
-            2,
-            "the logs both take (b for t2, c for t3) go to both"
+            last.iter().map(|l| l.address.as_ptr()).collect::<Vec<_>>(),
+            pointers
         );
+        assert!(shares.next().is_none());
     }
 
     #[test]
@@ -930,8 +972,11 @@ mod tests {
             topics: vec![],
             ..log("0xaa", "-", 1)
         };
-        assert!(takes(&any, &bare));
+        assert!(takes(&any, &bare.address, None));
         let first = filter_of(&[group(&["0xaa"], json!([["0xt1"]]))]).unwrap();
-        assert!(!takes(&first, &bare), "a first topic is required");
+        assert!(
+            !takes(&first, &bare.address, None),
+            "a first topic is required"
+        );
     }
 }

@@ -341,6 +341,31 @@ describe('DateRangeDropdown', () => {
     expect(cancel).not.toHaveBeenCalled()
   })
 
+  it('should close without cancelling on a press outside it, as Escape does', async () => {
+    await user.click(document.body)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it('should close when the focus leaves it, and leave the focus where it went', async () => {
+    const after = document.createElement('button')
+    after.textContent = 'After'
+    document.body.append(after)
+    try {
+      act(() => after.focus())
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(after).toHaveFocus()
+      expect(cancel).not.toHaveBeenCalled()
+    } finally {
+      after.remove()
+    }
+  })
+
+  it('should stay open while the focus moves inside it', async () => {
+    await user.tab()
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement)
+  })
+
   it('should give the focus back to the trigger on Cancel', async () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

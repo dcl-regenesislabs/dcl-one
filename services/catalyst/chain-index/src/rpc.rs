@@ -369,9 +369,15 @@ impl<'a> Rpc<'a> {
                 "address": address,
                 "topics": topics,
             }]);
-            let v = self.call("eth_getLogs", params).await?;
-            if let Some(result) = v.get("result").filter(|r| !r.is_null()) {
-                let logs: Vec<RpcLog> = serde_json::from_value(result.clone())
+            let mut v = self.call("eth_getLogs", params).await?;
+            // The body is owned: move the result out instead of copying it (a body may
+            // reach `RPC_BODY_CAP`). A null result is dropped and read as no result.
+            if let Some(result) = v
+                .as_object_mut()
+                .and_then(|m| m.remove("result"))
+                .filter(|r| !r.is_null())
+            {
+                let logs: Vec<RpcLog> = serde_json::from_value(result)
                     .map_err(|e| RpcError::Rpc(format!("cannot read logs: {e}")))?;
                 return Ok((logs, upper, requests));
             }

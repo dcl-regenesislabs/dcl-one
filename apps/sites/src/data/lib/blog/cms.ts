@@ -195,6 +195,20 @@ export function createBlogCms(base: string) {
     };
   };
 
+  // Categories are memoized: a category created after the last read is not in them yet. An entry naming one
+  // forgets them once a minute at most, so it resolves against a fresh list.
+  const resolveFresh = async (entry: CmsEntry) => {
+    const categoryId = linkId(entry.fields?.category);
+    if (categoryId && Date.now() - categoriesRefreshedAt >= CATEGORY_REFRESH_MS) {
+      const known = (await categoriesMemo(base)).some((c) => c.id === categoryId);
+      if (!known) {
+        categoriesRefreshedAt = Date.now();
+        categoriesMemo.forget(base);
+      }
+    }
+    return resolve(entry);
+  };
+
   const listPage = ttlMemo({
     ttlMs: MEMO_TTL_MS,
     staleMs: LIST_STALE_MS,
@@ -263,23 +277,15 @@ export function createBlogCms(base: string) {
     async post(slug: string): Promise<{ post: BlogCmsPost; assets: Map<string, BlogImage | null>; categoryKnown: boolean } | null> {
       const entry = await postEntry(slug);
       if (!entry) return null;
-      const categoryId = linkId(entry.fields?.category);
-      // Categories are memoized: a category created after the last read is not in them yet.
-      if (categoryId && Date.now() - categoriesRefreshedAt >= CATEGORY_REFRESH_MS) {
-        const known = (await categoriesMemo(base)).some((c) => c.id === categoryId);
-        if (!known) {
-          categoriesRefreshedAt = Date.now();
-          categoriesMemo.forget(base);
-        }
-      }
-      return resolve(entry);
+      return resolveFresh(entry);
     },
 
     /**
      * An entry read elsewhere (the CMS preview API's draft) resolved as `post` resolves one: its
-     * category, author and pictures from this CMS's published lookups. Null without a slug or title.
+     * category, author and pictures from this CMS's published lookups, with the same category reload. Null
+     * without a slug or title.
      */
-    resolve,
+    resolve: resolveFresh,
   };
 }
 

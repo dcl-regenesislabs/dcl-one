@@ -11,6 +11,7 @@ import {
   DateCalendarDay,
   DatePresetItem,
   DateRangeDropdown,
+  formatDateRange,
   DateRangePicker,
   DateRangePickerMobile,
   DateRangeTrigger,
@@ -333,13 +334,23 @@ function DateRangeDemo() {
 
 function StartingDayDemo() {
   const [value, setValue] = useState('2026-10-26')
+  // As Sites' All Events names it: the trigger is an icon on phones, so its name carries the chosen day.
   return (
     <DateRangeDropdown
       selection="day"
       value={value}
       today="2026-10-26"
       todayLabel="Today"
-      triggerLabel={value}
+      min="2026-10-26"
+      max="2027-10-26"
+      locale="en-US"
+      triggerLabel={`Starting day, ${formatDateRange({ start: value, end: value }, 'en-US')}`}
+      labels={{
+        previousMonth: 'Previous month',
+        nextMonth: 'Next month',
+        keyboardHint:
+          'Arrow keys move between days, Home and End to the start and end of the week, Page Up and Page Down between months.'
+      }}
       onSelect={setValue}
     />
   )

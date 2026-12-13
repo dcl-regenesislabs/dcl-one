@@ -139,8 +139,9 @@
    and the dots page). `controls`: the NavArrows and the dots in one 32px pill, Transparencies/Black 60; its 2px
    and 10px insides are Figma's space/2 and space/10, which have no token. `reveal`: the controls' pill, with its
    arrows hidden and its fill clear, so the dots alone show (type dots) until the row is hovered or holds focus
-   (type controls). The arrows keep their room, so the dots never move; a screen with no hover always shows the
-   controls. */
+   (type controls). The arrows keep their room, so the dots never move, and stay in the Tab order, so Tab and
+   Shift+Tab from outside the row still reach them (and show them); hidden, they take no press. A screen with no
+   hover always shows the controls. */
 .carrousel {
   padding-bottom: 0;
 }
@@ -194,8 +195,8 @@
   background: transparent;
 }
 .reveal .pillArrow {
-  visibility: hidden;
   opacity: 0;
+  pointer-events: none;
 }
 .reveal:hover .pill,
 .reveal:focus-within .pill {
@@ -203,16 +204,16 @@
 }
 .reveal:hover .pillArrow,
 .reveal:focus-within .pillArrow {
-  visibility: visible;
   opacity: 1;
+  pointer-events: auto;
 }
 @media (hover: none) {
   .reveal .pill {
     background: var(--dcl-transparencies-black-60);
   }
   .reveal .pillArrow {
-    visibility: visible;
     opacity: 1;
+    pointer-events: auto;
   }
 }
 /* The controls fade in over 140ms (= HUD --dur-fast), unless less motion is asked for. */
@@ -224,7 +225,6 @@
     /* NavArrow's own hover fill keeps its 100ms. */
     transition:
       background-color 100ms ease-out,
-      opacity 140ms ease-out,
-      visibility 140ms;
+      opacity 140ms ease-out;
   }
 }

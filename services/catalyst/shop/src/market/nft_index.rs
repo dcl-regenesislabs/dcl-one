@@ -422,19 +422,19 @@ pub async fn insert_events(
                  OR (shop.nft_event.block_time = 0 AND EXCLUDED.block_time > 0))))",
         )
         .bind(net.db_name())
-        .bind(chunk.iter().map(|r| r.block_number).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.log_index).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.block_time).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.kind.to_string()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.emitter.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.contract_address.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.token_id.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.from_address.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.to_address.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.amount.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.expires_at).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.detail.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.tx_hash.clone()).collect::<Vec<_>>())
+        .bind(chain_walk::event_column(chunk, |r| r.block_number))
+        .bind(chain_walk::event_column(chunk, |r| r.log_index))
+        .bind(chain_walk::event_column(chunk, |r| r.block_time))
+        .bind(chain_walk::event_column(chunk, |r| r.kind))
+        .bind(chain_walk::event_column(chunk, |r| r.emitter.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.contract_address.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.token_id.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.from_address.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.to_address.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.amount.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.expires_at))
+        .bind(chain_walk::event_column(chunk, |r| r.detail.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.tx_hash.as_deref()))
         .execute(&mut *conn)
         .await?;
         written += r.rows_usize();
@@ -479,7 +479,10 @@ const NESTED_LOOP_TOUCHED_MAX: i64 = 1000;
 /// columns leaves the primary key only `network = $1` to seek on and filters
 /// the network's whole history for every pass (514 k rows and 175 ms on
 /// the deployed host for a pass touching four keys); the arms seek `(network,
-/// block_number)` and `(network, contract_address)` respectively.
+/// block_number)` and `(network, contract_address)` respectively. A stored
+/// row the fold would leave as it is gets no update (`IS DISTINCT FROM` over
+/// every column of the SET list), so a rebuild rewrites only the rows whose
+/// result changed and fires no row trigger nor transition table for the rest.
 const FOLD_NFT_SQL: &str = "
 WITH touched AS (
     SELECT contract_address, token_id FROM shop.nft_event
@@ -537,11 +540,17 @@ ON CONFLICT (network, contract_address, token_id) DO UPDATE SET
     wearable_id = EXCLUDED.wearable_id, ens_subdomain = EXCLUDED.ens_subdomain,
     minted_block = EXCLUDED.minted_block, minted_at = EXCLUDED.minted_at,
     transferred_block = EXCLUDED.transferred_block, transferred_log = EXCLUDED.transferred_log,
-    transferred_at = EXCLUDED.transferred_at, sold_at = EXCLUDED.sold_at";
+    transferred_at = EXCLUDED.transferred_at, sold_at = EXCLUDED.sold_at
+-- Keep both comparison tuples in the same order as every column in SET.
+WHERE (nft.owner, nft.item_id, nft.issued_id, nft.wearable_id, nft.ens_subdomain, nft.minted_block, nft.minted_at,
+       nft.transferred_block, nft.transferred_log, nft.transferred_at, nft.sold_at)
+    IS DISTINCT FROM (EXCLUDED.owner, EXCLUDED.item_id, EXCLUDED.issued_id, EXCLUDED.wearable_id, EXCLUDED.ens_subdomain,
+       EXCLUDED.minted_block, EXCLUDED.minted_at, EXCLUDED.transferred_block, EXCLUDED.transferred_log,
+       EXCLUDED.transferred_at, EXCLUDED.sold_at)";
 
 /// The legacy order fold: the latest order event per touched token decides
 /// the status; the order it names supplies the listing's price, expiry and
-/// creation time.
+/// creation time. An unchanged row is not updated, as in [`FOLD_NFT_SQL`].
 const FOLD_ORDER_SQL: &str = "
 WITH touched AS (
     SELECT DISTINCT contract_address, token_id FROM shop.nft_event
@@ -573,7 +582,14 @@ ON CONFLICT (network, contract_address, token_id) DO UPDATE SET
     order_id = EXCLUDED.order_id, marketplace_address = EXCLUDED.marketplace_address, status = EXCLUDED.status,
     seller = EXCLUDED.seller, buyer = EXCLUDED.buyer, price = EXCLUDED.price, expires_at = EXCLUDED.expires_at,
     created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at,
-    updated_block = EXCLUDED.updated_block, updated_log = EXCLUDED.updated_log";
+    updated_block = EXCLUDED.updated_block, updated_log = EXCLUDED.updated_log
+-- Keep both comparison tuples in the same order as every column in SET.
+WHERE (nft_order.order_id, nft_order.marketplace_address, nft_order.status, nft_order.seller, nft_order.buyer,
+       nft_order.price, nft_order.expires_at, nft_order.created_at, nft_order.updated_at, nft_order.updated_block,
+       nft_order.updated_log)
+    IS DISTINCT FROM (EXCLUDED.order_id, EXCLUDED.marketplace_address, EXCLUDED.status, EXCLUDED.seller, EXCLUDED.buyer,
+       EXCLUDED.price, EXCLUDED.expires_at, EXCLUDED.created_at, EXCLUDED.updated_at, EXCLUDED.updated_block,
+       EXCLUDED.updated_log)";
 
 /// Predicate on one `shop.nft_contract` row with a backfill still outstanding.
 pub(super) const BACKFILL_PENDING_SQL: &str = "backfill_from_block IS NOT NULL AND COALESCE(backfilled_to_block, backfill_from_block - 1) < walked_from_block - 1";
@@ -595,6 +611,8 @@ async fn withdraw_publication(conn: &mut PgConnection, net: ChainNet) -> sqlx::R
     Ok(())
 }
 
+/// The rows each fold inserted or changed; a row it already held as folded
+/// is not counted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FoldCounts {
     pub nfts: u64,
@@ -733,7 +751,8 @@ FROM w ORDER BY w.contract_address, w.token_id, w.block_number DESC, w.log_index
 
 /// The latest parcel Update or valid estate document per touched token, parsed in Rust (the CSV
 /// has quoting SQL would re-implement badly) and upserted, with its log's time and the block that
-/// time is for (`updated_time`, `updated_time_block`).
+/// time is for (`updated_time`, `updated_time_block`). A row already holding
+/// those values is not updated.
 async fn fold_land_data(conn: &mut PgConnection, since: i64) -> anyhow::Result<u64> {
     fold_registry_data(conn, since, None).await
 }
@@ -796,12 +815,17 @@ async fn fold_registry_data(
     let mut written = 0;
     for start in (0..cols.0.len()).step_by(1_000) {
         let end = (start + 1_000).min(cols.0.len());
+        // Keep both comparison tuples in the same order as every column in SET.
         written += sqlx::query(
             "INSERT INTO shop.land_data (token_address, token_id, name, description, updated_block, updated_log, updated_time, updated_time_block) \
              SELECT a, t::numeric, n, d, b, l, bt, b FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::int[], $7::bigint[]) AS u(a, t, n, d, b, l, bt) \
              ON CONFLICT (token_address, token_id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, \
                  updated_block = EXCLUDED.updated_block, updated_log = EXCLUDED.updated_log, \
-                 updated_time = EXCLUDED.updated_time, updated_time_block = EXCLUDED.updated_time_block",
+                 updated_time = EXCLUDED.updated_time, updated_time_block = EXCLUDED.updated_time_block \
+             WHERE (land_data.name, land_data.description, land_data.updated_block, land_data.updated_log, \
+                    land_data.updated_time, land_data.updated_time_block) \
+                 IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.description, EXCLUDED.updated_block, EXCLUDED.updated_log, \
+                    EXCLUDED.updated_time, EXCLUDED.updated_time_block)",
         )
         .bind(&cols.0[start..end])
         .bind(&cols.1[start..end])

@@ -378,6 +378,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
               jumpIn={jumpIn}
               reminder={detail.data.live ? undefined : reminders.get(detail.data.id)}
               profiles={profiles}
+              desktopDetailClose="cover"
               onClose={close}
             />
           ) : null}
@@ -432,7 +433,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
         controls={mine.active ? undefined : (
           <EventsDatePicker
             today={today}
-            value={days[0].key}
+            value={days[0]?.key ?? today}
             onSelect={(date) => setParams((prev) => withStartDate(prev, date, today), { preventScrollReset: true })}
           />
         )}
@@ -471,6 +472,7 @@ function PlaceDetail({
       users={place.user_count ?? undefined}
       jumpIn={jumpIn(target)}
       shareUrl={placeShareUrl(origin, target)}
+      desktopDetailClose="cover"
       onClose={onClose}
     />
   );

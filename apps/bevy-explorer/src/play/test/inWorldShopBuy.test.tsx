@@ -452,8 +452,8 @@ describe('buying in the in-world Shop', () => {
     const props = renderShop()
     await screen.findByRole('status', { name: 'Credits balance: 700' })
     const onBackpack = vi.fn()
-    const own: SceneShell = { request: (async () => ({ v: 1, operation: 'op-hud', buyer: BUYER, state: 'reviewing', items: [] })) as unknown as SceneShell['request'], listen: () => () => {} }
-    expect(await openItemPurchase({ contract: CONTRACT, itemId: '1' }, 'pointer', onBackpack, own)).toBe('opened')
+    const own: SceneShell = { request: (async () => ({ v: 1, operation: 'op-hud', buyer: BUYER, state: 'reviewing', items: [{ contract: CONTRACT, itemId: '1', quantity: 1 }] })) as unknown as SceneShell['request'], listen: () => () => {} }
+    expect(await openItemPurchase({ contract: CONTRACT, itemId: '1' }, 'pointer', onBackpack, undefined, own)).toBe('opened')
     emit({ operation: 'op-hud', state: 'succeeded', txHash: '0xabc', next: 'backpack' })
     expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
   })

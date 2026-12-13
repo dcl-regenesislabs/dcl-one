@@ -707,9 +707,10 @@ applies the gates. Expectations:
 
 ## Passport-opened Shop
 
-The passport's BUY or VIEW (an equipped item's, a creation's) opens the in-world Shop on that item
+The passport's VIEW (an equipped item's, a creation's) opens the in-world Shop on that item
 (`session.shop.openItem`, offered only where the host has the in-world Shop and the scene editor does not hold the
-HUD). Expectations:
+HUD); its BUY opens the purchase dialog over the passport (`session.shop.buyItem`), and the Shop on the item only
+where that dialog won't open. Expectations:
 
 - **BUY or VIEW by sale state.** An item on primary sale wears the ON SALE ribbon and its lifted card shows its
   Credits price (when it has one), BUY and a square link to its web page; any other listed item shows VIEW. A
@@ -721,16 +722,29 @@ HUD). Expectations:
   is a new ask) and is cleared when the Shop closes. `openItem` opens the Shop outright (`showShop`), never as a toggle.
 - **The passport goes first.** Unsaved profile edits ask "Discard changes?" before the Shop opens; Keep editing opens
   nothing.
+- **BUY buys over the passport**, which stays until the purchase's Go to backpack (asked first with unsaved edits,
+  as the Shop is), and the Backpack opens. Another purchase holding the dialog opens nothing. An earlier purchase
+  holding the item (alone, or as one of a cart's lines) and still settling opens nothing new: the shell shows its
+  dialog again over the passport, and the passport follows the operation the shell answered with, so its Go to
+  backpack goes where BUY's would, while the Shop's page, if mounted, still lets go of what the cart bought. A
+  checkout of several parts says Go to backpack on its last part only: the passport hears it when the item is in that
+  part, and otherwise the Shop's page takes it if mounted (with only the passport, the dialog just closes). The host refusing the purchase opens the Shop on the item, as VIEW does,
+  unless the passport closed or another popup opened over it while the shell answered. A purchase started again from
+  the dialog (TRY AGAIN, a changed price) is followed on to its Go to backpack; one cancelled or failed, or a passport
+  closed, is no longer followed, and its Go to backpack, if any, is the Shop's.
 - **Only Polygon collection items** (`inWorldShopItem`: a collections-v2 urn with a 20-byte contract) open in the
   in-world Shop; any other listed item's BUY or VIEW is its web link.
-- **The Shop takes it while rendering**, on its home, reads the urn's own catalogue row
-  (`fetchCatalogItemByUrn`), and opens its panel tried on: an emote at once, a wearable once the look is known, or
-  without the try-on after `ASKED_LOOK_WAIT_MS`. An item it cannot find says so in a toast. The player's own choice
-  (a pick, a try-on, an outfit, a section, a typed search) or closing the Shop drops an ask not opened yet.
+- **The Shop takes it while rendering**, on its catalogue (Wearables, or Emotes for an emote), reads the urn's own
+  catalogue row (`fetchCatalogItemByUrn`), and opens its panel tried on: an emote at once, a wearable once the look is
+  known, or without the try-on after `ASKED_LOOK_WAIT_MS`. An item it cannot find says so in a toast. The player's own
+  choice (a pick, a try-on, an outfit, a section, a typed search) or closing the Shop drops an ask not opened yet.
 - Tests: `library/ui/apps/hud/test/hosted/shopRequest.test.tsx` (the session contract);
-  `library/ui/apps/hud/test/hosted/passport.container.test.tsx` (the discard confirm); `profile.passport` and
-  `profile.passportCreations` (the tiles' action); `apps/bevy-explorer/src/play/test/inWorldShop.test.tsx` ("opened
-  on an item").
+  `library/ui/apps/hud/test/hosted/passport.container.test.tsx` (the discard confirm, BUY over the passport and its
+  fallback); `profile.passport` and `profile.passportCreations` (the tiles' action);
+  `apps/bevy-explorer/src/play/test/inWorldShop.test.tsx` ("opened on an item");
+  `apps/bevy-explorer/src/play/test/scenePurchase.test.ts` (what BUY opens and follows);
+  `apps/bevy-explorer/src/play/test/inWorldShopCart.test.tsx` (a cart purchase BUY showed again, with the Shop
+  mounted).
 
 ## Preview texture optimization
 

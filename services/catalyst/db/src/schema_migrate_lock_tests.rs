@@ -2216,4 +2216,5 @@ const MAIN_STEP_LOCKS: &str = r#"
 0133 index ops.blob_handoff_pins_expires_at_idx
 0134 -
 0135 shop.land_data ACCESS EXCLUSIVE
+0136 -
 "#;

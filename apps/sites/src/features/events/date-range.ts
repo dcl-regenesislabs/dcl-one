@@ -40,6 +40,11 @@ function selectedDate(params: URLSearchParams, min: string, max: string): string
   return date && date >= min && date <= max ? date : null;
 }
 
+/**
+ * The viewer's starting day: from their today to a year ahead. `calendarBound` accepts a wider window on purpose
+ * (from UTC's yesterday, the earliest today of any zone), so the server's read also covers a viewer west of UTC
+ * whose today is still UTC's yesterday; on the UTC server such a date reads as the default view until hydration.
+ */
 export function readStartDate(params: URLSearchParams, today: string): string | null {
   return selectedDate(params, today, addDays(today, MAX_DAY_OFFSET));
 }
@@ -97,7 +102,6 @@ export function rangeUpperBound(range: DateRange): string {
   return `${addDays(range.end, 2)}T00:00:00.000Z`;
 }
 
-/** A selection replaces a legacy range and pager position, preserving unrelated query parameters. */
 /** A pager step in date mode: like a selection, but it stays on the dated read even when it lands on today. */
 export function withPagedDate(params: URLSearchParams, date: string, today: string): URLSearchParams {
   const out = withStartDate(params, date, today);
@@ -105,6 +109,7 @@ export function withPagedDate(params: URLSearchParams, date: string, today: stri
   return out;
 }
 
+/** A selection replaces a legacy range and pager position, preserving unrelated query parameters. */
 export function withStartDate(params: URLSearchParams, date: string, today: string): URLSearchParams {
   const out = new URLSearchParams(params);
   out.delete(FROM_PARAM);

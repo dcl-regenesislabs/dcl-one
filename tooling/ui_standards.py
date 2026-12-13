@@ -329,13 +329,15 @@ CONTROL_SURFACES = ('apps/sites/', 'library/ui/apps/sites/', 'library/ui/apps/sh
 IN_WORLD_SHOP = ('library/ui/apps/shop/ui/', 'library/ui/apps/shop/InWorldShop.tsx', 'library/ui/apps/shop/ShopItems.tsx')
 SHARED_CONTROLS = {'Button', 'JumpInCTA', 'ButtonDownload', 'ButtonSplit'}
 # Paint longhands only: border width and radius, background size or position and outline offset are dimensions a
-# consumer may set. The custom properties are the ones Button paints from.
+# consumer may set. The custom properties are the ones the controls paint from: Button's, ButtonDownload's and
+# ButtonSplit's own, and the colour token families they read.
 PAINT = re.compile(r'(?:-[a-z]+-)?(?:background(?:-(?:color|image))?|'
                    r'border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:color|style))?|'
                    r'border-image(?:-[\w-]+)?|box-shadow|text-shadow|outline(?:-(?:color|style))?|color|opacity|'
                    r'(?:backdrop-)?filter|fill|stroke|all|'
                    r'--(?:button-(?:background|border|color|hover|pressed)|'
-                   r'dcl-(?:bg|border|brand|feedback|neutrals|icon|text)-[\w-]+))', re.I)
+                   r'download-(?:background|hover|pressed)|split-(?:fill|hover|pressed)|frame-ring|'
+                   r'dcl-(?:bg|border|brand|feedback|neutrals|icon|text|transparencies|primary|action|system)-[\w-]+))', re.I)
 # Matches a class on the control itself with optional state classes, pseudo-classes and attributes, and a
 # pseudo-element. Combinators, including a space before a descendant's :hover, are deliberately outside this check.
 CONTROL_SELECTOR = re.compile(r'\.(?P<name>[\w-]+)(?:\.[\w-]+|:(?!:)[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|\[[^\]]+\])*'
@@ -414,6 +416,30 @@ def normalize_selector(selector):
     return ''.join(out).strip()
 
 
+def split_selectors(text):
+    """A selector list split on its top-level commas: none inside parentheses, brackets or quotes, and none escaped."""
+    parts, depth, quote, start = [], 0, None, 0
+    escaped = False
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == '\\':
+            escaped = True
+        elif quote:
+            quote = None if char == quote else quote
+        elif char in '"\'':
+            quote = char
+        elif char in '([':
+            depth += 1
+        elif char in ')]':
+            depth = max(0, depth - 1)
+        elif char == ',' and depth == 0:
+            parts.append(text[start:index].strip())
+            start = index + 1
+    parts.append(text[start:].strip())
+    return parts
+
+
 def control_paint(css, name):
     """Direct selectors and nested & states. Only declarations applying to the control itself count."""
     # Keep strings intact so braces, commas or semicolons in generated content don't start a rule.
@@ -433,7 +459,7 @@ def control_paint(css, name):
             if text.startswith('@'):
                 stack.append(parents)
                 continue
-            selectors = [s.strip() for s in re.split(r',(?![^()]*\))', text)]
+            selectors = split_selectors(text)
             stack.append(tuple((s.replace('&', parent) if '&' in s else f'{parent} {s}').strip()
                                for s in selectors for parent in parents))
             continue

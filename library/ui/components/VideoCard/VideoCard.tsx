@@ -69,6 +69,12 @@ export function VideoCard({
   const hasPlayed = useRef(false)
   // True while the clip plays as a hover preview the viewer has not taken over (click, sound or seek).
   const preview = useRef(false)
+  const [previewing, setPreviewingState] = useState(false)
+  const setPreview = useCallback((on: boolean) => {
+    preview.current = on
+    setPreviewingState(on)
+  }, [])
+  const controlsBar = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<Playback>('default')
   const [muted, setMuted] = useState(true)
   const [duration, setDuration] = useState(0)
@@ -76,7 +82,7 @@ export function VideoCard({
   const active = state === 'playing' || state === 'loading'
 
   const stop = useCallback(() => {
-    preview.current = false
+    setPreview(false)
     ++playRequest.current
     wanted.current = false
     hasPlayed.current = false
@@ -89,7 +95,7 @@ export function VideoCard({
     setMuted(true)
     setState('default')
     setPosition(0)
-  }, [])
+  }, [setPreview])
 
   useEffect(() => {
     if (!enabled) stop()
@@ -162,7 +168,7 @@ export function VideoCard({
     if (!media || !enabled) return
     if (preview.current) {
       // A press on a hover preview takes it over: it keeps playing, now with sound.
-      preview.current = false
+      setPreview(false)
       media.muted = false
       setMuted(false)
       return
@@ -182,13 +188,13 @@ export function VideoCard({
   const startPreview = () => {
     if (!hoverPreview || !enabled || wanted.current || state !== 'default') return
     if (typeof window.matchMedia !== 'function' || !window.matchMedia(HOVER_PREVIEW).matches) return
-    preview.current = true
+    setPreview(true)
     void play(false)
   }
-  const endPreview = (card: Element) => {
-    // A control holding the keyboard focus keeps the preview, so the focus does not fall to the page.
-    if (preview.current && !card.matches(':focus-within')) {
-      preview.current = false
+  const endPreview = () => {
+    // A control of the bar holding the keyboard focus keeps the preview: stopping unmounts the bar, and the focus
+    // would fall to the page. The surface and the creator link stay mounted, so they do not keep it.
+    if (preview.current && !controlsBar.current?.contains(document.activeElement)) {
       stop()
     }
   }
@@ -196,7 +202,7 @@ export function VideoCard({
   const toggleMute = () => {
     const media = video.current
     if (!media) return
-    preview.current = false
+    setPreview(false)
     media.muted = !media.muted
     setMuted(media.muted)
   }
@@ -204,7 +210,7 @@ export function VideoCard({
   const seek = (time: number) => {
     const media = video.current
     if (!media || !duration || !Number.isFinite(time)) return
-    preview.current = false
+    setPreview(false)
     media.currentTime = time
     setPosition(time)
   }
@@ -223,11 +229,11 @@ export function VideoCard({
         if (event.pointerType === 'mouse' && event.buttons === 0) startPreview()
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType === 'mouse') endPreview(event.currentTarget)
+        if (event.pointerType === 'mouse') endPreview()
       }}
     >
       <div className={styles.media}>
-        <img className={styles.poster} src={item.image} alt="" loading="lazy" width={680} height={383} />
+        <img className={styles.poster} data-video-card-poster="" src={item.image} alt="" loading="lazy" width={680} height={383} />
         <video
           ref={video}
           className={styles.video}
@@ -259,9 +265,10 @@ export function VideoCard({
           type="button"
           className={styles.surface}
           data-carousel-swipe=""
-          aria-pressed={active}
+          // A hover preview is not the viewer's playback: a press takes it over with sound, so it reads as Play.
+          aria-pressed={active && !previewing}
           aria-busy={state === 'loading' || undefined}
-          aria-label={`${active ? labels.pause : labels.play}: ${item.creator.name}`}
+          aria-label={`${active && !previewing ? labels.pause : labels.play}: ${item.creator.name}`}
           onClick={toggle}
         >
           {state === 'loading' ? (
@@ -279,7 +286,7 @@ export function VideoCard({
           </span>
         )}
         {controls && (
-          <div className={styles.controls}>
+          <div ref={controlsBar} className={styles.controls}>
             {/* The surface above is the clip's button; this mark only shows its state. */}
             <span className={styles.icon} aria-hidden="true">
               {state === 'paused' ? <EditorPlay size={24} /> : <EditorPause size={24} />}

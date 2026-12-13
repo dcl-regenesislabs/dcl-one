@@ -35,6 +35,15 @@
     --alert-ink: var(--dcl-feedback-success);
   }
 
+  /* With a button at its end, the icon and the message centre against the button. */
+  .root[data-control] {
+    align-items: center;
+  }
+
+  .control {
+    flex: none;
+  }
+
   .icon {
     flex: none;
     width: 20px;

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Modal } from '../../components/Modal/Modal'
 import '../../foundations/foundations.css'
@@ -10,19 +11,64 @@ const layout = kind === 'page' ? 'scene' : (kind as 'message' | 'detail' | 'scen
 const cover = <div data-cover style={{ aspectRatio: '880 / 449', background: '#333' }} />
 
 document.body.style.margin = '0'
-
-createRoot(document.getElementById('root')!).render(
-  <main style={{ minHeight: '200vh' }}>
-    <p>Page</p>
-    <Modal
-      layout={layout}
-      pageContent={kind === 'page'}
-      title="Genesis Plaza"
-      description={layout === 'message' ? 'You will return to Genesis Plaza.' : undefined}
-      image={layout === 'message' ? undefined : cover}
-      onClose={() => {}}
-    >
-      <div data-body style={{ height: tall ? 1200 : 120 }} />
-    </Modal>
-  </main>
+window.__focusTrace = []
+window.__focusAtShow = []
+document.addEventListener(
+  'focusin',
+  (event) => {
+    const target = event.target
+    window.__focusTrace.push(
+      target instanceof HTMLElement
+        ? target.getAttribute('aria-label') || target.tagName.toLowerCase()
+        : 'unknown'
+    )
+  },
+  true
 )
+const nativeShowModal = HTMLDialogElement.prototype.showModal
+HTMLDialogElement.prototype.showModal = function () {
+  nativeShowModal.call(this)
+  const target = document.activeElement
+  window.__focusAtShow.push(
+    target instanceof HTMLElement
+      ? target.getAttribute('aria-label') || target.tagName.toLowerCase()
+      : 'unknown'
+  )
+}
+
+declare global {
+  interface Window {
+    __focusTrace: string[]
+    __focusAtShow: string[]
+  }
+}
+
+function ModalFixture() {
+  const [open, setOpen] = useState(!query.has('trigger'))
+  return (
+    <main style={{ minHeight: '200vh' }}>
+      {query.has('trigger') ? (
+        <button type="button" onClick={() => setOpen(true)}>
+          Open detail
+        </button>
+      ) : (
+        <p>Page</p>
+      )}
+      {open ? (
+        <Modal
+          layout={layout}
+          pageContent={kind === 'page'}
+          title="Genesis Plaza"
+          description={layout === 'message' ? 'You will return to Genesis Plaza.' : undefined}
+          image={layout === 'message' ? undefined : cover}
+          desktopDetailClose={query.has('cover-close') ? 'cover' : undefined}
+          onClose={() => setOpen(false)}
+        >
+          <div data-body style={{ height: tall ? 1200 : 120 }} />
+        </Modal>
+      ) : null}
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<ModalFixture />)

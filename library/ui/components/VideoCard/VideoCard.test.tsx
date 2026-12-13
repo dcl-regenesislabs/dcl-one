@@ -68,6 +68,13 @@ describe('VideoCard', () => {
     })
   })
 
+  describe('when a page-coherence script looks for the poster', () => {
+    it('should mark it with a stable attribute', () => {
+      const { container } = render(<VideoCard item={item} labels={labels} as="div" />)
+      expect(container.querySelector('img[data-video-card-poster]')).not.toBeNull()
+    })
+  })
+
   describe('when the creator has a line of info', () => {
     it('should show it in the footer, and leave it out when there is none', () => {
       const { rerender } = render(<VideoCard item={{ ...item, info: 'Creator info' }} labels={labels} as="div" />)
@@ -131,9 +138,13 @@ describe('VideoCard', () => {
       const { container } = render(<VideoCard item={item} labels={labels} as="div" />)
       const card = container.querySelector('[data-state]')!
       await act(async () => fireEvent.pointerEnter(card, { pointerType: 'mouse' }))
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause: A' })))
+      // The preview is not the viewer's playback: its surface reads as Play, unpressed.
+      const surface = screen.getByRole('button', { name: 'Play: A' })
+      expect(surface.getAttribute('aria-pressed')).toBe('false')
+      await act(async () => fireEvent.click(surface))
       expect(card.getAttribute('data-state')).toBe('playing')
       expect(container.querySelector('video')!.muted).toBe(false)
+      expect(screen.getByRole('button', { name: 'Pause: A' }).getAttribute('aria-pressed')).toBe('true')
       act(() => {
         fireEvent.pointerLeave(card, { pointerType: 'mouse' })
       })
@@ -151,6 +162,19 @@ describe('VideoCard', () => {
       })
       expect(card.getAttribute('data-state')).toBe('playing')
       expect(document.activeElement).toBe(sound)
+    })
+
+    it('should end the preview when the mouse leaves with the focus on the creator link, which stays mounted', async () => {
+      const { container } = render(
+        <VideoCard item={{ ...item, creator: { name: 'A', href: '/profile/a' } }} labels={labels} as="div" />
+      )
+      const card = container.querySelector('[data-state]')!
+      await act(async () => fireEvent.pointerEnter(card, { pointerType: 'mouse' }))
+      screen.getByRole('link', { name: 'A' }).focus()
+      act(() => {
+        fireEvent.pointerLeave(card, { pointerType: 'mouse' })
+      })
+      expect(card.getAttribute('data-state')).toBe('default')
     })
 
     it('should not play when the mouse arrives with a button held, as at the end of a carousel drag', async () => {

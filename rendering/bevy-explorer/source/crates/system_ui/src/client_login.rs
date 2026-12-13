@@ -420,6 +420,7 @@ fn debug(mut cmd: ConsoleCommand<ClientLoginDebug>, state: Res<ClientLoginDelive
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};

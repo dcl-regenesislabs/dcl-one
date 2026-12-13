@@ -17,6 +17,7 @@ use platform::IntoClientRequest;
 use wallet::{signed_login::signed_login, SignedLoginMeta, Wallet};
 
 #[test]
+#[allow(clippy::disallowed_methods)]
 fn test_tls() {
     let _ = reqwest::blocking::get("https://www.google.com/").unwrap();
 }

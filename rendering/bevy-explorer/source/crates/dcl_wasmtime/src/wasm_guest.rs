@@ -19,7 +19,10 @@ use std::{
 };
 
 use bevy::log::{debug, error, info, warn};
-use common::structs::{GlobalCrdtStateUpdate, SceneJsFile};
+use common::{
+    structs::{GlobalCrdtStateUpdate, SceneJsFile},
+    sync::MutexExt,
+};
 use dcl_js::{
     begin_tick, end_start,
     engine::{crdt_send_to_renderer, op_crdt_recv_from_renderer},
@@ -1333,8 +1336,7 @@ pub(crate) fn scene_thread(start: SceneStart, outside: Outside) {
     let storage = storage.unwrap_or_else(|| crate::local_storage::of_scene(&storage_root));
     let kill_flag = KillFlag::default();
     KILL_FLAGS
-        .lock()
-        .unwrap()
+        .lock_ignore_poison()
         .insert(scene_id, kill_flag.clone());
 
     let state = Rc::new(RefCell::new(GuestState::default()));

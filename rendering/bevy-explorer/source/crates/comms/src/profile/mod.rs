@@ -2434,6 +2434,7 @@ fn process_profile(
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[allow(clippy::disallowed_methods)]
 mod deploy_tests {
     use std::io::{Read, Write};
 

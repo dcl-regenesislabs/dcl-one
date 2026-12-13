@@ -77,15 +77,15 @@ fn localize_crdt_message(
     // Rebuild the message with the new payload
     let entity_id: dcl_component::SceneEntityId = {
         let mut r = DclReader::new(&data[8..12]);
-        r.read().unwrap()
+        r.read().unwrap() // not a std lock
     };
     let component_id: dcl_component::SceneComponentId = {
         let mut r = DclReader::new(&data[12..16]);
-        r.read().unwrap()
+        r.read().unwrap() // not a std lock
     };
     let timestamp: dcl_component::SceneCrdtTimestamp = {
         let mut r = DclReader::new(&data[16..20]);
-        r.read().unwrap()
+        r.read().unwrap() // not a std lock
     };
 
     put_component(&entity_id, &component_id, &timestamp, Some(&new_payload))

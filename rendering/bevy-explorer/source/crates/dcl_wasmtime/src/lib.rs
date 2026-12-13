@@ -15,7 +15,10 @@ use std::{
 };
 
 use bevy::{log::error, platform::collections::HashMap};
-use common::structs::{GlobalCrdtStateUpdate, SceneJsFile};
+use common::{
+    structs::{GlobalCrdtStateUpdate, SceneJsFile},
+    sync::MutexExt,
+};
 use dcl_js::KillFlag;
 use dcl_types::{
     interface::{crdt_context::CrdtContext, CrdtComponentInterfaces, CrdtStore},
@@ -37,7 +40,7 @@ pub(crate) static KILL_FLAGS: Lazy<Mutex<HashMap<SceneId, KillFlag>>> = Lazy::ne
 /// running guest is interrupted to check its flag. No-op if the scene thread has already
 /// exited.
 pub fn terminate_scene(scene_id: SceneId) {
-    if let Some(kill_flag) = KILL_FLAGS.lock().unwrap().get(&scene_id) {
+    if let Some(kill_flag) = KILL_FLAGS.lock_ignore_poison().get(&scene_id) {
         bevy::log::warn!("[{scene_id:?}] scene thread still running after kill; force-terminating");
         kill_flag.kill();
     }
@@ -105,7 +108,7 @@ pub fn spawn_scene(
                 error!("[{id:?}] caught scene thread panic: {e:?}");
             }
 
-            KILL_FLAGS.lock().unwrap().remove(&id);
+            KILL_FLAGS.lock_ignore_poison().remove(&id);
         })?;
 
     Ok((main_sx, thread))

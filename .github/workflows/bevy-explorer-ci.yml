@@ -10,6 +10,7 @@
       - tooling/dev-regressions*
       - tooling/bevy-ci.py
       - tooling/bevy-dead-code-check.py
+      - tooling/bevy-lock-unwrap-check.py
       - tooling/ci_paths.py
       - tooling/bevy-mtimes.py
       - tooling/bevy-workspace-lints.py
@@ -104,6 +105,11 @@ jobs:
             -p 'test_run_unittest_parallel.py'
       - name: Reject suppressed dead code
         run: python3 tooling/bevy-dead-code-check.py
+      - name: Reject std locks taken with unwrap on added lines
+        env:
+          # A pull request compares its merge commit with the first parent; a push with the commit before it.
+          BASE_SHA: ${{ github.event.before }}
+        run: python3 tooling/bevy-lock-unwrap-check.py
       - name: Check the avatar preview boot contract
         run: node --experimental-vm-modules --test rendering/avatar-preview/tools/preview-*.test.mjs
       - name: Check the CI status comment scripts

@@ -553,6 +553,7 @@ pub(crate) fn finish_credentials(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 

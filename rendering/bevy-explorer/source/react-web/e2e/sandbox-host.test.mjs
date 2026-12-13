@@ -63,40 +63,36 @@ test('a sandbox retries on worker takeover and reports unresolved policy failure
   assert.deepEqual(failures, ['policy missing'])
 })
 
-test('scene shutdown releases tracked IDs in either message order', async t => {
-  t.mock.method(console, 'debug', () => {})
+test('a late kill for an exited scene does not arm shutdown on the next use of its ID', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const shutdowns = []
   let reply
   globalThis.Worker = class {
-    postMessage({ payload }) {
+    postMessage({ type, payload }) {
+      if (type === 'SHUTDOWN') {
+        shutdowns.push(this)
+        return
+      }
       reply = (type, sceneId) => this.onmessage({ data: { type, sceneId, killToken: payload.killToken } })
       queueMicrotask(() => reply('INIT_COMPLETE'))
     }
   }
+  const host = createSandboxHost({ compiledModule: {}, sharedMemory: {}, onWorkerCrash: error => assert.fail(error) })
+  await host.spawn()
+  reply('SCENE_READY', 42n)
+  reply('SHUTDOWN_COMPLETE', 42n)
+  host.terminate(42n)
 
-  // Observe the host's private sets only during construction. No diagnostic API in production.
-  const sets = []
-  const NativeSet = globalThis.Set
-  let host
-  try {
-    globalThis.Set = class extends NativeSet {
-      constructor(...args) {
-        super(...args)
-        sets.push(this)
-      }
-    }
-    host = createSandboxHost({ compiledModule: {}, sharedMemory: {}, onWorkerCrash: error => assert.fail(error) })
-  } finally {
-    globalThis.Set = NativeSet
-  }
+  // Reusing the ID makes any stale pending kill observable at the host boundary.
+  await host.spawn()
+  reply('SCENE_READY', 42n)
+  t.mock.timers.tick(5000)
+  assert.equal(shutdowns.length, 0)
 
-  for (let id = 1n; id <= 100n; id++) {
-    await host.spawn()
-    if (id % 3n === 0n) host.terminate(id)
-    reply('SCENE_READY', id)
-    if (id % 3n === 1n) host.terminate(id)
-    reply('SHUTDOWN_COMPLETE', id)
-    if (id % 3n === 2n) host.terminate(id)
-  }
-  assert.ok(sets.length > 0)
-  assert.equal(sets.flatMap(set => [...set]).filter(value => typeof value === 'bigint').length, 0)
+  // A real kill before readiness must still escalate if the worker stays alive.
+  host.terminate(43n)
+  await host.spawn()
+  reply('SCENE_READY', 43n)
+  t.mock.timers.tick(5000)
+  assert.equal(shutdowns.length, 1)
 })

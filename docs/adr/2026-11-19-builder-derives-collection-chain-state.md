@@ -1,6 +1,6 @@
 # ADR: The builder derives a collection's chain state
 
-- Status: Accepted
+- Status: Accepted; amended by [The builder reads chain state from the node's collections index](2026-12-13-builder-chain-state-from-the-collections-index.md)
 - Date: 2026-11-19
 
 ## Context

@@ -737,6 +737,10 @@ def runtime_env(config, refuse_exposed_relayer=True):
         })
     if config['profile'] == 'testnet':
         env.update(testnet_env(config, refuse_exposed_relayer))
+    if config.get('collections_index') and config['profile'] in ('mirror', 'testnet'):
+        # The builder then reads Polygon chain changes within seconds, as under the mirror posture, instead of
+        # from the collections mirror's 5-minute passes. Opt-in: the first walk takes hours.
+        env.update(MARKETPLACE_COLLECTIONS_INDEX_ENABLED='true', MARKETPLACE_COLLECTIONS_INDEX_OWNS='matic')
     return env
 
 

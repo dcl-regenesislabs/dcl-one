@@ -1118,6 +1118,15 @@ class DevTest(unittest.TestCase):
         self.assertTrue(testnet['RPC_ENDPOINT_POLYGON'].startswith('https://rpc.decentraland.org/amoy'))
         self.assertTrue(mirror['RPC_ENDPOINT_POLYGON'].startswith('https://rpc.decentraland.org/polygon'))
 
+    def test_the_collections_index_owns_polygon_only_when_the_stack_asks_for_it(self):
+        for profile in ('mirror', 'testnet'):
+            self.assertNotIn('MARKETPLACE_COLLECTIONS_INDEX_OWNS', dev.runtime_env({**self.config, 'profile': profile}))
+            env = dev.runtime_env({**self.config, 'profile': profile, 'collections_index': True})
+            self.assertEqual(env['MARKETPLACE_COLLECTIONS_INDEX_ENABLED'], 'true')
+            self.assertEqual(env['MARKETPLACE_COLLECTIONS_INDEX_OWNS'], 'matic')
+        offline = dev.runtime_env({**self.config, 'profile': 'offline', 'collections_index': True})
+        self.assertNotIn('MARKETPLACE_COLLECTIONS_INDEX_OWNS', offline)
+
     def test_the_base_wearables_are_read_once_from_the_node_after_listing_them_at_the_sync_peer(self):
         requests = []
 

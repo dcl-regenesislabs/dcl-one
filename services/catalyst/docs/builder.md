@@ -90,6 +90,12 @@ roles from the shop's Polygon collections copy on the same node, reads the
 curation committee from the shop's committee index on that node, and lists
 the curation queue from that copy and the collections index's curations.
 
+- Which source serves the Polygon catalogue sets how soon the builder sees
+  a chain change: the collections index (`MARKETPLACE_COLLECTIONS_INDEX_OWNS`
+  names `matic`, the `mirror` posture's default) within seconds of the
+  block, the collections mirror up to 15 minutes later plus the subgraph's
+  lag. A node that serves the builder hands `matic` to the index
+  ([ADR](../../../docs/adr/2026-12-13-builder-chain-state-from-the-collections-index.md)).
 - `MARKETPLACE_MIRRORS_ENABLED` with `MATIC_COLLECTIONS_SUBGRAPH_URL`: the
   collections mirror. Until its first complete pass, listings and bodies
   answer 503; once a pass is more than 30 minutes old, saves, deletes, a

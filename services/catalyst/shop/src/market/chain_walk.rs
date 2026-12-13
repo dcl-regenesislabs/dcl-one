@@ -3081,6 +3081,7 @@ async fn walk(
         settings,
         owner,
         Close {
+            batch: None,
             fold_since: cur.fold_through,
             remaining,
             safe_head,
@@ -3121,7 +3122,11 @@ async fn diverged(
     Ok(out)
 }
 
+mod post_fold;
+pub(super) use post_fold::Batch as PostFoldBatch;
+
 pub struct Close {
+    pub(super) batch: Option<std::sync::Arc<PostFoldBatch>>,
     pub fold_since: Option<i64>,
     pub remaining: usize,
     /// The safe head the pass walked toward, read before its windows. The
@@ -3206,14 +3211,21 @@ pub(crate) async fn close(
     // The heads are read only once the fold is recorded; on Polygon the two
     // reads go out together. A failed read ends the pass here, publishing
     // and withdrawing nothing.
-    let (latest, read_safe, _) = read_heads(
-        source,
-        net,
-        out,
-        "eth_blockNumber after the fold",
-        "Polygon finalized head after fold",
-    )
-    .await?;
+    let load = async {
+        let (latest, safe, _) = read_heads(
+            source,
+            net,
+            out,
+            "eth_blockNumber after the fold",
+            "Polygon finalized head after fold",
+        )
+        .await?;
+        Ok((latest, safe))
+    };
+    let (latest, read_safe) = match close.batch {
+        Some(batch) => batch.read(load).await?,
+        None => load.await?,
+    };
     let latest_safe = read_safe.max(close.safe_head);
     let held_short = stop.is_some_and(|s| s < latest_safe);
     let indexed = u64::try_from(out.indexed_to).ok();

@@ -844,7 +844,30 @@ async fn settle(
             for &j in &members {
                 slots[j].phase = Phase::Idle;
             }
-            for (j, end) in ends {
+            // Companions use one network and endpoint. Only closes of
+            // this walk may share a fresh post-fold read.
+            let mut count = 0;
+            let mut idle = true;
+            for (_, end) in &ends {
+                if let MemberEnd::Walked {
+                    close: Some(_),
+                    out,
+                    ..
+                } = end
+                {
+                    count += 1;
+                    idle &= out.blocks() == 0 && !out.rebuilt && out.reorg_rewound_to.is_none();
+                }
+            }
+            let batch = (count > 1)
+                .then(|| Arc::new(chain_walk::PostFoldBatch::new(if idle { count } else { 0 })));
+            for (j, mut end) in ends {
+                if let MemberEnd::Walked {
+                    close: Some(close), ..
+                } = &mut end
+                {
+                    close.batch = batch.clone();
+                }
                 settle_member(
                     ctx, supervisor, cfgs, slots, j, end, tasks, running, leases, stopping,
                 );

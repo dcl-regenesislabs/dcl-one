@@ -805,6 +805,7 @@ pub async fn walk_together(
             w.member.slot,
             MemberEnd::Walked {
                 close: reached.then_some(chain_walk::Close {
+                    batch: None,
                     fold_since: w.fold_since,
                     remaining: w.budget.remaining,
                     safe_head: safe,

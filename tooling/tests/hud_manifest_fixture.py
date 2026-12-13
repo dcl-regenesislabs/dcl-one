@@ -20,7 +20,7 @@ CONTROLS = tuple(WEB + name for name in ('package.json', 'pnpm-lock.yaml', 'tsco
                                        'scripts/shared-inputs.mjs')) + ('library/ui/package.json', 'library/ui/foundations/typography/font-source.json')
 
 
-def seal(root, shared=SHARED):
+def seal(root, shared=SHARED, edges=()):
     root = Path(root)
     for name in CONTROLS:
         path = root / name
@@ -39,7 +39,9 @@ def seal(root, shared=SHARED):
     directories = [{'path': directory, 'entries': _contract.physical_namespace(SimpleNamespace(root=root), directory)}
                    for directory in _contract.resolution_directory_paths(row['path'] for row in rows)]
     target.write_text(json.dumps({'schema': 2, 'controls': controls, 'roots': roots, 'files': rows,
-                                 'edges': [], 'resolutionDirectories': directories}, sort_keys=True) + '\n')
+                                 'edges': sorted(({'from': a, 'to': b, 'kind': kind} for a, b, kind in edges),
+                                                    key=lambda edge: (edge['from'], edge['to'], edge['kind'])),
+                                 'resolutionDirectories': directories}, sort_keys=True) + '\n')
 
 
 def corpus_files(root):

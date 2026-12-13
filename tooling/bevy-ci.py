@@ -34,6 +34,11 @@ GATEWAY_HUD_INPUTS = (PLAY_HOST + 'lib/baseDomain.ts',
 _ARTIFACT = importlib.util.spec_from_file_location('play_artifact', Path(__file__).with_name('play-artifact.py'))
 _artifact = importlib.util.module_from_spec(_ARTIFACT)
 _ARTIFACT.loader.exec_module(_artifact)
+# Website pages under the shared UI. The HUD reaches them only through the entry's re-export, so a
+# change to them alone, with its rows in the HUD manifest, starts no Explorer lane.
+SITE_PAGES = 'library/ui/apps/sites/'
+SITE_ENTRY_EDGE = ('library/ui/index.ts', SITE_PAGES + 'index.ts')
+IMPORT_EDGE_KINDS = ('runtime', 'dynamic', 'css', 'composes')
 # The flake's tool packages (bevy-tools: protoc, taplo and wasm-pack for the Linux lanes; bevy-ffmpeg
 # for the macOS Test Suite) and the action that delivers them; Windows, headless packaging and
 # scenes run install-protoc.py instead.
@@ -349,15 +354,40 @@ def changed_inputs(base, head, inputs):
     return set(module.non_documentation(filter(None, changed))) | set(removed)
 
 
+def manifest_hashes(manifest):
+    return {row['path']: row['sha256'] for group in ('controls', 'files') for row in manifest[group]}
+
+
+def site_pages_imported(manifest):
+    """Whether a HUD module imports a website page other than through the shared entry's re-export."""
+    return any(edge['to'].startswith(SITE_PAGES) and not edge['from'].startswith(SITE_PAGES)
+               and (edge['from'], edge['to']) != SITE_ENTRY_EDGE
+               and edge['kind'].rsplit(':', 1)[-1] in IMPORT_EDGE_KINDS
+               for edge in manifest['edges'])
+
+
+def without_site_pages(manifest):
+    """The HUD manifest without the website pages' files, edges and directory listings."""
+    site = lambda name: (name + '/').startswith(SITE_PAGES)
+    return {'controls': manifest['controls'], 'roots': manifest['roots'],
+            'files': [row for row in manifest['files'] if not site(row['path'])],
+            'edges': [edge for edge in manifest['edges'] if not site(edge['from']) and not site(edge['to'])],
+            'resolutionDirectories': [entry for entry in manifest['resolutionDirectories'] if not site(entry['path'])]}
+
+
 def select(base, head):
     ensure_commit(base)
     ensure_commit(head)
-    shared = _artifact.shared_inputs.input_hashes(ROOT, head)
+    head_manifest = _artifact.shared_inputs.read_manifest(ROOT, head)
+    shared = manifest_hashes(head_manifest)
     bootstrap = False
     try:
-        previous = _artifact.shared_inputs.input_hashes(ROOT, base)
+        base_manifest = _artifact.shared_inputs.read_manifest(ROOT, base)
+        previous = manifest_hashes(base_manifest)
     except _artifact.shared_inputs.ManifestError:
-        previous, bootstrap = {}, True
+        base_manifest, previous, bootstrap = None, {}, True
+    site_pages_apart = (base_manifest is not None and not site_pages_imported(head_manifest)
+                        and not site_pages_imported(base_manifest))
     shared_paths = set(shared) | set(previous)
     paths = changed_inputs(base, head, (*INPUTS, *(':(literal)' + path for path in sorted(shared_paths | set(HARNESS_WEB_READS)))))
     selected = dict.fromkeys((*LANES, 'native-matrix', 'scenes', 'relay-wake', 'movement-scene'), False)
@@ -365,7 +395,12 @@ def select(base, head):
     if bootstrap:
         selected['web'] = True
     for path in paths:
-        if path == SCENES_WORKFLOW:
+        if site_pages_apart and (path.startswith(SITE_PAGES) or (
+                path == _artifact.shared_inputs.MANIFEST
+                and without_site_pages(base_manifest) == without_site_pages(head_manifest))):
+            # The site's own checks cover its pages; the HUD only carries them through the entry.
+            affected = ()
+        elif path == SCENES_WORKFLOW:
             affected = ('scenes',)
         elif path in ('.github/workflows/bevy-explorer-headless.yml',
                       '.github/workflows/bevy-explorer-headless-build.yml', 'tooling/ci-publication.py'):

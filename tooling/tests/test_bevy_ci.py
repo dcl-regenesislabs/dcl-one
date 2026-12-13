@@ -830,6 +830,47 @@ class SelectionTest(unittest.TestCase):
         self.git('commit', '-qm', 'fixture', '--allow-empty')
         return self.git('rev-parse', 'HEAD')
 
+    SITE_GRAPH = ('library/ui/index.ts', 'library/ui/components/Tag/Tag.tsx', 'library/ui/apps/hud/Hud.tsx',
+                  'library/ui/apps/sites/index.ts', 'library/ui/apps/sites/legal/Page.tsx')
+    SITE_EDGES = (('library/ui/apps/hud/Hud.tsx', 'library/ui/index.ts', 'production:runtime'),
+                  ('library/ui/index.ts', 'library/ui/components/Tag/Tag.tsx', 'production:runtime'),
+                  ('library/ui/index.ts', 'library/ui/apps/sites/index.ts', 'production:runtime'),
+                  ('library/ui/apps/sites/index.ts', 'library/ui/apps/sites/legal/Page.tsx', 'production:runtime'),
+                  ('rendering/bevy-explorer/source/react-web/tsconfig.json', 'library/ui/apps/sites/legal/Page.tsx', 'type'))
+
+    def site_graph(self, edges):
+        for name in self.SITE_GRAPH:
+            self.write(name, 'export {}\n')
+        seal(self.root, self.SITE_GRAPH, edges)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'site graph')
+        before = self.git('rev-parse', 'HEAD')
+        return before
+
+    def change(self, name, edges):
+        self.write(name, 'export const changed = 1\n')
+        seal(self.root, self.SITE_GRAPH, edges)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'change')
+        return self.git('rev-parse', 'HEAD')
+
+    def test_website_pages_the_hud_reaches_only_through_the_entry_start_no_lane(self):
+        before = self.site_graph(self.SITE_EDGES)
+        result = ci.select(before, self.change('library/ui/apps/sites/legal/Page.tsx', self.SITE_EDGES))
+        self.assertFalse(any(result[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
+        self.assertFalse(result['benchmark'])
+
+    def test_a_shared_component_beside_the_website_pages_still_selects_web(self):
+        before = self.site_graph(self.SITE_EDGES)
+        result = ci.select(before, self.change('library/ui/components/Tag/Tag.tsx', self.SITE_EDGES))
+        self.assertTrue(result['web'])
+
+    def test_a_website_page_the_hud_imports_directly_selects_web(self):
+        edges = (*self.SITE_EDGES, ('library/ui/apps/hud/Hud.tsx', 'library/ui/apps/sites/legal/Page.tsx', 'production:runtime'))
+        before = self.site_graph(edges)
+        result = ci.select(before, self.change('library/ui/apps/sites/legal/Page.tsx', edges))
+        self.assertTrue(result['web'])
+
     def test_reader_changes_select_web_but_test_only_changes_do_not_build(self):
         for name in ('tooling/hud_shared_inputs.py', 'tooling/tests/test_hud_shared_inputs.py',
                      'tooling/tests/hud_manifest_fixture.py', 'tooling/tests/hud_manifest_invalid_cases.json', 'tooling/tests/check_hud_manifest_nix.py'):

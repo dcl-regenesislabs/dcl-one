@@ -47,7 +47,7 @@ use super::{KIND_ADD_LAND, KIND_REMOVE_LAND, KIND_TRANSFER, LandAuthzState, Sett
 use crate::jobs::JobContext;
 
 use crate::chain_index::rpc::{BlockHeader, HEADER_BATCH, RpcLog, hex_to_i64};
-use crate::chain_index::rpc::{Rpc, RpcError};
+use crate::chain_index::rpc::{Rpc, RpcCost, RpcError};
 use crate::shared::casts::{RowCount, len_i64, saturating_i64};
 
 /// A block height as its `bigint` column, saturated. Heights read from the
@@ -1855,6 +1855,15 @@ pub struct PassOutcome {
     pub reorg_rewound_to: Option<i64>,
 }
 
+fn land_rpc_cost(network: &str, phase: &'static str) -> RpcCost {
+    let label = match network {
+        crate::NETWORK_MAINNET => crate::NETWORK_MAINNET,
+        crate::NETWORK_SEPOLIA => crate::NETWORK_SEPOLIA,
+        _ => "other",
+    };
+    RpcCost::new("land_authz", label, phase)
+}
+
 /// Indexes `[from, to]` with at most `max(request_budget, 2)` RPC requests, each
 /// answered range committed with its cursor advance; returns where it
 /// stopped and whether it ran out of budget (or was cancelled) first.
@@ -2349,7 +2358,8 @@ async fn run_pass_to_publication(
             .context("cursor row after the replay rewind")?;
         tracing::warn!(network = %settings.network, from, "land-authz: replay started; LAND rights are unavailable until it is folded at head. Unset LAND_AUTHZ_REPLAY_FROM_BLOCK once it has published: while it is set, every restart replays again");
     }
-    let rpc = Rpc::at(&state.http, rpc_url);
+    let cost = land_rpc_cost(&settings.network, "walk");
+    let rpc = Rpc::at(&state.http, rpc_url).with_cost(&cost);
     if let Some(to) = check_cursor_block(state, &rpc, row.last_block)
         .await
         .context("checking the cursor block's hash")?
@@ -2493,7 +2503,8 @@ pub(crate) async fn run_pass_with_budget(
         .rpc_url
         .as_deref()
         .context("ETH_RPC_URL is unset")?;
-    let rpc = Rpc::at(&state.http, rpc_url);
+    let cost = land_rpc_cost(&settings.network, "repair");
+    let rpc = Rpc::at(&state.http, rpc_url).with_cost(&cost);
     // Publish ordinary ownership before potentially slow historical repair.
     // A cancelled/timed-out repair retains committed chunks and leaves its
     // collaborator gate false until a subsequent pass observes an empty set.

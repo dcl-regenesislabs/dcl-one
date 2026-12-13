@@ -27,7 +27,47 @@ const REFUSALS: dcl_metrics::CounterFamily<1> = dcl_metrics::CounterFamily::new(
     Some(dcl_metrics::Unit::Count),
     &["reason"],
 );
-pub const FAMILIES: &[dcl_metrics::Descriptor] = &[SENDS.descriptor, REFUSALS.descriptor];
+const INDEX_SENDS: dcl_metrics::CounterFamily<3> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_rpc_sends_total",
+    "Chain RPC HTTP attempts attributed to an indexing phase, including failures and cancellations.",
+    Some(dcl_metrics::Unit::Count),
+    &["indexer", "network", "phase"],
+);
+const INDEX_REFUSALS: dcl_metrics::CounterFamily<3> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_rpc_refusals_total",
+    "Classified chain RPC refusals attributed to an indexing phase.",
+    Some(dcl_metrics::Unit::Count),
+    &["indexer", "network", "phase"],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
+    SENDS.descriptor,
+    REFUSALS.descriptor,
+    INDEX_SENDS.descriptor,
+    INDEX_REFUSALS.descriptor,
+];
+
+/// Resolve the phase's handles once, outside the send and retry loops.
+/// A shared source gets one pair for the whole group, regardless of how
+/// many projections consume a response or charge their own budgets for it.
+pub struct RpcCost {
+    sends: dcl_metrics::Counter,
+    refusals: dcl_metrics::Counter,
+}
+
+impl RpcCost {
+    /// Supply only fixed projection, network and phase names.
+    pub fn new(indexer: &'static str, network: &'static str, phase: &'static str) -> Self {
+        let labels = [indexer, network, phase];
+        Self {
+            sends: INDEX_SENDS.handle(labels),
+            refusals: INDEX_REFUSALS.handle(labels),
+        }
+    }
+
+    pub fn group(network: &'static str) -> Self {
+        Self::new("shared", network, "group")
+    }
+}
 
 /// One supervisor's holds on its configured endpoints. No request sleeps
 /// here. The supervisor delays new passes while current reads finish.
@@ -226,6 +266,7 @@ pub struct Rpc<'a> {
     also: Option<&'a std::sync::atomic::AtomicUsize>,
     strict_status: bool,
     cooldowns: Option<&'a Cooldowns>,
+    cost: Option<&'a RpcCost>,
 }
 
 impl<'a> Rpc<'a> {
@@ -239,6 +280,7 @@ impl<'a> Rpc<'a> {
             also: None,
             strict_status: false,
             cooldowns: None,
+            cost: None,
         }
     }
 
@@ -248,9 +290,22 @@ impl<'a> Rpc<'a> {
         self
     }
 
+    /// Charge attempts at handoff, even if the caller drops the future.
+    pub fn with_cost(mut self, cost: &'a RpcCost) -> Self {
+        self.cost = Some(cost);
+        self
+    }
+
+    fn record_refusal(&self, reason: &'static str) {
+        REFUSALS.handle([reason]).increment(1);
+        if let Some(cost) = self.cost {
+            cost.refusals.increment(1);
+        }
+    }
+
     fn refuse(&self, failure: EndpointFailure) {
         let (reason, seconds) = failure.policy();
-        REFUSALS.handle([reason]).increment(1);
+        self.record_refusal(reason);
         if let Some(holds) = self.cooldowns {
             holds.hold(self.url, Duration::from_secs(seconds));
         }
@@ -300,6 +355,9 @@ impl<'a> Rpc<'a> {
             _ => "other",
         };
         SENDS.handle([method]).increment(1);
+        if let Some(cost) = self.cost {
+            cost.sends.increment(1);
+        }
         for sent in [self.sent, self.also].into_iter().flatten() {
             sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
@@ -325,7 +383,7 @@ impl<'a> Rpc<'a> {
             // A wide log range can time out at the gateway or hit the
             // client timeout or body cap. Leave other walks runnable.
             HttpError::Transport(_) | HttpError::Status(504 | 524) if method == "eth_getLogs" => {
-                REFUSALS.handle(["log_transport"]).increment(1);
+                self.record_refusal("log_transport");
             }
             HttpError::Status(500..=599) | HttpError::Transport(_) => {
                 self.refuse(EndpointFailure::Unavailable)
@@ -598,7 +656,7 @@ impl<'a> Rpc<'a> {
             let Ok(mut answer) =
                 tokio::time::timeout_at(deadline, self.call("eth_getLogs", params)).await
             else {
-                REFUSALS.handle(["log_transport"]).increment(1);
+                self.record_refusal("log_transport");
                 break;
             };
             // The body is owned: move the result out instead of copying it (a body may
@@ -640,7 +698,7 @@ impl<'a> Rpc<'a> {
                         .unwrap_or("no result and no error")
                         .to_string();
                     if is_address_limit(&message) {
-                        REFUSALS.handle(["address"]).increment(1);
+                        self.record_refusal("address");
                         return Err(RpcError::Rpc(message));
                     }
                     let lower = message.to_ascii_lowercase();
@@ -655,9 +713,7 @@ impl<'a> Rpc<'a> {
                         || lower.contains("too many results")
                         || lower.contains("query returned more")
                         || lower.contains("response size");
-                    REFUSALS
-                        .handle([if range { "range" } else { "unknown" }])
-                        .increment(1);
+                    self.record_refusal(if range { "range" } else { "unknown" });
                     if upper <= from {
                         return Err(RpcError::Rpc(message));
                     }

@@ -143,6 +143,65 @@ Shop's chain-walk supervisor defers new attempts using a failed URL, including s
 
 After three opaque refusals the reader probes a single block. If that succeeds, the reader can resume narrowing to avoid processing the entire history one block at a time. Explicit range hints retain priority. The caller's hard send budget always applies.
 
+### Shop index RPC cost dashboard
+
+`catalyst_index_rpc_sends_total{indexer,network,phase}` and
+`catalyst_index_rpc_refusals_total{indexer,network,phase}` attribute a subset
+of the chain counters above. Never add them to the chain totals. A batch
+costs one attempt, and a dropped or failed request still counts. Refusals
+follow the same classification as the chain counter. For example, a
+successful range retry can contribute two sends and one refusal.
+
+| Phase | Attribution |
+| --- | --- |
+| `group` | One count per shared walk request under `indexer="shared"`, independent of member budgets or group size |
+| `solo` | A projection's independent pass, including fallback after a failed group |
+| `close` | The projection sending a request during its close after a grouped walk |
+| `gate` | Sales and collections prerequisites |
+| `seeds` | Collections creation reads during fold |
+| `accounting` | Periodic sales accounting |
+
+LAND reports `indexer="land_authz"` with phases `walk` and `repair` and
+its registry network label. Portal HTTP requests and database work are
+outside these counters. Only the sender counts an attempt when projections
+share a response. Each Shop follower increments
+`catalyst_index_shared_heads_total{indexer,network}` once per reused head
+observation. On Polygon this observation includes the finalized height.
+
+Import the [index runtime dashboard](services/catalyst/docs/index-runtime-dashboard.json)
+in Grafana and select the deployment's Prometheus source. Use a source scoped
+to one deployment. The commit panel uses `catalyst_index_commit_seconds` from
+pool acquisition through a successful forward commit, including application
+work within the transaction. RPC counts are physical attempts. Monetary cost
+requires the provider's per-method tariff and billing data.
+
+**Hourly spend in HTTP attempts** shows which phases dominate during quiet
+hours. Filter all panels to the same deployment. Wait for two scrapes after
+a series first appears before interpreting its rate.
+
+```promql
+sum by (network, indexer, phase) (increase(catalyst_index_rpc_sends_total[1h]))
+```
+
+**Classified refusals per 100 attempts** helps locate retry pressure.
+Check the chain refusal reasons alongside this panel.
+
+```promql
+100 * sum by (network, indexer, phase) (rate(catalyst_index_rpc_refusals_total[15m]))
+/ (sum by (network, indexer, phase) (rate(catalyst_index_rpc_sends_total[15m])) > 0)
+```
+
+**Walk attempts per 1,000 committed projection blocks** compares catch-up
+runs with the same enabled projections, source and replay mix. A shared
+window contributes blocks once per projection and requests once per send.
+This ratio includes failed and idle walks. Intervals with no progress drop
+out, so check hourly attempts and publication freshness as well.
+
+```promql
+1000 * sum by (network) (rate(catalyst_index_rpc_sends_total{phase=~"solo|group|close"}[15m]))
+/ (sum by (network) (rate(catalyst_index_committed_blocks_total[15m])) > 0)
+```
+
 ## Marketplace sales indexing
 
 The index process records `catalyst_index_sales_transaction_seconds{network,outcome}` from the client's successful BEGIN until commit acknowledgement (`committed`) or the fold dropping the transaction (`abandoned`, including cancellation). Pool waits before BEGIN and server rollback after cancellation fall outside it. An unfinished transaction contributes no sample yet. Inspect `pg_stat_activity.xact_start` for work still open.

@@ -801,7 +801,12 @@ impl ChainIndex for CollectionsIndex {
         let Some(reads) = self.reads.as_ref().filter(|_| self.project) else {
             return Ok(true);
         };
-        let rpc = Rpc::at(&reads.http, &reads.url);
+        let cost = crate::chain_index::rpc::RpcCost::new(
+            INDEXER_COLLECTIONS,
+            self.net().db_name(),
+            "seeds",
+        );
+        let rpc = Rpc::at(&reads.http, &reads.url).with_cost(&cost);
         let read = read_seeds(pool, &rpc, Unread::SincePublication);
         match tokio::time::timeout(reads.timeout, read).await {
             Ok(Ok(0)) => {}

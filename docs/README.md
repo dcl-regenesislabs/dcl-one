@@ -8,12 +8,14 @@
 - [Frontend testing standards](frontend-testing.md)
 - [Database contract](../DATABASE.md)
 - [Images](../infra/containers/README.md)
+- [Catalyst indexer handbook](adr/2026-12-12-catalyst-chain-indexers.md)
 - [Worker services](../services/catalyst/docs/worker-services.md)
 - [Comms ownership and agent workflow](../services/catalyst/docs/comms/README.md)
 - [Explorer guidelines](../rendering/bevy-explorer/docs/guidelines/README.md)
 
 ## Architecture decisions
 
+- [Shared runtime for Catalyst chain indexers](adr/2026-12-13-catalyst-index-runtime.md)
 - [Shared service metrics](adr/2026-11-24-shared-service-metrics.md)
 - [Organizing library and services](adr/2026-10-19-organizing-library-services-folders.md)
 - [`comms-e2e`, a tool crate beside the Catalyst domain crates](adr/2026-11-19-comms-e2e-tool-crate.md)

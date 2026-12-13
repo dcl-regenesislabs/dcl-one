@@ -3,6 +3,10 @@
 - Status: Accepted
 - Date: 2026-12-12
 
+For the component diagram, pass sequence and migration decisions, see
+[Shared runtime for Catalyst chain indexers](2026-12-13-catalyst-index-runtime.md).
+Use this handbook to implement, test and operate a projection.
+
 ## Context
 
 Several consumers need answers from the same Ethereum or Polygon history.

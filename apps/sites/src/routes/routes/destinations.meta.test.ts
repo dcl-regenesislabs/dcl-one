@@ -16,6 +16,7 @@ import type { Event } from "@/data/lib/catalyst/places/events";
 import { eventsPageKeys, type LiveNowData } from "@/data/lib/catalyst/places/events-page";
 import type { Place } from "@/data/lib/catalyst/schema";
 
+import { canonicalHrefs } from "../lib/social-meta.test-utils";
 import { DEFAULT_SOCIAL_IMAGE } from "../lib/social-meta";
 import { meta as eventsMeta } from "./events";
 import { meta as jumpIndexMeta } from "./jump._index";
@@ -455,5 +456,19 @@ describe("places meta", () => {
       expect(title(tags)).toBe("Visit nowhere.dcl.eth in Decentraland | Decentraland");
       expect(canonical(tags)).toBe(`${BASE}/places/world/nowhere.dcl.eth`);
     });
+  });
+});
+
+describe("event links with a default event in the loader", () => {
+  it.each(["", "?utm_source=link", "?id=", "?position="])("shares the section without an explicit target (%s)", (search) => {
+    const tags = jumpEventsMeta(args({ shareEvent: event() }, "/jump/events" + search));
+    expect(values(tags, "og:title")).toEqual(["Events in Decentraland | Decentraland"]);
+    expect(canonicalHrefs(tags)).toEqual([BASE + "/jump/events"]);
+  });
+
+  it.each(["position=0,0", "world=sky.dcl.eth"])("keeps the event for %s", (selector) => {
+    const tags = jumpEventsMeta(args({ shareEvent: event() }, "/jump/events?" + selector));
+    expect(values(tags, "og:title")[0]).toContain("Sunset Rave");
+    expect(canonicalHrefs(tags)).toEqual([BASE + "/jump/events?" + selector]);
   });
 });

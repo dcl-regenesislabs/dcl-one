@@ -8,7 +8,8 @@ import { notFoundMeta } from "../lib/social-meta";
 import { loader as homeLoader, meta } from "./blog._index";
 import { loader as categoryLoader, meta as categoryMeta } from "./blog.$category";
 import { loader as postLoader, meta as postMeta } from "./blog.$category_.$post";
-import { meta as authorMeta } from "./blog.author.$author";
+import { canonicalHrefs, rootMatches } from "../lib/social-meta.test-utils";
+import { loader as authorLoader, meta as authorMeta } from "./blog.author.$author";
 import { loader as searchLoader, meta as searchMeta } from "./blog.search";
 
 type Result = { data: Record<string, unknown>; init: ResponseInit | null };
@@ -343,7 +344,7 @@ describe("blog meta", () => {
       let tags: Tags;
 
       beforeEach(() => {
-        tags = categoryMeta({ loaderData: listData({ kind: "category", title: "Platform", subtitle: "About" }) } as never);
+        tags = categoryMeta({ matches: [root], loaderData: listData({ kind: "category", title: "Platform", subtitle: "About" }) } as never);
       });
 
       it("should title and describe it after the category", () => {
@@ -356,7 +357,7 @@ describe("blog meta", () => {
 
     describe("and it has no description", () => {
       it("should use the blog's default description", () => {
-        expect(content(categoryMeta({ loaderData: listData({ kind: "category", title: "Platform", subtitle: "" }) } as never), "description")).toEqual([
+        expect(content(categoryMeta({ matches: [root], loaderData: listData({ kind: "category", title: "Platform", subtitle: "" }) } as never), "description")).toEqual([
           BLOG_DEFAULT_DESCRIPTION,
         ]);
       });
@@ -364,13 +365,13 @@ describe("blog meta", () => {
 
     describe("and it is missing", () => {
       it("should answer the not-found head", () => {
-        expect(categoryMeta({ loaderData: { state: "not-found", kind: "category" } } as never)).toEqual(notFoundMeta());
+        expect(categoryMeta({ matches: [root], loaderData: { state: "not-found", kind: "category" } } as never)).toEqual(notFoundMeta());
       });
     });
 
     describe("and the CMS is unavailable", () => {
       it("should answer the blog's default card", () => {
-        const tags = categoryMeta({ loaderData: { state: "unavailable" } } as never);
+        const tags = categoryMeta({ matches: [root], loaderData: { state: "unavailable" } } as never);
         expect(titleOf(tags)).toBe("Decentraland Blog");
         expect(content(tags, "description")).toEqual([BLOG_DEFAULT_DESCRIPTION]);
       });
@@ -382,7 +383,7 @@ describe("blog meta", () => {
       let tags: Tags;
 
       beforeEach(() => {
-        tags = authorMeta({ loaderData: listData({ kind: "author", title: "Jane", subtitle: "Writes things" }) } as never);
+        tags = authorMeta({ matches: [root], loaderData: listData({ kind: "author", title: "Jane", subtitle: "Writes things" }) } as never);
       });
 
       it("should title it as the author's posts", () => {
@@ -394,7 +395,7 @@ describe("blog meta", () => {
 
     describe("and it is missing", () => {
       it("should answer the not-found head", () => {
-        expect(authorMeta({ loaderData: { state: "not-found", kind: "author" } } as never)).toEqual(notFoundMeta());
+        expect(authorMeta({ matches: [root], loaderData: { state: "not-found", kind: "author" } } as never)).toEqual(notFoundMeta());
       });
     });
   });
@@ -404,7 +405,7 @@ describe("blog meta", () => {
       let tags: Tags;
 
       beforeEach(() => {
-        tags = searchMeta({ location: { search: "?q=%20genesis%20" } } as never);
+        tags = searchMeta({ matches: [root], loaderData: listData(), location: { search: "?q=%20genesis%20" } } as never);
       });
 
       it("should name the query", () => {
@@ -418,7 +419,7 @@ describe("blog meta", () => {
       let tags: Tags;
 
       beforeEach(() => {
-        tags = searchMeta({ location: { search: "" } } as never);
+        tags = searchMeta({ matches: [root], loaderData: listData(), location: { search: "" } } as never);
       });
 
       it("should title it as the search", () => {
@@ -577,5 +578,47 @@ describe("blog meta", () => {
         expect(jsonLdOf(tags)[0].publisher).toEqual({ "@type": "Organization", name: "Decentraland" });
       });
     });
+  });
+});
+
+describe("blog list previews", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["/blog/platform", categoryLoader, categoryMeta, { category: "platform" }, "cat-image"],
+    ["/blog/author/jane-doe", authorLoader, authorMeta, { author: "jane-doe" }, "jane-face"],
+  ] as const)("uses the list artwork and canonical for %s", async (path, load, head, params, asset) => {
+    installFakeCms();
+    const result = await call(load, path + "?utm_source=link", params);
+    const tags = head(postArgs(result.data, path));
+    expect(canonicalHrefs(tags)).toEqual([BASE + path]);
+    expect(content(tags, "og:url")).toEqual([BASE + path]);
+    expect(content(tags, "og:image")).toEqual([`https://images.example/${asset}.png`]);
+    expect(content(tags, "twitter:image")).toEqual(content(tags, "og:image"));
+  });
+
+  it("keeps a category available when its artwork fails", async () => {
+    installFakeCms(undefined, { fail: (url) => url.pathname.endsWith("/assets/cat-image") ? new Response(null, { status: 503 }) : undefined });
+    const result = await call(categoryLoader, "/blog/platform", { category: "platform" });
+    expect(result.init?.status).toBe(200);
+    expect(content(categoryMeta(postArgs(result.data, "/blog/platform")), "og:image")).toEqual([BLOG_DEFAULT_IMAGE]);
+  });
+
+  it("shares only the normalized search term", () => {
+    const tags = searchMeta({ loaderData: listData(), matches: rootMatches(BASE), location: { search: "?q=A%26B%20%2B&token=secret" } } as never);
+    expect(canonicalHrefs(tags)).toEqual([BASE + "/blog/search?q=A%26B+%2B"]);
+    expect(content(tags, "og:url")).toEqual(canonicalHrefs(tags));
+  });
+
+  it("adds no search canonical when the CMS fails", async () => {
+    installFakeCms("status");
+    const result = await call(searchLoader, "/blog/search?q=worlds");
+    expect(result.init?.status).toBe(503);
+    const tags = searchMeta({ loaderData: result.data, matches: [root], location: { search: "?q=worlds" } } as never);
+    expect(canonicalHrefs(tags)).toEqual([]);
+    expect(content(tags, "og:url")).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "@/data/lib/docs/content.server";
 import { markPublicResponse } from "@/core/lib/telemetry/session";
 import DocsPage from "@/features/docs/DocsPage";
+import { absoluteUrl, publicBase, socialMeta } from "../lib/social-meta";
 import type { Route } from "./+types/docs.$";
 
 export const middleware: Route.MiddlewareFunction[] = [
@@ -46,16 +47,20 @@ export function headers() {
   return { Vary: "Accept", "Cache-Control": "public, max-age=300" };
 }
 
-export function meta({ loaderData: view }: Route.MetaArgs) {
-  if (!view) return [{ title: "Not found | Decentraland Docs" }];
+export function meta({ loaderData: view, matches }: Route.MetaArgs) {
+  if (!view) return [{ title: "Not found | Decentraland Docs" }, { name: "robots", content: "noindex" }];
   const title = view.title === "Decentraland Docs" ? view.title : `${view.title} | Decentraland Docs`;
-  return [
-    { title },
-    ...(view.description ? [{ name: "description", content: view.description }] : []),
-    { name: "robots", content: "index,follow" },
-    { tagName: "link", rel: "icon", href: "/docs/player/images/favicon.ico" },
-    { tagName: "link", rel: "alternate", type: "text/markdown", href: view.mdUrl },
-  ];
+  return socialMeta({
+    title,
+    siteName: "Decentraland Docs",
+    description: view.description ?? undefined,
+    url: absoluteUrl(publicBase(matches), view.url),
+    extra: [
+      { name: "robots", content: "index,follow" },
+      { tagName: "link", rel: "icon", href: "/docs/player/images/favicon.ico" },
+      { tagName: "link", rel: "alternate", type: "text/markdown", href: view.mdUrl },
+    ],
+  });
 }
 
 export default function DocsRoute({ loaderData }: Route.ComponentProps) {

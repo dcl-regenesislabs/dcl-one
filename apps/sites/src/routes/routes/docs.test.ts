@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { pageSid, sessionMiddleware } from "@/core/lib/telemetry/session";
 import { writeDocsFixture } from "@/data/lib/docs/fixture.test-helper";
-import { loader, middleware } from "./docs.$";
+import { canonicalHrefs, rootMatches, tagContent } from "../lib/social-meta.test-utils";
+import { loader, meta, middleware } from "./docs.$";
 
 let dir = "";
 beforeAll(() => { dir = writeDocsFixture(); vi.stubEnv("DOCS_CONTENT_DIR", dir); });
@@ -107,5 +108,30 @@ describe("/docs and the visitor session", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe("Docs share cards", () => {
+  it("uses the resolved article and keeps the Markdown alternate", async () => {
+    const view = loader({ request: request("/docs/player/faq/"), context: new RouterContextProvider() } as never);
+    const tags = meta({ loaderData: view, matches: rootMatches("https://dcl.test") } as never);
+    expect(tagContent(tags, "og:title")).toEqual(["FAQ | Decentraland Docs"]);
+    expect(tagContent(tags, "og:url")).toEqual(["https://dcl.test/docs/player/faq/"]);
+    expect(canonicalHrefs(tags)).toEqual(tagContent(tags, "og:url"));
+    expect(tagContent(tags, "twitter:card")).toEqual(["summary_large_image"]);
+    expect(tags).toContainEqual(expect.objectContaining({ rel: "alternate", href: view.mdUrl }));
+  });
+
+  it("omits unknown descriptions and origins", () => {
+    const tags = meta({ loaderData: { title: "Help", url: "/docs/", mdUrl: "/docs/index.md" }, matches: rootMatches() } as never);
+    expect(tagContent(tags, "og:description")).toEqual([]);
+    expect(canonicalHrefs(tags)).toEqual([]);
+    expect(tagContent(tags, "og:url")).toEqual([]);
+  });
+
+  it("keeps missing documents out of the index and off cards", () => {
+    const tags = meta({ loaderData: undefined, matches: rootMatches("https://dcl.test") } as never);
+    expect(tagContent(tags, "robots")).toEqual(["noindex"]);
+    expect(tagContent(tags, "og:title")).toEqual([]);
   });
 });

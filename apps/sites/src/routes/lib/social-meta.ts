@@ -114,9 +114,9 @@ export function oneLine(text: string | null | undefined): string | undefined {
 }
 
 /** decentraland.org's shell card: the home page and every page without a card of its own. */
-export function homeMeta(base: string | undefined): MetaDescriptor[] {
+export function homeMeta(base: string | undefined, title = SITE_NAME): MetaDescriptor[] {
   return socialMeta({
-    title: SITE_NAME,
+    title,
     socialTitle: DEFAULT_SOCIAL_TITLE,
     description: DEFAULT_SOCIAL_DESCRIPTION,
     url: absoluteUrl(base, "/"),

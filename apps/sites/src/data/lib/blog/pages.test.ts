@@ -495,3 +495,37 @@ describe("unavailable", () => {
     });
   });
 });
+
+describe("optional list artwork", () => {
+  it("returns the loaded category without waiting for a stalled image", async () => {
+    vi.useFakeTimers();
+    installFakeCms(undefined, { hang: (url) => url.pathname.endsWith("/assets/cat-image") });
+    const result = loadBlogCategory(req("/blog/platform"), "platform");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toMatchObject({ status: 200, payload: { title: "Platform", shareImage: undefined } });
+  });
+
+  it("keeps shared artwork available to the remaining reader after cancellation", async () => {
+    const fetchCms = installFakeCms();
+    let notify!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { notify = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes("/assets/cat-image")) {
+        notify();
+        await gate;
+      }
+      return fetchCms(input, init);
+    });
+    const controller = new AbortController();
+    const first = loadBlogCategory(new Request("https://sites.test/blog/platform", { signal: controller.signal }), "platform");
+    await started;
+    const second = loadBlogCategory(req("/blog/platform"), "platform");
+    controller.abort();
+    release();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    expect((await list(second)).shareImage).toBe("https://images.example/cat-image.png");
+    expect(requestedUrls(fetchCms).filter((url) => new URL(url).pathname.endsWith("/assets/cat-image"))).toHaveLength(1);
+  });
+});

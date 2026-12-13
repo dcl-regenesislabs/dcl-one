@@ -10,6 +10,8 @@ import { meta as creatorHubMeta } from "./download_.creator-hub";
 import { meta as creatorHubSuccessMeta } from "./download_.creator-hub-success";
 import { meta as downloadSuccessMeta } from "./download_success";
 import { meta as helpMeta } from "./help";
+import { meta as playMeta } from "./play";
+import { meta as reelsMeta } from "./reels._index";
 import { meta as pressMeta } from "./press";
 import { meta as reportMeta } from "./report._index";
 import { meta as reportSuccessMeta } from "./report.success";
@@ -136,5 +138,22 @@ describe("when rendering the /press head", () => {
       expect(tagContent(tags, "og:url")).toEqual([]);
       expect(canonicalHrefs(tags)).toEqual([]);
     });
+  });
+});
+
+describe("public entry cards", () => {
+  it("keeps Play on a summary card without an image", () => {
+    const tags = playMeta({} as never);
+    expect(tagContent(tags, "og:type")).toEqual(["website"]);
+    expect(tagContent(tags, "twitter:card")).toEqual(["summary"]);
+    expect(tagContent(tags, "og:image")).toEqual([]);
+  });
+
+  it("shares the home card without changing the Reels document title", () => {
+    const tags = reelsMeta({ matches: rootMatches("https://dcl.test") } as never);
+    expect(tags.filter((tag) => "title" in tag)).toEqual([{ title: "Decentraland Reels" }]);
+    expect(tagContent(tags, "og:title")).toEqual(["Decentraland — Come Hang Out"]);
+    expect(tagContent(tags, "twitter:image")).toEqual([DEFAULT_SOCIAL_IMAGE]);
+    expect(canonicalHrefs(tags)).toEqual(["https://dcl.test/"]);
   });
 });

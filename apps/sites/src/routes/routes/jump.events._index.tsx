@@ -14,15 +14,19 @@ import { detectPlatform } from "@/features/download/options";
 import { jumpInFor, mobileLaunch } from "@/features/jump/mobileLaunch";
 import { cardProps, eventActionState } from "@/features/jump/view";
 
-import { EVENTS_SECTION, destinationMeta, eventCard, jumpCanonicalPath, sectionCard } from "../lib/destination-meta";
+import { EVENTS_SECTION, destinationMeta, eventCard, jumpCanonicalPath, jumpPosition, sectionCard } from "../lib/destination-meta";
 import { absoluteUrl, publicBase } from "../lib/social-meta";
 import type { Route } from "./+types/jump.events._index";
 import { parseReferrer, storeReferrer } from "@/core/lib/referrer";
 
 /** The card of the event the link opens; an unknown one redirects to the invalid page before this renders. */
 export function meta({ loaderData, location, matches }: Route.MetaArgs) {
-  const url = absoluteUrl(publicBase(matches), jumpCanonicalPath(location.pathname, new URLSearchParams(location.search), "event"));
-  return destinationMeta(loaderData ? eventCard(loaderData.shareEvent) : sectionCard(EVENTS_SECTION), { url });
+  const params = new URLSearchParams(location.search);
+  const target = readJumpTarget(params);
+  // A default spawn point can load an event even when the shared link names none.
+  const selected = (target.id && target.validId) || target.realm || jumpPosition(params);
+  const url = absoluteUrl(publicBase(matches), jumpCanonicalPath(location.pathname, params, "event"));
+  return destinationMeta(loaderData && selected ? eventCard(loaderData.shareEvent) : sectionCard(EVENTS_SECTION), { url });
 }
 
 const INVALID = "/jump/events/invalid";

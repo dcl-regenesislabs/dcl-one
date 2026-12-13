@@ -26,6 +26,9 @@ import type { StoryId } from "@/core/lib/telemetry/story-id";
 import { track } from "@/core/lib/telemetry/track";
 import type { AgentMarkdownHandle } from "@/data/lib/agent/markdown";
 import { useAuth } from "@/data/lib/auth/context";
+import { withDeadline } from "@/data/lib/request-deadline";
+import { readJumpTarget } from "@/data/lib/catalyst/jump/jump";
+import { loadJumpPlace } from "@/data/lib/catalyst/jump/place-lookup";
 import type { Destination } from "@/data/lib/catalyst/places/destinations";
 import {
   browsePlacesQuery,
@@ -48,7 +51,7 @@ import { PlaceCardActions, type ActionNotice } from "@/features/places/PlaceCard
 import { PLACES_PAGE_VIEW } from "@/features/places/page-view";
 import { useBrowsePlaces, useLiveRail, useMemberPlaces, usePlaceCreators } from "@/features/places/hooks";
 
-import { PLACES_SECTION, destinationMeta, sectionCard } from "../lib/destination-meta";
+import { PLACES_SECTION, destinationMeta, parcelCard, sectionCard, worldCard } from "../lib/destination-meta";
 import { absoluteUrl, publicBase } from "../lib/social-meta";
 import type { Route } from "./+types/places";
 
@@ -108,8 +111,9 @@ const COPY = {
   loadMore: "Load more places",
 };
 
-export function meta({ matches }: Route.MetaArgs) {
-  return destinationMeta(sectionCard(PLACES_SECTION), { url: absoluteUrl(publicBase(matches), "/places") });
+export function meta({ loaderData, matches }: Route.MetaArgs) {
+  const share = loaderData && "share" in loaderData && !loaderData.unavailable ? loaderData.share : null;
+  return destinationMeta(share?.card ?? sectionCard(PLACES_SECTION), { url: absoluteUrl(publicBase(matches), share?.path ?? "/places") });
 }
 
 export const handle = { agentMarkdown: "placesIndex" } satisfies AgentMarkdownHandle;
@@ -127,6 +131,31 @@ function readView(params: URLSearchParams): View {
 /** Search collapses Live Now; a category or a member section leaves it in place (source, 2026-10-13). */
 function showsLive(view: View): boolean {
   return view.section !== "all" || !view.search;
+}
+
+async function selectedPlace(request: Request) {
+  const input = new URL(request.url).searchParams;
+  const positions = input.getAll("position");
+  const worlds = input.getAll("world");
+  if (positions.length + worlds.length !== 1) return null;
+  const value = (positions[0] ?? worlds[0])?.trim();
+  if (!value) return null;
+  const key = worlds.length ? "world" : "position";
+  const target = readJumpTarget(new URLSearchParams({ [key]: value }));
+  if (!target.validPosition || !target.validRealm || (key === "world" && !target.realm)) return null;
+  if (target.realm && (target.realm.length > 255 || target.realm.split(".").some((label) => !label))) return null;
+  try {
+    // A share preview must not hold up a healthy catalogue during an outage.
+    const row = await withDeadline((signal) => loadJumpPlace(target, { signal }), 1000, request.signal);
+    if (!row) return null;
+    const position = target.coordinates.join(",");
+    const card = target.realm ? worldCard(target.realm, row) : parcelCard(position, row);
+    return { card, path: "/places?" + new URLSearchParams({ [key]: target.realm ?? position }) };
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    console.warn("Places share lookup failed");
+    return null;
+  }
 }
 
 /**
@@ -147,6 +176,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     () => null,
   );
   const reads = Promise.all([
+    selectedPlace(request),
     view.section === "all"
       ? client.fetchInfiniteQuery(browsePlacesQuery(view)).catch(() => {
           // A visitor who left aborted the read: that is not an outage.
@@ -159,15 +189,16 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const cancel = () => void client.cancelQueries();
   if (request.signal.aborted) cancel();
   else request.signal.addEventListener("abort", cancel, { once: true });
+  let share: Awaited<ReturnType<typeof selectedPlace>>;
   try {
-    await reads;
+    [share] = await reads;
   } finally {
     request.signal.removeEventListener("abort", cancel);
   }
   const dehydratedState = dehydrate(client);
   client.clear();
   return wrap(
-    { sid, platform: detectPlatform(request.headers.get("user-agent")), dehydratedState, unavailable, liveMinUsers: await minUsers },
+    { sid, share, platform: detectPlatform(request.headers.get("user-agent")), dehydratedState, unavailable, liveMinUsers: await minUsers },
     { status: unavailable ? 503 : 200 },
   );
 }

@@ -61,7 +61,9 @@ describe("when resolving canonical legal routes", () => {
 
     it("should point the card and the canonical link at the document's path", () => {
       const tags = headOf(result.data, "https://public.test");
-      expect(tagContent(tags, "og:image")).toEqual([DEFAULT_SOCIAL_IMAGE]);
+      const image = doc.key === "creatorFund" ? "https://public.test/assets/creator-fund-share-f40c02f7.jpg" : DEFAULT_SOCIAL_IMAGE;
+      expect(tagContent(tags, "og:image")).toEqual([image]);
+      expect(tagContent(tags, "twitter:image")).toEqual([image]);
       expect(tagContent(tags, "twitter:card")).toEqual(["summary_large_image"]);
       expect(tagContent(tags, "og:type")).toEqual(["website"]);
       expect(tagContent(tags, "og:url")).toEqual([`https://public.test/${doc.slug}`]);
@@ -72,6 +74,7 @@ describe("when resolving canonical legal routes", () => {
       it("should keep the card and drop the canonical link", () => {
         const tags = headOf(result.data);
         expect(tagContent(tags, "og:title")).toHaveLength(1);
+        expect(tagContent(tags, "og:image")).toEqual([DEFAULT_SOCIAL_IMAGE]);
         expect(tagContent(tags, "og:url")).toEqual([]);
         expect(canonicalHrefs(tags)).toEqual([]);
       });
@@ -85,6 +88,7 @@ describe("when resolving canonical legal routes", () => {
     ["terms", "Terms of Use | Decentraland", "The rules for using Decentraland."],
     ["ethics", "Code of Ethics | Decentraland", "The values that guide the Decentraland community."],
     ["content", "Content Policy | Decentraland", "What is and isn’t allowed in Decentraland."],
+    ["creator-fund-terms", "Creator Fund - Terms | Decentraland", "Terms and conditions for the Decentraland Creator Fund (Beta Season)."],
     ["rewards-terms", "Rewards Terms | Decentraland", "Terms and conditions for Decentraland rewards programs."],
     ["referral-terms", "Referral Program Terms | Decentraland", "Terms and conditions for the Decentraland referral program."],
   ])("and the slug is %s, which decentraland.org gives its own card", (slug, title, description) => {
@@ -98,9 +102,9 @@ describe("when resolving canonical legal routes", () => {
     });
   });
 
-  describe.each(["creator-fund-terms", "credits-terms"])("and the slug is %s, which has no card of its own", (slug) => {
+  describe("and the slug is credits-terms, which has no card of its own", () => {
     it("should carry the document's pinned title and description", async () => {
-      const result = (await loader(args(slug))) as unknown as Wrapped;
+      const result = (await loader(args("credits-terms"))) as unknown as Wrapped;
       const tags = headOf(result.data, "https://public.test");
       expect(tags[0]).toEqual({ title: result.data.legal.pageTitle });
       expect(tagContent(tags, "description")).toEqual([

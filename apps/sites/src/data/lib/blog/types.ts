@@ -19,6 +19,7 @@ export type BlogListData = {
   viewKey: string | null;
   title: string;
   subtitle: string;
+  shareImage?: string;
   /** The tab to highlight: "" on the home, the slug on a category, null otherwise. */
   activeCategory: string | null;
   /** The author's slug on an author's list, null otherwise. */

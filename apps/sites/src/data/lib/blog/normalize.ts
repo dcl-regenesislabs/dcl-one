@@ -21,7 +21,7 @@ export type CmsEntry = { sys: { id: string }; fields?: Record<string, unknown> }
 export type CmsList = { items: CmsEntry[]; total: number };
 
 /** A category as the loaders use it: the view's slug and title, plus what the pages show. */
-export type BlogCmsCategory = BlogCategory & { id: string; description: string; isShownInMenu: boolean };
+export type BlogCmsCategory = BlogCategory & { id: string; description: string; imageId?: string; isShownInMenu: boolean };
 
 /** An author with the CMS ids the loaders resolve: the entry's and its picture's. */
 export type BlogCmsAuthor = { id: string; slug: string; name: string; description: string; imageId: string };
@@ -114,6 +114,7 @@ export function mapCategory(entry: CmsEntry): BlogCmsCategory | null {
     slug,
     title: decoded(fields.title) || slug,
     description: decoded(fields.description),
+    imageId: linkId(fields.image),
     isShownInMenu: fields.isShownInMenu !== false,
   };
 }

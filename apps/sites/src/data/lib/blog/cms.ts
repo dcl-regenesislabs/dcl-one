@@ -253,6 +253,9 @@ export function createBlogCms(base: string) {
   return {
     categories: () => categoriesMemo(base),
     authors: () => authorsMemo(base),
+    async shareImage(id: string) {
+      return (await assets([id])).get(id)?.url;
+    },
 
     /** Pages 1..`pages` of a list, in order, without repeats (a post can shift between cached pages). */
     async list(scope: BlogScope, pages: number): Promise<{ posts: BlogCmsPost[]; total: number }> {

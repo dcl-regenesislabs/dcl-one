@@ -1,9 +1,11 @@
 import { ReelsEmpty, ReelsPage } from "@dcl/one-ui";
 
 import { REELS_TITLE } from "../lib/reels-route";
+import { homeMeta, publicBase } from "../lib/social-meta";
+import type { Route } from "./+types/reels._index";
 
-export function meta() {
-  return [{ title: REELS_TITLE }];
+export function meta({ matches }: Route.MetaArgs) {
+  return homeMeta(publicBase(matches), REELS_TITLE);
 }
 
 export default function ReelsIndex() {

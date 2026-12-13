@@ -17,6 +17,8 @@ export function meta(_args: Route.MetaArgs) {
         "Explore Decentraland, a social virtual world. Jump in from your browser: events, games, and places built by the community.",
     },
     { name: "theme-color", content: "#2c1442" },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
     { property: "og:title", content: "Decentraland" },
     { property: "og:description", content: "Explore a social virtual world from your browser." },
   ];

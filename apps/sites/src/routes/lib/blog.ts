@@ -1,5 +1,5 @@
 import { redirect, type HeadersArgs, type MetaDescriptor, type RouterContextProvider } from "react-router";
-import { BLOG_HOME, blogPostHref } from "@dcl/one-ui";
+import { BLOG_HOME, blogAuthorHref, blogCategoryHref, blogPostHref } from "@dcl/one-ui";
 
 import { parseBlogQuery, UNCATEGORIZED } from "@/data/lib/blog/normalize";
 import type { BlogOutcome } from "@/data/lib/blog/pages";
@@ -92,16 +92,23 @@ export function blogIndexMeta(data: BlogListPayload | undefined, base: string | 
 }
 
 /** A category or author page; a missing one is a 404 without a card. */
-export function blogListMeta(data: BlogListPayload | undefined): MetaDescriptor[] {
+export function blogListMeta(data: BlogListPayload | undefined, base: string | undefined): MetaDescriptor[] {
   if (data?.state === "not-found") return notFoundMeta();
   if (data?.state !== "ok") return blogCard({});
-  return blogCard({ title: data.kind === "author" ? `Posts by ${data.title}` : data.title, description: data.subtitle });
+  const path = data.authorSlug ? blogAuthorHref(data.authorSlug) : data.activeCategory ? blogCategoryHref(data.activeCategory) : undefined;
+  return blogCard({
+    title: data.kind === "author" ? `Posts by ${data.title}` : data.title,
+    description: data.subtitle,
+    image: data.shareImage,
+    url: path ? absoluteUrl(base, path) : undefined,
+  });
 }
 
 /** `/blog/search?q=`: the query names the page; the CMS is not needed for the card. */
-export function blogSearchMeta(search: string): MetaDescriptor[] {
+export function blogSearchMeta(search: string, base: string | undefined): MetaDescriptor[] {
   const q = parseBlogQuery(new URLSearchParams(search).get("q"));
   return blogCard({
+    url: q ? absoluteUrl(base, "/blog/search?" + new URLSearchParams({ q })) : undefined,
     title: q ? `Search: ${q}` : "Search",
     description: q ? `Search results for "${q}" in ${BLOG_DEFAULT_TITLE}` : `Search ${BLOG_DEFAULT_TITLE}`,
   });

@@ -115,6 +115,17 @@ class RepeatChecksTest(unittest.TestCase):
             ('crates/e/src/lib.rs', 3, 'repeated-const'),
         ])
 
+    def test_values_keep_their_strings(self):
+        def values(path, text):
+            return [(name, value) for name, value, _ in check.constants(path, check.code_of(path, text))]
+        self.assertEqual(values('a.rs', (
+            'const MESSAGE: &str = "a \\\n    b";\n'
+            'const SEMI: &str = "a;b";\n'
+            'const SPACED: &str = "a b";\n'
+            'const TABLE: [u8; 2] = [\n    1,\n    2,\n];\n')), [
+            ('MESSAGE', '"a \\\n    b"'), ('SEMI', '"a;b"'), ('SPACED', '"a b"'), ('TABLE', '[1,2,]')])
+        self.assertEqual(values('a.js', "const SEMI = 'a;b'\nconst SPACED = `a b`\n"), [('SEMI', "'a;b'"), ('SPACED', '`a b`')])
+
     def test_added_lines_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

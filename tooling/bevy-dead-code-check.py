@@ -18,7 +18,8 @@ SUPPRESSING = {'dead_code', 'unused', 'warnings'}
 SHADER_TYPE_REASON = 'the ShaderType derive emits a never-called check fn per field'
 
 ATTRIBUTE_START = re.compile(r'#\s*(!?)\s*\[')
-STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+# A backslash may escape a newline, which continues a string onto the next line.
+STRING = re.compile(r'"(?:\\.|[^"\\])*"', re.S)
 CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
 RAW_STRING = re.compile(r'r(#*)"')
 LINT_LIST = re.compile(r'\b(allow|expect|warn)\s*\(([^()]*)\)')

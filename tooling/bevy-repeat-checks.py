@@ -23,7 +23,7 @@ CODE_SUFFIXES = {'.rs', '.wgsl', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 HASH_COMMENT_SUFFIXES = {'.toml', '.yml', '.yaml', '.sh', '.py', '.nix'}
 JS_SUFFIXES = {'.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 CONST_SUFFIXES = {'.rs', '.wgsl'} | JS_SUFFIXES
-RUST_CONST = re.compile(r'(?m)^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Z][A-Z0-9_]+)\s*:[^=;]*=')
+RUST_CONST = re.compile(r'(?m)^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Z][A-Z0-9_]+)\s*:(?:[^=;\[]|\[[^\]]*\])*=')
 WGSL_CONST = re.compile(r'(?m)^[ \t]*const\s+([A-Z][A-Z0-9_]+)\s*(?::[^=;]*)?=')
 # Per-file state, empty lists and references to another constant are not shared values.
 UNSHARED_VALUE = re.compile(r'^(?:[\w:<>]*::new\(\)|(?:\w+::)+\w+|&?\[\]|""|\'\'|[A-Z_][A-Z0-9_]*)$')
@@ -113,8 +113,9 @@ def suffix(path):
     return Path(path).suffix.lower()
 
 
-def without_js_comments(text):
-    """`text` with JS/TS comments blanked to spaces, keeping offsets and newlines."""
+def without_js_comments(text, blank_literals=False):
+    """`text` with JS/TS comments blanked to spaces, keeping offsets and newlines; with `blank_literals`,
+    string contents are blanked too."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -131,7 +132,10 @@ def without_js_comments(text):
             continue
         else:
             end = i + 1
-        out.append(text[i:end])
+        literal = text[i:end]
+        if blank_literals and c in '"\'`' and end - i > 1:
+            literal = literal[0] + re.sub(r'[^\n]', ' ', literal[1:-1]) + literal[-1]
+        out.append(literal)
         i = end
     return ''.join(out)
 
@@ -171,21 +175,35 @@ def is_test(tests, number):
     return tests is None or number in tests
 
 
+SPACE_MARKS = str.maketrans(' \t\r', '\0\1\2')
+
+
+def literal_mask(path, code):
+    """For each offset of comment-free `code`, whether it lies inside a string or char literal."""
+    blank = without_js_comments if suffix(path) in JS_SUFFIXES else _dead_code.without_comments
+    inside = [c == ' ' for c in blank(code.translate(SPACE_MARKS), blank_literals=True)] + [False]
+    return [inside[k] or (c == '\n' and k > 0 and inside[k - 1] and inside[k + 1]) for k, c in enumerate(code)]
+
+
 def constants(path, code):
-    """Yield (name, value, line) for each upper-case const or static `code` defines."""
+    """Yield (name, value, line) for each upper-case const or static `code` defines; whitespace counts only
+    inside literals, and brackets or `;` inside them do not end the value."""
     pattern = {'.rs': RUST_CONST, '.wgsl': WGSL_CONST}.get(suffix(path), JS_CONST)
+    inside = literal_mask(path, code)
     for match in pattern.finditer(code):
         i, depth = match.end(), 0
         while i < len(code):
             c = code[i]
-            if c in '([{':
+            if inside[i]:
+                pass
+            elif c in '([{':
                 depth += 1
             elif c in ')]}':
                 depth -= 1
             elif depth <= 0 and (c == ';' or (c == '\n' and suffix(path) in JS_SUFFIXES and code[match.end():i].strip())):
                 break
             i += 1
-        value = re.sub(r'\s+', '', code[match.end():i])
+        value = ''.join(c for k, c in enumerate(code[match.end():i], match.end()) if inside[k] or not c.isspace())
         if value and not UNSHARED_VALUE.match(value):
             yield match.group(1), value, line_of(code, match.start())
 

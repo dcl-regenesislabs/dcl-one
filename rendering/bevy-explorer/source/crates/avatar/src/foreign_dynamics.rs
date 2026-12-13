@@ -556,14 +556,11 @@ impl RemoteTimeline {
         let theta = clock
             .theta_for(&newest.sample)
             .unwrap_or(newest.sample.received_secs - newest.sample.server_secs);
-        let buffer = &self.buffer;
-        let at_rest = |a: f64, b: f64| buffer.at_rest(a, b);
         self.step = Some(self.delay.advance_to(
             now_real,
             theta,
             dt_real,
             newest.sample.server_secs,
-            at_rest,
             &playback.pace,
         ));
     }

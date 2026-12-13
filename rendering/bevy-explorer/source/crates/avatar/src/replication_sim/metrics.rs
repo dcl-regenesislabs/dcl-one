@@ -151,8 +151,8 @@ pub struct Playhead {
     /// Jumps forward by more than the pace's jump-ahead.
     pub jumps_far: usize,
     /// Every other jump. The rig's clock never starts over, so it is one of a playhead without
-    /// dilation, where the path is at rest.
-    pub jumps_at_rest: usize,
+    /// dilation, from further behind its goal than that plays on at rate 1.
+    pub jumps_other: usize,
 }
 
 impl Playhead {
@@ -172,7 +172,7 @@ impl Playhead {
             longest_stretch_secs: self.longest_stretch_secs.max(other.longest_stretch_secs),
             jumps_starting: self.jumps_starting.max(other.jumps_starting),
             jumps_far: self.jumps_far.max(other.jumps_far),
-            jumps_at_rest: self.jumps_at_rest.max(other.jumps_at_rest),
+            jumps_other: self.jumps_other.max(other.jumps_other),
         }
     }
 }
@@ -203,7 +203,7 @@ fn playhead(source: &[Sample], observer: &[Sample]) -> Playhead {
             match jump {
                 None => p.jumps_starting += 1,
                 Some(jump) if jump > pace.jump_ahead => p.jumps_far += 1,
-                Some(_) => p.jumps_at_rest += 1,
+                Some(_) => p.jumps_other += 1,
             }
             continue;
         }
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(p.stretches, 3, "{p:?}");
         assert!(near(p.longest_stretch_secs, 0.5), "{p:?}");
         assert_eq!(
-            (p.jumps_starting, p.jumps_far, p.jumps_at_rest),
+            (p.jumps_starting, p.jumps_far, p.jumps_other),
             (1, 1, 1),
             "{p:?}"
         );

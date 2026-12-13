@@ -17,8 +17,6 @@ const DUPLICATE_SECS: f64 = 0.0005;
 pub(crate) use comms::pulse::REST_SPEED;
 /// Points of a span at rest lie this close to its first one, m.
 pub(super) const REST_POSITION: f32 = 0.01;
-/// Points of a span at rest head this close to its first one, radians: about half a degree.
-const REST_YAW: f32 = 0.01;
 /// Bounds of the acceleration a start from rest is given, seconds.
 const START_MIN_SECS: f64 = 1.0 / 60.0;
 const START_MAX_SECS: f64 = 0.1;
@@ -155,33 +153,6 @@ impl SampleBuffer {
     /// Changes whenever the points do.
     pub(crate) fn revision(&self) -> u64 {
         self.revision
-    }
-
-    /// Whether the path holds still between the server times `a` and `b`, in either order: every
-    /// point from the one at or before the earlier through the one after the later (or the
-    /// newest, which the path stays at) is on the ground, at rest, at the first one's position
-    /// and heading, with its jump count and announced movement state, and none of them past the
-    /// first is a snap. A playhead moved anywhere in that span draws the same pose and passes no
-    /// change of the movement state. `false` before the first point.
-    pub(crate) fn at_rest(&self, a: f64, b: f64) -> bool {
-        let (from, to) = if a <= b { (a, b) } else { (b, a) };
-        let Some(first) = self.points.partition_point(|p| p.s <= from).checked_sub(1) else {
-            return false;
-        };
-        let last = self
-            .points
-            .partition_point(|p| p.s <= to)
-            .min(self.points.len() - 1);
-        let anchor = self.points[first];
-        self.points[first..=last].iter().enumerate().all(|(i, p)| {
-            (i == 0 || !p.snap)
-                && p.jump_count == anchor.jump_count
-                && p.announced == anchor.announced
-                && p.grounded
-                && p.velocity.is_some_and(|v| v.length() < REST_SPEED)
-                && p.position.distance(anchor.position) < REST_POSITION
-                && (p.yaw - anchor.yaw).abs() < REST_YAW
-        })
     }
 
     /// Takes in one of this avatar's samples. A sample of another clock epoch than the kept ones
@@ -788,106 +759,5 @@ pub(super) mod tests {
             .map(|p| p.yaw.to_degrees().round())
             .collect();
         assert_eq!(yaws, [170.0, 190.0, 210.0, 170.0]);
-    }
-
-    /// A walk to a stop at 0.4 s, a pause, and a start again at 2 s: the path holds still from
-    /// the stop to the start the buffer adds before the first moving sample, and past a newest
-    /// sample at rest.
-    #[test]
-    fn the_path_is_at_rest_from_a_stop_to_the_next_start() {
-        let mut buffer = SampleBuffer::new(Tier::Mid);
-        for s in [0.0, 0.1, 0.2, 0.3] {
-            buffer.insert(at(s));
-        }
-        let stop = Vec3::new(0.35, 0.0, 0.0);
-        buffer.insert(sample(
-            0.4,
-            SampleKind::Delta,
-            moving(stop, Vec3::ZERO, true),
-        ));
-        assert!(buffer.at_rest(0.5, 0.9), "past the newest sample at rest");
-        assert!(buffer.at_rest(0.4, 0.9), "from the stop");
-        assert!(!buffer.at_rest(0.35, 0.9), "from the walk");
-        assert!(!buffer.at_rest(-1.0, -0.5), "before the path");
-
-        let start = Vec3::new(0.45, 0.0, 0.0);
-        buffer.insert(sample(2.0, SampleKind::Delta, moving(start, Vec3::X, true)));
-        let synthetic = buffer.points().iter().find(|p| p.synthetic).unwrap().s;
-        assert!(buffer.at_rest(0.5, synthetic - 0.01));
-        assert!(buffer.at_rest(synthetic - 0.01, 0.5), "in either order");
-        assert!(!buffer.at_rest(0.5, synthetic + 0.01), "into the start");
-        assert!(!buffer.at_rest(0.5, 2.5), "past the moving sample");
-    }
-
-    /// Standing points that differ in what the pose or the movement state reads are not at
-    /// rest together: a drift past a centimetre, a snap, a jump count or an announced state.
-    #[test]
-    fn a_change_in_place_is_not_at_rest() {
-        let still = moving(Vec3::ZERO, Vec3::ZERO, true);
-        let changes: [(&str, Pose, SampleKind, bool); 6] = [
-            ("the same state", still, SampleKind::Delta, true),
-            (
-                "half a centimetre",
-                Pose {
-                    position: Vec3::new(0.005, 0.0, 0.0),
-                    ..still
-                },
-                SampleKind::Delta,
-                true,
-            ),
-            (
-                "two centimetres",
-                Pose {
-                    position: Vec3::new(0.02, 0.0, 0.0),
-                    ..still
-                },
-                SampleKind::Delta,
-                false,
-            ),
-            ("a teleport in place", still, SampleKind::Teleport, false),
-            (
-                "a jump count",
-                Pose {
-                    jump_count: 1,
-                    ..still
-                },
-                SampleKind::Delta,
-                false,
-            ),
-            (
-                "an announced state",
-                Pose {
-                    announced: Announced::Glide,
-                    ..still
-                },
-                SampleKind::Delta,
-                false,
-            ),
-        ];
-        for (name, pose, kind, resting) in changes {
-            let mut buffer = SampleBuffer::new(Tier::Mid);
-            buffer.insert(sample(0.0, SampleKind::Delta, still));
-            buffer.insert(sample(0.1, kind, pose));
-            assert_eq!(buffer.at_rest(0.02, 0.08), resting, "{name}");
-        }
-    }
-
-    #[test]
-    fn a_turn_or_a_hover_in_place_is_not_at_rest() {
-        let still = moving(Vec3::ZERO, Vec3::ZERO, true);
-        let turned = Pose { yaw: 0.5, ..still };
-        let mut buffer = SampleBuffer::new(Tier::Mid);
-        buffer.insert(sample(0.0, SampleKind::Delta, still));
-        buffer.insert(sample(0.1, SampleKind::Delta, turned));
-        assert!(!buffer.at_rest(0.02, 0.08));
-        assert!(buffer.at_rest(0.12, 0.5));
-
-        let mut buffer = SampleBuffer::new(Tier::Mid);
-        buffer.insert(sample(
-            0.0,
-            SampleKind::Delta,
-            moving(Vec3::Y, Vec3::ZERO, false),
-        ));
-        assert!(!buffer.at_rest(0.1, 0.5));
     }
 }

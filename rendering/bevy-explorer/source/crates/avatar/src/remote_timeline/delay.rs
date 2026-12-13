@@ -129,7 +129,7 @@ const JUMP_AHEAD_SECS: f64 = 0.7;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pace {
     /// The playhead eases toward its goal; without, it plays at rate 1 and reaches a moved goal
-    /// only by a jump: from more than [`HARD_RESET_SECS`] behind it, or where the path is at rest.
+    /// only by a jump, from more than [`HARD_RESET_SECS`] behind it.
     pub(crate) dilation: bool,
     /// The rate's bounds ([`RATE_MIN`], [`RATE_MAX`]).
     pub(crate) rate_min: f64,
@@ -174,14 +174,10 @@ impl Pace {
 
 /// On a new clock a playhead this far from its goal, either way, jumps to it, seconds: the two
 /// clocks' times are not comparable, so the distance is no error to ease off. Without dilation a
-/// playhead this far behind its goal jumps forward to it as well, and one off its goal by
-/// [`REST_JUMP_SECS`] where the path is at rest. A playhead ahead of its goal never jumps back in
-/// motion, however far: that would replay the path the avatar has just walked, so it slows down
-/// instead.
+/// playhead this far behind its goal jumps forward to it as well. On one clock a playhead ahead
+/// of its goal never jumps back, however far: that would replay the path the avatar has just
+/// walked, so it slows down instead, or without dilation plays on.
 const HARD_RESET_SECS: f64 = 0.250;
-/// Without dilation, the least error a playhead jumps off where the path is at rest, seconds: the
-/// jump draws the same pose.
-const REST_JUMP_SECS: f64 = 0.005;
 
 /// The server's interest tier for this avatar, by the observer's distance: it sends the
 /// avatar's deltas every 100, 100 or 200 ms, on a 50, 100 or 200 ms tick.
@@ -217,9 +213,8 @@ pub(crate) struct PlayheadStep {
     pub(crate) rate: f64,
     /// The playhead jumped to its goal: the first frame, a playhead more than
     /// [`JUMP_AHEAD_SECS`] behind its goal ([`HARD_RESET_SECS`] without dilation, and either way
-    /// on a new clock's first frame), without dilation an error of [`REST_JUMP_SECS`] where the
-    /// path is at rest, or a newer state for an avatar without a delay yet. The pose jumps with
-    /// it unless the sampler smooths it.
+    /// on a new clock's first frame), or a newer state for an avatar without a delay yet. The
+    /// pose jumps with it unless the sampler smooths it.
     pub(crate) hard_reset: bool,
 }
 
@@ -309,14 +304,8 @@ impl DelayController {
 
     /// [`Self::advance_to`] at the shipped [`Pace`], for a controller with a delay.
     #[cfg(test)]
-    pub(crate) fn advance(
-        &mut self,
-        now_real: f64,
-        theta: f64,
-        dt_real: f64,
-        at_rest: impl FnOnce(f64, f64) -> bool,
-    ) -> PlayheadStep {
-        self.advance_to(now_real, theta, dt_real, 0.0, at_rest, &Pace::default())
+    pub(crate) fn advance(&mut self, now_real: f64, theta: f64, dt_real: f64) -> PlayheadStep {
+        self.advance_to(now_real, theta, dt_real, 0.0, &Pace::default())
     }
 
     /// Draws the avatar at its newest state, of server time `newest`: it has no delay yet. A
@@ -339,9 +328,7 @@ impl DelayController {
     /// gradually, closes within the rate bounds and slows back to rate 1 as it reaches the goal.
     /// It jumps only forward, from more than the pace's jump-ahead behind. Without dilation it
     /// plays at rate 1 throughout and reaches a moved goal only by jumps: from more than
-    /// [`HARD_RESET_SECS`] behind it, on a new clock, and from [`REST_JUMP_SECS`] off it where
-    /// `at_rest(a, b)` tells that the avatar's path holds still between the server times `a` and
-    /// `b`, as the pose drawn does not change.
+    /// [`HARD_RESET_SECS`] behind it, and on a new clock.
     ///
     /// Without a delay yet the playhead stays on the newest state, of server time `newest`, and
     /// its velocity carries the avatar nowhere. The first need then starts the playhead from
@@ -352,7 +339,6 @@ impl DelayController {
         theta: f64,
         dt_real: f64,
         newest: f64,
-        at_rest: impl FnOnce(f64, f64) -> bool,
         pace: &Pace,
     ) -> PlayheadStep {
         let Some(delay) = self.target_delay() else {
@@ -369,7 +355,6 @@ impl DelayController {
                 error > pace.jump_ahead
             } else {
                 error > HARD_RESET_SECS
-                    || (error.abs() >= REST_JUMP_SECS && at_rest(t_play + dt_real, goal))
             }
         });
         let step = match self.playhead {
@@ -434,11 +419,6 @@ mod tests {
 
     /// A playhead within this of its goal has reached it, for these tests, seconds.
     const LANDED: f64 = 0.005;
-
-    /// A path in motion everywhere, for the playhead tests.
-    fn in_motion(_: f64, _: f64) -> bool {
-        false
-    }
 
     /// A controller whose delay is set to `secs` instead of measured.
     fn set_to(secs: f64) -> DelayController {
@@ -619,22 +599,22 @@ mod tests {
         let mut delay = DelayController::default();
         let pace = Pace::default();
         let mut now = 10.0 + THETA;
-        let step = delay.advance_to(now, THETA, FRAME, 10.0, in_motion, &pace);
+        let step = delay.advance_to(now, THETA, FRAME, 10.0, &pace);
         assert_eq!((step.t_play, step.hard_reset), (10.0, true));
         now += FRAME;
-        let step = delay.advance_to(now, THETA, FRAME, 10.0, in_motion, &pace);
+        let step = delay.advance_to(now, THETA, FRAME, 10.0, &pace);
         assert_eq!((step.t_play, step.hard_reset), (10.0, false));
         // A newer state of a body at rest measures nothing: the playhead jumps to it.
         delay.observe(&delta(10.0, 10.0 + THETA, Some(Vec3::ZERO)), THETA, FRAME);
         delay.observe(&delta(11.0, 11.0 + THETA, Some(WALK)), THETA, FRAME);
         now = 11.0 + THETA;
-        let step = delay.advance_to(now, THETA, FRAME, 11.0, in_motion, &pace);
+        let step = delay.advance_to(now, THETA, FRAME, 11.0, &pace);
         assert_eq!((step.t_play, step.hard_reset), (11.0, true));
 
         // The walk's second state arrives 150 ms after the first's stamp, and measures.
         now = 11.15 + THETA;
         delay.observe(&delta(11.1, now, Some(WALK)), THETA, FRAME);
-        let step = delay.advance_to(now, THETA, FRAME, 11.1, in_motion, &pace);
+        let step = delay.advance_to(now, THETA, FRAME, 11.1, &pace);
         assert!(!step.hard_reset, "the first need jumped the playhead");
         let due = 11.0 + walk_step_secs();
         assert!(
@@ -654,7 +634,7 @@ mod tests {
         walk(&mut delay, 10.0, 20, |_| 0.3);
         assert_eq!(delay.target_delay(), Some(DELAY_SECS));
         let mut now = 100.0;
-        let mut previous = delay.advance(now, THETA, FRAME, in_motion).t_play;
+        let mut previous = delay.advance(now, THETA, FRAME).t_play;
         delay.tune(DelayRule {
             measured: false,
             set: DELAY_SECS + 0.4,
@@ -662,7 +642,7 @@ mod tests {
         });
         loop {
             now += FRAME;
-            let step = delay.advance(now, THETA, FRAME, in_motion);
+            let step = delay.advance(now, THETA, FRAME);
             assert!(step.t_play > previous, "the playhead went back at {now}");
             assert!(!step.hard_reset, "the playhead jumped at {now}");
             assert!(
@@ -705,7 +685,7 @@ mod tests {
         let mut theta = THETA;
         let mut now = 0.0;
         let (mut lowest, mut highest) = (f64::MAX, f64::MIN);
-        let mut previous = delay.advance(now, theta, 0.0, in_motion).rate;
+        let mut previous = delay.advance(now, theta, 0.0).rate;
         for frame in 0..20_000 {
             let dt = rng.gen_range(1.0 / 144.0..1.0 / 20.0);
             now += dt;
@@ -713,7 +693,7 @@ mod tests {
                 // The goal steps, short of a jump.
                 theta += rng.gen_range(-0.5..0.5);
             }
-            let step = delay.advance(now, theta, dt, in_motion);
+            let step = delay.advance(now, theta, dt);
             assert!(!step.hard_reset, "frame {frame}");
             assert!(
                 (RATE_MIN..=RATE_MAX).contains(&step.rate),
@@ -741,13 +721,13 @@ mod tests {
             let mut delay = set_to(DELAY_SECS);
             let dt = 1.0 / 60.0;
             let mut now = 100.0;
-            delay.advance(now, THETA, dt, in_motion);
+            delay.advance(now, THETA, dt);
             let (mut previous, mut rate) = (f64::MIN, 1.0);
             // The goal moves 30 ms later (earlier), as a delay 30 ms shorter (longer) moves it.
             let theta = THETA - shift;
             for frame in 0..60 {
                 now += dt;
-                let step = delay.advance(now, theta, dt, in_motion);
+                let step = delay.advance(now, theta, dt);
                 assert!(
                     step.t_play > previous,
                     "shift {shift}, frame {frame}: the playhead went back"
@@ -783,9 +763,9 @@ mod tests {
         // goal.
         for shift in [0.03, -0.03] {
             let mut delay = set_to(DELAY_SECS);
-            delay.advance(100.0, THETA, FRAME, in_motion);
+            delay.advance(100.0, THETA, FRAME);
             let theta = THETA - shift;
-            let step = delay.advance(102.0, theta, 2.0, in_motion);
+            let step = delay.advance(102.0, theta, 2.0);
             let goal = 102.0 - theta - delay.target_delay().unwrap();
             assert!(!step.hard_reset, "shift {shift}");
             assert!(
@@ -818,12 +798,12 @@ mod tests {
         ] {
             let mut delay = set_to(DELAY_SECS);
             assert!(
-                delay.advance(100.0, THETA, dt, in_motion).hard_reset,
+                delay.advance(100.0, THETA, dt).hard_reset,
                 "the first frame starts at the goal"
             );
             // The goal moves by `shift` on top of the frame.
             let theta = THETA - shift;
-            let step = delay.advance(100.0 + dt, theta, dt, in_motion);
+            let step = delay.advance(100.0 + dt, theta, dt);
             assert_eq!(step.hard_reset, reset, "shift {shift}");
             if reset {
                 let goal = 100.0 + dt - theta - delay.target_delay().unwrap();
@@ -844,7 +824,7 @@ mod tests {
     fn a_playhead_far_behind_eases_up_to_its_highest_rate_and_back_onto_its_goal() {
         let dt = 1.0 / 60.0;
         let mut delay = set_to(DELAY_SECS);
-        delay.advance(100.0, THETA, dt, in_motion);
+        delay.advance(100.0, THETA, dt);
         let theta = THETA - 0.4;
         let mut now = 100.0;
         let (mut rate, mut fastest) = (1.0, 1.0f64);
@@ -852,7 +832,7 @@ mod tests {
         loop {
             now += dt;
             frames += 1;
-            let step = delay.advance(now, theta, dt, in_motion);
+            let step = delay.advance(now, theta, dt);
             assert!(!step.hard_reset, "frame {frames}: the playhead jumped");
             assert!(
                 (1.0..=RATE_MAX).contains(&step.rate),
@@ -889,65 +869,40 @@ mod tests {
         let dt = 1.0 / 60.0;
         for (shift, reset) in [(-0.24, false), (-0.26, true), (-100.0, true), (0.26, true)] {
             let mut delay = set_to(DELAY_SECS);
-            delay.advance(100.0, THETA, dt, in_motion);
+            delay.advance(100.0, THETA, dt);
             delay.restart();
             let theta = THETA - shift;
-            let step = delay.advance(100.0 + dt, theta, dt, in_motion);
+            let step = delay.advance(100.0 + dt, theta, dt);
             assert_eq!(step.hard_reset, reset, "shift {shift}");
             // The frame after plays by the usual rule: no jump back.
-            let step = delay.advance(100.0 + 2.0 * dt, theta + 1.0, dt, in_motion);
+            let step = delay.advance(100.0 + 2.0 * dt, theta + 1.0, dt);
             assert!(!step.hard_reset, "shift {shift}: jumped back a second time");
         }
     }
 
-    /// Without dilation the playhead jumps to its goal where the path is at rest, from 5 ms off
-    /// it, asked about the span it would jump; in motion it plays on at rate 1. With dilation it
-    /// eases to its goal at rest as in motion, and does not ask.
+    /// Without dilation the playhead plays at rate 1 whatever its error, and jumps forward to its
+    /// goal from more than 250 ms behind it.
     #[test]
-    fn without_dilation_the_playhead_jumps_to_its_goal_at_rest() {
+    fn without_dilation_the_playhead_plays_at_rate_1_and_jumps_from_250ms_behind() {
         let dt = 1.0 / 60.0;
         let undilated = Pace {
             dilation: false,
             ..Pace::default()
         };
-        for (shift, resting, reset) in [
-            (0.03, true, true),
-            (-0.03, true, true),
-            (0.003, true, false),
-            (0.03, false, false),
-        ] {
+        for (shift, reset) in [(0.03, false), (-0.03, false), (0.24, false), (0.26, true)] {
             let mut delay = set_to(DELAY_SECS);
-            let first = delay
-                .advance_to(100.0, THETA, dt, 0.0, in_motion, &undilated)
-                .t_play;
+            let first = delay.advance_to(100.0, THETA, dt, 0.0, &undilated).t_play;
             let theta = THETA - shift;
-            let goal = 100.0 + dt - theta - delay.target_delay().unwrap();
-            let mut asked = None;
-            let step = delay.advance_to(
-                100.0 + dt,
-                theta,
-                dt,
-                0.0,
-                |a, b| {
-                    asked = Some((a, b));
-                    resting
-                },
-                &undilated,
-            );
-            assert_eq!(step.hard_reset, reset, "shift {shift}, at rest {resting}");
+            let step = delay.advance_to(100.0 + dt, theta, dt, 0.0, &undilated);
+            assert_eq!(step.hard_reset, reset, "shift {shift}");
             assert_eq!(step.rate, 1.0, "shift {shift}");
-            if reset {
-                assert_eq!(step.t_play, goal, "shift {shift}");
-                assert_eq!(asked, Some((first + dt, goal)));
-            }
+            let goal = 100.0 + dt - theta - delay.target_delay().unwrap();
+            let played = if reset { goal } else { first + dt };
+            assert!(
+                (step.t_play - played).abs() < 1e-12,
+                "shift {shift}: playhead {}",
+                step.t_play
+            );
         }
-
-        let mut delay = set_to(DELAY_SECS);
-        delay.advance(100.0, THETA, dt, in_motion);
-        let step = delay.advance(100.0 + dt, THETA - 0.03, dt, |_, _| -> bool {
-            panic!("the playhead asked about the path")
-        });
-        assert!(!step.hard_reset);
-        assert!(step.rate > 1.0, "rate {}", step.rate);
     }
 }

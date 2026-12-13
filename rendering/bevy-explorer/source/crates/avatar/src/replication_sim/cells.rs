@@ -300,7 +300,7 @@ fn report(m: &Metrics) -> String {
          sped up {:.1}% ({:.1}% at its highest), {:.2}% off rate 1 on average, \
          {:.1}% over 2% off, at most {:.1}% off, largest change in a frame {:.2}%, \
          {} stretches off rate 1 (longest {:.2} s), \
-         jumps {} starting / {} at rest / {} far",
+         jumps {} starting / {} other / {} far",
         p.moving_secs,
         p.slowed * 100.0,
         p.slowest * 100.0,
@@ -313,7 +313,7 @@ fn report(m: &Metrics) -> String {
         p.stretches,
         p.longest_stretch_secs,
         p.jumps_starting,
-        p.jumps_at_rest,
+        p.jumps_other,
         p.jumps_far,
     );
     format!(

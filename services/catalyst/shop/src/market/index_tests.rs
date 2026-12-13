@@ -11860,6 +11860,139 @@ mod supervisor {
         .unwrap()
     }
 
+    /// Measure from admission through settlement and dispatch of the next
+    /// attempt. The gate holds that attempt until we finish checking this
+    /// publication and staging the next range. Lease acquisition is separate.
+    #[tokio::test]
+    #[ignore = "requires a quiet scratch PostgreSQL cluster with pg_stat_statements preloaded and a superuser to install it"]
+    async fn benchmark_committee_supervisor() {
+        for dense in [true, false] {
+            measure_committee_supervisor(dense).await;
+        }
+    }
+
+    async fn measure_committee_supervisor(dense: bool) {
+        use super::replay::{STRIDE, WIDTH, dense_logs, sql_cost};
+        use crate::chain_index::committee_index::members;
+        use crate::market::committee_index::POLYGON;
+        use tokio::sync::Notify;
+
+        let db = ScratchDb::create()
+            .await
+            .expect("set CATALYST_TEST_DATABASE_URL");
+        sqlx::query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let net = POLYGON.net();
+        let mut from = POLYGON.start_block();
+        let chain = FakeChain::new(from, vec![], 10_000, 1000);
+        chain
+            .finalized_lag
+            .store(net.confirmations(), Ordering::SeqCst);
+        let url = serve(chain.clone()).await;
+        let st = state_over(db.pool.clone(), &url, index_settings(100, 1024), false);
+        let ready = Arc::new(Notify::new());
+        let admit = Arc::new(Notify::new());
+        let mut job = projection("committee-index", net, &url, Arc::new(|| Arc::new(POLYGON)));
+        job.cfg = PeriodicCfg::every(Duration::ZERO);
+        job.gate = Some({
+            let (ready, admit) = (ready.clone(), admit.clone());
+            Arc::new(move || {
+                let admit = admit.clone();
+                ready.notify_one();
+                Box::pin(async move {
+                    admit.notified().await;
+                    Ok(None)
+                })
+            })
+        });
+        let jobs = Jobs::with_leases(
+            db.pool.clone(),
+            LeaseSettings {
+                // Keep periodic SQL probes outside the short measurement run.
+                keepalive: Duration::from_secs(30),
+                ..lease_settings("committee-benchmark", Duration::from_millis(100))
+            },
+        )
+        .with_first_pass_now(true);
+        let start = std::time::Instant::now();
+        chain_jobs::spawn(&jobs, supervisor(&st, net, vec![job]));
+        tokio::time::timeout(Duration::from_secs(30), ready.notified())
+            .await
+            .expect("no lease acquired");
+        let startup_us = start.elapsed().as_micros();
+        assert_eq!(advisory_locks(&db.pool).await, 1);
+        let per_pass = if dense { WIDTH as usize / STRIDE } else { 0 };
+        let mut publication = None;
+        for sample in 0..11 {
+            let through = from + WIDTH - 1;
+            *chain.head.lock() = through + net.confirmations();
+            if dense {
+                *chain.logs.lock() = dense_logs(from, through);
+            }
+            for advancing in [true, false] {
+                let workload = match (dense, advancing) {
+                    (true, true) => "advance",
+                    (true, false) => "idle",
+                    (false, true) => "empty_advance",
+                    (false, false) => "empty_idle",
+                };
+                let (calls, wal) = sql_cost(&db.pool).await;
+                let requests = chain.requests.load(Ordering::SeqCst);
+                let start = std::time::Instant::now();
+                admit.notify_one();
+                tokio::time::timeout(Duration::from_secs(30), ready.notified())
+                    .await
+                    .expect("supervisor stalled");
+                let elapsed = start.elapsed();
+                let requests = chain.requests.load(Ordering::SeqCst) - requests;
+                let (after_calls, after_wal) = sql_cost(&db.pool).await;
+                assert!(requests > 0 && after_calls > calls && after_wal >= wal);
+                let c = cursor(&db.pool, POLYGON.indexer(), net).await.unwrap();
+                assert_eq!(c.owner_generation, 1);
+                assert_eq!(c.chain_id, Some(POLYGON.chain_id()));
+                assert_eq!(c.last_block, through as i64);
+                assert_eq!(c.last_block_hash, Some(chain.hash_of(through)));
+                assert_eq!(c.fold_through, Some(c.last_block));
+                assert_eq!(c.folded_block, Some(c.last_block));
+                assert!(
+                    c.full_history && c.folded_at > publication,
+                    "{workload} did not republish"
+                );
+                publication = c.folded_at;
+                println!(
+                    "{}",
+                    json!({
+                        "indexer": POLYGON.indexer(), "chain": POLYGON.chain_id(),
+                        "sample": sample, "workload": workload, "startup_us": startup_us,
+                        "blocks": if advancing { WIDTH } else { 0 },
+                        "logs": if advancing { per_pass } else { 0 },
+                        "elapsed_us": elapsed.as_micros(), "http_requests": requests,
+                        "sql_calls": after_calls - calls, "sql_wal_bytes": after_wal - wal,
+                    })
+                );
+            }
+            let expected = if dense {
+                vec![ALICE.to_owned()]
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                members(&db.pool, POLYGON.chain_id()).await.unwrap(),
+                Some(expected)
+            );
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.committee_event")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+            assert_eq!(count, ((sample + 1) * per_pass) as i64);
+            from = through + 1;
+        }
+        assert!(jobs.shutdown(Duration::from_secs(5)).await.is_empty());
+        db.drop().await;
+    }
+
     /// A projection keeps walking on its own cadence while, on the same
     /// network, one fails on a refusing endpoint, one waits on an endpoint
     /// that never answers and one panics, whose cleanup would panic too: the

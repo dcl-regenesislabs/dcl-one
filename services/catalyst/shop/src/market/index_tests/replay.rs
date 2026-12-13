@@ -228,7 +228,7 @@ async fn amoy_committee_replay_matches_a_single_window() {
 /// The counters are scoped to this scratch database. Both samples omit the
 /// counters query itself. Use a quiet cluster. Other databases share
 /// the pg_stat_statements entry limit and eviction can lower either sum.
-async fn sql_cost(pool: &PgPool) -> (i64, i64) {
+pub(super) async fn sql_cost(pool: &PgPool) -> (i64, i64) {
     sqlx::query_as(
         "SELECT coalesce(sum(calls), 0)::bigint, coalesce(sum(wal_bytes), 0)::bigint
          FROM public.pg_stat_statements
@@ -293,6 +293,26 @@ enum History {
     Empty,
 }
 
+pub(super) const WIDTH: u64 = 4096;
+pub(super) const STRIDE: usize = 4;
+
+/// Both the direct pass and leased supervisor exercise the same two emitters.
+pub(super) fn dense_logs(from: u64, through: u64) -> Vec<Value> {
+    (from..=through)
+        .step_by(STRIDE)
+        .map(|height| {
+            let set = !(height - from).is_multiple_of(2 * STRIDE as u64);
+            log_json(&member_set(
+                POLYGON.contracts[usize::from(set)],
+                ALICE,
+                set,
+                height,
+                0,
+            ))
+        })
+        .collect()
+}
+
 async fn measure_committee(history: History) {
     let db = ScratchDb::create()
         .await
@@ -301,13 +321,11 @@ async fn measure_committee(history: History) {
         .execute(&db.pool)
         .await
         .unwrap();
-    let width = 4096_u64;
-    let stride = 4;
     let (advance_label, idle_label, per_pass, expected_members) = match history {
         History::Dense => (
             "advance",
             "idle",
-            width as usize / stride,
+            WIDTH as usize / STRIDE,
             vec![ALICE.to_owned()],
         ),
         History::Empty => ("empty_advance", "empty_idle", 0, vec![]),
@@ -316,25 +334,13 @@ async fn measure_committee(history: History) {
     let mut from = ix.start_block();
     let replay = Replay::new(&db.pool, &ix, from, vec![], index_settings(100, 1024)).await;
     for sample in 0..11 {
-        let through = from + width - 1;
+        let through = from + WIDTH - 1;
         *replay.chain.head.lock() = through + ix.net().confirmations();
         if matches!(history, History::Dense) {
-            *replay.chain.logs.lock() = (from..=through)
-                .step_by(stride)
-                .map(|height| {
-                    let set = !(height - from).is_multiple_of(2 * stride as u64);
-                    log_json(&member_set(
-                        ix.contracts[usize::from(set)],
-                        ALICE,
-                        set,
-                        height,
-                        0,
-                    ))
-                })
-                .collect();
+            *replay.chain.logs.lock() = dense_logs(from, through);
         }
         let out = replay.measure(sample, advance_label).await;
-        assert_eq!(out.blocks(), width as i64);
+        assert_eq!(out.blocks(), WIDTH as i64);
         assert_eq!((out.logs, out.rows_written), (per_pass, per_pass));
         replay.assert_published(through).await;
         assert_eq!(

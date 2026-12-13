@@ -162,21 +162,13 @@ impl PortalSettings {
 /// waits for the next interval, an error fails the attempt.
 pub type Gate = Arc<dyn Fn() -> BoxFuture<'static, anyhow::Result<Option<String>>> + Send + Sync>;
 
-/// A fresh index, for a new lease acquisition.
-pub type MakeIndex = Arc<dyn Fn() -> Arc<dyn ChainIndex> + Send + Sync>;
+mod registration;
+
+/// A fresh index for each lease acquisition.
+pub type MakeIndex = registration::Factory<dyn ChainIndex>;
 
 /// One projection a supervisor walks.
-pub struct Projection {
-    /// The lease it is walked under: `<index job>-<network>`.
-    pub lease: String,
-    /// The endpoint it reads.
-    pub url: String,
-    /// Its cadence: the interval, the first pass's jitter and the backoff cap.
-    pub cfg: PeriodicCfg,
-    pub make: MakeIndex,
-    /// Checked at the start of every attempt.
-    pub gate: Option<Gate>,
-}
+pub type Projection = registration::Runnable<dyn ChainIndex>;
 
 /// The projections of one network and what their attempts read with.
 pub struct Supervisor {
@@ -337,14 +329,8 @@ impl Acquisition {
     }
 }
 
-#[derive(PartialEq)]
-enum Phase {
-    Idle,
-    /// A lease request is in flight.
-    Requesting,
-    /// An attempt, a shared walk or a close is in flight.
-    Running,
-}
+mod schedule;
+use schedule::Phase;
 
 /// A task in flight: the slots it runs for and, for a shared walk, the count
 /// of the requests it attempts.
@@ -362,31 +348,7 @@ impl Running {
     }
 }
 
-struct Slot {
-    acquisition: Option<Acquisition>,
-    phase: Phase,
-    /// The next attempt (this acquisition's cadence or backoff) or, with no
-    /// acquisition, the next lease request.
-    due: Instant,
-    line: String,
-    /// Its last lease request was answered without the lease: another
-    /// process holds it, or the request failed.
-    stood_by: bool,
-    /// Where its cursor stood after its last attempt, when known: a shared
-    /// walk gathers the projections standing at the same one.
-    checkpoint: Option<Checkpoint>,
-    /// Its last attempt walked to the target: it may join a shared walk
-    /// before it is due.
-    invitable: bool,
-    /// Its next attempt walks alone (backfill lanes owed, a rebuild asked,
-    /// filters a shared read does not take, a fallback). Cleared by an
-    /// attempt alone on a whole budget.
-    solo_once: bool,
-    /// What it may still spend, after a shared walk it fell back from.
-    carry: Option<Budget>,
-    /// Its attempt in flight runs on a carried budget.
-    carried: bool,
-}
+type Slot = schedule::Slot<Acquisition, Checkpoint, Budget>;
 
 impl Slot {
     /// Its state was cut short: a fresh index, its checkpoint read again.
@@ -394,8 +356,7 @@ impl Slot {
         if let Some(a) = self.acquisition.as_mut() {
             a.index = (projection.make)();
         }
-        self.checkpoint = None;
-        self.invitable = false;
+        self.forget_checkpoint();
     }
 }
 
@@ -419,18 +380,7 @@ async fn run(
     let mut slots: Vec<Slot> = supervisor
         .projections
         .iter()
-        .map(|_| Slot {
-            acquisition: None,
-            phase: Phase::Idle,
-            due: start,
-            line: "asking for the lease".into(),
-            stood_by: false,
-            checkpoint: None,
-            invitable: false,
-            solo_once: false,
-            carry: None,
-            carried: false,
-        })
+        .map(|_| Slot::new(start))
         .collect();
     let mut tasks: JoinSet<Done> = JoinSet::new();
     let mut running: HashMap<tokio::task::Id, Running> = HashMap::new();
@@ -572,28 +522,15 @@ fn defer_for_rpc(supervisor: &Supervisor, i: usize, slot: &mut Slot) -> bool {
 /// checkpoint, and either due as well or ahead of their turn after an attempt
 /// that reached the target. None when `i` walks alone this time.
 fn companions(supervisor: &Supervisor, slots: &[Slot], i: usize, now: Instant) -> Vec<usize> {
-    let slot = &slots[i];
-    if slot.solo_once || slot.carry.is_some() {
-        return Vec::new();
-    }
-    let Some(at) = slot.checkpoint.as_ref() else {
+    let Some(at) = slots[i].shared_checkpoint() else {
         return Vec::new();
     };
     let url = &supervisor.projections[i].url;
     (0..slots.len())
         .filter(|&j| j != i)
         .filter(|&j| {
-            let other = &slots[j];
-            other.phase == Phase::Idle
-                && (other.due <= now || other.invitable)
-                && !other.solo_once
-                && other.carry.is_none()
-                && other
-                    .acquisition
-                    .as_ref()
-                    .is_some_and(|a| !a.lost.is_cancelled() && a.failures == 0)
+            slots[j].can_join(at, now, |a| !a.lost.is_cancelled() && a.failures == 0)
                 && supervisor.projections[j].url == *url
-                && other.checkpoint.as_ref() == Some(at)
         })
         .collect()
 }
@@ -606,13 +543,11 @@ fn dispatch_attempt(
     tasks: &mut JoinSet<Done>,
     running: &mut HashMap<tokio::task::Id, Running>,
 ) {
+    let budget = slot.begin_attempt(|| Budget::fresh(&supervisor.settings));
     let acquisition = slot
         .acquisition
         .as_ref()
         .expect("an acquisition to attempt under");
-    let carried = slot.carry.take();
-    slot.carried = carried.is_some();
-    let budget = carried.unwrap_or_else(|| Budget::fresh(&supervisor.settings));
     let task = attempt(
         supervisor.clone(),
         i,
@@ -839,16 +774,10 @@ fn dispatch_hint(
 /// Ends an acquisition whose lease was lost: the slot asks for the lease
 /// again after `standby`, and the next acquisition starts with no backoff.
 fn lost_lease(projection: &Projection, slot: &mut Slot, now: Instant, standby: Duration) {
-    if let Some(a) = slot.acquisition.take() {
+    if let Some(a) = slot.lose_lease(now + standby) {
         tracing::warn!(lease = %projection.lease, acquisition = a.number, "marketplace chain index: lease lost; standing by");
     }
-    slot.due = now + standby;
     slot.line = "lease lost; standing by".into();
-    slot.stood_by = false;
-    slot.checkpoint = None;
-    slot.invitable = false;
-    slot.solo_once = false;
-    slot.carry = None;
 }
 
 /// Resolves when any of `tokens` fires: an idle projection's lease lost
@@ -1109,7 +1038,7 @@ async fn settle_one(
         Done::Crashed(msg) => (Attempt::Panicked(msg), None, false),
         Done::Grouped(_) | Done::GroupInterrupted => return,
     };
-    after_alone(slot, alone);
+    slot.after_alone(alone);
     let Some(acquisition) = slot.acquisition.as_mut() else {
         return;
     };
@@ -1134,8 +1063,7 @@ async fn settle_one(
         Attempt::Ran(Err(err)) if chain_walk::admission_fence_held(&err) => {
             ctx.pass_done();
             slot.due = now + cfg.interval;
-            slot.checkpoint = None;
-            slot.invitable = false;
+            slot.forget_checkpoint();
             slot.line = "a sales admission fence was held; the next pass retries".into();
             tracing::info!(lease = %projection.lease, acquisition = number, error = %format!("{err:#}"), "marketplace chain index pass met a held sales admission fence; the next pass retries");
         }
@@ -1144,8 +1072,7 @@ async fn settle_one(
             acquisition.failures += 1;
             let wait = cfg.wait_after_failure(acquisition.failures);
             slot.due = now + wait;
-            slot.checkpoint = None;
-            slot.invitable = false;
+            slot.forget_checkpoint();
             slot.line = format!("failed; next in {} s", wait.as_secs());
             tracing::warn!(lease = %projection.lease, acquisition = number, error = %format!("{err:#}"), wait_ms = super::casts::millis(wait), "marketplace chain index pass failed");
             ctx.error(format!("{}: {err:#}", projection.lease));
@@ -1256,8 +1183,7 @@ fn settle_member(
                 a.failures = 0;
             }
             slot.due = now + cfg.interval;
-            slot.checkpoint = None;
-            slot.invitable = false;
+            slot.forget_checkpoint();
             slot.line = out.summary();
         }
         MemberEnd::Failed { error, tainted } if chain_walk::admission_fence_held(&error) => {
@@ -1270,8 +1196,7 @@ fn settle_member(
                 slot.suspect(projection);
             }
             slot.due = now + cfg.interval;
-            slot.checkpoint = None;
-            slot.invitable = false;
+            slot.forget_checkpoint();
             slot.line =
                 "a sales admission fence was held in a shared walk; the next pass retries".into();
             tracing::info!(lease = %projection.lease, error = %format!("{error:#}"), tainted, "marketplace chain index: a shared walk's member met a held sales admission fence; the next pass retries");
@@ -1291,8 +1216,7 @@ fn settle_member(
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 slot.suspect(projection);
             }
-            slot.checkpoint = None;
-            slot.invitable = false;
+            slot.forget_checkpoint();
             slot.line = format!("failed in a shared walk; next in {} s", wait.as_secs());
             tracing::warn!(lease = %projection.lease, error = %format!("{error:#}"), tainted, "marketplace chain index: a shared walk's member failed");
             ctx.error(format!("{}: {error:#}", projection.lease));
@@ -1314,23 +1238,10 @@ fn settle_member(
     }
 }
 
-/// After an attempt alone: the next one walks alone again only if this one
-/// ran on a carried budget (the whole one is still owed) or the projection
-/// still owes a backfill, whose lanes run alone without being gathered first.
-fn after_alone(slot: &mut Slot, alone: bool) {
-    if !std::mem::take(&mut slot.carried) {
-        slot.solo_once = false;
-    }
-    slot.solo_once |= alone;
-}
-
 /// A member out of step with its walk: it keeps where its cursor really
 /// stands (read again), and walks next, alone when `solo`.
 fn regroup(slot: &mut Slot, checkpoint: Option<Checkpoint>, solo: bool, now: Instant) {
-    slot.checkpoint = checkpoint;
-    slot.solo_once |= solo;
-    slot.invitable = false;
-    slot.due = now;
+    slot.regroup(checkpoint, solo, now);
     slot.line = if solo {
         "walking alone next".into()
     } else {
@@ -1341,10 +1252,7 @@ fn regroup(slot: &mut Slot, checkpoint: Option<Checkpoint>, solo: bool, now: Ins
 /// A member whose shared read failed: it walks next, alone, with what it had
 /// left; the walk after that is alone too, on a whole budget.
 fn fall_back(slot: &mut Slot, budget: Budget, now: Instant) {
-    slot.carry = Some(budget);
-    slot.solo_once = true;
-    slot.invitable = false;
-    slot.due = now;
+    slot.fall_back(budget, now);
     slot.line = "a shared read failed; walking alone".into();
 }
 
@@ -1447,15 +1355,9 @@ pub fn projections(
     rentals: Option<bool>,
 ) -> Vec<Projection> {
     let mut out = Vec::new();
-    visit_projections(state, net, rentals, |job, url, make, gate, cfg| {
-        if let Some(url) = url {
-            out.push(Projection {
-                lease: lease_name(job, net),
-                url,
-                cfg,
-                make,
-                gate,
-            });
+    visit_projections(state, net, rentals, |registration| {
+        if let Some(projection) = registration.bind(|job| lease_name(job, net)) {
+            out.push(projection);
         }
     });
     out
@@ -1471,8 +1373,8 @@ pub fn expected_cursors(
     rentals: Option<bool>,
 ) -> Vec<(Arc<dyn ChainIndex>, Option<String>)> {
     let mut out = Vec::new();
-    visit_projections(state, net, rentals, |_, url, make, _, _| {
-        out.push((make(), url))
+    visit_projections(state, net, rentals, |registration| {
+        out.push(registration.expected());
     });
     out
 }
@@ -1481,8 +1383,17 @@ fn visit_projections(
     state: &Arc<MarketplaceState>,
     net: ChainNet,
     rentals: Option<bool>,
-    mut add: impl FnMut(&str, Option<String>, MakeIndex, Option<Gate>, PeriodicCfg),
+    mut visit: impl FnMut(registration::Registration<dyn ChainIndex>),
 ) {
+    let mut add = |job, url, make: MakeIndex, gate, cfg| {
+        visit(registration::Registration {
+            job,
+            url,
+            make,
+            gate,
+            cfg,
+        });
+    };
     let settings = &state.settings.market.indexes;
     let market_cfg = || {
         PeriodicCfg::every(settings.interval)
@@ -2096,18 +2007,10 @@ mod tests {
     }
 
     fn slot(projection: &Projection, at: Option<Checkpoint>, due: Instant) -> Slot {
-        Slot {
-            acquisition: Some(Acquisition::new(projection, None)),
-            phase: Phase::Idle,
-            due,
-            line: String::new(),
-            stood_by: false,
-            checkpoint: at,
-            invitable: false,
-            solo_once: false,
-            carry: None,
-            carried: false,
-        }
+        let mut slot = Slot::new(due);
+        slot.acquisition = Some(Acquisition::new(projection, None));
+        slot.checkpoint = at;
+        slot
     }
 
     fn supervisor(projections: Vec<Projection>) -> Supervisor {
@@ -2153,8 +2056,8 @@ mod tests {
             let mut s = slot(p, Some(checkpoint(50)), now);
             fall_back(&mut s, budget, now);
             assert_eq!(defer_for_rpc(&sup, i, &mut s), i < 2);
-            assert_eq!(s.carry, Some(budget));
-            assert!(s.solo_once);
+            assert!(s.must_walk_alone());
+            assert_eq!(s.begin_attempt(|| panic!("lost carried budget")), budget);
             if i < 2 {
                 assert!(s.due >= until && s.due <= until + Duration::from_secs(1));
                 assert!(!s.invitable);
@@ -2174,10 +2077,10 @@ mod tests {
         s.invitable = true;
         regroup(&mut s, Some(checkpoint(50)), false, now);
         assert_eq!(s.checkpoint, Some(checkpoint(50)));
-        assert!(!s.invitable && !s.solo_once && s.due == now);
+        assert!(!s.invitable && !s.must_walk_alone() && s.due == now);
         regroup(&mut s, None, true, now);
         assert_eq!(s.checkpoint, None);
-        assert!(s.solo_once);
+        assert!(s.must_walk_alone());
     }
 
     /// After an attempt alone, a projection walks alone again while it owes a
@@ -2187,20 +2090,10 @@ mod tests {
         let p = projection("nft-index-matic", "http://rpc");
         let now = Instant::now();
         let mut s = slot(&p, None, now);
-        s.solo_once = true;
-        after_alone(&mut s, true);
-        assert!(s.solo_once, "a backfill still owed");
-        after_alone(&mut s, false);
-        assert!(!s.solo_once, "the backfill done");
-        s.solo_once = true;
-        s.carried = true;
-        after_alone(&mut s, false);
-        assert!(
-            s.solo_once && !s.carried,
-            "a whole budget still owed after a carried one"
-        );
-        after_alone(&mut s, false);
-        assert!(!s.solo_once);
+        s.after_alone(true);
+        assert!(s.must_walk_alone(), "a backfill still owed");
+        s.after_alone(false);
+        assert!(!s.must_walk_alone(), "the backfill done");
     }
 
     /// An index whose walks-alone read answers `self.0`, and which is never
@@ -2284,8 +2177,8 @@ mod tests {
                 panic!("the hint ends as the paused walk's attempt");
             };
             assert_eq!((o, at, alone), (out, Some(checkpoint(70)), answer));
-            after_alone(&mut s, alone);
-            assert_eq!(s.solo_once, answer);
+            s.after_alone(alone);
+            assert_eq!(s.must_walk_alone(), answer);
         }
     }
 
@@ -2316,7 +2209,33 @@ mod tests {
         slots[1].acquisition.as_mut().unwrap().failures = 1;
         assert!(companions(&sup, &slots, 0, now).is_empty());
         slots[1].acquisition.as_mut().unwrap().failures = 0;
-        slots[1].solo_once = true;
+        slots[1].after_alone(true);
+        assert!(companions(&sup, &slots, 0, now).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_early_invitation_requires_matching_source_history_and_a_live_lease() {
+        let mut sup = supervisor(vec![
+            projection("a", "http://rpc"),
+            projection("b", "http://other"),
+        ]);
+        let now = Instant::now();
+        let mut slots = vec![
+            slot(&sup.projections[0], Some(checkpoint(98)), now),
+            slot(
+                &sup.projections[1],
+                Some(checkpoint(98)),
+                now + Duration::from_secs(1),
+            ),
+        ];
+        slots[1].invitable = true;
+        assert!(companions(&sup, &slots, 0, now).is_empty());
+        sup.projections[1].url = "http://rpc".into();
+        assert_eq!(companions(&sup, &slots, 0, now), [1]);
+        slots[1].checkpoint.as_mut().unwrap().full_history = false;
+        assert!(companions(&sup, &slots, 0, now).is_empty());
+        slots[1].checkpoint = Some(checkpoint(98));
+        slots[1].acquisition.as_ref().unwrap().lost.cancel();
         assert!(companions(&sup, &slots, 0, now).is_empty());
     }
 

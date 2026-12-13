@@ -10,6 +10,7 @@
       - tooling/dev-regressions*
       - tooling/bevy-ci.py
       - tooling/bevy-dead-code-check.py
+      - tooling/bevy-repeat-checks.py
       - tooling/ci_paths.py
       - tooling/bevy-mtimes.py
       - tooling/bevy-workspace-lints.py
@@ -104,6 +105,13 @@ jobs:
             -p 'test_run_unittest_parallel.py'
       - name: Reject suppressed dead code
         run: python3 tooling/bevy-dead-code-check.py
+      # Compares the merge commit with the main tip it was merged onto, so only the pull request's own lines count.
+      - name: Reject repeated review findings in the lines a pull request adds
+        if: github.event_name == 'pull_request'
+        run: |
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          git fetch --no-tags --depth=1 origin "$base"
+          python3 tooling/bevy-repeat-checks.py --base "$base"
       - name: Check the avatar preview boot contract
         run: node --experimental-vm-modules --test rendering/avatar-preview/tools/preview-*.test.mjs
       - name: Check the CI status comment scripts

@@ -635,8 +635,6 @@ fn hermite(chord: f64, m0: f64, m1: f64, u: f64) -> (f64, f64) {
 /// Past the newest point: its velocity for half the `reach` ([`EXTRAPOLATE_REACH_SECS`] as
 /// shipped), then slowing to a halt, so the offset never exceeds `v·reach`. Without a velocity, or at a [`carried`] point, the
 /// chord of a regular last pair.
-/// No horizontal velocity the newest pair's own travel does not confirm, across a pause too (see
-/// [`overstated`]).
 /// A grounded avatar does not extrapolate vertically unless its velocity is how the body moves
 /// (a slope or a lift under it: see [`Point::full_velocity`]), and a falling one stops at the
 /// height it last stood at ([`last_floor`], `behind` the points), unless it is already below
@@ -660,9 +658,6 @@ fn extrapolate(points: &[Point], t: f64, behind: Option<f32>, reach: f64) -> Cur
         }
         _ => Vec3::ZERO,
     };
-    if overstated(points) {
-        velocity = Vec3::Y * velocity.y;
-    }
     if last.grounded && !last.full_velocity {
         velocity.y = 0.0;
     }
@@ -733,32 +728,6 @@ fn last_unbroken(points: &[Point]) -> Option<(&Point, &Point)> {
         || (a.jump_count != b.jump_count && !b.grounded)
         || a.announced != b.announced;
     (!edge && !b.snap).then_some((a, b))
-}
-
-/// Whether the horizontal velocities of the newest [`last_unbroken`] pair carry it further along
-/// their course than it went, by more than a hole's mismatch ([`HOLE_MISMATCH`] plus
-/// [`HOLE_MISMATCH_SHARE`] of their trapezoid): the body stopped while the velocity it was sent
-/// with did not, as when a tier that leaves the velocity out of its deltas keeps the one from
-/// before the stop, or when a wall stops the body early in the pair. The pair may span a pause:
-/// a stop sent later than the tier's interval carries the same stale velocity, and the check only
-/// drops a velocity, it never takes a rate from the pair. A pair leaving rest is exempt: a speed
-/// set outright covers less than its trapezoid. The height is left out: across an apex the fall
-/// is not a constant acceleration, and a rise and a fall past the newest point have their own
-/// bounds.
-pub(super) fn overstated(points: &[Point]) -> bool {
-    let Some((a, b)) = last_unbroken(points) else {
-        return false;
-    };
-    let (Some(v0), Some(v1)) = (a.velocity, b.velocity) else {
-        return false;
-    };
-    if v0.length() < REST_SPEED {
-        return false;
-    }
-    let trapezoid = horizontal(v0 + v1) * (0.5 * (b.s - a.s) as f32);
-    let length = trapezoid.length();
-    let along = horizontal(b.position - a.position).dot(trapezoid) / length.max(f32::EPSILON);
-    length - along > HOLE_MISMATCH + HOLE_MISMATCH_SHARE * length
 }
 
 fn horizontal(velocity: Vec3) -> Vec3 {
@@ -2459,89 +2428,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_sent_with_a_velocity_it_does_not_travel_is_not_carried_on() {
-        // A run at 6.56 m/s along −z sampled at 0 and 0.1 s, then standing 0.9 m on from 0.2 s
-        // with samples at 0.2 and 0.4 s that still carry the run's velocity, as a tier that leaves
-        // the velocity out of its deltas sends them. The newest pair stands still while its
-        // velocities ask for 1.31 m: the body stays where it stopped instead of running on for
-        // v·0.2 s.
-        let run = Vec3::Z * -6.56;
-        let stop = Vec3::Z * -0.9;
-        let buffer = buffer_of([
-            (0.0, moving(Vec3::ZERO, run, true)),
-            (0.1, moving(run * 0.1, run, true)),
-            (0.2, moving(stop, run, true)),
-            (0.4, moving(stop, run, true)),
-        ]);
-        for t in millis(0.4, 1.0) {
-            let pose = pose_at(&buffer, t, EdgeMode::default());
-            assert!(
-                (pose.position - stop).length() < 0.01,
-                "t {t}: {} m from the stop",
-                (pose.position - stop).length()
-            );
-            assert_eq!(pose.velocity, Vec3::ZERO, "t {t}");
-        }
-    }
-
-    #[test]
-    fn a_stop_sent_late_with_a_velocity_it_does_not_travel_is_not_carried_on() {
-        // A run at 7 m/s along −z sampled every 0.1 s, then the stop 0.3 s later, longer than the
-        // tier's interval, 0.7 m on and with the run's velocity still on it. The pair spans a
-        // pause and asks for 2.1 m: the body stays where it stopped instead of running on.
-        let run = Vec3::Z * -7.0;
-        let stop = run * 0.4;
-        let buffer = buffer_of(
-            (0..4)
-                .map(|k| {
-                    let s = 0.1 * k as f64;
-                    (s, moving(run * s as f32, run, true))
-                })
-                .chain([(0.6, moving(stop, run, true))]),
-        );
-        assert!(!buffer.points().last().unwrap().continuous);
-        for t in millis(0.6, 2.0) {
-            let pose = pose_at(&buffer, t, EdgeMode::default());
-            assert!(
-                (pose.position - stop).length() <= 0.02,
-                "t {t}: {} m from the stop",
-                (pose.position - stop).length()
-            );
-        }
-    }
-
-    #[test]
-    fn a_start_after_a_stop_sent_late_starts_from_the_stop() {
-        // The stop sent late as above, then a start 0.3 m on after a pause of 1.2 to 1.7 s,
-        // played 0.1 to 0.3 s behind: the body still stands at the stop instead of sliding along
-        // a straight line across the pause.
-        let run = Vec3::Z * -7.0;
-        let stop = run * 0.4;
-        for (pause, behind) in [(1.2, 0.1), (1.5, 0.2), (1.7, 0.3)] {
-            let start = 0.6 + pause;
-            let buffer = buffer_of(
-                (0..4)
-                    .map(|k| {
-                        let s = 0.1 * k as f64;
-                        (s, moving(run * s as f32, run, true))
-                    })
-                    .chain([
-                        (0.6, moving(stop, run, true)),
-                        (start, moving(stop + Vec3::Z * -0.3, run, true)),
-                    ]),
-            );
-            for t in millis(0.6, start - behind) {
-                let position = pose_at(&buffer, t, EdgeMode::default()).position;
-                assert!(
-                    (position - stop).length() <= 0.02,
-                    "pause {pause} t {t}: {} m from the stop",
-                    (position - stop).length()
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_steady_run_across_lost_samples_is_carried_on() {
         // A run at 7 m/s along −z sampled every 0.1 s, then 0.4 s of lost samples: the pair spans
         // a pause, travels its trapezoid and goes on at the newest velocity, then the fade.
@@ -2584,27 +2470,6 @@ mod tests {
                     "{name} t {t}: {position} vs {without}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn a_fall_against_a_wall_keeps_falling_without_running_on() {
-        // Falling with 3 m/s sent across the ground while a wall holds the body in place: the
-        // pair goes nowhere across the ground. Past it the avatar stays at the wall and goes on
-        // falling at the newest vertical speed.
-        let buffer = buffer_of([
-            (0.0, airborne(Vec3::Y * 3.0, Vec3::new(3.0, -2.0, 0.0), 1)),
-            (0.2, airborne(Vec3::Y * 2.4, Vec3::new(3.0, -4.0, 0.0), 1)),
-        ]);
-        let last = *buffer.points().last().unwrap();
-        let fall = Vec3::Y * last.velocity.unwrap().y;
-        for t in millis(0.2, 1.0) {
-            let position = pose_at(&buffer, t, EdgeMode::default()).position;
-            let without = last.position + fall * first_order_travel(t - 0.2);
-            assert!(
-                (position - without).length() <= 1e-5,
-                "t {t}: {position} vs {without}"
-            );
         }
     }
 

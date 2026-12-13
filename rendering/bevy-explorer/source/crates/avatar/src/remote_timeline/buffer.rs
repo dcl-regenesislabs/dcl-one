@@ -1,7 +1,7 @@
 use bevy::math::Vec3;
 
 use super::{
-    curve::{overstated, sender_speed, stood, CLOSING_SHARE},
+    curve::{sender_speed, stood, CLOSING_SHARE},
     delay::Tier,
     state::Announced,
     wrap_angle, Sample, SampleKind,
@@ -337,16 +337,13 @@ impl SampleBuffer {
 
     /// Whether entry `k`, the newest point built so far, followed by a pause longer than the tier's
     /// interval, is at rest. Without a velocity the pause itself says so: a moving sender keeps
-    /// sending, and a standing one sends its stop once and then nothing. So does a velocity its
-    /// pair's travel does not confirm ([`overstated`]): a stop sent with the velocity from before
-    /// it.
+    /// sending, and a standing one sends its stop once and then nothing.
     fn rests_before_pause(&self, k: usize) -> bool {
         self.entries[k]
             .sample
             .pose
             .velocity
             .is_none_or(|velocity| velocity.length() < REST_SPEED)
-            || overstated(&self.points)
     }
 
     fn rebuild(&mut self) {

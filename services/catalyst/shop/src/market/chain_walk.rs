@@ -3149,6 +3149,10 @@ pub struct Close {
 /// nothing in a held pass. The close holds only under a standing publication
 /// within [`READY_WINDOW`]: past it the close folds, and that fold withdraws;
 /// with nothing published it folds as any pass.
+///
+/// Idle projections from the same shared walk can use one head read if
+/// each fold was durable before dispatch. Only the sender charges that
+/// read to `out.requests`. A late close dispatches its own fresh read.
 pub(crate) async fn close(
     pool: &PgPool,
     source: &dyn LogSource,

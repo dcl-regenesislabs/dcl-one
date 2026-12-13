@@ -12,7 +12,7 @@ EVAL test/snapshots/development-bundles/two-way-crdt.test.js
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
   OPCODES ~= 91k
-  MALLOC_COUNT = 23082
+  MALLOC_COUNT = 23083
   ALIVE_OBJS_DELTA ~= 4.63k
 CALL onStart()
   LOG: ["Adding one to position.y=0"]
@@ -60,4 +60,4 @@ CALL onUpdate(0.1)
   OPCODES ~= 7k
   MALLOC_COUNT = -40
   ALIVE_OBJS_DELTA ~= -0.01k
-  MEMORY_USAGE_COUNT ~= 1960.65k bytes
+  MEMORY_USAGE_COUNT ~= 1960.74k bytes

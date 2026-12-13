@@ -198,4 +198,24 @@ describe('Physics force helper system should', () => {
     expect(left.vector).toBeUndefined()
     expect(left.physicsVector).toEqual({ x: 3, y: 15, z: 0 })
   })
+
+  it('clear only physicsVector when a new-style force for a duration ends', async () => {
+    const { engine, physics, PhysicsCombinedForce } = setup()
+    const srcA = engine.addEntity()
+    const srcB = engine.addEntity()
+
+    await engine.update(1)
+    physics.applyForceToPlayer(srcA, { x: 10, y: 0, z: 0 })
+    physics.applyForceToPlayerForDuration(srcB, 1, { x: 0, y: 20, z: 0 }, { legacy: false })
+
+    await engine.update(0.5)
+    const during = PhysicsCombinedForce.get(engine.PlayerEntity)
+    expect(during.vector).toEqual({ x: 10, y: 0, z: 0 })
+    expect(during.physicsVector).toEqual({ x: 0, y: 20, z: 0 })
+
+    await engine.update(1)
+    const after = PhysicsCombinedForce.get(engine.PlayerEntity)
+    expect(after.vector).toEqual({ x: 10, y: 0, z: 0 })
+    expect(after.physicsVector).toBeUndefined()
+  })
 })

@@ -22,10 +22,10 @@ export enum KnockbackFalloff {
  */
 export interface PushOptions {
   /**
-   * Under the legacy push rules (the default), which scenes built before this option rely on: an impulse adds to a
-   * push velocity of its own that fades over time, and a force's vertical part acts against gravity. `false`: a
-   * push that changes the player's velocity as a physical one would, alongside gravity. Explorers that predate the
-   * option apply only legacy pushes.
+   * Under the legacy push rules (the default), the ones deployed scenes rely on: an impulse adds to a push velocity
+   * of its own that fades over time, and a force's vertical part acts against gravity. `false`: a push that changes
+   * the player's velocity as a physical one would, alongside gravity. An explorer that does not read the physics
+   * pushes applies only legacy ones.
    */
   legacy?: boolean
 }
@@ -43,7 +43,9 @@ export function magnitudeAndOptions(
   magnitudeOrOptions?: number | PushOptions,
   options?: PushOptions
 ): [number | undefined, PushOptions | undefined] {
-  return typeof magnitudeOrOptions === 'number' ? [magnitudeOrOptions, options] : [undefined, magnitudeOrOptions]
+  return typeof magnitudeOrOptions === 'number'
+    ? [magnitudeOrOptions, options]
+    : [undefined, magnitudeOrOptions ?? options]
 }
 
 /**

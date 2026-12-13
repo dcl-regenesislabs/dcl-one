@@ -2017,7 +2017,7 @@ mod tests {
         }
         let mut feed = feed(states);
         until_first_state(&mut app, avatar, &mut feed);
-        let longest_step = 1.06 * FRAME.as_secs_f64();
+        let longest_step = 1.25 * FRAME.as_secs_f64();
         while t_play(&app, avatar) + longest_step < s_jump {
             frame(&mut app, &mut feed);
             assert!(state(&app, avatar).0 < 0.0);
@@ -2132,14 +2132,14 @@ mod tests {
         );
     }
 
-    /// A sender that stops while its playhead still catches up a delay that fell: once the
-    /// playhead passes the stop the path is at rest, and the playhead jumps to its goal there,
-    /// drawing the avatar where it stood, instead of speeding through the rest.
+    /// A sender that stops while its playhead still closes on a delay that fell: past the stop
+    /// the path is at rest, and the playhead goes on easing to its goal there without a jump,
+    /// the avatar drawn where it stood.
     #[test]
-    fn a_playhead_catching_up_jumps_to_its_goal_once_the_avatar_stops() {
+    fn a_playhead_closing_on_its_goal_eases_on_once_the_avatar_stops() {
         let (mut app, avatar) = app_with_avatar(FRAME);
         // A set delay starts 100 ms longer and is set back after the first state: the playhead
-        // speeds up for over a second.
+        // plays faster for over a second.
         let mut playback = app.world_mut().resource_mut::<RemotePlayback>();
         playback.delay.measured = false;
         playback.delay.set += 0.1;
@@ -2155,7 +2155,7 @@ mod tests {
 
         let dt = FRAME.as_secs_f64();
         let mut previous: Option<PlayheadStep> = None;
-        let mut caught_up = false;
+        let mut stopped = false;
         while real_now(&app) < r_stop + 1.5 {
             frame(&mut app, &mut feed);
             let timeline = timeline(&app, avatar);
@@ -2167,24 +2167,22 @@ mod tests {
             if before.t_play + dt < s_stop {
                 continue;
             }
-            if !caught_up {
+            if !stopped {
                 assert!(
                     before.rate > 1.0,
-                    "the playhead was not catching up at the stop: rate {}",
+                    "the playhead was not closing on its goal at the stop: rate {}",
                     before.rate
                 );
-                assert!(step.hard_reset, "the playhead dilates past the stop");
-                let offset = timeline.pose.unwrap().offset.length();
-                assert!(offset < 1e-6, "the jump left an offset of {offset} m");
-                caught_up = true;
+                stopped = true;
             }
-            assert!(step.rate <= 1.0, "rate {} at rest", step.rate);
+            assert!(!step.hard_reset, "the playhead jumped at rest");
+            assert!(step.rate >= 1.0, "rate {} at rest", step.rate);
             let x = rendered_x(&app, avatar);
             assert!(
                 (x - 1.0).abs() < 1e-4,
                 "the standing avatar is drawn at {x}"
             );
         }
-        assert!(caught_up, "the playhead did not reach the stop");
+        assert!(stopped, "the playhead did not reach the stop");
     }
 }

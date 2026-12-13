@@ -1228,7 +1228,7 @@ impl PoseSampler {
         }
         self.last = Some((step.t_play, revision));
         if let Some(drawn) = self.drawn.filter(|_| shaping.spring && !snapped) {
-            // The path itself may run faster than the cap: a playhead dilated or catching up, a
+            // The path itself may run faster than the cap: a playhead closing on its goal, a
             // start after a gap, a pair whose receive stamps the sender's uplink packed close.
             // What the frame would move past the cap stays behind as an offset, which closes on
             // the next frames within the same cap.

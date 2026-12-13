@@ -29,6 +29,7 @@ use super::{
     rig::{Recording, Sample},
     Clip, Crossfade,
 };
+use crate::remote_timeline::delay::Pace;
 
 /// The longest latency searched, seconds.
 const MAX_LATENCY: f64 = 1.5;
@@ -103,6 +104,7 @@ pub struct Metrics {
     /// Frames whose playhead jumped to its goal instead of easing to it, counted over every
     /// observer frame, the ones before the receiver settles included.
     pub hard_resets: usize,
+    pub playhead: Playhead,
     /// Share of the frames with a playhead whose pose ran past the newest state received, counted
     /// over the frames after the receiver settles only; not a number for a receiver without a
     /// playhead.
@@ -118,6 +120,154 @@ pub struct Metrics {
     pub missed_changes: usize,
     /// Clip changes of the observer that match none of the reference's: a clip that flickers.
     pub extra_changes: usize,
+}
+
+/// How the playhead moved over a run, counted over every observer frame, the ones before the
+/// receiver settles included; nothing is counted from a receiver that does not tell its rate.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Playhead {
+    /// How long the playhead ran behind a delay, without a jump, where the source moves, seconds:
+    /// the time the shares and the mean below are of.
+    pub moving_secs: f64,
+    /// Share of that time played slower than rate 1, and at the pace's lowest rate.
+    pub slowed: f64,
+    pub slowest: f64,
+    /// Share of it played faster than rate 1, and at the pace's highest rate.
+    pub sped_up: f64,
+    pub fastest: f64,
+    /// The rate's mean distance from 1 over it.
+    pub off_rate: f64,
+    /// Share of it played more than [`WELL_OFF`] off rate 1 either way.
+    pub well_off: f64,
+    /// The rate's largest distance from 1 over it, and its largest change from one frame to the
+    /// next.
+    pub peak_off: f64,
+    pub largest_step: f64,
+    /// Stretches of it played off rate 1 one way, slower or faster, and the longest, seconds.
+    pub stretches: usize,
+    pub longest_stretch_secs: f64,
+    /// Jumps of a playhead with no delay yet, or on its first frame.
+    pub jumps_starting: usize,
+    /// Jumps forward by more than the pace's jump-ahead.
+    pub jumps_far: usize,
+    /// Every other jump. The rig's clock never starts over, so it is one of a playhead without
+    /// dilation, where the path is at rest.
+    pub jumps_at_rest: usize,
+}
+
+impl Playhead {
+    /// The larger of each count, time and share of two runs.
+    pub fn worst(self, other: Self) -> Self {
+        Self {
+            moving_secs: self.moving_secs.max(other.moving_secs),
+            slowed: self.slowed.max(other.slowed),
+            slowest: self.slowest.max(other.slowest),
+            sped_up: self.sped_up.max(other.sped_up),
+            fastest: self.fastest.max(other.fastest),
+            off_rate: self.off_rate.max(other.off_rate),
+            well_off: self.well_off.max(other.well_off),
+            peak_off: self.peak_off.max(other.peak_off),
+            largest_step: self.largest_step.max(other.largest_step),
+            stretches: self.stretches.max(other.stretches),
+            longest_stretch_secs: self.longest_stretch_secs.max(other.longest_stretch_secs),
+            jumps_starting: self.jumps_starting.max(other.jumps_starting),
+            jumps_far: self.jumps_far.max(other.jumps_far),
+            jumps_at_rest: self.jumps_at_rest.max(other.jumps_at_rest),
+        }
+    }
+}
+
+/// A rate further than this from 1 is well off it.
+const WELL_OFF: f64 = 0.02;
+
+/// How the playhead of `observer`'s frames moved, at the shipped [`Pace`].
+fn playhead(source: &[Sample], observer: &[Sample]) -> Playhead {
+    /// Rates closer than this are one rate.
+    const SAME_RATE: f64 = 1e-9;
+    let pace = Pace::default();
+    let mut p = Playhead::default();
+    // the stretch off rate 1 being played: whether it is faster, and how long it has run
+    let mut stretch: Option<(bool, f64)> = None;
+    let mut last_rate: Option<f64> = None;
+    for (i, o) in observer.iter().enumerate() {
+        let Some(playback) = o.playback else { continue };
+        let before = i.checked_sub(1).map(|i| &observer[i]);
+        let dt = before.map_or(0.0, |before| o.t - before.t);
+        if playback.hard_reset {
+            (stretch, last_rate) = (None, None);
+            let jump = playback
+                .target_delay
+                .and(playback.t_play)
+                .zip(before.and_then(|before| before.playback?.t_play))
+                .map(|(now, then)| now - then - dt);
+            match jump {
+                None => p.jumps_starting += 1,
+                Some(jump) if jump > pace.jump_ahead => p.jumps_far += 1,
+                Some(_) => p.jumps_at_rest += 1,
+            }
+            continue;
+        }
+        let (Some(rate), Some(_)) = (playback.rate, playback.target_delay) else {
+            (stretch, last_rate) = (None, None);
+            continue;
+        };
+        let step = last_rate.replace(rate).map(|last| (rate - last).abs());
+        if !o
+            .t_play
+            .is_some_and(|played| source_speed(source, played) >= MOVING)
+        {
+            stretch = None;
+            continue;
+        }
+        p.moving_secs += dt;
+        p.peak_off = p.peak_off.max((rate - 1.0).abs());
+        p.largest_step = p.largest_step.max(step.unwrap_or(0.0));
+        if (rate - 1.0).abs() > WELL_OFF {
+            p.well_off += dt;
+        }
+        let faster = match rate - 1.0 {
+            off if off < -SAME_RATE => {
+                p.slowed += dt;
+                if rate <= pace.rate_min + SAME_RATE {
+                    p.slowest += dt;
+                }
+                p.off_rate -= off * dt;
+                Some(false)
+            }
+            off if off > SAME_RATE => {
+                p.sped_up += dt;
+                if rate >= pace.rate_max - SAME_RATE {
+                    p.fastest += dt;
+                }
+                p.off_rate += off * dt;
+                Some(true)
+            }
+            _ => None,
+        };
+        stretch = faster.map(|faster| match stretch {
+            Some((way, secs)) if way == faster => (way, secs + dt),
+            _ => {
+                p.stretches += 1;
+                (faster, dt)
+            }
+        });
+        if let Some((_, secs)) = stretch {
+            p.longest_stretch_secs = p.longest_stretch_secs.max(secs);
+        }
+    }
+    if p.moving_secs > 0.0 {
+        for share in [
+            &mut p.slowed,
+            &mut p.slowest,
+            &mut p.sped_up,
+            &mut p.fastest,
+            &mut p.off_rate,
+            &mut p.well_off,
+        ] {
+            *share /= p.moving_secs;
+        }
+    }
+    p
 }
 
 /// The value at quantile `q` of `values`, nearest rank: the smallest value with a share `q` of
@@ -479,6 +629,7 @@ pub fn measure(recording: &Recording) -> Metrics {
         velocity_jump_p99: quantile(&mut velocity_jumps, 0.99),
         velocity_jump_max: quantile(&mut velocity_jumps, 1.0),
         hard_resets,
+        playhead: playhead(source, &recording.observer),
         extrapolating,
         clip_match: if compared == 0 {
             f32::NAN
@@ -586,6 +737,64 @@ mod tests {
         assert!((windows[3] - 180.0).abs() <= 1.0, "{m:?}");
         assert!((windows[5] - 100.0).abs() <= 1.0, "{m:?}");
         assert!(windows.windows(2).all(|w| w[1] <= w[0]), "{m:?}");
+    }
+
+    /// The playhead's time off rate 1 is counted where the source moves, and its jumps by kind:
+    /// with no delay yet, forward past the pace's jump-ahead, or neither.
+    #[test]
+    fn the_playhead_is_counted_by_rate_and_by_kind_of_jump() {
+        use crate::foreign_dynamics::PlaybackProbe;
+
+        let lag = 0.2;
+        // the jog moves from 1 s to 4.5 s, so its playhead does from 1.2 s to 4.7 s
+        let observer = samples(60.0, 0.3, 5.5, |t| {
+            let within = |from: f64, secs: f64| (from..from + secs).contains(&t);
+            let frame = |at: f64| within(at, 1.0 / 60.0);
+            let (rate, hard_reset, jumped) = match t {
+                _ if frame(0.295) => (1.0, true, 0.0),
+                _ if within(2.005, 0.5) => (0.75, false, 0.0),
+                _ if within(3.005, 0.25) => (1.03, false, 0.0),
+                _ if within(3.505, 0.1) => (1.25, false, 0.0),
+                _ if frame(4.005) => (1.0, true, 0.8),
+                _ if frame(5.005) => (1.0, true, -0.03),
+                _ => (1.0, false, 0.0),
+            };
+            Sample {
+                t,
+                t_play: Some(t - lag),
+                playback: Some(PlaybackProbe {
+                    target_delay: (!frame(0.295)).then_some(lag),
+                    t_play: Some(100.0 + t - lag + jumped),
+                    rate: Some(rate),
+                    hard_reset,
+                    extrapolating: Some(false),
+                    correction: Some(0.0),
+                    buffered: 0,
+                    far_tier: false,
+                    newest_server_secs: None,
+                }),
+                ..jog_at(t - lag)
+            }
+        });
+        let p = playhead(&samples(60.0, 0.0, 5.5, jog_at), &observer);
+        let near = |a: f64, b: f64| (a - b).abs() <= 0.02;
+        assert!(near(p.moving_secs, 3.5), "{p:?}");
+        assert!(near(p.slowed * p.moving_secs, 0.5), "{p:?}");
+        assert_eq!(p.slowest, p.slowed, "{p:?}");
+        assert!(near(p.sped_up * p.moving_secs, 0.35), "{p:?}");
+        assert!(near(p.fastest * p.moving_secs, 0.1), "{p:?}");
+        let off = (0.5 * 0.25 + 0.25 * 0.03 + 0.1 * 0.25) / 3.5;
+        assert!((p.off_rate - off).abs() <= 0.001, "{p:?}");
+        assert!(near(p.well_off * p.moving_secs, 0.85), "{p:?}");
+        assert!((p.peak_off - 0.25).abs() <= 1e-9, "{p:?}");
+        assert!((p.largest_step - 0.25).abs() <= 1e-9, "{p:?}");
+        assert_eq!(p.stretches, 3, "{p:?}");
+        assert!(near(p.longest_stretch_secs, 0.5), "{p:?}");
+        assert_eq!(
+            (p.jumps_starting, p.jumps_far, p.jumps_at_rest),
+            (1, 1, 1),
+            "{p:?}"
+        );
     }
 
     /// A source turning on the spot at 10 rad/s, its facing kept within half a turn of north, so

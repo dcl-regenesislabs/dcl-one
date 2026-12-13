@@ -425,8 +425,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   `/remote_playback <key> <value>` sets one for every remote avatar from the next frame on, the self
   replica's ghost among them, and replies as `show`; `/remote_playback reset` restores the defaults,
   the shipped playback. The keys: `measured-delay`, `delay-ms`, `delay-deviations`,
-  `delay-margin-ms`, `dilation`, `rate-min`, `rate-max`, `catch-up-rate`,
-  `catch-up-after-ms`, `jump-ahead-ms`, `edges shared|old|linear`, `spring`, `extrapolation`,
+  `delay-margin-ms`, `dilation`, `rate-min`, `rate-max`, `rate-change`,
+  `landing`, `jump-ahead-ms`, `edges shared|old|linear`, `spring`, `extrapolation`,
   `extrapolation-ms`, `snap-m`, `offscreen-snap`, `closing-share`, `closing-floor` and
   `turn-to-course`; a value out of its range is refused, changing nothing. The debug panel's
   "Multiplayer snapshot interpolation" section sets the same keys.

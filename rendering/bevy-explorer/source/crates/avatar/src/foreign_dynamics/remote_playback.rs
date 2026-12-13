@@ -4,7 +4,7 @@
 //!
 //! One resource, [`RemotePlayback`], read by the playback systems every frame: a change reaches
 //! every remote avatar on the next frame, without starting any of them over. A new delay moves
-//! each playhead to its new goal as any moved goal does, by dilation or a catch-up; a change of
+//! each playhead to its new goal as any moved goal does, easing to it; a change of
 //! how the path is drawn (its segments, its extrapolation) is a correction under the drawn avatar,
 //! which closes on the springs.
 
@@ -27,8 +27,8 @@ const DELAY_DEVIATIONS: RangeInclusive<f64> = 0.0..=10.0;
 const DELAY_MARGIN_MS: RangeInclusive<f64> = 0.0..=500.0;
 const RATE_MIN: RangeInclusive<f64> = 0.5..=1.0;
 const RATE_MAX: RangeInclusive<f64> = 1.0..=2.0;
-const CATCH_UP_RATE: RangeInclusive<f64> = 1.1..=4.0;
-const CATCH_UP_AFTER_MS: RangeInclusive<f64> = 10.0..=2000.0;
+const RATE_CHANGE: RangeInclusive<f64> = 0.05..=5.0;
+const LANDING: RangeInclusive<f64> = 0.5..=20.0;
 const JUMP_AHEAD_MS: RangeInclusive<f64> = 100.0..=5000.0;
 const EXTRAPOLATION_MS: RangeInclusive<f64> = 20.0..=1000.0;
 const SNAP_M: RangeInclusive<f64> = 1.0..=1000.0;
@@ -44,8 +44,8 @@ const KEYS: &[&str] = &[
     "dilation",
     "rate-min",
     "rate-max",
-    "catch-up-rate",
-    "catch-up-after-ms",
+    "rate-change",
+    "landing",
     "jump-ahead-ms",
     "edges",
     "spring",
@@ -85,8 +85,8 @@ impl RemotePlayback {
             "dilation": pace.dilation,
             "rateMin": pace.rate_min,
             "rateMax": pace.rate_max,
-            "catchUpRate": pace.catch_up_rate,
-            "catchUpAfterMs": ms(pace.catch_up_after),
+            "rateChange": pace.rate_change,
+            "landing": pace.landing,
             "jumpAheadMs": ms(pace.jump_ahead),
             "edges": edges_name(shaping.edge),
             "spring": shaping.spring,
@@ -147,12 +147,12 @@ impl RemotePlayback {
                 pace.rate_max = number(key, value, RATE_MAX)?;
                 return Ok(());
             }
-            "catch-up-rate" => {
-                pace.catch_up_rate = number(key, value, CATCH_UP_RATE)?;
+            "rate-change" => {
+                pace.rate_change = number(key, value, RATE_CHANGE)?;
                 return Ok(());
             }
-            "catch-up-after-ms" => {
-                pace.catch_up_after = number(key, value, CATCH_UP_AFTER_MS)? / 1000.0;
+            "landing" => {
+                pace.landing = number(key, value, LANDING)?;
                 return Ok(());
             }
             "jump-ahead-ms" => {
@@ -247,11 +247,11 @@ fn number(key: &str, value: &str, range: RangeInclusive<f64>) -> Result<f64, Str
 /// to 2000, 200), `delay-deviations` (0 to 10, 0: how many mean deviations of an avatar's
 /// measured needs its delay stays above their mean), `delay-margin-ms` (0 to 500, 50: added on
 /// top), `dilation`
-/// (off: the playhead plays at rate 1), `rate-min` (0.5 to 1, 0.9) and `rate-max` (1 to 2, 1.06),
-/// the dilation's bounds,
-/// `catch-up-rate` (1.1 to 4, 1.7), `catch-up-after-ms` (10 to 2000, 250: how far behind in motion
-/// the playhead catches up at that rate), `jump-ahead-ms` (100 to 5000, 700: how far behind it
-/// jumps instead), `edges` (`two-piece`, the default: each pair from its own two states;
+/// (off: the playhead plays at rate 1), `rate-min` (0.5 to 1, 0.75) and `rate-max` (1 to 2, 1.25),
+/// the rate's bounds, `rate-change` (0.05 to 5, 0.5: the most the rate changes in a second),
+/// `landing` (0.5 to 20, 2: the rate's distance from 1 per second of error near the goal),
+/// `jump-ahead-ms` (100 to 5000, 700: how far behind its goal the playhead jumps to it instead
+/// of easing), `edges` (`two-piece`, the default: each pair from its own two states;
 /// `shared`: one slope shared at each state; `old`: each segment starts on its sent velocity;
 /// `linear`: straight lines between states), `spring` (off:
 /// corrections snap), `extrapolation` (off: hold the newest state), `extrapolation-ms` (20 to
@@ -367,7 +367,7 @@ const INPUTS: &[DebugInput<'static>] = &[
         kind: DebugInputKind::Toggle,
     },
     DebugInput {
-        label: "Slowest dilated rate",
+        label: "Slowest rate",
         field: "rateMin",
         command: "/remote_playback rate-min {value}",
         kind: DebugInputKind::Number {
@@ -377,7 +377,7 @@ const INPUTS: &[DebugInput<'static>] = &[
         },
     },
     DebugInput {
-        label: "Fastest dilated rate",
+        label: "Fastest rate",
         field: "rateMax",
         command: "/remote_playback rate-max {value}",
         kind: DebugInputKind::Number {
@@ -387,23 +387,23 @@ const INPUTS: &[DebugInput<'static>] = &[
         },
     },
     DebugInput {
-        label: "Catch-up rate",
-        field: "catchUpRate",
-        command: "/remote_playback catch-up-rate {value}",
+        label: "Most the rate changes in a second",
+        field: "rateChange",
+        command: "/remote_playback rate-change {value}",
         kind: DebugInputKind::Number {
-            min: *CATCH_UP_RATE.start(),
-            max: *CATCH_UP_RATE.end(),
+            min: *RATE_CHANGE.start(),
+            max: *RATE_CHANGE.end(),
             step: 0.05,
         },
     },
     DebugInput {
-        label: "Catch up from this far behind (ms)",
-        field: "catchUpAfterMs",
-        command: "/remote_playback catch-up-after-ms {value}",
+        label: "Landing: rate off 1 per second of error near the goal",
+        field: "landing",
+        command: "/remote_playback landing {value}",
         kind: DebugInputKind::Number {
-            min: *CATCH_UP_AFTER_MS.start(),
-            max: *CATCH_UP_AFTER_MS.end(),
-            step: 1.0,
+            min: *LANDING.start(),
+            max: *LANDING.end(),
+            step: 0.5,
         },
     },
     DebugInput {
@@ -559,8 +559,8 @@ mod tests {
             json!({
                 "measuredDelay": true, "delayMs": 200.0, "delayDeviations": 0.0,
                 "delayMarginMs": 50.0,
-                "dilation": true, "rateMin": 0.9, "rateMax": 1.06, "catchUpRate": 1.7,
-                "catchUpAfterMs": 250.0, "jumpAheadMs": 700.0, "edges": "two-piece", "spring": true,
+                "dilation": true, "rateMin": 0.75, "rateMax": 1.25, "rateChange": 0.5,
+                "landing": 2.0, "jumpAheadMs": 700.0, "edges": "two-piece", "spring": true,
                 "extrapolation": true, "extrapolationMs": 200.0, "snapM": 100.0,
                 "offscreenSnap": true, "closingShare": 0.7, "closingFloor": 5.0,
                 "turnToCourse": true,
@@ -587,8 +587,8 @@ mod tests {
             ("dilation", "false", "dilation", json!(false)),
             ("rate-min", "0.8", "rateMin", json!(0.8)),
             ("rate-max", "1.2", "rateMax", json!(1.2)),
-            ("catch-up-rate", "2", "catchUpRate", json!(2.0)),
-            ("catch-up-after-ms", "300", "catchUpAfterMs", json!(300.0)),
+            ("rate-change", "1", "rateChange", json!(1.0)),
+            ("landing", "4", "landing", json!(4.0)),
             ("jump-ahead-ms", "1000", "jumpAheadMs", json!(1000.0)),
             ("edges", "linear", "edges", json!("linear")),
             ("spring", "off", "spring", json!(false)),
@@ -618,7 +618,7 @@ mod tests {
                 margin: 0.025,
             }
         );
-        assert_eq!(set.pace.catch_up_after, 0.3);
+        assert_eq!(set.pace.landing, 4.0);
         assert_eq!(set.shaping.edge, EdgeMode::Straight);
 
         for (args, refusal) in [
@@ -627,7 +627,7 @@ mod tests {
             (&["measured-delay", "maybe"], "on or off"),
             (&["rate-min", "1.5"], "between"),
             (&["rate-max", "nan"], "between"),
-            (&["catch-up-rate", "fast"], "give a number"),
+            (&["rate-change", "fast"], "give a number"),
             (&["spring", "maybe"], "on or off"),
             (&["edges", "round"], "shared, old or linear"),
             (&["warp", "on"], "turn-to-course"),

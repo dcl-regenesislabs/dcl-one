@@ -329,7 +329,7 @@ impl Acquisition {
     }
 }
 
-mod schedule;
+use crate::chain_index::runtime::schedule;
 use schedule::Phase;
 
 /// A task in flight: the slots it runs for and, for a shared walk, the count
@@ -350,14 +350,12 @@ impl Running {
 
 type Slot = schedule::Slot<Acquisition, Checkpoint, Budget>;
 
-impl Slot {
-    /// Its state was cut short: a fresh index, its checkpoint read again.
-    fn suspect(&mut self, projection: &Projection) {
-        if let Some(a) = self.acquisition.as_mut() {
-            a.index = (projection.make)();
-        }
-        self.forget_checkpoint();
+/// An interrupted attempt must start with a fresh index and checkpoint.
+fn restart(slot: &mut Slot, projection: &Projection) {
+    if let Some(a) = slot.acquisition.as_mut() {
+        a.index = (projection.make)();
     }
+    slot.forget_checkpoint();
 }
 
 async fn run(
@@ -543,7 +541,7 @@ fn dispatch_attempt(
     tasks: &mut JoinSet<Done>,
     running: &mut HashMap<tokio::task::Id, Running>,
 ) {
-    let budget = slot.begin_attempt(|| Budget::fresh(&supervisor.settings));
+    let budget = slot.begin_attempt(|| Budget::fresh(supervisor.settings.requests_per_pass));
     let acquisition = slot
         .acquisition
         .as_ref()
@@ -868,7 +866,7 @@ async fn settle(
                 let projection = &supervisor.projections[j];
                 let slot = &mut slots[j];
                 slot.phase = Phase::Idle;
-                slot.suspect(projection);
+                restart(slot, projection);
                 slot.due = now;
                 slot.line = "a shared walk was cut short".into();
                 if slot
@@ -1083,13 +1081,13 @@ async fn settle_one(
             let wait = cfg.wait_after_failure(acquisition.failures);
             slot.due = now + wait;
             // A fresh index for the retry; the old one's state may be poisoned.
-            slot.suspect(projection);
+            restart(slot, projection);
             slot.line = format!("panicked; next in {} s", wait.as_secs());
             tracing::error!(lease = %projection.lease, acquisition = number, panic = %msg, "marketplace chain index pass panicked");
             ctx.error(format!("{}: panic: {msg}", projection.lease));
         }
         Attempt::Interrupted => {
-            slot.suspect(projection);
+            restart(slot, projection);
         }
     }
     if slot
@@ -1193,7 +1191,7 @@ fn settle_member(
                     .stats
                     .cut_short
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                slot.suspect(projection);
+                restart(slot, projection);
             }
             slot.due = now + cfg.interval;
             slot.forget_checkpoint();
@@ -1214,7 +1212,7 @@ fn settle_member(
                     .stats
                     .cut_short
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                slot.suspect(projection);
+                restart(slot, projection);
             }
             slot.forget_checkpoint();
             slot.line = format!("failed in a shared walk; next in {} s", wait.as_secs());

@@ -4,7 +4,7 @@
 use tokio::time::Instant;
 
 #[derive(PartialEq)]
-pub(super) enum Phase {
+pub enum Phase {
     Idle,
     Requesting,
     Running,
@@ -19,7 +19,7 @@ enum Next<B> {
     SpendingRemainder,
 }
 
-pub(super) struct Slot<A, C, B> {
+pub struct Slot<A, C, B> {
     pub acquisition: Option<A>,
     pub phase: Phase,
     /// Next attempt or, without an acquisition, next lease request.

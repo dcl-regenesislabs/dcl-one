@@ -547,7 +547,7 @@ pub async fn walk_together(
                 member,
                 owner,
                 out,
-                budget: Budget::fresh(settings),
+                budget: Budget::fresh(settings.requests_per_pass),
                 filter: None,
                 groups: Vec::new(),
             }),

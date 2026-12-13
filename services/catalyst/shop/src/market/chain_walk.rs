@@ -32,9 +32,8 @@ use anyhow::Context;
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use sqlx::{PgConnection, PgPool};
 
-mod scan;
-pub use scan::Budget;
-pub(super) use scan::ScanRange;
+pub use crate::chain_index::runtime::Budget;
+pub(super) use crate::chain_index::runtime::ScanRange;
 
 use super::casts;
 use crate::chain_index::rpc::{BlockHeader, RpcLog};
@@ -2229,7 +2228,7 @@ pub async fn job_pass(
         settings,
         holdings,
         lease,
-        Budget::fresh(settings),
+        Budget::fresh(settings.requests_per_pass),
         cancel,
         progress,
     )
@@ -2270,16 +2269,6 @@ pub async fn job_pass_with(
     }
 }
 
-impl Budget {
-    /// A pass's whole budget, `requests_per_pass`.
-    pub fn fresh(settings: &IndexSettings) -> Self {
-        Self {
-            remaining: settings.requests_per_pass.max(1),
-            first_window_used: false,
-        }
-    }
-}
-
 /// One pass of `ix` over `net`, read from `source`, as `owner` (the
 /// projection's generation, which every transaction checks before its
 /// commit):
@@ -2305,7 +2294,7 @@ pub async fn run_pass(
         ix,
         settings,
         owner,
-        Budget::fresh(settings),
+        Budget::fresh(settings.requests_per_pass),
         cancel,
         progress,
     )

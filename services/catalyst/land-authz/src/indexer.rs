@@ -33,6 +33,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::chain_index::runtime::{Budget, ScanRange};
 use anyhow::{Context, bail};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use serde_json::{Value, json};
@@ -1885,7 +1886,8 @@ pub async fn sync_range(
     .flatten();
     let mut next = from;
     while next <= to {
-        if ctx.is_some_and(|c| c.is_cancelled()) || outcome.requests >= request_budget {
+        let mut budget = Budget::strict(request_budget, outcome.requests);
+        if ctx.is_some_and(|c| c.is_cancelled()) || !budget.admits(1) {
             outcome.paused = true;
             return Ok(());
         }
@@ -1928,7 +1930,7 @@ pub async fn sync_range(
                 upper,
                 &json!([state.settings.land_registry, state.settings.estate_registry]),
                 &json!([ALL_TOPICS]),
-                request_budget - outcome.requests,
+                budget.remaining,
             )
             .await
             .map_err(IndexError::from)
@@ -1942,6 +1944,13 @@ pub async fn sync_range(
             }
             Err(error) => return Err(error),
         };
+        let range = ScanRange {
+            from: next,
+            to: upper,
+        };
+        range
+            .check_prefix(reached)
+            .map_err(|e| IndexError::Rpc(e.to_string()))?;
         // The LAND registry's parcel data documents are not indexed: drop
         // them before their timestamps are fetched.
         logs.retain(|log| kept_log(log, &state.settings.estate_registry));
@@ -1965,7 +1974,8 @@ pub async fn sync_range(
             logs.retain(|log| hex_to_i64(&log.block_number).is_some_and(|n| n < first_uncovered));
         }
         outcome.requests += used;
-        if needs_headers && outcome.requests >= request_budget {
+        budget.charge(used);
+        if needs_headers && !budget.admits(1) {
             state.retry_upper.store(reached, Ordering::SeqCst);
             outcome.paused = true;
             return Ok(());
@@ -1974,7 +1984,7 @@ pub async fn sync_range(
             state,
             rpc,
             &mut logs,
-            request_budget - outcome.requests,
+            budget.remaining,
             &mut outcome.requests,
         )
         .await?
@@ -1989,6 +1999,9 @@ pub async fn sync_range(
                 hex_to_i64(&log.block_number).is_some_and(|n| n < row_block(unresolved))
             });
         }
+        range
+            .check_prefix(reached)
+            .map_err(|e| IndexError::Rpc(e.to_string()))?;
         let events = decode_logs(&logs)?;
         let documents = decode_estate_data_logs(&logs, &state.settings.estate_registry);
         // The cursor block's hash, recorded with the advance: the next pass

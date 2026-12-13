@@ -26,6 +26,7 @@ pub mod portal;
 mod published;
 pub mod registries;
 pub mod rpc;
+pub mod runtime;
 pub mod source;
 pub mod third_parties;
 pub mod third_party_index;

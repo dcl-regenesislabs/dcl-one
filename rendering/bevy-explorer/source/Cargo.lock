@@ -1768,7 +1768,7 @@ dependencies = [
 [[package]]
 name = "bevy_atmosphere"
 version = "0.13.0"
-source = "git+https://github.com/decentraland/dcl-one?rev=2983bf4300c7b0fcfeaef445d19665cd93fb1353#2983bf4300c7b0fcfeaef445d19665cd93fb1353"
+source = "git+https://github.com/decentraland/dcl-one?rev=de25ddc2da9238b22bfc814b79d29050ca138b52#de25ddc2da9238b22bfc814b79d29050ca138b52"
 dependencies = [
  "bevy",
  "bevy_atmosphere_macros",
@@ -1778,7 +1778,7 @@ dependencies = [
 [[package]]
 name = "bevy_atmosphere_macros"
 version = "0.8.0"
-source = "git+https://github.com/decentraland/dcl-one?rev=2983bf4300c7b0fcfeaef445d19665cd93fb1353#2983bf4300c7b0fcfeaef445d19665cd93fb1353"
+source = "git+https://github.com/decentraland/dcl-one?rev=de25ddc2da9238b22bfc814b79d29050ca138b52#de25ddc2da9238b22bfc814b79d29050ca138b52"
 dependencies = [
  "bevy_macro_utils 0.16.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "proc-macro-crate",

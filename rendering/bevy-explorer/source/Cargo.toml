@@ -652,7 +652,7 @@ naga = { git = "https://github.com/decentraland/dcl-one", rev = "189227bff6dafe7
 
 # Forked crates the workspace names by crates.io version. Each rev is the commit that
 # ../patches/<name>/source.toml names: the upstream commit plus the patch series there.
-bevy_atmosphere = { git = "https://github.com/decentraland/dcl-one", rev = "2983bf4300c7b0fcfeaef445d19665cd93fb1353" }
+bevy_atmosphere = { git = "https://github.com/decentraland/dcl-one", rev = "de25ddc2da9238b22bfc814b79d29050ca138b52" }
 bevy_console = { git = "https://github.com/decentraland/dcl-one", rev = "62b94f3c152da9e748d7790c7e9126aed493d327" }
 bevy_ecss = { git = "https://github.com/decentraland/dcl-one", rev = "da37b8fbfd7d2561257254f4ae9370ca33a71acb" }
 bevy_kira_audio = { git = "https://github.com/decentraland/dcl-one", rev = "343c72eb0e0e4b232aea96a4f5210209d06e113b" }

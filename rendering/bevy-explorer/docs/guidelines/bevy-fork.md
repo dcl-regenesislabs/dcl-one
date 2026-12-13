@@ -77,6 +77,9 @@ across workers:
 
 ## GPU upload and render assets
 
+- The atmosphere compute shader writes the six faces of the sky cubemap. Its
+  `Rgba16Float` image has no CPU pixel buffer, including after a resolution change.
+  At 1024 pixels per side this avoids retaining 48 MiB of zeroes per client.
 - Byte-budgeted, prioritised per-frame uploads: `RenderAssetTransferPriority`,
   `RenderAssetBytesPerFrame::new_with_priorities`, `request_bytes`. `RenderAssets` keeps the
   previous GPU copy while a re-upload is pending (`get_latest`, `set_stale`), and GPU textures

@@ -1122,12 +1122,21 @@ mod tests {
         let mut app = sky_test_app(SIZE as u32);
         let cube = start_sky(&mut app);
         start_clouds(&mut app);
-        for hours in [12.0, 0.0] {
+        let assert_gpu_only = |app: &App| {
+            let images = app.world().resource::<Assets<Image>>();
+            assert!(images.get(&cube).unwrap().data.is_none());
+        };
+        assert_gpu_only(&app);
+        for (hours, size) in [(12.0, SIZE), (0.0, SIZE / 2)] {
+            app.world_mut()
+                .resource_mut::<bevy_atmosphere::prelude::AtmosphereSettings>()
+                .resolution = size as u32;
             draw_sky(&mut app, |sky| {
                 sky.phase = time_to_phase(day_fraction(hours));
                 sky.time = 1234.5;
             });
-            let texels = read_cube(&mut app, &cube, SIZE, &format!("{hours} h"));
+            assert_gpu_only(&app);
+            let texels = read_cube(&mut app, &cube, size, &format!("{hours} h"));
             // and drawn: no texel of either sky is black
             let darkest = texels
                 .iter()

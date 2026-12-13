@@ -113,8 +113,21 @@ def suffix(path):
     return Path(path).suffix.lower()
 
 
-# A `/` starts a regular expression, not a division, after an operator, an opening bracket or a keyword.
-REGEX_BEFORE = re.compile(r'(?:^|[(,=:\[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|delete))\s*$')
+REGEX_AFTER_CHARS = set('(,=:[!&|?{};+-*%<>~^')
+REGEX_AFTER_WORDS = {'return', 'typeof', 'case', 'in', 'of', 'void', 'delete'}
+
+
+def starts_regex(text, i):
+    """Whether the `/` at `i` starts a regular expression: after an operator, an opening bracket, a keyword or nothing."""
+    j = i - 1
+    while j >= 0 and text[j].isspace():
+        j -= 1
+    if j < 0 or text[j] in REGEX_AFTER_CHARS:
+        return True
+    k = j
+    while k >= 0 and (text[k].isalnum() or text[k] in '_$'):
+        k -= 1
+    return text[k + 1:j + 1] in REGEX_AFTER_WORDS
 
 
 def without_js_comments(text, blank_literals=False, spans=None):
@@ -128,12 +141,12 @@ def without_js_comments(text, blank_literals=False, spans=None):
             while end < n and text[end] != c and not (c != '`' and text[end] == '\n'):
                 end += 2 if text[end] == '\\' else 1
             end = min(end + 1, n)
-        elif c == '/' and not text.startswith(('//', '/*'), i) and REGEX_BEFORE.search(text[:i]):
+        elif c == '/' and not text.startswith(('//', '/*'), i) and starts_regex(text, i):
             end, in_class = i + 1, False
             while end < n and text[end] != '\n' and (in_class or text[end] != '/'):
                 in_class = (in_class or text[end] == '[') and text[end] != ']'
                 end += 2 if text[end] == '\\' else 1
-            end = min(end + 1, n)
+            end = end + 1 if end < n and text[end] == '/' else i + 1
         elif text.startswith('//', i) or text.startswith('/*', i):
             end = text.find('\n' if text[i + 1] == '/' else '*/', i + 2)
             end = n if end < 0 else end + (0 if text[i + 1] == '/' else 2)

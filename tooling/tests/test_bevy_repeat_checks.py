@@ -128,9 +128,11 @@ class RepeatChecksTest(unittest.TestCase):
             ('MESSAGE', '"a \\\n    b"'), ('SEMI', '"a;b"'), ('SPACED', '"a b"'), ('TABLE', '[1,2,]'),
             ('EDGE', '"\nx\n"'), ('BLANK', '"x\n\ny"')])
         self.assertEqual(values('a.js', "const SEMI = 'a;b'\nconst SPACED = `a b`\nconst EDGE = `\nx\n`\n"
-                                        "const QUOTE = /['\"; ]/g\nconst HALF = WIDTH / 2\n"),
+                                        "const QUOTE = /['\"; ]/g\nconst HALF = WIDTH / 2\n"
+                                        "const VIEW = <div></div>\nconst NEXT = 3\n"
+                                        "function f() { return" + " " * 80 + "/;/ }\nconst LAST = 4\n"),
                          [('SEMI', "'a;b'"), ('SPACED', '`a b`'), ('EDGE', '`\nx\n`'), ('QUOTE', '/[\'"; ]/g'),
-                          ('HALF', 'WIDTH/2')])
+                          ('HALF', 'WIDTH/2'), ('VIEW', '<div></div>'), ('NEXT', '3'), ('LAST', '4')])
 
     def test_added_lines_only(self):
         with tempfile.TemporaryDirectory() as tmp:

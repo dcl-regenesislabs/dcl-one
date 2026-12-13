@@ -319,6 +319,45 @@ fn triangle() -> Mesh {
 }
 
 #[test]
+fn collider_triangles_keep_valid_faces_between_invalid_and_incomplete_indices() {
+    for indices in [
+        Indices::U16(vec![0, 1, 3, 0, 1, 2, 0, 1, u16::MAX, 2, 1]),
+        Indices::U32(vec![0, 1, 3, 0, 1, 2, 0, 1, u32::MAX, 2, 1]),
+    ] {
+        let mut mesh = triangle();
+        mesh.insert_indices(indices);
+        let shape = mesh_to_parry_shape(&mesh).unwrap();
+        assert_eq!(shape.as_trimesh().unwrap().num_triangles(), 1);
+    }
+}
+
+#[test]
+fn collider_triangles_ignore_incomplete_nonindexed_faces() {
+    let mut mesh = triangle();
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [4.0, 0.0, 0.0],
+        ],
+    );
+    let shape = mesh_to_parry_shape(&mesh).unwrap();
+    assert_eq!(shape.as_trimesh().unwrap().num_triangles(), 2);
+}
+
+#[test]
+fn collider_triangles_use_the_placeholder_when_every_indexed_face_is_invalid() {
+    let mut mesh = triangle();
+    mesh.insert_indices(Indices::U32(vec![3, 4, 5]));
+    assert!(mesh_to_parry_shape(&mesh).unwrap().as_ball().is_some());
+}
+
+#[test]
 fn a_model_whose_material_is_gone_is_spawned_again() {
     let mut app = app();
     let root = scene_root(&mut app);

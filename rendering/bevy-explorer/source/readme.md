@@ -426,9 +426,9 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   replica's ghost among them, and replies as `show`; `/remote_playback reset` restores the defaults,
   the shipped playback. The keys: `measured-delay`, `delay-ms`, `delay-deviations`,
   `delay-margin-ms`, `dilation`, `rate-min`, `rate-max`, `rate-change`,
-  `landing`, `jump-ahead-ms`, `edges shared|old|linear`, `spring`, `extrapolation`,
-  `extrapolation-ms`, `snap-m`, `offscreen-snap`, `closing-share`, `closing-floor` and
-  `turn-to-course`; a value out of its range is refused, changing nothing. The debug panel's
+  `landing`, `jump-ahead-ms`, `edges two-piece|shared|old|linear`, `spring`, `extrapolation`,
+  `extrapolation-ms`, `snap-m`, `offscreen-snap`, `closing-share` and `closing-floor`; a value
+  out of its range is refused, changing nothing. The debug panel's
   "Multiplayer snapshot interpolation" section sets the same keys.
 - What other players see of the player (preview only, as `/noclip`): `/self_replica start
   [--offset <m>] [--seed <n>]` shows a ghost of the player, drawn `--offset`

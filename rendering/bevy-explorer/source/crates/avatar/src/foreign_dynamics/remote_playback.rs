@@ -55,7 +55,6 @@ const KEYS: &[&str] = &[
     "offscreen-snap",
     "closing-share",
     "closing-floor",
-    "turn-to-course",
 ];
 
 /// The refusal of a key that is no setting's: it names them all.
@@ -96,7 +95,6 @@ impl RemotePlayback {
             "offscreenSnap": shaping.unseen_snap,
             "closingShare": shaping.closing_share,
             "closingFloor": shaping.closing_floor,
-            "turnToCourse": shaping.turn_to_course,
         })
     }
 
@@ -180,7 +178,6 @@ impl RemotePlayback {
             "spring" => &mut shaping.spring,
             "extrapolation" => &mut shaping.extrapolate,
             "offscreen-snap" => &mut shaping.unseen_snap,
-            "turn-to-course" => &mut shaping.turn_to_course,
             other => return Err(unknown(other)),
         };
         *flag = switch(key, value)?;
@@ -258,9 +255,8 @@ fn number(key: &str, value: &str, range: RangeInclusive<f64>) -> Result<f64, Str
 /// 1000, 200: how long past the newest state the path runs on), `snap-m` (1 to 1000, 100: a
 /// correction past it snaps in view), `offscreen-snap` (off: a correction past 4 m out of view
 /// closes as one in view), `closing-share` (0.1 to 3, 0.7: a correction closes at most this share
-/// of the sender's speed), `closing-floor` (0.5 to 50, 5: m/s, for a sender that stands) and
-/// `turn-to-course` (off: an avatar run over a correction keeps facing its path). Switches take
-/// `on` or `off`
+/// of the sender's speed) and `closing-floor` (0.5 to 50, 5: m/s, for a sender that stands).
+/// Switches take `on` or `off`
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/remote_playback")]
 struct RemotePlaybackCommand {
@@ -485,12 +481,6 @@ const INPUTS: &[DebugInput<'static>] = &[
             step: 0.5,
         },
     },
-    DebugInput {
-        label: "Turn to the course while running a correction over",
-        field: "turnToCourse",
-        command: "/remote_playback turn-to-course {value}",
-        kind: DebugInputKind::Toggle,
-    },
 ];
 
 /// The `/remote_playback` command and its debug panel section.
@@ -563,7 +553,6 @@ mod tests {
                 "landing": 2.0, "jumpAheadMs": 700.0, "edges": "two-piece", "spring": true,
                 "extrapolation": true, "extrapolationMs": 200.0, "snapM": 100.0,
                 "offscreenSnap": true, "closingShare": 0.7, "closingFloor": 5.0,
-                "turnToCourse": true,
             })
         );
     }
@@ -598,7 +587,6 @@ mod tests {
             ("offscreen-snap", "off", "offscreenSnap", json!(false)),
             ("closing-share", "1.2", "closingShare", json!(1.2)),
             ("closing-floor", "3", "closingFloor", json!(3.0)),
-            ("turn-to-course", "off", "turnToCourse", json!(false)),
         ] {
             let reply = console(&mut app, "/remote_playback", &[key, value]).unwrap();
             let reply: Value = serde_json::from_str(&reply).unwrap();
@@ -630,8 +618,8 @@ mod tests {
             (&["rate-change", "fast"], "give a number"),
             (&["spring", "maybe"], "on or off"),
             (&["edges", "round"], "shared, old or linear"),
-            (&["warp", "on"], "turn-to-course"),
-            (&["warp"], "turn-to-course"),
+            (&["warp", "on"], "closing-floor"),
+            (&["warp"], "closing-floor"),
             (&["spring"], "give its value"),
         ] {
             let e = console(&mut app, "/remote_playback", args).unwrap_err();

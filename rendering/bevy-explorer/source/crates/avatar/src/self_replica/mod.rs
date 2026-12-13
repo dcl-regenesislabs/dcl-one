@@ -45,8 +45,7 @@ use common::{
     sets::PostUpdateSets,
     structs::{
         AvatarDynamicState, Clips, ForeignAvatar, GroundCarry, HeadSync, LocomotionSpeeds,
-        MoveKind, PlayerTeleported, PointAtSync, PreviewMode, PrimaryCamera, PrimaryUser,
-        SceneDrivenAnim,
+        MoveKind, PlayerTeleported, PointAtSync, PreviewMode, PrimaryUser, SceneDrivenAnim,
     },
 };
 use comms::{
@@ -157,12 +156,6 @@ const INPUTS: &[DebugInput<'static>] = &[
         label: "Draw the ghost's trajectory: trail, states, path, playhead",
         field: "view.gizmos",
         command: "/self_replica gizmos {value}",
-        kind: DebugInputKind::Toggle,
-    },
-    DebugInput {
-        label: "Freeze the camera here",
-        field: "view.freezeCamera",
-        command: "/self_replica freeze-camera {value}",
         kind: DebugInputKind::Toggle,
     },
     DebugInput {
@@ -458,7 +451,7 @@ impl GhostSettings {
             other => {
                 return Err(format!(
                     "action `{other}`: use start, stop, status, drain, silence-probe, \
-                     shift-loss, shift-loss-mode, offset, gizmos, freeze-camera or hide-avatar; \
+                     shift-loss, shift-loss-mode, offset, gizmos or hide-avatar; \
                      /remote_playback sets how the ghost plays, with every remote avatar"
                 ))
             }
@@ -693,12 +686,10 @@ struct StartOptions {
     seed: u64,
 }
 
-/// Hold the camera where it is (`freeze-camera`), hide the player's avatar (`hide-avatar`) or draw
-/// the ghost's trajectory (`gizmos`), or stop.
+/// Hide the player's avatar (`hide-avatar`) or draw the ghost's trajectory (`gizmos`), or stop.
 fn set_view(
     commands: &mut Commands,
     replica: &mut SelfReplica,
-    camera: Option<(Entity, &GlobalTransform, &Projection)>,
     player: Option<Entity>,
     action: &str,
     value: Option<&str>,
@@ -708,7 +699,6 @@ fn set_view(
     let on = switch(action, value)?;
     let SelfReplica { view, run, .. } = replica;
     match action {
-        "freeze-camera" => view::freeze_camera(commands, view, camera, on)?,
         "gizmos" => {
             view.gizmos = on;
             // a trace from before is no longer the ghost's last second
@@ -906,17 +896,16 @@ fn stop(
 /// refused while it runs; `drain` replies the oldest of the recording's lines not yet drained
 /// (JSON Lines, the header first), at most `--max-lines` of them: drain until the reply is empty;
 /// `status` replies JSON; `stop` removes the ghost, ends the recording with its footer and turns
-/// `freeze-camera`, `hide-avatar` and `gizmos` off. The ghost plays as every remote avatar does,
+/// `hide-avatar` and `gizmos` off. The ghost plays as every remote avatar does,
 /// by the settings `/remote_playback` sets. The other actions set, with their value, what reaches
 /// the ghost and where it is drawn, the ghost alone, for this run and the next: `silence-probe`
 /// (off: no resync request when silent in motion), `shift-loss` (on: the player's unreliable sends
 /// are lost while Shift is held), `shift-loss-mode` (`fields`: the conditions' Loss % and burst
 /// apply only while Shift is held, the default; `full`: every unreliable send is lost while it is
 /// held) and `offset` (metres east of where it plays the ghost is drawn, 0 included; a running
-/// ghost moves there). Each replies the settings. `freeze-camera` holds the camera where it is,
-/// over any scene's camera, `hide-avatar` stops drawing the player's avatar and `gizmos` draws the
-/// ghost's trajectory (`on` or `off`); none changes input or movement. In preview (and the editor)
-/// only
+/// ghost moves there). Each replies the settings. `hide-avatar` stops drawing the player's avatar
+/// and `gizmos` draws the ghost's trajectory (`on` or `off`); neither changes input or movement.
+/// In preview (and the editor) only
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/self_replica")]
 struct SelfReplicaCommand {
@@ -948,7 +937,6 @@ fn self_replica_command(
     real: Res<Time<Real>>,
     wallet: Res<Wallet>,
     keys: Res<ButtonInput<KeyCode>>,
-    cameras: Query<(Entity, &GlobalTransform, &Projection), With<PrimaryCamera>>,
     players: Query<Entity, With<PrimaryUser>>,
 ) {
     let Some(Ok(command)) = input.take() else {
@@ -992,11 +980,10 @@ fn self_replica_command(
             Some(reply) => input.reply_ok(reply.to_string()),
             None => input.reply_ok(json!({"stopped": false}).to_string()),
         },
-        action @ ("freeze-camera" | "hide-avatar" | "gizmos") => {
+        action @ ("hide-avatar" | "gizmos") => {
             match set_view(
                 &mut commands,
                 &mut replica,
-                cameras.single().ok(),
                 players.single().ok(),
                 action,
                 command.value.as_deref(),
@@ -1741,7 +1728,7 @@ fn record_frame(
 #[cfg(test)]
 mod tests {
     use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy, transform::TransformPlugin};
-    use common::structs::{CameraHold, CameraOverride, HidePlayerAvatar, PlayerAddress};
+    use common::structs::{HidePlayerAvatar, PlayerAddress};
     use comms::global_crdt::ForeignPlayer;
 
     use bevy::ecs::event::{EventCursor, Events};
@@ -2923,21 +2910,16 @@ mod tests {
         );
     }
 
-    /// Hold the camera or hide the avatar as `/self_replica <action> <value>` does.
+    /// Hide the avatar or draw the trajectory as `/self_replica <action> <value>` does.
     fn view(app: &mut App, action: &'static str, value: &'static str) -> Result<Value, String> {
         app.world_mut()
             .run_system_once(
                 move |mut commands: Commands,
                       mut replica: ResMut<SelfReplica>,
-                      cameras: Query<
-                    (Entity, &GlobalTransform, &Projection),
-                    With<PrimaryCamera>,
-                >,
                       players: Query<Entity, With<PrimaryUser>>| {
                     set_view(
                         &mut commands,
                         &mut replica,
-                        cameras.single().ok(),
                         players.single().ok(),
                         action,
                         Some(value),
@@ -2945,88 +2927,6 @@ mod tests {
                 },
             )
             .unwrap()
-    }
-
-    fn scene_override(app: &mut App) -> Option<CameraOverride> {
-        app.world_mut()
-            .query::<&PrimaryCamera>()
-            .single(app.world())
-            .unwrap()
-            .scene_override
-            .clone()
-    }
-
-    fn camera_hold(app: &mut App) -> Option<CameraOverride> {
-        app.world_mut()
-            .query_filtered::<Option<&CameraHold>, With<PrimaryCamera>>()
-            .single(app.world())
-            .unwrap()
-            .map(|hold| hold.0.clone())
-    }
-
-    /// the held camera is held at the pose it had when it was held, as a cinematic camera that
-    /// cannot be turned, until it is let go; the hold is a reason the camera mode areas write over
-    /// any scene's camera, so the replica leaves the scene's override to them
-    #[test]
-    fn a_held_camera_stays_where_it_was_until_let_go() {
-        let (mut app, _) = app();
-        let pose = Transform::from_xyz(3.0, 2.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y);
-        let camera = app
-            .world_mut()
-            .spawn((
-                PrimaryCamera::default(),
-                pose,
-                Projection::Perspective(PerspectiveProjection {
-                    fov: 1.0,
-                    ..default()
-                }),
-            ))
-            .id();
-        app.update();
-        assert!(camera_hold(&mut app).is_none());
-
-        assert_eq!(
-            view(&mut app, "freeze-camera", "on").unwrap()["freezeCamera"],
-            true
-        );
-        // the camera moves on; what it is held at does not
-        app.world_mut()
-            .get_mut::<Transform>(camera)
-            .unwrap()
-            .translation = Vec3::splat(9.0);
-        app.update();
-        app.update();
-        let Some(CameraOverride::Cinematic(held)) = camera_hold(&mut app) else {
-            panic!("not held: {:?}", camera_hold(&mut app));
-        };
-        assert!(!held.allow_manual_rotation);
-        assert_eq!(held.fov, 1.0);
-        let anchor = app
-            .world()
-            .get::<GlobalTransform>(held.origin)
-            .unwrap()
-            .compute_transform();
-        assert!(
-            anchor.translation.distance(pose.translation) < 1e-5,
-            "{anchor:?}"
-        );
-        assert!(
-            anchor.rotation.angle_between(pose.rotation) < 1e-5,
-            "{anchor:?}"
-        );
-        assert!(scene_override(&mut app).is_none());
-        assert_eq!(status_now(&mut app)["view"]["freezeCamera"], true);
-
-        assert_eq!(
-            view(&mut app, "freeze-camera", "off").unwrap()["freezeCamera"],
-            false
-        );
-        app.update();
-        assert!(camera_hold(&mut app).is_none());
-        assert!(app.world().get_entity(held.origin).is_err());
-        assert!(view(&mut app, "freeze-camera", "maybe")
-            .unwrap_err()
-            .contains("on or off"));
     }
 
     /// hiding the player's avatar is a reason the player's own visibility hides it for, and
@@ -3060,39 +2960,27 @@ mod tests {
         view(&mut app, "hide-avatar", "off").unwrap();
         assert!(app.world().get::<HidePlayerAvatar>(player).is_none());
         assert_eq!(status_now(&mut app)["view"]["hideAvatar"], false);
+        assert!(view(&mut app, "hide-avatar", "maybe")
+            .unwrap_err()
+            .contains("on or off"));
     }
 
-    /// stopping the run lets the view go: the camera is no longer held, its anchor is gone, the
-    /// player's avatar is drawn and the trajectory is not
+    /// stopping the run lets the view go: the player's avatar is drawn and the trajectory is not
     #[test]
     fn a_stop_lets_the_view_go() {
         let (mut app, player) = app();
-        let camera = app
-            .world_mut()
-            .spawn((
-                PrimaryCamera::default(),
-                Transform::default(),
-                Projection::Perspective(PerspectiveProjection::default()),
-            ))
-            .id();
-        app.update();
         start_run(&mut app, Net::N0, 1.0);
-        for action in ["freeze-camera", "hide-avatar", "gizmos"] {
+        for action in ["hide-avatar", "gizmos"] {
             view(&mut app, action, "on").unwrap();
         }
         app.update();
-        let Some(CameraOverride::Cinematic(held)) = camera_hold(&mut app) else {
-            panic!("not held: {:?}", camera_hold(&mut app));
-        };
         assert!(app.world().get::<HidePlayerAvatar>(player).is_some());
 
         stop_run(&mut app);
-        assert!(app.world().get::<CameraHold>(camera).is_none());
-        assert!(app.world().get_entity(held.origin).is_err());
         assert!(app.world().get::<HidePlayerAvatar>(player).is_none());
         assert_eq!(
             status_now(&mut app)["view"],
-            json!({"freezeCamera": false, "hideAvatar": false, "gizmos": false})
+            json!({"hideAvatar": false, "gizmos": false})
         );
     }
 

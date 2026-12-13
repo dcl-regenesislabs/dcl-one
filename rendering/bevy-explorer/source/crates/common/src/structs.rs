@@ -625,11 +625,6 @@ impl CameraOverride {
     }
 }
 
-/// On the primary camera: a debug tool holds the view, over any scene's camera. While it is on,
-/// the camera mode areas write it as [`PrimaryCamera::scene_override`] in place of a scene's.
-#[derive(Component, Clone, Debug)]
-pub struct CameraHold(pub CameraOverride);
-
 impl Default for PrimaryCamera {
     fn default() -> Self {
         Self {

@@ -445,9 +445,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   change; a `playback` line when `/remote_playback` changes the settings; a `teleport` line when the player is moved at once; a `footer` on stop).
   `/self_replica status` replies JSON (`running`, `net`, `ghost`, `recording`, `links`), and
   `/self_replica stop` removes the ghost.
-  `/self_replica freeze-camera on|off` holds the camera where it is, over any scene's camera, and
-  `/self_replica hide-avatar on|off` stops drawing the player's avatar; neither changes input or
-  movement. `/net_impair [profile] [--delay ms] [--jitter ms] [--jitter-shape
+  `/self_replica hide-avatar on|off` stops drawing the player's avatar; it changes neither input
+  nor movement. `/net_impair [profile] [--delay ms] [--jitter ms] [--jitter-shape
   uniform|nr] [--tail share] [--tail-mean ms] [--tail-max ms] [--loss share] [--burst sends]
   [--reorder share] [--reorder-ms ms] [--path both|pulse|livekit]` sets that model's conditions,
   and only those, from the next send on: `clean`, the replication rig's `n0` to `n6`

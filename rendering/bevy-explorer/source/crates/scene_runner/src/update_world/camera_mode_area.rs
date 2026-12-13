@@ -11,8 +11,8 @@ use common::{
     dynamics::{PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_RADIUS},
     sets::SceneSets,
     structs::{
-        CameraHold, CameraOverride, CameraZoomLevel, CinematicSettings, PermissionState,
-        PermissionType, PrimaryCamera, PrimaryUser, PLAYER_CAMERA_FOV,
+        CameraOverride, CameraZoomLevel, CinematicSettings, PermissionState, PermissionType,
+        PrimaryCamera, PrimaryUser, PLAYER_CAMERA_FOV,
     },
 };
 use dcl_component::{
@@ -98,24 +98,13 @@ pub fn update_camera_mode_area(
     contexts: Query<&RendererSceneContext>,
     mut current_areas: Local<Vec<Entity>>,
     mut current_permissions: Local<HashMap<Entity, PermissionState>>,
-    mut camera: Query<(&mut PrimaryCamera, Option<&CameraHold>)>,
+    mut camera: Query<&mut PrimaryCamera>,
     mut perms: Permission<Entity>,
     mut toaster: Toaster,
 ) {
-    let Ok((mut camera, hold)) = camera.single_mut() else {
+    let Ok(mut camera) = camera.single_mut() else {
         return;
     };
-    // a debug tool's hold has the view over every scene's camera
-    if let Some(hold) = hold {
-        camera.scene_override = Some(hold.0.clone());
-        camera.scene_override_owner = None;
-        return;
-    }
-    // a hold let go leaves its override, which no scene owns, until an area writes one: drop it,
-    // or a pending or denied area would keep the camera at the hold's despawned anchor
-    if camera.scene_override_owner.is_none() && camera.scene_override.is_some() {
-        camera.scene_override = None;
-    }
 
     let (scenes, player_position) = player
         .single()
@@ -314,139 +303,5 @@ pub fn update_camera_mode_area(
 
     if current_areas.is_empty() {
         toaster.clear_toast(format!("{:?}", PermissionType::ForceCamera).as_str());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use common::structs::{
-        AppConfig, CurrentRealm, PermissionUsed, PermissionValue, PrimaryPlayerRes,
-    };
-    use dcl_component::proto_components::common::Vector3;
-    use dcl_types::SceneId;
-
-    use super::*;
-    use crate::{
-        initialize_scene::{LiveScenes, PointerResult, PortableScenes, ScenePointers},
-        permissions::PermissionManager,
-        Toasts,
-    };
-
-    /// A player standing in a scene's camera mode area at the origin, with the camera permission
-    /// denied, and the primary camera.
-    fn app_in_an_area() -> (App, Entity) {
-        let mut config = AppConfig::default();
-        config
-            .default_permissions
-            .insert(PermissionType::ForceCamera, PermissionValue::Deny);
-        let mut app = App::new();
-        app.add_event::<PermissionUsed>()
-            .init_resource::<PermissionManager>()
-            .insert_resource(config)
-            .init_resource::<CurrentRealm>()
-            .init_resource::<PortableScenes>()
-            .init_resource::<Toasts>()
-            .init_resource::<Time>()
-            .add_systems(Update, update_camera_mode_area);
-        let scene = app
-            .world_mut()
-            .spawn(RendererSceneContext::new(
-                SceneId::DUMMY,
-                "scene".to_owned(),
-                String::new(),
-                false,
-                0,
-                String::new(),
-                IVec2::ZERO,
-                HashSet::from_iter([IVec2::ZERO]),
-                vec![],
-                Default::default(),
-                vec![],
-                Entity::PLACEHOLDER,
-                0.0,
-                false,
-                "",
-                false,
-                false,
-            ))
-            .id();
-        let mut pointers = ScenePointers::default();
-        pointers.set_realm(IVec2::splat(-1), IVec2::splat(1));
-        pointers.insert(
-            IVec2::ZERO,
-            PointerResult::Exists {
-                hash: "scene".to_owned(),
-                urn: None,
-            },
-        );
-        let mut live_scenes = LiveScenes::default();
-        live_scenes.scenes.insert("scene".to_owned(), scene);
-        app.insert_resource(pointers).insert_resource(live_scenes);
-        let middle = Vec3::new(8.0, 0.0, -8.0);
-        app.world_mut().spawn((
-            SceneEntity {
-                root: scene,
-                scene_id: SceneId::DUMMY,
-                id: SceneEntityId::new(512, 0),
-            },
-            CameraModeArea(PbCameraModeArea {
-                area: Some(Vector3 {
-                    x: 16.0,
-                    y: 16.0,
-                    z: 16.0,
-                }),
-                mode: CameraType::CtFirstPerson as i32,
-                ..Default::default()
-            }),
-            GlobalTransform::from_translation(middle),
-        ));
-        let player = app
-            .world_mut()
-            .spawn((
-                PrimaryUser::default(),
-                GlobalTransform::from_translation(middle),
-            ))
-            .id();
-        app.insert_resource(PrimaryPlayerRes(player));
-        let camera = app.world_mut().spawn(PrimaryCamera::default()).id();
-        (app, camera)
-    }
-
-    /// a debug tool's hold let go inside an area whose permission is pending, then denied, leaves
-    /// the camera to the player, not at the hold's anchor
-    #[test]
-    fn a_hold_let_go_in_an_area_not_granted_leaves_no_override() {
-        let (mut app, camera) = app_in_an_area();
-        let anchor = app.world_mut().spawn(Transform::default()).id();
-        let hold = CameraOverride::Cinematic(CinematicSettings {
-            origin: anchor,
-            allow_manual_rotation: false,
-            yaw_range: Some(0.0),
-            pitch_range: Some(0.0),
-            roll_range: Some(0.0),
-            look_at_entity: None,
-            transition: None,
-            fov: PLAYER_CAMERA_FOV,
-        });
-        app.world_mut().entity_mut(camera).insert(CameraHold(hold));
-        app.update();
-        let primary = app.world().get::<PrimaryCamera>(camera).unwrap();
-        let Some(CameraOverride::Cinematic(held)) = &primary.scene_override else {
-            panic!("not held: {:?}", primary.scene_override);
-        };
-        assert_eq!(held.origin, anchor);
-
-        app.world_mut().entity_mut(camera).remove::<CameraHold>();
-        app.world_mut().despawn(anchor);
-        for _ in 0..3 {
-            app.update();
-            let primary = app.world().get::<PrimaryCamera>(camera).unwrap();
-            assert!(
-                primary.scene_override.is_none(),
-                "{:?}",
-                primary.scene_override
-            );
-            assert_eq!(primary.scene_override_owner, None);
-        }
     }
 }

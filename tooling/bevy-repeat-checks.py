@@ -113,15 +113,25 @@ def suffix(path):
     return Path(path).suffix.lower()
 
 
-def without_js_comments(text, blank_literals=False):
+# A `/` starts a regular expression, not a division, after an operator, an opening bracket or a keyword.
+REGEX_BEFORE = re.compile(r'(?:^|[(,=:\[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|delete))\s*$')
+
+
+def without_js_comments(text, blank_literals=False, spans=None):
     """`text` with JS/TS comments blanked to spaces, keeping offsets and newlines; with `blank_literals`,
-    string contents are blanked too."""
+    string contents are blanked too, and `spans`, when given a list, receives each string's (start, end)."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
         if c in '"\'`':
             end = i + 1
             while end < n and text[end] != c and not (c != '`' and text[end] == '\n'):
+                end += 2 if text[end] == '\\' else 1
+            end = min(end + 1, n)
+        elif c == '/' and not text.startswith(('//', '/*'), i) and REGEX_BEFORE.search(text[:i]):
+            end, in_class = i + 1, False
+            while end < n and text[end] != '\n' and (in_class or text[end] != '/'):
+                in_class = (in_class or text[end] == '[') and text[end] != ']'
                 end += 2 if text[end] == '\\' else 1
             end = min(end + 1, n)
         elif text.startswith('//', i) or text.startswith('/*', i):
@@ -133,6 +143,8 @@ def without_js_comments(text, blank_literals=False):
         else:
             end = i + 1
         literal = text[i:end]
+        if spans is not None and c in '"\'`/' and end - i > 1:
+            spans.append((i, end))
         if blank_literals and c in '"\'`' and end - i > 1:
             literal = literal[0] + re.sub(r'[^\n]', ' ', literal[1:-1]) + literal[-1]
         out.append(literal)
@@ -175,14 +187,13 @@ def is_test(tests, number):
     return tests is None or number in tests
 
 
-SPACE_MARKS = str.maketrans(' \t\r', '\0\1\2')
-
-
 def literal_mask(path, code):
     """For each offset of comment-free `code`, whether it lies inside a string or char literal."""
-    blank = without_js_comments if suffix(path) in JS_SUFFIXES else _dead_code.without_comments
-    inside = [c == ' ' for c in blank(code.translate(SPACE_MARKS), blank_literals=True)] + [False]
-    return [inside[k] or (c == '\n' and k > 0 and inside[k - 1] and inside[k + 1]) for k, c in enumerate(code)]
+    spans, inside = [], [False] * len(code)
+    (without_js_comments if suffix(path) in JS_SUFFIXES else _dead_code.without_comments)(code, spans=spans)
+    for start, end in spans:
+        inside[start:end] = [True] * (end - start)
+    return inside
 
 
 def constants(path, code):

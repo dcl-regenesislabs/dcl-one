@@ -30,10 +30,10 @@ STRUCT_ITEM = re.compile(VISIBILITY + r'struct\s+\w+\s*\{')
 SHADER_TYPE_DERIVE = re.compile(r'^#\s*\[\s*derive\s*\([^)]*\bShaderType\b[^)]*\)\s*\]$')
 
 
-def without_comments(text, blank_literals=False):
+def without_comments(text, blank_literals=False, spans=None):
     """`text` with every comment, nested block comments included, blanked to spaces; offsets and
     newlines are kept. Strings and chars are kept, or with `blank_literals` blanked inside their
-    quotes."""
+    quotes; `spans`, when given a list, receives each literal's (start, end)."""
     out, i, n = [], 0, len(text)
     while i < n:
         raw = RAW_STRING.match(text, i) if text[i] == 'r' and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_')) else None
@@ -69,6 +69,8 @@ def without_comments(text, blank_literals=False):
         else:
             end = i + 1
         literal = text[i:end]
+        if spans is not None and end - i > 1:
+            spans.append((i, end))
         if blank_literals and end - i > 1:
             literal = literal[0] + re.sub(r'[^\n]', ' ', literal[1:-1]) + literal[-1]
         out.append(literal)

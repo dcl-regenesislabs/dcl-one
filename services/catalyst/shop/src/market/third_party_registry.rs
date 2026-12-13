@@ -418,7 +418,7 @@ impl EventProjection for ThirdPartyRegistryIndex {
         log_group(self.contract)
     }
 
-    async fn store(
+    async fn store_events(
         &self,
         conn: &mut PgConnection,
         logs: &[RpcLog],

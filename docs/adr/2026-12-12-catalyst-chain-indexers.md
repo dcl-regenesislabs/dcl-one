@@ -121,10 +121,10 @@ a decision when the publication is unavailable.
 A Shop pass may start one paid window before enforcing its remaining budget.
 A fallback carries that budget with it. LAND includes earlier work in its
 strict cap. Neither policy changes the configured scan width. Shared Shop
-walks commit in order. A post-fold head observation can serve multiple
-projections only if all have finished recording the fold before the request
-starts. Only an idle group waits for its peers, with one shared one-millisecond
-timer. All ready peers can proceed sooner. Late arrivals issue a fresh read.
+walks commit in order. Only idle groups share a post-fold head observation.
+Participants must finish recording their folds before the request starts.
+They wait for peers on one shared one-millisecond timer. All ready peers can
+proceed sooner. Late arrivals issue a fresh read.
 A failed observation fails the participating closes without a second wave
 of requests. Each projection still validates its own lag and ownership.
 
@@ -137,8 +137,11 @@ orders events before applying provider changes and repairs reviews after
 publication. Neither slows its polling.
 
 Idle scheduling is disabled by default. With `MARKETPLACE_INDEX_IDLE_BACKOFF=true`,
-Committee alone can slow its polling. With the default five-second interval
-this can add ten seconds to detection of a membership change after a stall.
+Committee can slow its polling after independent passes. A shared close
+keeps the base interval. On a moving Polygon chain the head usually changes
+between polls, so expect savings mainly during chain or provider stalls.
+With the default five-second interval this can add ten seconds to detection
+of a membership change after a stall.
 After three consecutive published passes without cursor progress at the
 same head, both opening and closing heads must still match and the cursor must
 be at the safe tip. When these conditions hold, the interval

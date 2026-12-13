@@ -34,7 +34,7 @@ pub(super) trait EventProjection: Send + Sync {
 
     /// Validate a nonempty batch and store it in the walker's transaction.
     /// Preserve the domain's ordering and return rows actually written.
-    fn store(
+    fn store_events(
         &self,
         conn: &mut PgConnection,
         logs: &[RpcLog],
@@ -106,7 +106,7 @@ impl<P: EventProjection> ChainIndex for P {
         if logs.is_empty() {
             return Ok(0);
         }
-        self.store(conn, logs, times).await
+        self.store_events(conn, logs, times).await
     }
 
     async fn rewind(&self, conn: &mut PgConnection, to: i64) -> anyhow::Result<()> {
@@ -264,7 +264,7 @@ impl<E: StoredEvent> EventProjection for EventIndex<E> {
         }
     }
 
-    async fn store(
+    async fn store_events(
         &self,
         conn: &mut PgConnection,
         logs: &[RpcLog],

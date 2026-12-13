@@ -283,10 +283,12 @@ enum Attempt {
 enum Done {
     /// A lease request.
     Requested(sqlx::Result<Option<LeaseGuard>>),
-    /// A projection's attempt alone, or its close after a shared walk, where
+    /// A projection's attempt alone or hint after a pause, where
     /// its cursor stood after it, and whether it still walks alone (a
     /// backfill owed).
     Attempted(Attempt, Option<Checkpoint>, bool),
+    /// A group close keeps the normal cadence even when idle.
+    Closed(Attempt, Option<Checkpoint>, bool),
     /// A shared walk, member by member.
     Grouped(Vec<(usize, MemberEnd)>),
     /// A shared walk cut short by a lost lease or the stop.
@@ -722,7 +724,7 @@ fn dispatch_close(
             Attempt::Ran(Ok(_)) => hint(&sup, index.as_ref(), &lost, &stop).await,
             _ => false,
         };
-        Done::Attempted(attempt, checkpoint, alone)
+        Done::Closed(attempt, checkpoint, alone)
     });
     running.insert(handle.id(), Running::one(i));
     slot.phase = Phase::Running;
@@ -1013,8 +1015,6 @@ fn idle_publication(o: &PassOutcome) -> bool {
         && !o.rebuilt
         && o.quarantined.is_none()
         && o.reorg_rewound_to.is_none()
-        && o.logs == 0
-        && o.rows_written == 0
         && o.indexed_to.checked_add(1) == Some(o.from_block)
 }
 
@@ -1049,6 +1049,7 @@ async fn settle_one(
         slot.stood_by = true;
         return;
     }
+    let grouped = matches!(done, Done::Closed(..));
     let (outcome, checkpoint, alone) = match done {
         Done::Requested(Ok(Some(guard))) => {
             if stopping {
@@ -1076,7 +1077,9 @@ async fn settle_one(
             slot.stood_by = true;
             return;
         }
-        Done::Attempted(outcome, checkpoint, alone) => (outcome, checkpoint, alone),
+        Done::Attempted(outcome, checkpoint, alone) | Done::Closed(outcome, checkpoint, alone) => {
+            (outcome, checkpoint, alone)
+        }
         Done::Crashed(msg) => (Attempt::Panicked(msg), None, false),
         Done::Grouped(_) | Done::GroupInterrupted => return,
     };
@@ -1095,7 +1098,9 @@ async fn settle_one(
             let idle = acquisition
                 .index
                 .idle_delay_cap()
-                .filter(|_| supervisor.settings.idle_backoff && !alone && idle_publication(&o))
+                .filter(|_| {
+                    supervisor.settings.idle_backoff && !grouped && !alone && idle_publication(&o)
+                })
                 .map(|cap| (o.head, cap));
             slot.due = now + slot.cadence.next_delay(cfg.interval, idle);
             slot.invitable = o.folded && !o.paused && o.quarantined.is_none();
@@ -2076,11 +2081,87 @@ mod tests {
                 ..pass.clone()
             },
             PassOutcome {
-                rows_written: 1,
+                stable_tip: false,
+                ..pass.clone()
+            },
+            PassOutcome {
+                folded: false,
+                ..pass.clone()
+            },
+            PassOutcome {
+                quarantined: Some("wrong chain".into()),
                 ..pass.clone()
             },
         ] {
             assert!(!idle_publication(&active));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_independent_idle_committee_passes_can_delay_the_next_poll() {
+        let jobs = Jobs::new();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        jobs.spawn("idle-cadence", move |ctx| async move {
+            let mut delays = Vec::new();
+            for (enabled, grouped, alone, registry) in [
+                (true, false, false, false),
+                (false, false, false, false),
+                (true, true, false, false),
+                (true, false, true, false),
+                (true, false, false, true),
+            ] {
+                let mut job = projection("test", "http://rpc");
+                job.cfg = PeriodicCfg::every(Duration::from_secs(5));
+                job.make = if registry {
+                    Arc::new(|| Arc::new(crate::market::third_party_registry::POLYGON))
+                } else {
+                    Arc::new(|| Arc::new(crate::market::committee_index::POLYGON))
+                };
+                let mut sup = supervisor(vec![job]);
+                sup.settings.idle_backoff = enabled;
+                let job = &sup.projections[0];
+                let mut slot = slot(job, Some(checkpoint(99)), Instant::now());
+                let mut series = Vec::new();
+                for _ in 0..4 {
+                    let attempt = Attempt::Ran(Ok(PassOutcome {
+                        stable_tip: true,
+                        published: true,
+                        folded: true,
+                        indexed_to: 99,
+                        from_block: 100,
+                        head: 101,
+                        ..Default::default()
+                    }));
+                    let finish = if grouped {
+                        Done::Closed
+                    } else {
+                        Done::Attempted
+                    };
+                    slot.phase = Phase::Running;
+                    let now = Instant::now();
+                    settle_one(
+                        &ctx,
+                        &sup,
+                        std::slice::from_ref(&job.cfg),
+                        &mut slot,
+                        0,
+                        finish(attempt, Some(checkpoint(99)), alone),
+                        &None,
+                        false,
+                    )
+                    .await;
+                    series.push((slot.due - now).as_secs());
+                    tokio::time::sleep_until(slot.due).await;
+                }
+                delays.push(series);
+            }
+            let _ = tx.send(delays);
+            Ok(())
+        });
+        let delays = rx.await.unwrap();
+        assert_eq!(delays[0], [5, 5, 10, 15]);
+        for series in &delays[1..] {
+            assert_eq!(series, &[5, 5, 5, 5]);
         }
     }
 

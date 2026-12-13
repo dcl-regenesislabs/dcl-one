@@ -9,8 +9,8 @@
   "judged": [
    {
     "pr": 325,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "yes",
       "yes",
       "yes",
@@ -18,172 +18,367 @@
       "yes",
       "no",
       "no"
+     ],
+     [
+      "partial",
+      "yes",
+      "partial",
+      "yes",
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "yes",
+      "partial",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 472,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes",
+      "no",
       "yes",
       "yes",
+      "no",
+      "no",
+      "no"
+     ],
+     [
       "yes",
+      "yes",
+      "partial",
       "yes",
       "no",
       "yes",
       "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "partial",
+      "yes",
+      "no",
+      "no",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 525,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "no",
       "partial",
+      "partial"
+     ],
+     [
+      "no",
+      "no",
+      "yes"
+     ],
+     [
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "no",
       "yes"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 563,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "no",
       "no",
       "no",
       "yes"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "yes"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "yes"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 731,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "partial",
+      "partial",
+      "no",
+      "yes",
+      "no"
+     ],
+     [
       "partial",
       "yes",
       "no",
       "yes",
       "no"
+     ],
+     [
+      "partial",
+      "no",
+      "no",
+      "partial",
+      "no"
+     ],
+     [
+      "partial",
+      "no",
+      "no",
+      "no",
+      "partial"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 770,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "yes",
       "partial",
       "yes",
       "partial",
       "no",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "partial",
+      "partial",
+      "no",
       "partial",
       "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "yes",
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "yes",
+      "partial",
+      "no",
+      "no",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 771,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "yes",
       "no",
       "partial",
       "yes"
+     ],
+     [
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "partial"
+     ],
+     [
+      "yes",
+      "no",
+      "partial",
+      "partial"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 902,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes"
+     ],
+     [
+      "yes"
+     ],
+     [
+      "yes"
+     ],
+     [
       "yes"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 957,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no"
+     ],
+     [
       "yes",
       "yes",
       "no",
       "partial",
       "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "partial",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 1802,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "no",
+      "no",
+      "partial"
+     ],
+     [
       "partial",
       "no",
       "yes"
+     ],
+     [
+      "no",
+      "no",
+      "yes"
+     ],
+     [
+      "no",
+      "no",
+      "partial"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 1803,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes",
+      "partial",
+      "partial",
+      "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "no"
+     ],
+     [
+      "yes",
+      "partial",
+      "partial",
+      "no"
+     ],
+     [
       "yes",
       "partial",
       "yes",
       "no"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 1937,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "yes",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
       "yes",
       "no"
+     ],
+     [
+      "partial",
+      "partial",
+      "no"
+     ],
+     [
+      "partial",
+      "partial",
+      "partial"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 2188,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "no",
       "no",
       "no",
@@ -191,146 +386,305 @@
       "no",
       "no",
       "yes"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "no",
+      "partial"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "no",
+      "partial"
+     ],
+     [
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "no",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 2331,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes",
+      "no",
+      "no"
+     ],
+     [
       "yes",
       "no",
       "partial"
+     ],
+     [
+      "yes",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "no",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "REQUEST_CHANGES"
-    }
+    ]
    },
    {
     "pr": 2444,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "no"
+     ],
+     [
+      "no"
+     ],
+     [
+      "yes"
+     ],
+     [
+      "yes"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 3007,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "yes",
-      "yes",
-      "yes",
-      "partial",
-      "partial",
       "yes",
       "yes",
       "no",
       "partial",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "no",
+      "no",
+      "no",
+      "yes",
+      "no",
+      "partial",
+      "no"
+     ],
+     [
+      "partial",
+      "partial",
+      "yes",
+      "partial",
+      "partial",
+      "no",
+      "yes",
+      "no",
+      "yes",
+      "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "yes",
+      "partial",
+      "partial",
+      "yes",
+      "no",
+      "no",
+      "partial",
       "no"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 3220,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes",
+      "no"
+     ],
+     [
+      "yes",
+      "no"
+     ],
+     [
+      "yes",
+      "partial"
+     ],
+     [
       "yes",
       "no"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 3744,
-    "marks": {
-     "main": [
-      "no",
+    "runs": [
+     [
+      "partial",
       "partial",
       "partial",
       "partial"
+     ],
+     [
+      "partial",
+      "partial",
+      "partial",
+      "partial"
+     ],
+     [
+      "partial",
+      "partial",
+      "partial",
+      "partial"
+     ],
+     [
+      "no",
+      "no",
+      "partial",
+      "partial"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 3922,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "no",
+      "no"
+     ],
+     [
       "partial",
       "no",
       "no"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 3979,
-    "marks": {
-     "main": [
-      "no"
+    "runs": [
+     [
+      "partial"
+     ],
+     [
+      "partial"
+     ],
+     [
+      "yes"
+     ],
+     [
+      "yes"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 3983,
-    "marks": {
-     "main": [
+    "runs": [
+     [
+      "yes"
+     ],
+     [
+      "yes"
+     ],
+     [
+      "yes"
+     ],
+     [
       "yes"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
    },
    {
     "pr": 4032,
-    "marks": {
-     "main": [
-      "yes",
-      "yes",
-      "yes",
-      "yes",
-      "partial"
-     ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
-   },
-   {
-    "pr": 4323,
-    "marks": {
-     "main": [
+    "runs": [
+     [
       "partial",
       "yes",
       "yes",
       "partial",
       "no"
+     ],
+     [
+      "yes",
+      "yes",
+      "partial",
+      "yes",
+      "partial"
+     ],
+     [
+      "partial",
+      "yes",
+      "partial",
+      "no",
+      "no"
+     ],
+     [
+      "no",
+      "yes",
+      "partial",
+      "no",
+      "no"
      ]
-    },
-    "verdicts": {
-     "main": "APPROVE"
-    }
+    ]
+   },
+   {
+    "pr": 4323,
+    "runs": [
+     [
+      "partial",
+      "yes",
+      "yes",
+      "no",
+      "no"
+     ],
+     [
+      "no",
+      "partial",
+      "yes",
+      "partial",
+      "no"
+     ],
+     [
+      "partial",
+      "yes",
+      "yes",
+      "no",
+      "no"
+     ],
+     [
+      "partial",
+      "no",
+      "yes",
+      "partial",
+      "no"
+     ]
+    ]
    }
   ]
  },

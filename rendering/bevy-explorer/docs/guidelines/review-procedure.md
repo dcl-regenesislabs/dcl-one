@@ -15,7 +15,7 @@ Give the list to the reviewer as a file, with the instruction: "Other pull reque
 
 ## 2. Review twice
 
-Run two independent reviews of the same commit, with the same rules and the same neighbour list. Neither sees the other.
+Run two independent reviews of the same commit, with the same rules and the same neighbour list. Neither sees the other. Each reads every changed file except lockfiles, generated files and binary files such as images, models and audio.
 
 ## 3. Merge the two into one review
 

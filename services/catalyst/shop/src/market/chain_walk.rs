@@ -220,6 +220,8 @@ pub struct IndexSettings {
     pub sales_enabled: bool,
     /// `MARKETPLACE_COMMITTEE_INDEX_ENABLED`: the Polygon curation committee.
     pub committee_enabled: bool,
+    /// Enable bounded backoff for projections with an idle delay cap.
+    pub idle_backoff: bool,
     /// `MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED`: Polygon providers and slots.
     pub third_party_registry_enabled: bool,
     /// `MARKETPLACE_COLLECTIONS_INDEX_ENABLED`: the Polygon collection factories and collections,
@@ -269,6 +271,7 @@ impl Default for IndexSettings {
             trade_events_enabled: false,
             sales_enabled: false,
             committee_enabled: false,
+            idle_backoff: false,
             third_party_registry_enabled: false,
             collections_enabled: false,
             collections_owned: Vec::new(),
@@ -1563,6 +1566,8 @@ pub fn time_at_most(net: ChainNet, anchor: (u64, i64), block: u64) -> i64 {
 pub struct PassOutcome {
     pub network: &'static str,
     pub head: u64,
+    /// Both heads remained unchanged and the cursor reached the safe head.
+    pub stable_tip: bool,
     pub from_block: i64,
     pub indexed_to: i64,
     pub requests: usize,
@@ -1583,6 +1588,10 @@ pub struct PassOutcome {
 }
 
 impl PassOutcome {
+    fn at_stable_tip(&self, safe: u64, latest: u64, latest_safe: u64) -> bool {
+        self.head == latest && safe == latest_safe && u64::try_from(self.indexed_to) == Ok(safe)
+    }
+
     pub fn blocks(&self) -> i64 {
         self.indexed_to
             .saturating_sub(self.from_block)
@@ -1777,6 +1786,11 @@ pub trait ChainIndex: Send + Sync {
         upto: i64,
         owner: &Owner,
     ) -> anyhow::Result<bool>;
+    /// An optional maximum polling interval after consecutive idle passes.
+    /// Jobs with repair work or time-sensitive side effects keep their cadence.
+    fn idle_delay_cap(&self) -> Option<std::time::Duration> {
+        None
+    }
     /// Opt in to publishing with a single fenced cursor update. This skips
     /// [`Self::publish`], so implementations that override that hook must keep
     /// the default here. Post-commit hooks still run on either path.
@@ -3254,6 +3268,7 @@ pub(crate) async fn close(
             .handle([ix.indexer(), net.db_name()])
             .increment(1);
     }
+    out.stable_tip = out.at_stable_tip(close.safe_head, latest, read_safe);
     let latest_safe = read_safe.max(close.safe_head);
     let held_short = stop.is_some_and(|s| s < latest_safe);
     let indexed = u64::try_from(out.indexed_to).ok();
@@ -3707,6 +3722,20 @@ mod tests {
             ChronoDuration::minutes(30),
             "ready_sql spells the window out"
         );
+    }
+
+    #[test]
+    fn a_head_change_during_the_fold_prevents_idle_backoff() {
+        let pass = PassOutcome {
+            head: 100,
+            indexed_to: 98,
+            ..Default::default()
+        };
+        assert!(pass.at_stable_tip(98, 100, 98));
+        assert!(!pass.at_stable_tip(98, 101, 98));
+        assert!(!pass.at_stable_tip(98, 100, 99));
+        assert!(!pass.at_stable_tip(98, 100, 97));
+        assert!(!pass.at_stable_tip(99, 100, 99));
     }
 
     #[test]

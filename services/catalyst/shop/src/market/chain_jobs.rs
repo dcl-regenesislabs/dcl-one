@@ -12,7 +12,8 @@
 //! ([`chain_group::walk_together`]), or the close or walks-alone read that
 //! follows its part. A lease request is a task of its own as well, run to
 //! its end. A projection keeps its own cadence: the interval after an
-//! attempt that ran, its own doubling backoff after one that failed, so one
+//! attempt that ran (bounded idle backoff for eligible projections), its
+//! own doubling backoff after one that failed, so one
 //! projection failing, waiting on its endpoint or waiting for its lease
 //! never holds another back; one that reached the target may join a due
 //! companion's shared walk ahead of its own turn. As with a leased periodic
@@ -512,6 +513,7 @@ fn defer_for_rpc(supervisor: &Supervisor, i: usize, slot: &mut Slot) -> bool {
     };
     slot.due = until + Duration::from_millis(rand::random_range(0..=1_000));
     slot.invitable = false;
+    slot.cadence = schedule::IdleCadence::default();
     slot.line = "waiting for the RPC endpoint to recover".into();
     true
 }
@@ -1003,6 +1005,19 @@ fn summarize(
     tracing::info!(members = ?names(supervisor, members), requests, outcomes = ?outcomes, "marketplace chain index: a shared walk");
 }
 
+fn idle_publication(o: &PassOutcome) -> bool {
+    o.stable_tip
+        && o.published
+        && o.folded
+        && !o.paused
+        && !o.rebuilt
+        && o.quarantined.is_none()
+        && o.reorg_rewound_to.is_none()
+        && o.logs == 0
+        && o.rows_written == 0
+        && o.indexed_to.checked_add(1) == Some(o.from_block)
+}
+
 /// Records the end of slot `i`'s lease request, attempt or close.
 #[allow(
     clippy::too_many_arguments,
@@ -1070,11 +1085,19 @@ async fn settle_one(
         return;
     };
     let number = acquisition.number;
+    if !matches!(&outcome, Attempt::Ran(Ok(_))) {
+        slot.cadence = schedule::IdleCadence::default();
+    }
     match outcome {
         Attempt::Ran(Ok(o)) => {
             ctx.pass_done();
             acquisition.failures = 0;
-            slot.due = now + cfg.interval;
+            let idle = acquisition
+                .index
+                .idle_delay_cap()
+                .filter(|_| supervisor.settings.idle_backoff && !alone && idle_publication(&o))
+                .map(|cap| (o.head, cap));
+            slot.due = now + slot.cadence.next_delay(cfg.interval, idle);
             slot.invitable = o.folded && !o.paused && o.quarantined.is_none();
             slot.checkpoint = checkpoint;
             slot.line = o.summary();
@@ -1153,6 +1176,9 @@ fn settle_member(
     slot.phase = Phase::Idle;
     if slot.acquisition.is_none() {
         return;
+    }
+    if !matches!(&end, MemberEnd::Walked { close: Some(_), .. }) {
+        slot.cadence = schedule::IdleCadence::default();
     }
     match end {
         MemberEnd::Walked {
@@ -2015,6 +2041,47 @@ mod tests {
         );
         assert!(parse("portal", None, 20).is_err(), "portal needs a URL");
         assert!(parse("lake", portal, 20).is_err());
+    }
+
+    #[test]
+    fn idle_polling_needs_a_published_unchanged_checkpoint() {
+        let pass = PassOutcome {
+            stable_tip: true,
+            published: true,
+            folded: true,
+            indexed_to: 99,
+            from_block: 100,
+            ..Default::default()
+        };
+        assert!(idle_publication(&pass));
+        for active in [
+            PassOutcome {
+                indexed_to: 100,
+                ..pass.clone()
+            },
+            PassOutcome {
+                reorg_rewound_to: Some(98),
+                ..pass.clone()
+            },
+            PassOutcome {
+                paused: true,
+                ..pass.clone()
+            },
+            PassOutcome {
+                published: false,
+                ..pass.clone()
+            },
+            PassOutcome {
+                rebuilt: true,
+                ..pass.clone()
+            },
+            PassOutcome {
+                rows_written: 1,
+                ..pass.clone()
+            },
+        ] {
+            assert!(!idle_publication(&active));
+        }
     }
 
     fn checkpoint(block: i64) -> Checkpoint {

@@ -1,9 +1,10 @@
 use super::casts::{self, RowCount};
+use super::event_index::{EventDeployment, EventProjection, abi_word, event_position};
 use super::{
     SharedState,
-    chain_walk::{self, ChainIndex, ChainNet, INDEXER_MANA, LogGroup},
+    chain_walk::{self, ChainNet, INDEXER_MANA, LogGroup},
 };
-use crate::chain_index::rpc::{RpcLog, hex_to_i64};
+use crate::chain_index::rpc::RpcLog;
 use alloy_primitives::{Address, U256};
 use anyhow::{Context, ensure};
 use axum::{
@@ -40,7 +41,7 @@ struct Transfer {
     timestamp: i64,
 }
 
-fn decode(log: &RpcLog, emitter: &str, timestamp: i64) -> anyhow::Result<Transfer> {
+fn decode(log: &RpcLog, emitter: &str, times: &HashMap<i64, i64>) -> anyhow::Result<Transfer> {
     ensure!(
         log.address.eq_ignore_ascii_case(emitter),
         "wrong MANA emitter"
@@ -50,15 +51,11 @@ fn decode(log: &RpcLog, emitter: &str, timestamp: i64) -> anyhow::Result<Transfe
         "invalid MANA Transfer topics"
     );
     let address = |s: &str| -> anyhow::Result<String> {
-        let bytes = hex::decode(s.strip_prefix("0x").context("topic prefix")?)?;
-        ensure!(
-            bytes.len() == 32 && bytes[..12].iter().all(|b| *b == 0),
-            "invalid address topic"
-        );
-        Ok(format!("0x{}", hex::encode(&bytes[12..])))
+        let bytes = abi_word(s).context("invalid address topic")?;
+        ensure!(bytes[..12] == [0; 12], "invalid address topic");
+        Ok(alloy_primitives::hex::encode_prefixed(&bytes[12..]))
     };
-    let bytes = hex::decode(log.data.strip_prefix("0x").context("data prefix")?)?;
-    ensure!(bytes.len() == 32, "invalid MANA amount width");
+    let bytes = abi_word(&log.data).context("invalid MANA amount width")?;
     let transaction = log
         .transaction_hash
         .as_deref()
@@ -69,13 +66,8 @@ fn decode(log: &RpcLog, emitter: &str, timestamp: i64) -> anyhow::Result<Transfe
             && transaction[2..].bytes().all(|c| c.is_ascii_hexdigit()),
         "invalid transaction hash"
     );
-    let block = hex_to_i64(&log.block_number)
-        .filter(|n| *n >= 0)
-        .context("invalid block")?;
-    let index = hex_to_i64(&log.log_index)
-        .and_then(|n| i32::try_from(n).ok())
-        .filter(|n| *n >= 0)
-        .context("invalid log index")?;
+    let (block, index) = event_position(log)?;
+    let timestamp = *times.get(&block).context("missing block timestamp")?;
     ensure!(timestamp >= 0, "invalid block timestamp");
     Ok(Transfer {
         block,
@@ -92,34 +84,25 @@ pub struct ManaTransfersIndex {
     pub net: ChainNet,
 }
 
-#[async_trait::async_trait]
-impl ChainIndex for ManaTransfersIndex {
-    fn cursor_only_publication(&self) -> bool {
-        true
+impl EventProjection for ManaTransfersIndex {
+    const INDEXER: &'static str = INDEXER_MANA;
+
+    fn deployment(&self) -> EventDeployment {
+        EventDeployment {
+            network: self.net,
+            chain_id: self.net.chain_id(),
+            start_block: 0,
+        }
     }
 
-    fn indexer(&self) -> &'static str {
-        INDEXER_MANA
-    }
-    fn net(&self) -> ChainNet {
-        self.net
-    }
-    fn start_block(&self) -> u64 {
-        0
-    }
-    async fn groups(
-        &self,
-        _: &PgPool,
-        _: u64,
-        _: u64,
-        _: (u64, i64),
-    ) -> anyhow::Result<Vec<LogGroup>> {
-        Ok(vec![LogGroup {
+    fn filter(&self) -> LogGroup {
+        LogGroup {
             addresses: vec![contract(self.net)],
             topics: json!([TRANSFER]),
-        }])
+        }
     }
-    async fn write(
+
+    async fn store(
         &self,
         conn: &mut PgConnection,
         logs: &[RpcLog],
@@ -128,14 +111,7 @@ impl ChainIndex for ManaTransfersIndex {
         let emitter = contract(self.net);
         let rows = logs
             .iter()
-            .map(|log| {
-                let block = hex_to_i64(&log.block_number).context("invalid block")?;
-                decode(
-                    log,
-                    &emitter,
-                    *times.get(&block).context("missing block timestamp")?,
-                )
-            })
+            .map(|log| decode(log, &emitter, times))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let mut written = 0;
         for chunk in rows.chunks(1000) {
@@ -152,22 +128,14 @@ impl ChainIndex for ManaTransfersIndex {
         }
         Ok(written)
     }
-    async fn rewind(&self, conn: &mut PgConnection, to: i64) -> anyhow::Result<()> {
+
+    async fn remove_after(&self, conn: &mut PgConnection, to: i64) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM shop.mana_transfer WHERE network = $1 AND block_number > $2")
             .bind(self.net.db_name())
             .bind(to)
             .execute(conn)
             .await?;
         Ok(())
-    }
-    async fn fold(
-        &self,
-        _: &PgPool,
-        _: Option<i64>,
-        _: i64,
-        _: &chain_walk::Owner,
-    ) -> anyhow::Result<bool> {
-        Ok(true)
     }
 }
 
@@ -263,5 +231,47 @@ pub async fn history(State(state): State<SharedState>, Query(q): Query<HistoryQu
             Json(json!({"network":net.db_name(), "decimals":18, "indexedThrough":cursor, "data":data, "next":next})).into_response()
         }
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transfer_requires_the_network_contract_hash_and_verified_time() {
+        let emitter = contract(ChainNet::Ethereum);
+        let mut log = RpcLog {
+            address: emitter.to_ascii_uppercase(),
+            topics: vec![
+                TRANSFER.into(),
+                format!("0x{:064x}", 1),
+                format!("0x{:064x}", 2),
+            ],
+            data: format!("0x{:064x}", U256::MAX),
+            block_number: "0x2a".into(),
+            log_index: "0x1".into(),
+            block_timestamp: Some("0x1".into()),
+            block_hash: None,
+            transaction_hash: Some(format!("0x{}", "AB".repeat(32))),
+        };
+        let times = HashMap::from([(42, 900)]);
+        let row = decode(&log, &emitter, &times).unwrap();
+        assert_eq!((row.block, row.index, row.timestamp), (42, 1, 900));
+        assert_eq!(row.transaction, format!("0x{}", "ab".repeat(32)));
+        assert_eq!(row.amount, U256::MAX.to_string());
+        assert_eq!(row.sender, format!("0x{:040x}", 1));
+        assert_eq!(row.recipient, format!("0x{:040x}", 2));
+        assert!(decode(&log, &contract(ChainNet::Matic), &times).is_err());
+        assert!(decode(&log, &emitter, &HashMap::new()).is_err());
+        assert!(decode(&log, &emitter, &HashMap::from([(42, -1)])).is_err());
+        for hash in [
+            None,
+            Some("0x01".into()),
+            Some(format!("0x{}", "zz".repeat(32))),
+        ] {
+            log.transaction_hash = hash;
+            assert!(decode(&log, &emitter, &times).is_err());
+        }
     }
 }

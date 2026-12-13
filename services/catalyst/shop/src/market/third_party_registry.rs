@@ -17,12 +17,11 @@ use serde_json::json;
 use sqlx::types::Json as SqlJson;
 use sqlx::{PgConnection, PgPool};
 
-use super::chain_walk::{
-    ChainIndex, ChainNet, INDEXER_THIRD_PARTY_REGISTRY, LogGroup, LogSource, Owner,
-};
+use super::chain_walk::{ChainNet, INDEXER_THIRD_PARTY_REGISTRY, LogGroup, LogSource, Owner};
+use super::event_index::{EventDeployment, EventProjection, event_position};
 use super::third_party::{ThirdPartyProvider, TpContract};
 use super::{MarketplaceState, SharedState, Source, lambdas_error, unavailable};
-use crate::chain_index::rpc::{RpcLog, hex_to_i64};
+use crate::chain_index::rpc::RpcLog;
 use crate::chain_index::third_party_index::{self, Metadata, Provider, Receipt};
 
 /// One Polygon chain's registry contract and the block a full history
@@ -291,13 +290,7 @@ fn decode(contract: &str, log: &RpcLog) -> anyhow::Result<Event> {
         }
         _ => anyhow::bail!("unknown registry event"),
     };
-    let block = hex_to_i64(&log.block_number)
-        .filter(|n| *n >= 0)
-        .context("invalid registry block")?;
-    let index = hex_to_i64(&log.log_index)
-        .and_then(|n| i32::try_from(n).ok())
-        .filter(|n| *n >= 0)
-        .context("invalid registry log index")?;
+    let (block, index) = event_position(log).context("invalid registry event position")?;
     Ok(Event {
         block,
         index,
@@ -410,39 +403,22 @@ fn log_group(contract: &str) -> LogGroup {
     }
 }
 
-#[async_trait::async_trait]
-impl ChainIndex for ThirdPartyRegistryIndex {
-    fn cursor_only_publication(&self) -> bool {
-        true
+impl EventProjection for ThirdPartyRegistryIndex {
+    const INDEXER: &'static str = INDEXER_THIRD_PARTY_REGISTRY;
+
+    fn deployment(&self) -> EventDeployment {
+        EventDeployment {
+            network: ChainNet::Matic,
+            chain_id: self.chain,
+            start_block: self.start_block,
+        }
     }
 
-    fn indexer(&self) -> &'static str {
-        INDEXER_THIRD_PARTY_REGISTRY
+    fn filter(&self) -> LogGroup {
+        log_group(self.contract)
     }
 
-    fn net(&self) -> ChainNet {
-        ChainNet::Matic
-    }
-
-    fn chain_id(&self) -> i64 {
-        self.chain
-    }
-
-    fn start_block(&self) -> u64 {
-        self.start_block
-    }
-
-    async fn groups(
-        &self,
-        _: &PgPool,
-        _: u64,
-        _: u64,
-        _: (u64, i64),
-    ) -> anyhow::Result<Vec<LogGroup>> {
-        Ok(vec![log_group(self.contract)])
-    }
-
-    async fn write(
+    async fn store(
         &self,
         conn: &mut PgConnection,
         logs: &[RpcLog],
@@ -496,7 +472,7 @@ impl ChainIndex for ThirdPartyRegistryIndex {
         Ok(crate::market::casts::to_usize(written))
     }
 
-    async fn after_publish(
+    async fn repair(
         &self,
         pool: &PgPool,
         source: &dyn LogSource,
@@ -507,16 +483,12 @@ impl ChainIndex for ThirdPartyRegistryIndex {
         repair::backfill_reviews(*self, pool, source, owner, window_blocks, remaining).await
     }
 
-    async fn rewind(&self, conn: &mut PgConnection, to: i64) -> anyhow::Result<()> {
+    async fn remove_after(&self, conn: &mut PgConnection, to: i64) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM shop.third_party_registry_event WHERE block_number > $1")
             .bind(to)
             .execute(conn)
             .await?;
         Ok(())
-    }
-
-    async fn fold(&self, _: &PgPool, _: Option<i64>, _: i64, _: &Owner) -> anyhow::Result<bool> {
-        Ok(true)
     }
 }
 
@@ -672,6 +644,7 @@ mod tests {
         logs::{Read, Window},
         rpc::{BlockHeader, RpcError},
     };
+    use crate::market::chain_walk::ChainIndex;
     use crate::market::tests::support::OwnDb;
     use crate::market::third_party::FETCHER_ERROR;
     use crate::market::{Settings, router};
@@ -1387,7 +1360,7 @@ mod tests {
             .await;
         }
 
-        let logs = [
+        let mut logs = [
             log(
                 LegacyRegistry::ThirdPartyAdded {
                     id: LEGACY_ID.into(),
@@ -1483,6 +1456,9 @@ mod tests {
             ),
         ];
 
+        // Provider snapshots depend on prior versions, including earlier
+        // events in the same block. RPC response order cannot decide them.
+        logs.reverse();
         let indexer = POLYGON;
         let times = HashMap::from([(START, 1234), (START + 1, 1235)]);
         let mut tx = pool.begin().await.unwrap();

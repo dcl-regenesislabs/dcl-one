@@ -21,6 +21,7 @@ events and the evidence a reader needs before it can serve an answer.
 | --- | --- |
 | [`catalyst index`](../../services/catalyst/src/index.rs) | Starts the market and LAND jobs, connects to PostgreSQL, checks configuration and exposes private metrics. |
 | [`catalyst-chain-index`](../../services/catalyst/chain-index/src/logs.rs) | Provides `LogSource`, log groups and request accounting. [RPC transport](../../services/catalyst/chain-index/src/rpc.rs) handles headers, log ranges and provider errors. |
+| [Shared runtime](../../services/catalyst/chain-index/src/runtime/mod.rs) | Provides inclusive range validation and request budgets to both domains. Shop also uses its scheduling slots. LAND retains its leased periodic job and strict request limit. |
 | [Shop supervisor](../../services/catalyst/shop/src/market/chain_jobs.rs) | Schedules projections by network. Each projection has its own lease, retry state and budget. [Grouped walks](../../services/catalyst/shop/src/market/chain_group.rs) let compatible projections share reads while committing independently. |
 | [Shop walker and `ChainIndex`](../../services/catalyst/shop/src/market/chain_walk.rs) | The walker verifies chain identity, checkpoints and progress. The implementation selects logs, writes events, folds domain state and undoes orphaned work. |
 | [LAND authorization](../../services/catalyst/land-authz/src/indexer.rs) | Shares RPC transport and owns its registry filters, cursor, timestamp repair, rights fold and readiness rule. |
@@ -111,8 +112,41 @@ a decision when the publication is unavailable.
 | History and reader contract | Implementation | Reference |
 | --- | --- | --- |
 | One signature, static contracts, answers derived from published events | Implement `StoredEvent` and use `EventIndex<E>` | Committee membership |
+| Fixed filter with a custom batch decoder or post-publication repair | Implement `EventProjection` | MANA transfers and the third-party registry |
 | Derived rows, queues, time-based work or custom publication | Implement `ChainIndex` and share fold preparation where appropriate | Rentals and sales |
 | Dynamic filters or incomplete older ranges | Use `ChainIndex` with pass initialization and the required coverage and backfill hooks | Collections and NFTs |
+
+### Scheduling and publication
+
+A Shop pass may start one paid window before enforcing its remaining budget.
+A fallback carries that budget with it. LAND includes earlier work in its
+strict cap. Neither policy changes the configured scan width. Shared Shop
+walks commit in order. A post-fold head observation can serve multiple
+projections only if all have finished recording the fold before the request
+starts. Only an idle group waits for its peers, with one shared one-millisecond
+timer. All ready peers can proceed sooner. Late arrivals issue a fresh read.
+A failed observation fails the participating closes without a second wave
+of requests. Each projection still validates its own lag and ownership.
+
+Keep the transactional publication default when a projection writes derived
+state or can veto publication. Only select `cursor_only_publication` when
+the fenced cursor update is sufficient. This bypasses `publish` but still
+runs post-commit hooks. The event adapter does this for the whole family.
+MANA validates the transaction hash, emitter and block time. The registry
+orders events before applying provider changes and repairs reviews after
+publication. Neither slows its polling.
+
+Idle scheduling is disabled by default. With `MARKETPLACE_INDEX_IDLE_BACKOFF=true`,
+Committee alone can slow its polling. With the default five-second interval
+this can add ten seconds to detection of a membership change after a stall.
+After three consecutive published passes without cursor progress at the
+same head, both opening and closing heads must still match and the cursor must
+be at the safe tip. When these conditions hold, the interval
+doubles. After four it quadruples, capped at 15 seconds without shortening
+a longer configured interval. A changed head, progress, failed attempt,
+lease loss or missing publication resets the delay. A compatible group
+can still invite it early. Leave the cap unset for projections with a
+deadline or independent work on idle passes.
 
 ### A complete event example
 

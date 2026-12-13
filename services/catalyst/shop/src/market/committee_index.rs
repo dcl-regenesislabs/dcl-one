@@ -10,7 +10,7 @@ use anyhow::{Context, ensure};
 use sqlx::PgConnection;
 
 use super::chain_walk::{ChainIndex, ChainNet, INDEXER_COMMITTEE, event_column};
-use super::event_index::{EventIndex, EventRow, StoredEvent};
+use super::event_index::{EventIndex, EventRow, StoredEvent, abi_word};
 
 /// `keccak256("MemberSet(address,bool)")`.
 pub const MEMBER_SET: &str = "0x4efc5168d98ad88d2d4784344a20876aea2fa3e8aa503b5fb3164a09019ca3d6";
@@ -52,19 +52,11 @@ pub struct MemberSet {
     is_member: bool,
 }
 
-fn abi_word(value: &str) -> anyhow::Result<[u8; 32]> {
-    let mut word = [0; 32];
-    hex::decode_to_slice(
-        value.strip_prefix("0x").context("missing ABI prefix")?,
-        &mut word,
-    )?;
-    Ok(word)
-}
-
 impl StoredEvent for MemberSet {
     const INDEXER: &'static str = INDEXER_COMMITTEE;
     const NETWORK: ChainNet = ChainNet::Matic;
     const TOPIC: &'static str = MEMBER_SET;
+    const IDLE_DELAY_CAP: Option<std::time::Duration> = Some(std::time::Duration::from_secs(15));
 
     fn decode(indexed: &[String], data: &str) -> anyhow::Result<Self> {
         let [member] = indexed else {

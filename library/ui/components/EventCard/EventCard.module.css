@@ -244,6 +244,16 @@
     inset-inline: auto 0;
   }
 
+  @media (width < 768px) {
+    .small.mobileCoverStart {
+      flex-direction: row-reverse;
+    }
+
+    .small.mobileCoverStart.isLive::before {
+      inset-inline: auto 0;
+    }
+  }
+
   /* A day column: a 16:9 cover above the text. A live event is marked on its leading edge. */
   /* size=large (a day column, My Events): a 16:9 cover with its own corners over the title, the host
      and the start time, in a block at least 96px tall. A live card takes the Event Live surface and bar,

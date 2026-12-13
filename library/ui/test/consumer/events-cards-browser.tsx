@@ -33,7 +33,11 @@ function TestUpcoming() {
   return (
     <Upcoming
       cards={[
-        { ...base, remind: { active, pending: false, onToggle: () => setActive(!active) } },
+        {
+          ...base,
+          image: cover,
+          remind: { active, pending: false, onToggle: () => setActive(!active) }
+        },
         {
           ...base,
           id: 'another',
@@ -55,6 +59,8 @@ const day = {
   cards: [
     {
       ...base,
+      id: 'calendar-live',
+      href: '/events?id=calendar-live',
       title: 'Live in the day column',
       image: cover,
       live: true,

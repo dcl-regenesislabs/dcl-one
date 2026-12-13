@@ -35,6 +35,26 @@ describe('Alert', () => {
     })
   })
 
+  describe('when it has a control', () => {
+    it('should put the control at its end, after the message rather than inside it', () => {
+      render(
+        <Alert tone="warning" control={<button type="button">Buy ETH</button>}>
+          You need more ETH for the new fee.
+        </Alert>
+      )
+      const alert = screen.getByRole('status')
+      const button = screen.getByRole('button', { name: 'Buy ETH' })
+      expect(alert).toHaveAttribute('data-control')
+      expect(alert.lastElementChild).toContainElement(button)
+      expect(screen.getByText('You need more ETH for the new fee.')).not.toContainElement(button)
+    })
+
+    it('should mark nothing without one', () => {
+      render(<Alert tone="warning">You need more ETH for the new fee.</Alert>)
+      expect(screen.getByRole('status')).not.toHaveAttribute('data-control')
+    })
+  })
+
   describe('when no tone is given', () => {
     it('should be an info status', () => {
       render(<Alert>Saved.</Alert>)

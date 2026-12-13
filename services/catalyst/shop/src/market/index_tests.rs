@@ -164,6 +164,15 @@ struct FakeChain {
     /// The `eth_blockNumber` calls still answered; the ones after are
     /// refused (an endpoint that fails in the middle of a pass).
     head_reads_left: std::sync::atomic::AtomicI64,
+    /// The `finalized` reads still answered; the ones after are refused,
+    /// as `head_reads_left` refuses the head.
+    finalized_reads_left: std::sync::atomic::AtomicI64,
+    /// Single `eth_blockNumber` calls wait for this gate once recorded
+    /// (counted in `heads_waiting`): a head read held in flight.
+    head_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    heads_waiting: AtomicUsize,
+    /// Hold finalized reads independently of head failures.
+    finalized_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     /// Every request in arrival order, as [`call_tag`] names it.
     calls: Mutex<Vec<String>>,
     /// What `eth_chainId` answers (137 unless a test moves it).
@@ -213,6 +222,44 @@ struct FakeChain {
     gate_at: Mutex<Option<(u64, Arc<tokio::sync::Semaphore>)>>,
     /// Requests that carried an `x-api-key` header (a portal's credential).
     api_keys: AtomicUsize,
+    /// Receipt requests (a single call, or a batch holding one) being
+    /// answered now, and the most answered at once.
+    receipts_in_flight: AtomicUsize,
+    receipts_peak: AtomicUsize,
+    /// Hold each receipt request until two overlap or this long has passed,
+    /// so that overlapping reads show in `receipts_peak`.
+    hold_receipts: Mutex<Option<std::time::Duration>>,
+    /// The first receipt request waits this long, in real time, before it
+    /// is answered (an endpoint that answers one read slowly).
+    stall_receipt: Mutex<Option<std::time::Duration>>,
+    /// Every request being answered now, as [`call_tag`] names it.
+    open: Mutex<Vec<String>>,
+    /// A height whose single header reads are watched, and the requests
+    /// open when each of those reads arrived.
+    watch_header: Mutex<Option<u64>>,
+    open_at_header: Mutex<Vec<Vec<String>>>,
+}
+
+/// Decrements its counter when the request it counts is answered, whatever
+/// way the handler returns.
+struct Answering<'a>(&'a AtomicUsize);
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Removes its request from [`FakeChain::open`] once answered.
+struct Open<'a>(&'a FakeChain, String);
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        let mut open = self.0.open.lock();
+        if let Some(i) = open.iter().position(|t| *t == self.1) {
+            open.swap_remove(i);
+        }
+    }
 }
 
 /// The logs and the fork a fork lasting one log read restores.
@@ -267,6 +314,10 @@ impl FakeChain {
             batches: AtomicUsize::new(0),
             drop_in_batch: Mutex::new(Vec::new()),
             head_reads_left: std::sync::atomic::AtomicI64::new(i64::MAX),
+            finalized_reads_left: std::sync::atomic::AtomicI64::new(i64::MAX),
+            head_gate: Mutex::new(None),
+            heads_waiting: AtomicUsize::new(0),
+            finalized_gate: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
             chain_id: std::sync::atomic::AtomicU64::new(137),
             fail_headers: std::sync::atomic::AtomicBool::new(false),
@@ -290,6 +341,13 @@ impl FakeChain {
             gate_after: Mutex::new(None),
             gate_at: Mutex::new(None),
             api_keys: AtomicUsize::new(0),
+            receipts_in_flight: AtomicUsize::new(0),
+            receipts_peak: AtomicUsize::new(0),
+            hold_receipts: Mutex::new(None),
+            stall_receipt: Mutex::new(None),
+            open: Mutex::new(Vec::new()),
+            watch_header: Mutex::new(None),
+            open_at_header: Mutex::new(Vec::new()),
         })
     }
 
@@ -405,7 +463,31 @@ async fn rpc(
         ),
         one => call_tag(one),
     };
+    if let Value::Object(_) = &body
+        && body["method"] == "eth_getBlockByNumber"
+        && let Some(watched) = *chain.watch_header.lock()
+        && body["params"][0] == format!("0x{watched:x}")
+    {
+        let open = chain.open.lock().clone();
+        chain.open_at_header.lock().push(open);
+    }
+    chain.open.lock().push(tag.clone());
+    let _open = Open(&chain, tag.clone());
     chain.calls.lock().push(tag);
+    let finalized_gate = chain.finalized_gate.lock().clone();
+    if let Some(gate) = finalized_gate
+        && body["method"] == "eth_getBlockByNumber"
+        && body["params"][0] == "finalized"
+    {
+        gate.acquire().await.unwrap().forget();
+    }
+    let head_gate = chain.head_gate.lock().clone();
+    if let Some(gate) = head_gate
+        && body["method"] == "eth_blockNumber"
+    {
+        chain.heads_waiting.fetch_add(1, Ordering::SeqCst);
+        gate.acquire().await.unwrap().forget();
+    }
     if let Value::Object(_) = &body
         && body["method"] == "eth_getBlockByNumber"
         && body["params"][0] != "finalized"
@@ -439,6 +521,31 @@ async fn rpc(
             return axum::Json(json!({ "jsonrpc": "2.0", "id": body["id"], "error": { "code": -32000, "message": "header unavailable" } })).into_response();
         }
     }
+    let is_receipt = |v: &Value| v["method"] == "eth_getTransactionReceipt";
+    let _receipt = if body
+        .as_array()
+        .map_or_else(|| is_receipt(&body), |calls| calls.iter().any(is_receipt))
+    {
+        let now = chain.receipts_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        chain.receipts_peak.fetch_max(now, Ordering::SeqCst);
+        let stall = chain.stall_receipt.lock().take();
+        if let Some(stall) = stall {
+            tokio::time::sleep(stall).await;
+        }
+        let hold = *chain.hold_receipts.lock();
+        if let Some(hold) = hold {
+            let until = tokio::time::Instant::now() + hold;
+            while chain.receipts_peak.load(Ordering::SeqCst) < 2
+                && tokio::time::Instant::now() < until
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        Some(Answering(&chain.receipts_in_flight))
+    } else {
+        None
+    };
     if chain.fail_receipt_batch.load(Ordering::SeqCst)
         && body.as_array().is_some_and(|req| {
             req.iter()
@@ -559,6 +666,9 @@ fn answer(chain: &FakeChain, body: &Value) -> Value {
             let n = if body["params"][0] == "finalized" {
                 if !chain.finalized_available.load(Ordering::SeqCst) {
                     return reply(Value::Null);
+                }
+                if chain.finalized_reads_left.fetch_sub(1, Ordering::SeqCst) <= 0 {
+                    return refuse("the finalized block is unavailable".into());
                 }
                 chain
                     .head
@@ -3263,6 +3373,8 @@ async fn legacy_default_mirrors_require_an_explicit_testnet_rebind() {
     for (setup, reason) in [
         ("INSERT INTO shop.nft_event(network,block_number,log_index,block_time,kind,emitter,contract_address,token_id)
             VALUES ('matic',1,0,1,'transfer','asset','asset',1)", "NFT history"),
+        ("INSERT INTO shop.collection_projection(network,owned_at,projected_through)
+            VALUES ('matic',now(),100)", "collections index owns"),
         ("UPDATE shop.mirror_state SET source_url='custom'", "legacy mainnet default"),
         ("UPDATE shop.mirror_state SET pass_block_hash='pin'", "legacy mainnet default"),
         ("UPDATE shop.mirror_state SET chain_id=80002", "legacy mainnet default"),
@@ -3280,6 +3392,11 @@ async fn legacy_default_mirrors_require_an_explicit_testnet_rebind() {
             .await
             .is_err()
     );
+    // A hand-back keeps the projection row but releases catalogue ownership.
+    sqlx::query("INSERT INTO shop.collection_projection(network, owned_at, projected_through, generation) VALUES ('matic', NULL, NULL, 2)")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     sqlx::raw_sql(REBIND).execute(&mut *conn).await.unwrap();
     test.check_catalogue_db(&db.pool, true, [None, None])
         .await
@@ -5240,6 +5357,187 @@ async fn the_pinned_requests_hold_with_a_stalled_shadow() {
     drop(stop);
 }
 
+async fn within<Fut: std::future::Future<Output = bool>>(
+    secs: u64,
+    interval_ms: u64,
+    mut ready: impl FnMut() -> Fut,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while !ready().await {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+    }
+    true
+}
+
+/// A Polygon nft index over an empty fake chain, published once: the
+/// database, the chain, its URL and the state.
+async fn published_polygon_walk() -> Option<(ScratchDb, Arc<FakeChain>, String, SharedState)> {
+    let db = ScratchDb::create().await?;
+    let s = Deployments::mainnet(ChainNet::Matic).start;
+    let chain = FakeChain::new(s + 1_000, vec![], 1_000_000_000, 10);
+    let url = serve(chain.clone()).await;
+    let st = state_over(db.pool.clone(), &url, index_settings(50, 20_000_000), false);
+    let ix = NftIndex::new(ChainNet::Matic);
+    let mut outcomes = Vec::new();
+    for _ in 0..10 {
+        let o = pass(&st, &url, &ix).await;
+        if o.published {
+            return Some((db, chain, url, st));
+        }
+        outcomes.push(o);
+    }
+    panic!("never published: {outcomes:?}");
+}
+
+async fn nft_cursor(pool: &PgPool, net: ChainNet) -> chain_walk::Cursor {
+    chain_walk::cursor(pool, chain_walk::INDEXER_NFT, net)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// On Polygon a pass reads the head and the finalized block together, at its
+/// start and again in its close: with each head read held at the endpoint,
+/// its finalized read still arrives. The close's reads go out only once the
+/// fold is recorded, and nothing is published before they answer.
+#[tokio::test]
+async fn polygon_head_and_finalized_reads_are_in_flight_together() {
+    let Some((db, chain, url, st)) = published_polygon_walk().await else {
+        return;
+    };
+    let before = nft_cursor(&db.pool, ChainNet::Matic).await;
+    *chain.head.lock() += 100;
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *chain.head_gate.lock() = Some(gate.clone());
+    let mark = chain.calls.lock().len();
+    let finalized_sent = || {
+        chain.calls.lock()[mark..]
+            .iter()
+            .filter(|c| *c == "finalized")
+            .count()
+    };
+    let heads_held = |n: usize| chain.heads_waiting.load(Ordering::SeqCst) == n;
+    let drive = async {
+        assert!(
+            within(30, 10, || async { heads_held(1) }).await,
+            "the pass start's head read"
+        );
+        let at_start = within(5, 10, || async { finalized_sent() >= 1 }).await;
+        gate.add_permits(1);
+        assert!(
+            within(30, 10, || async { heads_held(2) }).await,
+            "the close's head read"
+        );
+        let held = nft_cursor(&db.pool, ChainNet::Matic).await;
+        let in_close = within(5, 10, || async { finalized_sent() >= 2 }).await;
+        *chain.head_gate.lock() = None;
+        gate.add_permits(1_000);
+        (at_start, held, in_close)
+    };
+    let ix = NftIndex::new(ChainNet::Matic);
+    let (out, (at_start, held, in_close)) = tokio::join!(try_pass(&st, &url, &ix), drive);
+    assert_eq!(
+        (at_start, in_close),
+        (true, true),
+        "each finalized read (pass start, close) went out while its head read was held"
+    );
+    let out = out.unwrap();
+    assert!(out.published, "{out:?}");
+    assert!(out.indexed_to > before.last_block, "{out:?}");
+    assert_eq!(
+        held.fold_through,
+        Some(out.indexed_to),
+        "the close reads the heads after the fold is recorded"
+    );
+    assert_eq!(
+        (held.folded_block, held.folded_at),
+        (before.folded_block, before.folded_at),
+        "nothing is published before the heads answer"
+    );
+    db.drop().await;
+}
+
+/// A head or finalized read that fails after the fold ends a Polygon pass
+/// with its error and publishes nothing: the standing publication stays as
+/// it was. When both fail, the head's error is the one reported.
+#[tokio::test]
+async fn a_failed_polygon_head_read_after_the_fold_publishes_nothing() {
+    let Some((db, chain, url, st)) = published_polygon_walk().await else {
+        return;
+    };
+    const HEAD: &str = "eth_blockNumber after the fold";
+    const FINALIZED: &str = "Polygon finalized head after fold";
+    for (heads, finalized, reported) in
+        [(1, i64::MAX, HEAD), (i64::MAX, 1, FINALIZED), (1, 1, HEAD)]
+    {
+        let before = nft_cursor(&db.pool, ChainNet::Matic).await;
+        assert!(before.folded_block.is_some(), "{before:?}");
+        *chain.head.lock() += 100;
+        // The pass start's reads answer; the close's fail.
+        chain.head_reads_left.store(heads, Ordering::SeqCst);
+        chain
+            .finalized_reads_left
+            .store(finalized, Ordering::SeqCst);
+        let err = try_pass(&st, &url, &NftIndex::new(ChainNet::Matic))
+            .await
+            .unwrap_err();
+        let err = format!("{err:#}");
+        assert!(err.contains(reported), "{err}");
+        if reported == HEAD {
+            assert!(!err.contains(FINALIZED), "{err}");
+        }
+        let after = nft_cursor(&db.pool, ChainNet::Matic).await;
+        assert!(
+            after.fold_through > before.fold_through && after.last_block > before.last_block,
+            "the fold ran: {before:?} {after:?}"
+        );
+        assert_eq!(
+            (after.folded_block, after.folded_at),
+            (before.folded_block, before.folded_at),
+            "{err}"
+        );
+        chain.head_reads_left.store(i64::MAX, Ordering::SeqCst);
+        chain.finalized_reads_left.store(i64::MAX, Ordering::SeqCst);
+    }
+    db.drop().await;
+}
+
+/// A failed head still waits for a finalized read already in flight. The
+/// pass must not advance the cursor or renew the standing publication.
+#[tokio::test]
+async fn polygon_head_failure_with_stalled_finalized_preserves_the_cursor() {
+    let Some((db, chain, url, st)) = published_polygon_walk().await else {
+        return;
+    };
+    let before = nft_cursor(&db.pool, ChainNet::Matic).await;
+    *chain.head.lock() += 100;
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *chain.finalized_gate.lock() = Some(gate.clone());
+    chain.head_reads_left.store(0, Ordering::SeqCst);
+    let mark = chain.calls.lock().len();
+    let ix = NftIndex::new(ChainNet::Matic);
+    let mut pass = std::pin::pin!(try_pass(&st, &url, &ix));
+    tokio::select! {
+        result = &mut pass => panic!("pass finished before finalized answered: {result:?}"),
+        arrived = within(10, 10, || async {
+            chain.head_reads_left.load(Ordering::SeqCst) < 0
+                && chain.calls.lock()[mark..].iter().any(|tag| tag == "finalized")
+        }) => assert!(arrived, "both head and finalized requests arrived"),
+    }
+    gate.add_permits(1);
+    let err = pass.await.unwrap_err();
+    assert!(format!("{err:#}").contains("eth_blockNumber"), "{err:#}");
+    let after = nft_cursor(&db.pool, ChainNet::Matic).await;
+    assert_eq!(
+        (after.last_block, after.folded_block, after.folded_at),
+        (before.last_block, before.folded_block, before.folded_at),
+    );
+    db.drop().await;
+}
+
 /// Runs the pinned walk; false when no test database is configured.
 async fn pinned_requests_in_order() -> bool {
     let Some(db) = ScratchDb::create().await else {
@@ -5339,9 +5637,72 @@ async fn pinned_requests_in_order() -> bool {
         .map(|c| from_start(c, s))
         .collect();
     assert_eq!(outcomes, PINNED_OUTCOMES);
-    assert_eq!(calls, PINNED_CALLS);
+    assert_eq!(
+        heads_in_either_order(&calls),
+        heads_in_either_order(PINNED_CALLS)
+    );
     db.drop().await;
     true
+}
+
+/// `calls` with each adjacent pair of a head and a finalized read, in either
+/// order, written `head, finalized`. On Polygon the walk sends those two
+/// together ([`chain_walk::safe_head`] and the close after the fold), so they
+/// reach the endpoint in either order; every other request keeps its place.
+/// Pairs are taken left to right and never overlap, so `head, finalized,
+/// head, finalized` stays as it is.
+fn heads_in_either_order<S: AsRef<str>>(calls: &[S]) -> Vec<String> {
+    let mut out = Vec::with_capacity(calls.len());
+    let mut i = 0;
+    while i < calls.len() {
+        let pair = calls.get(i..i + 2).map(|p| (p[0].as_ref(), p[1].as_ref()));
+        if let Some(("head", "finalized") | ("finalized", "head")) = pair {
+            out.extend(["head".to_string(), "finalized".to_string()]);
+            i += 2;
+        } else {
+            out.push(calls[i].as_ref().to_string());
+            i += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn head_and_finalized_pairs_compare_in_either_order() {
+    let calls = [
+        "finalized",
+        "head",
+        "header 1",
+        "head",
+        "finalized",
+        "finalized",
+        "head",
+        "logs 1..2 x1",
+        "finalized",
+        "head",
+        "head",
+    ];
+    assert_eq!(
+        heads_in_either_order(&calls),
+        [
+            "head",
+            "finalized",
+            "header 1",
+            "head",
+            "finalized",
+            "head",
+            "finalized",
+            "logs 1..2 x1",
+            "head",
+            "finalized",
+            "head",
+        ]
+    );
+    // Only the two reads swap: a bracket out of order is still a difference.
+    assert_ne!(
+        heads_in_either_order(&["header 2", "logs 1..2 x1", "header 1"]),
+        heads_in_either_order(&["header 1", "logs 1..2 x1", "header 2"])
+    );
 }
 
 /// `tag` with every block number at or past `s` written as `s+N`.
@@ -5370,9 +5731,9 @@ fn from_start(tag: &str, s: u64) -> String {
 const PINNED_OUTCOMES: &[&str] = &[
     "requests 9 logs 2 rows 2 to +9999 paused true published false rewound None",
     "requests 9 logs 0 rows 0 to +19999 paused true published false rewound None",
-    "requests 12 logs 1 rows 1 to +29936 paused false published true rewound None",
+    "requests 11 logs 1 rows 1 to +29936 paused false published true rewound None",
     "requests 5 logs 0 rows 0 to +29936 paused false published true rewound None",
-    "requests 9 logs 0 rows 0 to +30036 paused false published false rewound None",
+    "requests 8 logs 0 rows 0 to +30036 paused false published false rewound None",
     "requests 9 logs 0 rows 0 to +30036 paused false published false rewound None",
     "requests 8 logs 0 rows 0 to +30036 paused false published false rewound None",
     "requests 8 logs 0 rows 0 to +30036 paused false published true rewound None",
@@ -5380,7 +5741,7 @@ const PINNED_OUTCOMES: &[&str] = &[
     "requests 10 logs 1 rows 1 to +29999 paused true published false rewound None",
     "requests 7 logs 0 rows 0 to +29999 paused true published false rewound None",
     "requests 6 logs 0 rows 0 to +29999 paused true published false rewound None",
-    "requests 11 logs 0 rows 0 to +30036 paused false published true rewound None",
+    "requests 10 logs 0 rows 0 to +30036 paused false published true rewound None",
 ];
 
 const PINNED_CALLS: &[&str] = &[
@@ -5405,7 +5766,6 @@ const PINNED_CALLS: &[&str] = &[
     "header s+19999",
     "head",
     "finalized",
-    "header s+29936",
     "logs s+20000..s+29936 x3",
     "logs s+20000..s+29936 x2",
     "logs s+20000..s+29936 x1",
@@ -5422,7 +5782,6 @@ const PINNED_CALLS: &[&str] = &[
     "header s+29936",
     "head",
     "finalized",
-    "header s+30036",
     "logs s+29937..s+30036 x4",
     "logs s+29937..s+30036 x2",
     "logs s+29937..s+30036 x2",
@@ -5483,7 +5842,6 @@ const PINNED_CALLS: &[&str] = &[
     "header s+29999",
     "head",
     "finalized",
-    "header s+30036",
     "logs s+30000..s+30036 x4",
     "logs s+30000..s+30036 x2",
     "logs s+30000..s+30036 x2",
@@ -6397,6 +6755,331 @@ async fn a_land_data_fold_past_since_equals_a_rebuild() {
         rows().await,
         incremental,
         "the incremental fold's result is the rebuild's"
+    );
+    db.drop().await;
+}
+
+/// The Ethereum NFT history the guarded-rebuild tests fold: a LAND sold
+/// through a legacy order (owner, buyer and `sold_at` set) with a data
+/// document, a LAND with an open order and a malformed document, a burned
+/// wearable with its issue and a cancelled order, and a NAME. It returns
+/// the network's nft cursor owner, with the cursor published at block 200.
+async fn seed_guarded_nft_fold(pool: &PgPool) -> chain_walk::Owner {
+    let land = crate::land_authz::LAND_REGISTRY_MAINNET;
+    let market = Deployments::mainnet(ChainNet::Ethereum).markets[0].0;
+    let wearable = "0x00000000000000000000000000000000000000c2";
+    let names = "0x00000000000000000000000000000000000000c3";
+    // (block, log, kind, contract, token, from, to, amount, detail); a
+    // block's time is its number, and the Marketplace emits the orders.
+    let rows = format!(
+        "(100, 0, 'transfer', '{land}', 1, '{ZERO}', '{ALICE}', NULL, NULL),
+         (105, 0, 'land_data', '{land}', 1, NULL, NULL, NULL, '0,\"North\",\"\"'),
+         (110, 0, 'transfer', '{land}', 1, '{ALICE}', '{BOB}', NULL, NULL),
+         (111, 0, 'order_created', '{land}', 1, '{BOB}', NULL, 50, 'o1'),
+         (112, 0, 'order_successful', '{land}', 1, '{BOB}', '{DAVE}', 50, 'o1'),
+         (112, 1, 'transfer', '{land}', 1, '{BOB}', '{DAVE}', NULL, NULL),
+         (101, 0, 'transfer', '{land}', 2, '{ZERO}', '{ALICE}', NULL, NULL),
+         (120, 0, 'order_created', '{land}', 2, '{ALICE}', NULL, 70, 'o2'),
+         (121, 0, 'land_data', '{land}', 2, NULL, NULL, NULL, 'bad'),
+         (102, 0, 'transfer', '{wearable}', 5, '{ZERO}', '{ALICE}', NULL, NULL),
+         (102, 1, 'issue_v1', '{wearable}', 5, NULL, NULL, 3, 'hat'),
+         (130, 0, 'order_created', '{wearable}', 5, '{ALICE}', NULL, 9, 'o3'),
+         (131, 0, 'order_cancelled', '{wearable}', 5, '{ALICE}', NULL, NULL, 'o3'),
+         (132, 0, 'transfer', '{wearable}', 5, '{ALICE}', '{ZERO}', NULL, NULL),
+         (103, 0, 'transfer', '{names}', 9, '{ZERO}', '{BOB}', NULL, NULL),
+         (103, 1, 'name_registered', '{names}', 9, NULL, NULL, NULL, 'bob')"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO shop.nft_event (network, block_number, log_index, block_time, kind, emitter, contract_address, token_id, from_address, to_address, amount, expires_at, detail)
+         SELECT 'ethereum', b, l, b, k, CASE WHEN k LIKE 'order%' THEN '{market}' ELSE c END, c, t, f, o, a,
+                CASE WHEN k = 'order_created' THEN 4102444800000 END, d
+         FROM (VALUES {rows}) AS v (b, l, k, c, t, f, o, a, d)"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, folded_at, full_history, chain_id)
+         VALUES ('nft', 'ethereum', 0, 200, 200, timezone('UTC', now()), true, 1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    chain_walk::test_owner(
+        pool,
+        &NftIndex::new(ChainNet::Ethereum),
+        &IndexSettings::default(),
+    )
+    .await
+}
+
+/// Every row of the three tables the NFT fold upserts, by table and key:
+/// its version (`xmin`) and its whole value.
+async fn nft_fold_rows(pool: &PgPool) -> Vec<(String, String, String, String)> {
+    sqlx::query_as(
+        "SELECT 'nft', contract_address || ':' || token_id, xmin::text, t::text FROM shop.nft t
+         UNION ALL SELECT 'nft_order', contract_address || ':' || token_id, xmin::text, t::text FROM shop.nft_order t
+         UNION ALL SELECT 'land_data', token_address || ':' || token_id, xmin::text, t::text FROM shop.land_data t
+         ORDER BY 1, 2",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Whether the network's `nft` and `nft_order` projections hold a write no
+/// publication has acknowledged.
+async fn nft_projections_pending(pool: &PgPool) -> (bool, bool) {
+    let (nft, orders): (Option<bool>, Option<bool>) = sqlx::query_as(
+        "SELECT bool_or(pending) FILTER (WHERE projection = 'nft'),
+                bool_or(pending) FILTER (WHERE projection = 'nft_order')
+         FROM shop.projection_write WHERE indexer = 'nft' AND network = 'ethereum'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (
+        nft.expect("missing nft projection acknowledgement"),
+        orders.expect("missing nft_order projection acknowledgement"),
+    )
+}
+
+async fn publish_nft_fold(pool: &PgPool) {
+    sqlx::query(
+        "UPDATE shop.chain_cursor SET folded_at = folded_at + interval '1 second'
+         WHERE indexer = 'nft' AND network = 'ethereum'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_polygon_rebuild_repairs_each_part_of_the_token_id() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let net = ChainNet::Matic;
+    let owner = chain_walk::test_owner(pool, &NftIndex::new(net), &IndexSettings::default()).await;
+    sqlx::query(
+        "INSERT INTO shop.nft_event
+            (network, block_number, log_index, block_time, kind, emitter, contract_address, token_id, to_address)
+         VALUES ('matic', 1, 0, 100, 'transfer', $1, $1, $2::text::numeric + 7, $3)",
+    )
+    .bind(ALICE)
+    .bind(crate::shared::collections::ITEM_SHIFT)
+    .bind(BOB)
+    .execute(pool).await.unwrap();
+    assert_eq!(
+        nft_index::fold(pool, net, None, &owner).await.unwrap().nfts,
+        1
+    );
+    for edit in [
+        "UPDATE shop.nft SET item_id = NULL WHERE network = 'matic'",
+        "UPDATE shop.nft SET issued_id = NULL WHERE network = 'matic'",
+    ] {
+        sqlx::query(edit).execute(pool).await.unwrap();
+        assert_eq!(
+            nft_index::fold(pool, net, None, &owner).await.unwrap().nfts,
+            1
+        );
+        let ids: (i64, i64) = sqlx::query_as(
+            "SELECT item_id::bigint, issued_id::bigint FROM shop.nft WHERE network = 'matic'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(ids, (1, 7));
+    }
+    assert_eq!(
+        nft_index::fold(pool, net, None, &owner).await.unwrap().nfts,
+        0
+    );
+    db.drop().await;
+}
+
+/// A rebuild (`since` -1, the fold after a rewind cleared `fold_through`)
+/// over rows that already hold its result rewrites none of them: no row of
+/// `shop.nft`, `shop.nft_order` or `shop.land_data` gets a new version, the
+/// counts are zero and no projection is marked pending.
+#[tokio::test]
+async fn a_rebuild_over_unchanged_rows_rewrites_none() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let owner = seed_guarded_nft_fold(pool).await;
+    let first = nft_index::fold(pool, ChainNet::Ethereum, None, &owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        (first.nfts, first.orders, first.land_data),
+        (4, 3, 2),
+        "the two LANDs, the burned wearable (kept with no owner) and the NAME"
+    );
+    publish_nft_fold(pool).await;
+    assert_eq!(nft_projections_pending(pool).await, (false, false));
+    let before = nft_fold_rows(pool).await;
+    assert_eq!(before.len(), 4 + 3 + 2, "{before:#?}");
+
+    let rebuild = nft_index::fold(pool, ChainNet::Ethereum, None, &owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            rebuild.nfts,
+            rebuild.orders,
+            rebuild.legacy_orders,
+            rebuild.land_data
+        ),
+        (0, 0, 0, 0),
+        "a rebuild over unchanged rows writes none"
+    );
+    assert_eq!(
+        nft_fold_rows(pool).await,
+        before,
+        "no row gets a new version"
+    );
+    assert_eq!(
+        nft_projections_pending(pool).await,
+        (false, false),
+        "an unchanged rebuild leaves nothing for a publication to acknowledge"
+    );
+    db.drop().await;
+}
+
+/// A rebuild rewrites exactly the rows whose fold result differs from the
+/// stored row: a token with a new event, and a row edited by hand in any one
+/// column of its upsert's SET list (a NULL set or cleared included), which it
+/// restores. Every other row keeps its version.
+#[tokio::test]
+async fn a_rebuild_rewrites_exactly_the_changed_rows() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let owner = seed_guarded_nft_fold(pool).await;
+    let land = crate::land_authz::LAND_REGISTRY_MAINNET;
+    nft_index::fold(pool, ChainNet::Ethereum, None, &owner)
+        .await
+        .unwrap();
+    let baseline = nft_fold_rows(pool).await;
+    let nullable = |value: &str| format!("CASE WHEN {{c}} IS NULL THEN {value} END");
+    let address = format!("'{CARL}'");
+    // Every column of each upsert's SET list, edited on LAND 1's row.
+    let edits: Vec<(&str, &str, String)> = vec![
+        ("nft", "owner", nullable(&address)),
+        ("nft", "item_id", nullable("7")),
+        ("nft", "issued_id", nullable("7")),
+        ("nft", "wearable_id", nullable("'x'")),
+        ("nft", "ens_subdomain", nullable("'x'")),
+        ("nft", "minted_block", "{c} + 1".into()),
+        ("nft", "minted_at", "{c} + 1".into()),
+        ("nft", "transferred_block", "{c} + 1".into()),
+        ("nft", "transferred_log", "{c} + 1".into()),
+        ("nft", "transferred_at", "{c} + 1".into()),
+        ("nft", "sold_at", nullable("1")),
+        ("nft_order", "order_id", "{c} || 'x'".into()),
+        ("nft_order", "marketplace_address", address.clone()),
+        (
+            "nft_order",
+            "status",
+            "CASE WHEN {c} = 'open' THEN 'cancelled' ELSE 'open' END".into(),
+        ),
+        ("nft_order", "seller", address.clone()),
+        ("nft_order", "buyer", nullable(&address)),
+        ("nft_order", "price", "{c} + 1".into()),
+        ("nft_order", "expires_at", "{c} + 1".into()),
+        ("nft_order", "created_at", "{c} + 1".into()),
+        ("nft_order", "updated_at", "{c} + 1".into()),
+        ("nft_order", "updated_block", "{c} + 1".into()),
+        ("nft_order", "updated_log", "{c} + 1".into()),
+        ("land_data", "name", nullable("'x'")),
+        ("land_data", "description", nullable("'x'")),
+        ("land_data", "updated_block", "{c} + 1".into()),
+        ("land_data", "updated_log", "{c} + 1".into()),
+        ("land_data", "updated_time", nullable("1")),
+        ("land_data", "updated_time_block", nullable("1")),
+    ];
+    for (table, column, expr) in &edits {
+        let contract = if *table == "land_data" {
+            "token_address"
+        } else {
+            "contract_address"
+        };
+        let set = expr.replace("{c}", column);
+        let edited = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE shop.{table} SET {column} = {set} WHERE {contract} = $1 AND token_id = 1"
+        )))
+        .bind(land)
+        .execute(pool)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(edited, 1, "{table}.{column}");
+        let drifted = nft_fold_rows(pool).await;
+        assert_ne!(
+            drifted.iter().map(|r| &r.3).collect::<Vec<_>>(),
+            baseline.iter().map(|r| &r.3).collect::<Vec<_>>(),
+            "the edit of {table}.{column} changes the row"
+        );
+        let counts = nft_index::fold(pool, ChainNet::Ethereum, None, &owner)
+            .await
+            .unwrap();
+        let expected = match *table {
+            "nft" => (1, 0, 0),
+            "nft_order" => (0, 1, 0),
+            _ => (0, 0, 1),
+        };
+        assert_eq!(
+            (counts.nfts, counts.orders, counts.land_data),
+            expected,
+            "{table}.{column}"
+        );
+        let after = nft_fold_rows(pool).await;
+        assert_eq!(
+            after.iter().map(|r| &r.3).collect::<Vec<_>>(),
+            baseline.iter().map(|r| &r.3).collect::<Vec<_>>(),
+            "the rebuild restores {table}.{column}"
+        );
+        for (was, now) in drifted.iter().zip(&after) {
+            let target = was.0 == *table && was.1 == format!("{land}:1");
+            assert_eq!(
+                was.2 != now.2,
+                target,
+                "{table}.{column}: only the edited row is rewritten ({was:?})"
+            );
+        }
+    }
+
+    // A new event on one token among unchanged ones: the burned wearable
+    // minted again to BOB.
+    publish_nft_fold(pool).await;
+    let before = nft_fold_rows(pool).await;
+    sqlx::query(
+        "INSERT INTO shop.nft_event (network, block_number, log_index, block_time, kind, emitter, contract_address, token_id, from_address, to_address)
+         VALUES ('ethereum', 140, 0, 140, 'transfer', $1, $1, 5, $2, $3)",
+    )
+    .bind("0x00000000000000000000000000000000000000c2")
+    .bind(ZERO)
+    .bind(BOB)
+    .execute(pool)
+    .await
+    .unwrap();
+    let counts = nft_index::fold(pool, ChainNet::Ethereum, None, &owner)
+        .await
+        .unwrap();
+    assert_eq!((counts.nfts, counts.orders, counts.land_data), (1, 0, 0));
+    let after = nft_fold_rows(pool).await;
+    for (was, now) in before.iter().zip(&after) {
+        let target = was.0 == "nft" && was.1.ends_with("c2:5");
+        assert_eq!(was.2 != now.2, target, "{was:?} -> {now:?}");
+    }
+    assert_eq!(
+        nft_projections_pending(pool).await,
+        (true, false),
+        "the changed token's write awaits a publication; the orders hold none"
     );
     db.drop().await;
 }
@@ -10930,19 +11613,12 @@ mod supervisor {
         }
     }
 
-    async fn eventually<F, Fut>(what: &str, mut check: F)
+    async fn eventually<F, Fut>(what: &str, check: F)
     where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = bool>,
     {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while !check().await {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting: {what}"
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        assert!(within(20, 25, check).await, "timed out waiting: {what}");
     }
 
     async fn cursor(pool: &PgPool, indexer: &str, net: ChainNet) -> Option<chain_walk::Cursor> {
@@ -11430,7 +12106,7 @@ mod supervisor {
         let nft = NftIndex::new(ChainNet::Matic);
         pass(&st_alone, &url, &nft).await;
         pass(&st_alone, &url, &POLYGON_SALES).await;
-        let alone_calls = chain.calls.lock()[mark..].to_vec();
+        let alone_calls = heads_in_either_order(&chain.calls.lock()[mark..]);
 
         let at = chain_group::Checkpoint::of(
             &chain_walk::cursor(&together.pool, INDEXER_NFT, ChainNet::Matic)
@@ -11575,9 +12251,43 @@ mod supervisor {
             "finalized".into(),
         ]
         .into();
-        assert_eq!(together_calls, expected, "{together_calls:#?}");
+        assert_eq!(
+            heads_in_either_order(&together_calls),
+            heads_in_either_order(&expected),
+            "{together_calls:#?}"
+        );
         assert_eq!(sent, 10, "the shared walk's own requests");
-        assert_eq!(alone_calls.len(), 20, "{alone_calls:#?}");
+        let checkpoint = format!("header {}", s + 498);
+        let closing = format!("header {}", s + 1_498);
+        let one = format!("logs {}..{} x1", s + 499, s + 1_498);
+        let two = format!("logs {}..{} x2", s + 499, s + 1_498);
+        let fees = format!("logs {}..{} x7", s + 499, s + 1_498);
+        assert_eq!(
+            alone_calls,
+            [
+                // NFT reads the venue and collection in one filter.
+                checkpoint.as_str(),
+                "head",
+                "finalized",
+                &two,
+                &checkpoint,
+                &closing,
+                "head",
+                "finalized",
+                // Sales reads the collection, store and historical fees.
+                checkpoint.as_str(),
+                "head",
+                "finalized",
+                &one,
+                &one,
+                &fees,
+                &checkpoint,
+                &closing,
+                "head",
+                "finalized",
+            ],
+            "{alone_calls:#?}"
+        );
         for table in PROJECTION_TABLES {
             assert_eq!(
                 table_rows(&together.pool, table).await,
@@ -14592,6 +15302,71 @@ mod recovery {
         }
     }
 
+    #[tokio::test]
+    async fn ethereum_brackets_the_window_and_counts_only_committed_work() {
+        let Some(db) = ScratchDb::create().await else {
+            return;
+        };
+        let recorder = dcl_metrics::Registry::new(&[chain_walk::FAMILIES])
+            .unwrap()
+            .builder(dcl_metrics::PrometheusBuilder::new())
+            .unwrap()
+            .build_recorder();
+        let handle = recorder.handle();
+        let _local = dcl_metrics::set_default_local_recorder(&recorder);
+        let ix = ManaTransfersIndex {
+            net: ChainNet::Ethereum,
+        };
+        let event = RpcLog {
+            address: mana_transfers::contract(ix.net),
+            ..mana_log(50, ALICE, BOB, 1)
+        };
+        let bad = RpcLog {
+            data: "0x00".into(),
+            ..event.clone()
+        };
+        let chain = FakeChain::new(100, vec![bad], 1_000, 100);
+        chain.chain_id.store(1, Ordering::SeqCst);
+        let url = serve(chain.clone()).await;
+        let st = state_over(db.pool.clone(), &url, index_settings(100, 1_000), false);
+        let err = try_pass(&st, &url, &ix).await.unwrap_err();
+        assert!(format!("{err:#}").contains("invalid MANA amount width"));
+        assert!(!handle.render().contains("catalyst_index_committed_"));
+
+        *chain.logs.lock() = vec![log_json(&event)];
+        chain.calls.lock().clear();
+        assert!(pass(&st, &url, &ix).await.published);
+        assert_eq!(
+            *chain.calls.lock(),
+            [
+                "head",
+                "header 0",
+                "header 88",
+                "logs 0..88 x1",
+                "header 88",
+                "head"
+            ]
+        );
+        let scrape = handle.render();
+        for (name, expected) in [
+            ("committed_blocks_total", 89),
+            ("committed_logs_total", 1),
+            ("committed_rows_total", 1),
+            ("fold_seconds_count", 1),
+            ("publication_lag_blocks_count", 1),
+            ("publication_lag_blocks_sum", 12),
+        ] {
+            let key =
+                format!(r#"catalyst_index_{name}{{indexer="mana_transfers",network="ethereum"}} "#);
+            let value = scrape
+                .lines()
+                .find_map(|line| line.strip_prefix(&key))
+                .and_then(|n| n.parse::<u64>().ok());
+            assert_eq!(value, Some(expected), "{key} in {scrape}");
+        }
+        db.drop().await;
+    }
+
     async fn rows(pool: &PgPool, table: &str) -> Vec<String> {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT (to_jsonb(t) - 'updated_at' - 'created_at' - 'id' - 'indexed_at' - 'mirrored_at' - 'added_at')::text \
@@ -14923,11 +15698,11 @@ mod recovery {
         let st = state_over(db.pool.clone(), &url, index_settings(1, 100), false);
         assert!(publish(&st, &url, &MANA).await.published);
         // The next window is [999, 1098], narrowed to [999, 1058]; the fork
-        // comes once its second read at 1098 (the bracket's close) answered.
+        // comes after the closing numbered read. The finalized tag opens it.
         *chain.head.lock() = 1_100;
         *chain.fork_after.lock() = Some(ForkAfter {
             header: 1_098,
-            reads: 2,
+            reads: 1,
             from: 1_020,
             salt: 0xee,
             logs: new.iter().map(log_json).collect(),
@@ -14960,7 +15735,7 @@ mod recovery {
         *chain.head.lock() = 1_100;
         *chain.fork_after.lock() = Some(ForkAfter {
             header: 1_098,
-            reads: 2,
+            reads: 1,
             from: 1_020,
             salt: 0xee,
             logs: new.iter().map(log_json).collect(),

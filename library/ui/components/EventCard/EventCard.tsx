@@ -37,10 +37,10 @@ type EventCardPresentation =
       appearance?: never
       /**
        * Where a small card's cover sits: after the text (`end`, the default: the design's `size=small`)
-       * or before it (`start`: `size=small-mobile`, the phone's day list). The text stays first in
-       * reading order either way.
+       * or before it (`start`: `size=small-mobile`). `start-on-mobile` puts the cover before the
+       * text below 768px. The text stays first in reading order for every layout.
        */
-      coverPosition?: 'start' | 'end'
+      coverPosition?: 'start' | 'end' | 'start-on-mobile'
     }
   | { variant: 'day'; appearance?: never; coverPosition?: never }
   | {
@@ -222,7 +222,8 @@ function DetailCard({
         className={[
           styles.card,
           styles.small,
-          coverPosition === 'start' ? styles.coverStart : undefined,
+          coverPosition === 'start' && styles.coverStart,
+          coverPosition === 'start-on-mobile' && styles.mobileCoverStart,
           live ? styles.isLive : undefined,
           reminderSurface ? styles.reminderSurface : undefined,
           hasActions ? styles.hasActions : undefined

@@ -63,10 +63,10 @@ describe('the small EventCard in its hosts', () => {
   })
 
   describe('when the Upcoming rail renders', () => {
-    it('should keep the cover after the text', () => {
+    it('should use the responsive cover in the Sites rail', () => {
       render(<Upcoming cards={[upcoming]} />)
       const card = screen.getByRole('article')
-      expect(card).toHaveClass('small')
+      expect(card).toHaveClass('small', 'mobileCoverStart')
       expect(card).not.toHaveClass('coverStart')
     })
   })
@@ -78,6 +78,7 @@ describe('the small EventCard in its hosts', () => {
       )
       const card = screen.getByRole('article')
       expect(card).toHaveClass('small')
+      expect(card).not.toHaveClass('mobileCoverStart')
       expect(card).not.toHaveClass('coverStart')
     })
   })

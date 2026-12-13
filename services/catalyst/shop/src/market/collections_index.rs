@@ -444,9 +444,6 @@ pub async fn insert_events(
 ) -> anyhow::Result<usize> {
     let mut written = 0usize;
     for chunk in rows.chunks(1_000) {
-        let col = |f: fn(&CollectionEvent) -> Option<String>| -> Vec<Option<String>> {
-            chunk.iter().map(f).collect()
-        };
         let inserted: Vec<(i64, i32)> = sqlx::query_as(
             "INSERT INTO shop.collection_event \
                  (network, block_number, log_index, block_time, kind, contract_address, item_id, account, \
@@ -460,21 +457,21 @@ pub async fn insert_events(
              RETURNING block_number, log_index",
         )
         .bind(net.db_name())
-        .bind(chunk.iter().map(|r| r.block_number).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.log_index).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.block_time).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.kind).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.contract_address.as_str()).collect::<Vec<_>>())
-        .bind(col(|r| r.item_id.clone()))
-        .bind(col(|r| r.account.clone()))
-        .bind(col(|r| r.previous_account.clone()))
-        .bind(chunk.iter().map(|r| r.flag).collect::<Vec<_>>())
-        .bind(col(|r| r.amount.clone()))
-        .bind(col(|r| r.max_supply.clone()))
-        .bind(col(|r| r.rarity.clone()))
-        .bind(col(|r| r.beneficiary.clone()))
-        .bind(col(|r| r.metadata.clone()))
-        .bind(col(|r| r.content_hash.clone()))
+        .bind(chain_walk::event_column(chunk, |r| r.block_number))
+        .bind(chain_walk::event_column(chunk, |r| r.log_index))
+        .bind(chain_walk::event_column(chunk, |r| r.block_time))
+        .bind(chain_walk::event_column(chunk, |r| r.kind))
+        .bind(chain_walk::event_column(chunk, |r| r.contract_address.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.item_id.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.account.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.previous_account.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.flag))
+        .bind(chain_walk::event_column(chunk, |r| r.amount.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.max_supply.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.rarity.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.beneficiary.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.metadata.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.content_hash.as_deref()))
         .fetch_all(&mut *conn)
         .await?;
         written += inserted.len();

@@ -378,6 +378,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
               jumpIn={jumpIn}
               reminder={detail.data.live ? undefined : reminders.get(detail.data.id)}
               profiles={profiles}
+              desktopDetailClose="cover"
               onClose={close}
             />
           ) : null}
@@ -471,6 +472,7 @@ function PlaceDetail({
       users={place.user_count ?? undefined}
       jumpIn={jumpIn(target)}
       shareUrl={placeShareUrl(origin, target)}
+      desktopDetailClose="cover"
       onClose={onClose}
     />
   );

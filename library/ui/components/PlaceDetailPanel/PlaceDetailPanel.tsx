@@ -140,7 +140,9 @@ export function PlaceDetailPanel({
       <div className={styles.head}>
         {access}
         {/* The native web dialog already provides the accessible heading. */}
-        <h2 className={styles.title} aria-hidden={!hud || undefined}>{title}</h2>
+        <h2 className={styles.title} aria-hidden={!hud || undefined}>
+          {title}
+        </h2>
         {creator}
       </div>
 
@@ -163,7 +165,13 @@ export function PlaceDetailPanel({
         <div className={`${styles.row} ${styles.travel}`}>{travel}</div>
       </div>
 
-      <div ref={scroller} className={styles.body} role="region" aria-label="Place details" tabIndex={0}>
+      <div
+        ref={scroller}
+        className={styles.body}
+        role="region"
+        aria-label="Place details"
+        tabIndex={0}
+      >
         <section className={styles.section}>
           <h3 className={styles.label}>DESCRIPTION</h3>
           <p className={styles.description}>{description || 'No description.'}</p>

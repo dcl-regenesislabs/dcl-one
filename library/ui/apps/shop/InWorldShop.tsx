@@ -1246,6 +1246,8 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                 appearance="hud"
                 className={`${styles.campaignToggle} ${campaign?.theme === 'holidays' ? styles.campaignToggleHolidays : ''}`.trim()}
                 label={campaignName || 'Campaign'}
+                // Read as what it does, a scope over the whole Shop, the campaign's name kept as its visible label.
+                aria-label={`Show only ${campaignName || 'Campaign'}`}
                 checked={filters.contracts.length > 0}
                 onCheckedChange={(on) => patch({ contracts: on ? campaignScope : [] })}
               />

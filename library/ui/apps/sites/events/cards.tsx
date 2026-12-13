@@ -3,6 +3,7 @@ import {
   EventCard,
   EventCardAction,
   EventCardActionLink,
+  type EventCardDetailProps,
   type EventCardCreator as PublicCreator
 } from '../../../components/EventCard/EventCard'
 import { AnchoredMenu } from '../../../components/ContextMenu/AnchoredMenu'
@@ -224,7 +225,7 @@ function UpcomingCard({
   usersLabel,
   jumpIn,
   reminderSurface = false
-}: DayListCardProps & { coverPosition?: 'start' | 'end'; reminderSurface?: boolean }) {
+}: DayListCardProps & Pick<EventCardDetailProps, 'coverPosition'> & { reminderSurface?: boolean }) {
   const { text } = useEventsCopy()
   const copyFeedback = useCopyLink(href)
   return (

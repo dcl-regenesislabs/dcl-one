@@ -35,6 +35,12 @@ use sqlx::{PgConnection, PgPool};
 use super::casts;
 use crate::chain_index::rpc::{BlockHeader, RpcLog};
 
+/// One positional UNNEST parameter per field. Text and JSON borrow the
+/// event payload until SQLx encodes the column. Keep NULLs in their slots.
+pub(crate) fn event_column<'a, T, U>(rows: &'a [T], field: impl Fn(&'a T) -> U) -> Vec<U> {
+    rows.iter().map(field).collect()
+}
+
 pub(crate) fn topic_address(topic: &str) -> Option<String> {
     let hex = topic.strip_prefix("0x")?;
     (hex.len() == 64).then(|| format!("0x{}", &hex[24..]).to_ascii_lowercase())
@@ -1017,8 +1023,49 @@ pub const BACKFILL_WITHDRAWALS: dcl_metrics::CounterFamily<1> = dcl_metrics::Cou
     Some(dcl_metrics::Unit::Count),
     &["network"],
 );
-pub const FAMILIES: &[dcl_metrics::Descriptor] =
-    &[FOLD_HOLDS.descriptor, BACKFILL_WITHDRAWALS.descriptor];
+const COMMITTED_BLOCKS: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_committed_blocks_total",
+    "Forward blocks committed by a projection, including replayed ranges.",
+    Some(dcl_metrics::Unit::Count),
+    &["indexer", "network"],
+);
+const COMMITTED_LOGS: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_committed_logs_total",
+    "Input logs offered to a projection in committed forward windows.",
+    Some(dcl_metrics::Unit::Count),
+    &["indexer", "network"],
+);
+const COMMITTED_ROWS: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_committed_rows_total",
+    "Rows reported by the projection writer for committed forward windows.",
+    Some(dcl_metrics::Unit::Count),
+    &["indexer", "network"],
+);
+const FOLD_SECONDS: dcl_metrics::HistogramFamily<2> = dcl_metrics::HistogramFamily::new(
+    "catalyst_index_fold_seconds",
+    "Time spent in a projection fold that returned, including failed folds.",
+    Some(dcl_metrics::Unit::Seconds),
+    &["indexer", "network"],
+    &[
+        0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 15.0, 60.0, 300.0, 1800.0,
+    ],
+);
+const PUBLISH_LAG: dcl_metrics::HistogramFamily<2> = dcl_metrics::HistogramFamily::new(
+    "catalyst_index_publication_lag_blocks",
+    "Distance below the measured head at successful publication.",
+    None,
+    &["indexer", "network"],
+    &[0.0, 2.0, 5.0, 12.0, 20.0, 37.0, 64.0, 100.0, 150.0, 214.0],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
+    FOLD_HOLDS.descriptor,
+    BACKFILL_WITHDRAWALS.descriptor,
+    COMMITTED_BLOCKS.descriptor,
+    COMMITTED_LOGS.descriptor,
+    COMMITTED_ROWS.descriptor,
+    FOLD_SECONDS.descriptor,
+    PUBLISH_LAG.descriptor,
+];
 
 /// Whether the publication of `indexer` on `net` is within [`READY_WINDOW`]
 /// at the database's clock, which stamped it; `None` when nothing is
@@ -2381,26 +2428,130 @@ pub(crate) async fn recover(
     Ok(())
 }
 
+/// Read the latest and safe heights, keeping Polygon's finalized header.
+/// Await both Polygon reads to count every successful reply. A fast head
+/// error therefore waits for the finalized read (up to the RPC timeout)
+/// and takes precedence if both fail. Ethereum only needs its latest head.
+async fn read_heads(
+    source: &dyn LogSource,
+    net: ChainNet,
+    out: &mut PassOutcome,
+    head_context: &'static str,
+    finalized_context: &'static str,
+) -> anyhow::Result<(u64, u64, Option<BlockHeader>)> {
+    match net {
+        ChainNet::Matic => {
+            let (head, finalized) = tokio::join!(source.head(), source.finalized());
+            if let Ok(head) = &head {
+                out.requests += head.requests;
+            }
+            if let Ok(finalized) = &finalized {
+                out.requests += finalized.requests;
+            }
+            let head = head.context(head_context)?;
+            let finalized = finalized.context(finalized_context)?;
+            Ok((head.value, finalized.value.number, Some(finalized.value)))
+        }
+        ChainNet::Ethereum => {
+            let head = source.head().await.context(head_context)?;
+            out.requests += head.requests;
+            Ok((
+                head.value,
+                head.value.saturating_sub(net.confirmations()),
+                None,
+            ))
+        }
+    }
+}
+
 /// The latest head and the safe head of `net` (Polygon's finalized block,
 /// Ethereum's head less its confirmations), with Polygon's finalized header.
+/// Polygon's two reads go out together ([`read_heads`]).
 pub(crate) async fn safe_head(
     source: &dyn LogSource,
     net: ChainNet,
     out: &mut PassOutcome,
 ) -> anyhow::Result<(u64, u64, Option<BlockHeader>)> {
-    let head = source.head().await.context("eth_blockNumber")?;
-    out.requests += head.requests;
-    let head = head.value;
-    let (safe, finalized) = match net {
-        ChainNet::Matic => {
-            let finalized = source.finalized().await.context("Polygon finalized head")?;
-            out.requests += finalized.requests;
-            (finalized.value.number, Some(finalized.value))
-        }
-        ChainNet::Ethereum => (head.saturating_sub(net.confirmations()), None),
-    };
+    let (head, safe, finalized) = read_heads(
+        source,
+        net,
+        out,
+        "eth_blockNumber",
+        "Polygon finalized head",
+    )
+    .await?;
     anyhow::ensure!(safe <= head, "safe head exceeds latest head");
     Ok((head, safe, finalized))
+}
+
+/// The end hash is accepted only after the closing witness. A stable window
+/// on a different predecessor requires withdrawal by each affected owner.
+pub(super) struct VerifiedWindow {
+    pub window: Window,
+    pub times: HashMap<i64, i64>,
+    pub header: BlockHeader,
+    pub requests: usize,
+    pub diverged: bool,
+}
+
+/// The solo and shared walks require the same chain evidence. An endpoint
+/// must answer from one branch between equal headers at `to`. The finalized
+/// header can open that bracket only at the very same height. A narrowed
+/// range needs its own end header inside the original bracket.
+pub(super) async fn read_window(
+    source: &dyn LogSource,
+    from: u64,
+    to: u64,
+    groups: &[LogGroup],
+    chunk: &mut usize,
+    finalized: &mut Option<BlockHeader>,
+    checkpoint: Option<(i64, &str)>,
+) -> anyhow::Result<VerifiedWindow> {
+    let mut requests = 0;
+    // A shortened window can ask for the same upper bound again after
+    // committing a prefix. Open the next bracket with a fresh header.
+    let before = match finalized.take_if(|f| f.number == to) {
+        Some(f) => f,
+        None => {
+            let read = source.header(to).await?;
+            requests += read.requests;
+            read.value
+        }
+    };
+    let window = source
+        .window(from, to, groups, chunk)
+        .await
+        .with_context(|| format!("eth_getLogs [{from}, {to}]"))?;
+    requests += window.requests;
+    let times = source
+        .block_times(&window.logs)
+        .await
+        .context("block times")?;
+    requests += times.requests;
+    let reached = if window.reached == to {
+        None
+    } else {
+        let read = source.header(window.reached).await?;
+        requests += read.requests;
+        Some(read.value)
+    };
+    let diverged = if let Some((number, hash)) = checkpoint {
+        let read = source.header(casts::to_u64(number)?).await?;
+        requests += read.requests;
+        read.value.hash != hash
+    } else {
+        false
+    };
+    let after = source.header(to).await?;
+    requests += after.requests;
+    anyhow::ensure!(before == after.value, "chain changed while fetching window");
+    Ok(VerifiedWindow {
+        window,
+        times: times.value,
+        header: reached.unwrap_or(after.value),
+        requests,
+        diverged,
+    })
 }
 
 /// Commits one window of `ix`: its rows and the cursor's advance from
@@ -2455,6 +2606,13 @@ pub(crate) async fn commit_window(
         owner.check(&mut tx).await?;
     }
     tx.commit().await?;
+    let labels = [ix.indexer(), ix.net().db_name()];
+    let from = u64::try_from(expected.0.saturating_add(1)).unwrap_or(0);
+    COMMITTED_BLOCKS
+        .handle(labels)
+        .increment(header.number.saturating_sub(from).saturating_add(1));
+    COMMITTED_LOGS.handle(labels).increment(logs.len() as u64);
+    COMMITTED_ROWS.handle(labels).increment(written as u64);
     Ok(written)
 }
 
@@ -2479,7 +2637,7 @@ async fn walk(
         Opening::Ended(out) | Opening::Diverged(out) => return Ok(out),
         Opening::Walk(cur, out) => (cur, out),
     };
-    let (head, safe_head, _) = safe_head(source, net, &mut out).await?;
+    let (head, safe_head, mut finalized) = safe_head(source, net, &mut out).await?;
     out.head = head;
     let stop = settings.stop_block(net);
     let target = target_block(safe_head, stop);
@@ -2544,56 +2702,31 @@ async fn walk(
             out.paused = true;
             break;
         }
-        // The bracket: the header at `to` before and after the logs, their
-        // times, the header at the window's actual end and the one at the
-        // checkpoint it extends. Under an endpoint that answers from one
-        // branch between two equal reads at `to`, the end's hash names the
-        // branch the logs came from, and the predecessor proves the window
-        // extends the committed prefix.
-        let before = source.header(to).await?;
-        out.requests += before.requests;
-        let window = source
-            .window(next, to, &groups, &mut chunk)
-            .await
-            .with_context(|| format!("eth_getLogs [{next}, {to}]"))?;
-        out.requests += window.requests;
+        let VerifiedWindow {
+            window,
+            times,
+            header,
+            requests,
+            diverged: mismatch,
+        } = read_window(
+            source,
+            next,
+            to,
+            &groups,
+            &mut chunk,
+            &mut finalized,
+            expected.1.as_deref().map(|hash| (expected.0, hash)),
+        )
+        .await?;
+        out.requests += requests;
         log_requests += window.charge;
-        let times = source
-            .block_times(&window.logs)
-            .await
-            .context("block times")?;
-        out.requests += times.requests;
-        let times = times.value;
-        let reached = if window.reached == to {
-            None
-        } else {
-            let reached = source.header(window.reached).await?;
-            out.requests += reached.requests;
-            Some(reached.value)
-        };
-        let predecessor = match expected.1.as_deref() {
-            Some(_) => {
-                let p = source.header(casts::to_u64(expected.0)?).await?;
-                out.requests += p.requests;
-                Some(p.value)
-            }
-            None => None,
-        };
-        let after = source.header(to).await?;
-        out.requests += after.requests;
-        anyhow::ensure!(
-            before.value == after.value,
-            "chain changed while fetching window"
-        );
-        if let (Some(p), Some(hash)) = (&predecessor, expected.1.as_deref())
-            && p.hash != hash
-        {
-            // A stable bracket that finds the checkpoint on another branch:
-            // evidence about the cursor, not a read error.
-            let at = (expected.0, hash.to_string());
+        if mismatch {
+            let at = (
+                expected.0,
+                expected.1.expect("a divergence has a checkpoint"),
+            );
             return diverged(pool, source, ix, owner, at, out, started).await;
         }
-        let header = reached.unwrap_or(after.value);
         let reached_at = casts::to_i64(window.reached)?;
         // Accepted, not yet committed (the commit may still fail).
         source.accepted(&crate::chain_index::portal::compare::AcceptedView {
@@ -2817,29 +2950,25 @@ pub(crate) async fn close(
         }
     }
     let stop = settings.stop_block(net);
-    let may_publish = ix
-        .fold(pool, close.fold_since, out.indexed_to, owner)
-        .await
-        .context("folding")?;
+    let started = std::time::Instant::now();
+    let folded = ix.fold(pool, close.fold_since, out.indexed_to, owner).await;
+    FOLD_SECONDS
+        .handle([ix.indexer(), net.db_name()])
+        .record(started.elapsed().as_secs_f64());
+    let may_publish = folded.context("folding")?;
     record_fold(pool, owner, out.indexed_to).await?;
     out.folded = true;
-    let latest = source
-        .head()
-        .await
-        .context("eth_blockNumber after the fold")?;
-    out.requests += latest.requests;
-    let latest = latest.value;
-    let read_safe = match net {
-        ChainNet::Matic => {
-            let finalized = source
-                .finalized()
-                .await
-                .context("Polygon finalized head after fold")?;
-            out.requests += finalized.requests;
-            finalized.value.number
-        }
-        ChainNet::Ethereum => latest.saturating_sub(net.confirmations()),
-    };
+    // The heads are read only once the fold is recorded; on Polygon the two
+    // reads go out together. A failed read ends the pass here, publishing
+    // and withdrawing nothing.
+    let (latest, read_safe, _) = read_heads(
+        source,
+        net,
+        out,
+        "eth_blockNumber after the fold",
+        "Polygon finalized head after fold",
+    )
+    .await?;
     let latest_safe = read_safe.max(close.safe_head);
     let held_short = stop.is_some_and(|s| s < latest_safe);
     let indexed = u64::try_from(out.indexed_to).ok();
@@ -2857,6 +2986,13 @@ pub(crate) async fn close(
     if withheld.is_none() {
         out.published = mark_folded(pool, ix, owner, out.indexed_to).await?;
         if out.published {
+            if let Some(block) = indexed {
+                // Admission limits the difference to the network's publish lag.
+                let lag = u32::try_from(latest.saturating_sub(block)).unwrap_or(u32::MAX);
+                PUBLISH_LAG
+                    .handle([ix.indexer(), net.db_name()])
+                    .record(f64::from(lag));
+            }
             ix.published(pool, out.indexed_to).await;
         }
     } else {

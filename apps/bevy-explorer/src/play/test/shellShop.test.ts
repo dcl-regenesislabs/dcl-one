@@ -428,6 +428,8 @@ describe('the shell purchase', () => {
     ;(await t.until('confirm')).handlers.onClose()
     expect(t.states()).toEqual(['reviewing', 'cancelled'])
     expect(t.run).not.toHaveBeenCalled()
+    // Nothing carries it on.
+    expect(t.events.at(-1)).not.toHaveProperty('restartedAs')
   })
 
   it('asks a signed-out buyer, or a guest, to sign in', async () => {
@@ -788,8 +790,11 @@ describe('the shell purchase', () => {
     ;(await t.until('confirm')).handlers.onConfirm?.()
     await t.until('success')
     expect(t.run).toHaveBeenCalledTimes(1)
-    expect(t.events.find((e) => e.operation === first.operation && e.state === 'cancelled')).toBeTruthy()
-    expect(t.events.at(-1)?.operation).not.toBe(first.operation)
+    const fresh = t.events.at(-1)?.operation
+    expect(fresh).not.toBe(first.operation)
+    // Its end names the purchase that carries it on (followed there by the passport's BUY), whose own events name none.
+    expect(t.events.find((e) => e.operation === first.operation && e.state === 'cancelled')).toMatchObject({ restartedAs: fresh })
+    expect(t.events.filter((e) => e.operation === fresh).every((e) => !('restartedAs' in e))).toBe(true)
   })
 
   it('shows the result in the pending dialog when it is still up: a late success', async () => {

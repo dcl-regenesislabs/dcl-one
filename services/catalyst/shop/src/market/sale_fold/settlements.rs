@@ -1,17 +1,19 @@
 //! A receipt contains the whole transaction. Split it at venue executions
 //! before matching payments, and require every leg to conserve base units.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use std::sync::LazyLock;
 
 use alloy_primitives::U256;
 use alloy_sol_types::{SolType, sol_data};
 use anyhow::{Context, ensure};
-use serde_json::json;
+use futures::StreamExt;
+use futures::stream::FuturesOrdered;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 
 use super::{ChainNet, Rpc, chain_walk, ethereum_sales, nft_index, sales_index, trade_events};
-use crate::chain_index::rpc::{RpcLog, hex_to_i64};
+use crate::chain_index::rpc::{BlockHeader, RpcLog, hex_to_i64};
 use crate::market::casts;
 
 #[derive(FromRow)]
@@ -507,6 +509,74 @@ async fn save(
     Ok(())
 }
 
+/// One read of receipts: each answered hash with its receipt, the headers at
+/// the heights of its successful receipts, and the hashes of a batch left
+/// without a result envelope, to be asked alone.
+struct ReceiptRead<'a> {
+    receipts: Vec<(&'a str, Value)>,
+    headers: HashMap<u64, BlockHeader>,
+    unanswered: Vec<&'a [&'a str]>,
+}
+
+/// Reads `batch`'s receipts (one call when `individual`, else one batch whose
+/// failure leaves every hash unanswered), then the headers of their blocks.
+/// A failed header read fails the read.
+async fn read_receipts<'a>(
+    rpc: &Rpc<'_>,
+    txs: &BTreeMap<&str, &[Execution]>,
+    batch: &'a [&'a str],
+    individual: bool,
+) -> anyhow::Result<ReceiptRead<'a>> {
+    let mut receipts = Vec::new();
+    let mut unanswered = Vec::new();
+    if individual {
+        let hash = batch[0];
+        if let Ok(mut response) = rpc.call("eth_getTransactionReceipt", json!([hash])).await {
+            receipts.push((hash, response["result"].take()));
+        }
+    } else {
+        let requests: Vec<_> = batch.iter().enumerate().map(|(i, hash)| {
+            json!({"jsonrpc":"2.0","id":i,"method":"eth_getTransactionReceipt","params":[hash]})
+        }).collect();
+        let mut returned = vec![false; batch.len()];
+        for mut answer in rpc.batch(&requests).await.unwrap_or_default() {
+            let Some(i) = answer["id"]
+                .as_u64()
+                .and_then(|id| usize::try_from(id).ok())
+            else {
+                continue;
+            };
+            let Some(done) = returned.get_mut(i) else {
+                continue;
+            };
+            if !*done && let Some(result) = answer.get_mut("result") {
+                *done = true;
+                receipts.push((batch[i], result.take()));
+            }
+        }
+        // A provider can reject the whole batch, return per-call errors,
+        // or omit IDs. Retry only the calls without a result envelope.
+        for (one, done) in batch.chunks(1).zip(returned) {
+            if !done {
+                unanswered.push(one);
+            }
+        }
+    }
+    let heights: BTreeSet<_> = receipts
+        .iter()
+        .filter(|(_, r)| r["status"] == "0x1")
+        .map(|(h, _)| casts::to_u64(txs[h][0].block))
+        .collect::<Result<_, _>>()?;
+    let (headers, _) = rpc
+        .block_headers(&heights.into_iter().collect::<Vec<_>>())
+        .await?;
+    Ok(ReceiptRead {
+        receipts,
+        headers,
+        unanswered,
+    })
+}
+
 /// Writes the receipts' payments of `(from, to]` and of the executions it
 /// retries below it. Returns the touched UTC days, whether a payment below
 /// `from` changed, and the executions with a newly identified or priced asset.
@@ -579,53 +649,30 @@ pub(super) async fn write(
     let mut corrected_prefix = false;
     let mut asset_changes = Vec::new();
     let mut settled_trades = Vec::new();
-    // Only one response body is retained. Split an unreadable batch into
-    // individual envelopes, each subject to the same transport limit.
+    // Up to `RPC_READS_IN_FLIGHT` receipt reads are in flight at once, so at
+    // most that many response bodies are held; each is applied in queue
+    // order. Split an unreadable batch into individual envelopes, each
+    // subject to the same transport limit, behind the batches.
     let mut pending: std::collections::VecDeque<_> =
         hashes.chunks(24).map(|batch| (batch, false)).collect();
-    while let Some((batch, individual)) = pending.pop_front() {
-        let mut receipts = Vec::new();
-        if individual {
-            let hash = batch[0];
-            if let Ok(mut response) = rpc.call("eth_getTransactionReceipt", json!([hash])).await {
-                receipts.push((hash, response["result"].take()));
-            }
-        } else {
-            let requests: Vec<_> = batch.iter().enumerate().map(|(i, hash)| {
-                json!({"jsonrpc":"2.0","id":i,"method":"eth_getTransactionReceipt","params":[hash]})
-            }).collect();
-            let mut returned = vec![false; batch.len()];
-            for mut answer in rpc.batch(&requests).await.unwrap_or_default() {
-                let Some(i) = answer["id"]
-                    .as_u64()
-                    .and_then(|id| usize::try_from(id).ok())
-                else {
-                    continue;
-                };
-                let Some(done) = returned.get_mut(i) else {
-                    continue;
-                };
-                if !*done && let Some(result) = answer.get_mut("result") {
-                    *done = true;
-                    receipts.push((batch[i], result.take()));
-                }
-            }
-            // A provider can reject the whole batch, return per-call errors,
-            // or omit IDs. Retry only the calls without a result envelope.
-            for (one, done) in batch.chunks(1).zip(returned) {
-                if !done {
-                    pending.push_back((one, true));
-                }
-            }
+    let mut reads = FuturesOrdered::new();
+    loop {
+        while reads.len() < super::RPC_READS_IN_FLIGHT
+            && let Some((batch, individual)) = pending.pop_front()
+        {
+            reads.push_back(read_receipts(rpc, &txs, batch, individual));
         }
-        let heights: BTreeSet<_> = receipts
-            .iter()
-            .filter(|(_, r)| r["status"] == "0x1")
-            .map(|(h, _)| casts::to_u64(txs[h][0].block))
-            .collect::<Result<_, _>>()?;
-        let (headers, _) = rpc
-            .block_headers(&heights.into_iter().collect::<Vec<_>>())
-            .await?;
+        // Only next() polls the queued reads. Applying this result can wait
+        // on SQL locks while the next response's 60 s deadline keeps running.
+        let Some(read) = reads.next().await else {
+            break;
+        };
+        let ReceiptRead {
+            receipts,
+            headers,
+            unanswered,
+        } = read?;
+        pending.extend(unanswered.into_iter().map(|one| (one, true)));
         for (expected, mut receipt) in receipts {
             if receipt["status"] != "0x1" {
                 continue;

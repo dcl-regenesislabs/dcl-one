@@ -403,17 +403,17 @@ pub async fn insert_events(
                    (EXCLUDED.assets,EXCLUDED.tx_hash,EXCLUDED.block_time,EXCLUDED.caller)",
         )
         .bind(net.db_name())
-        .bind(chunk.iter().map(|r| r.block_number).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.log_index).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.block_time).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.marketplace_address.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.kind.to_string()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.caller.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.hashed_signature.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.new_index.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.signer.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.assets.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.tx_hash.clone()).collect::<Vec<_>>())
+        .bind(chain_walk::event_column(chunk, |r| r.block_number))
+        .bind(chain_walk::event_column(chunk, |r| r.log_index))
+        .bind(chain_walk::event_column(chunk, |r| r.block_time))
+        .bind(chain_walk::event_column(chunk, |r| r.marketplace_address.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.kind))
+        .bind(chain_walk::event_column(chunk, |r| r.caller.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.hashed_signature.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.new_index.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.signer.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.assets.as_ref()))
+        .bind(chain_walk::event_column(chunk, |r| r.tx_hash.as_str()))
         .execute(&mut *conn)
         .await?;
         written += r.rows_usize();
@@ -1746,6 +1746,36 @@ pub(crate) mod tests {
     use super::*;
     use alloy_primitives::{B256, FixedBytes, U256, keccak256};
     use alloy_sol_types::{SolValue, sol_data};
+
+    #[tokio::test]
+    async fn a_cancellation_stores_sql_null_assets() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let row = TradeEvent {
+            block_number: 1,
+            log_index: 0,
+            block_time: 1,
+            marketplace_address: "market".into(),
+            kind: KIND_SIGNATURE_CANCELLED,
+            caller: "caller".into(),
+            hashed_signature: Some("signature".into()),
+            new_index: None,
+            signer: None,
+            assets: None,
+            tx_hash: "tx".into(),
+        };
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            insert_events(&mut conn, ChainNet::Matic, &[row])
+                .await
+                .unwrap(),
+            1
+        );
+        let absent: bool = sqlx::query_scalar("SELECT assets IS NULL FROM shop.trade_event WHERE network = 'matic' AND block_number = 1 AND log_index = 0")
+            .fetch_one(&mut *conn).await.unwrap();
+        assert!(absent);
+    }
 
     #[test]
     fn the_topics_are_the_keccak_of_their_signatures() {

@@ -22,6 +22,38 @@ use crate::chain_index::rpc::Rpc;
 // The input decoder version is independent of how public sales are derived.
 pub(super) const PUBLICATION_VERSION: i32 = 5;
 
+/// The receipt reads, and apart from them the creator reads, the fold keeps
+/// in flight at once inside its transaction. Their answers are applied to the
+/// transaction one at a time, in the order of their batches, so at most this
+/// many response bodies are held: the one being applied and the reads still
+/// in flight behind it.
+pub(super) const RPC_READS_IN_FLIGHT: usize = 2;
+
+/// The fold transaction's own idle-in-transaction bound, set with `SET LOCAL`
+/// so it ends with the transaction (the pool's is 30 s, and its acquire hook
+/// resets only the statement bound and `application_name`).
+///
+/// Between SQL statements the server sees the transaction as idle while
+/// the fold waits for RPC. A receipt batch followed by its headers normally
+/// takes two requests. After updating creator_attempted_at, the fold also
+/// reads headers and the first creator batch before its next statement.
+/// With two reads in flight, each next result adds at most its own requests
+/// to the wait. The five-minute budget covers five 60 s requests, allowing
+/// three individual reads of omitted headers after a two-request gap.
+///
+/// A read without a write extends the same idle gap. This includes failed
+/// receipts and creator groups without usable answers. All receipt batches
+/// precede their single-call retries. If the provider refuses every batch,
+/// one gap can span all the batches and all their retries, even with two
+/// reads in flight. Crossing the bound ends the session and a later pass
+/// retries the fold.
+///
+/// The bound applies to each gap, not to the transaction: a fold whose gaps
+/// each stay under it keeps its transaction id until it commits, however
+/// many gaps it has. Meanwhile the Account listings settle (600 s deadline)
+/// waits and the vacuum horizon stays behind it.
+const FOLD_IDLE_TIMEOUT: &str = "SET LOCAL idle_in_transaction_session_timeout = '5min'";
+
 fn venue_query(
     net: ChainNet,
     from: i64,
@@ -819,6 +851,7 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     let hash = &blocks[&to_block].hash;
     let mana = listings::mana_token(net.chain_id()).context("missing MANA deployment")?;
     let mut tx = pool.begin().await?;
+    sqlx::query(FOLD_IDLE_TIMEOUT).execute(&mut *tx).await?;
     let mut days: Vec<i64> = Vec::new();
     // The block through which `shop.nft_last_sale` holds the ledger. A table
     // without a publication kept for its generation (none yet, its coverage
@@ -958,6 +991,9 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         mana,
     )
     .await?;
+    // The end witness follows every receipt, header and creator read above.
+    // Sample the head only after verifying the witness. While the witness
+    // is in flight this prefix may leave the publishable range.
     let point = rpc.block_header(to_block).await?;
     ensure!(point.hash == *hash, "sales prefix changed during fold");
     let head = rpc.head_block().await?;

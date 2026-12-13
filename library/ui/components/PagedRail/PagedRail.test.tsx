@@ -1127,14 +1127,16 @@ describe('PagedRail', () => {
         const at = sheet.indexOf(`${selector} {`, from)
         return at < 0 ? null : sheet.slice(at, sheet.indexOf('}', at))
       }
-      expect(rule('.reveal .pillArrow')).toMatch(/visibility: hidden;\s*opacity: 0;/)
+      // Hidden at rest, they stay in the Tab order (no visibility: hidden) and take no press.
+      expect(rule('.reveal .pillArrow')).toMatch(/opacity: 0;\s*pointer-events: none;/)
+      expect(sheet).not.toContain('visibility')
       expect(rule('.reveal .pill')).toContain('background: transparent')
-      expect(sheet).toMatch(/\.reveal:hover \.pillArrow,\s*\.reveal:focus-within \.pillArrow \{\s*visibility: visible;\s*opacity: 1;/)
+      expect(sheet).toMatch(/\.reveal:hover \.pillArrow,\s*\.reveal:focus-within \.pillArrow \{\s*opacity: 1;\s*pointer-events: auto;/)
       expect(sheet).toMatch(/\.reveal:hover \.pill,\s*\.reveal:focus-within \.pill \{\s*background: var\(--dcl-transparencies-black-60\);/)
       // A screen with no hover always shows the controls.
       const noHover = sheet.indexOf('@media (hover: none)')
       expect(noHover).toBeGreaterThan(0)
-      expect(rule('.reveal .pillArrow', noHover)).toMatch(/visibility: visible;\s*opacity: 1;/)
+      expect(rule('.reveal .pillArrow', noHover)).toMatch(/opacity: 1;\s*pointer-events: auto;/)
     })
 
     it('should draw neither arrows nor dots when every card fits', async () => {

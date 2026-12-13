@@ -125,6 +125,40 @@ A PostgreSQL 17.6 fixture held 200,000 Polygon event rows, with one accepted bid
 
 A local Polygon refold fixture replayed 288 legacy sales in 288 distinct blocks using PostgreSQL and a loopback RPC with successful receipts. Replacing the NFT cursor epoch without a boundary forced a complete rebuild. Each rebuild settled all 288 payments and published in three consecutive passes with 36 RPC requests. Three warmed runs took 90, 88 and 85 ms, excluding scheduling delays. Production history size, provider latency, retries and pass scheduling determine deployment recovery time.
 
+The index process counts forward progress per `indexer` and `network` after
+each projection commits. `catalyst_index_committed_blocks_total` includes
+replayed ranges, `catalyst_index_committed_logs_total` counts the input logs
+offered and `catalyst_index_committed_rows_total` counts what the writer
+reports. A shared window counts once per projection. Backfill lanes and
+post-publication repairs are outside these counters. For rows per input log,
+divide the two rates over the same interval when the log rate is positive.
+
+`catalyst_index_fold_seconds` times a completed fold call including errors,
+excluding held and cancelled folds. The p95 over 15 minutes is
+`histogram_quantile(0.95, sum by (le, indexer, network) (rate(catalyst_index_fold_seconds_bucket[15m])))`.
+`catalyst_index_publication_lag_blocks` samples the gap to the measured head
+on successful publications. Check its sample count and cursor freshness
+together since a projection unable to publish emits no new lag samples.
+
+**Grouped routing allocations (2026-12-12).** A standalone optimized Rust
+fixture routed 10,000 logs to three filters in order. Each log had a
+lowercase address, two lowercase topics, a 256-byte data string and both
+hashes. A counting allocator measured routing after building the inputs,
+including temporary buffers and vector growth. Each filter consumed its
+own contiguous vector. The control lowercased and cloned per filter. The
+shared router normalized each key once and moved a matching payload to
+its final recipient. All three runs gave the same ordered output digests
+and allocation counts.
+
+| Matching filters per log | Control allocation calls | Shared router allocation calls |
+| --- | ---: | ---: |
+| One, rotating across three filters | 140,033 | 38 |
+| All three | 360,039 | 200,044 |
+| 60% one, 20% all three, 20% none | 162,033 | 40,038 |
+
+These counts exclude RPC decoding and SQL. They measure allocation calls,
+not peak process memory or pass latency.
+
 The index process increments `catalyst_index_fold_holds_total` by indexer, network and outcome each time a pass leaves its fold to a later one because a backfill is owed: `held` while the standing publication keeps serving, `expired` when that publication aged past the ready window and was withdrawn. `catalyst_index_nft_backfill_withdrawals_total` counts, by network, the backfill lane windows that wrote rows and so withdrew the publication until their fold.
 
 The index process increments `catalyst_index_sales_repair_failures_total` by indexer and network when a historical sales repair fails. The error log includes the starting block and requests spent. The cursor keeps its last verified boundary.
@@ -392,7 +426,10 @@ A warm PostgreSQL 17.6 pool measured 20 Polygon folds at each latency.
 Each fold committed a change to one ownership row, recorded the fold, waited
 for two simulated successful head RPCs, and committed its publication.
 The timing starts when the fold commit returns and ends when publication
-returns.
+returns. The benchmark serializes both RPCs to give an upper bound on
+their latency contribution at each fixed delay. The walk sends Polygon's
+two head reads together. The table describes the serial benchmark only,
+and places no bound on production latency or failed requests.
 
 | Delay per RPC | Median gap | p95 gap | p95 gap / 5 s |
 | ---: | ---: | ---: | ---: |
@@ -1106,6 +1143,38 @@ The triggers' buffers are their nested statements', as auto_explain logs them. E
 - With a fold every 60 s, the table holds the folded row and, most of the time, no delta. A day under a held xmin horizon adds about one page.
 - `catalyst_shop_trades_count_folded_deltas_total` measures the rate once deployed: the rows each fold deletes, but the one that held the counts.
 
+### Idle passes of the index drain jobs (2026-12-12)
+
+The trade listing legs drain (one pass per network) and the LAND and item offer refreshes run every second, and each pass that found nothing to do rewrote its state row (`drained_at` / `refreshed_at`) in a transaction of its own. The sale-categories job, every 2 seconds per network, inserted the empty-contract cursor row and locked it `FOR UPDATE` in two transactions on every pass. Now an idle drain or refresh records itself only once its record is `HEARTBEAT_EVERY` (60 s) old, which keeps the stand-down rule's 600 s window, and an idle sale-categories pass opens no transaction (DATABASE.md, "Shop open-trade listing legs", "Historical marketplace sale inputs", and the LAND and item offers sections).
+
+**Before,** on the proof-of-concept deployment, from two statistics snapshots 3,613 s apart (02:27:50 to 03:28:04 UTC, 2026-12-12), scaled to one hour. The database runs with `synchronous_commit = on`, so each transaction that takes an xid flushes WAL at commit.
+
+| Counter | Over the 3,613 s | Per hour |
+| --- | ---: | ---: |
+| `shop.trade_listing_state` updates (`n_tup_upd`, two network rows) | 7,122 | 7,096 |
+| `shop.land_listing_state` updates | 3,584 | 3,571 |
+| `shop.item_offer_state` updates | 3,582 | 3,569 |
+| transaction ids (`next_xid`), whole database | 68,699 | 68,444 |
+| commits (`xact_commit`), whole database | 416,564 | 415,015 |
+| WAL (`pg_stat_wal.wal_bytes`), whole database | 103.7 MB | 103.3 MB |
+
+The three state tables took about one update a second per row, 14,236 an hour, each in a transaction of its own. The last three rows count everything the database ran, not these jobs alone. The sale-categories passes show in no update counter: they took row locks, not updates.
+
+**After,** local, synthetic: PostgreSQL 18 otherwise idle, with `synchronous_commit = on`. Each job ran alone at its production cadence for 300 s of real time, every pass idle. xids from `pg_current_snapshot()`, WAL from `pg_current_wal_insert_lsn()`:
+
+| Job | xids per 5 min, before / after | WAL bytes per 5 min, before / after |
+| --- | ---: | ---: |
+| trade listing legs (2 networks) | 599 / 10 | 129,128 / 4,240 |
+| LAND offer refresh | 303 / 5 | 68,608 / 4,008 |
+| item offer refresh | 303 / 5 | 72,280 / 3,968 |
+| sale categories (2 networks) | 596 / 0 | 61,096 / 2,600 |
+
+A 300 s window with no pass wrote 2,576 bytes, so an idle sale-categories pass writes nothing. What remains is one heartbeat per state row a minute. The heartbeat updates were HOT on both sides, and `xact_commit` barely moved: idle passes still commit, read-only.
+
+The item refresh and the reader gate share the SHA-256 of the full decision SQL after the process installs its served chains. Earlier calls compute the digest each time so the default mainnet pair cannot persist into a testnet run. In separate unoptimized local Rust test processes, constructing and hashing 36,227 bytes of mainnet SQL took 42.34 µs per call, and borrowing its cached digest took 9 ns. For Sepolia and Amoy (36,290 bytes) the times were 41.61 µs and 10 ns. These are medians of nine rounds with 50 fresh computations and 100,000 warm lookups per round. Both digests matched fresh computation. This isolates the fingerprint cost and excludes database and end-to-end latency.
+
+**To measure after the deploy:** the same two snapshots an hour apart. `n_tup_upd` of each state table should fall to about 60 an hour per row (`shop.trade_listing_state` about 120, for its two rows) while the jobs are idle, and `next_xid` should fall by the heartbeats removed plus the sale-categories passes' xids.
+
 ## Factory list hint revalidation
 
 On 2026-12-05, the collections walk held 6,250 verified hints and had zero
@@ -1260,6 +1329,56 @@ fold would have published. In between, priced reads are served the standing
 publication within its 30-minute window, and descriptive reads whatever its
 age. An authorizing read still refuses while catalogue events are walked
 past the publication, as before.
+
+## Collections publication writes only the changed rows (2026-12-12)
+
+A publication that resumes a collection from the stored rows (`collections_projection::advance`, the Polygon incremental path) upserts only the collection and item rows its events change. Before, it upserted the collection row and every item of each collection an event touched, so one mint in a collection of K items rewrote K + 1 rows under the exclusive catalogue lock and the `collections` cursor row. Rebuilds and collections folded again from their creation still write every row (DATABASE.md, "Builder chain state workload" and "The item offers: what the grouped item reads will read").
+
+**Before,** on the proof-of-concept deployment, 2026-12-12 (cumulative `pg_stat_statements` counters, and the Polygon mints of the preceding ~43,200 blocks, about a day):
+
+- The index's item upsert wrote 74,889 rows in 1,772 calls, 42.3 rows a call; its collection upsert wrote 7,473 rows in the same number of calls, 4.2 a call. The item upsert is the one statement of every catalogue write of the index (a rebuild, the Ethereum fold and a resume alike), so the counter does not separate resumes from whole writes.
+- 650 mints landed in 60 collections a day. The minted collections held 2 items at the median, 9 at p90 and 17 at most; weighted by mints, 5.6 items. So a resumed publication rewrote up to 5.6 item rows and the collection row for each mint: up to 650 × 5.6, about 3,600 item rows a day, where it now writes the minted item alone.
+
+**After,** local, synthetic: one publication through the walk's path (cursor update, catalogue lock, projection, commit) over 6,200 collections of 2 items plus the minted ones, on PostgreSQL 18, debug build. Rows from `pg_stat_xact_user_tables` inside the publishing transaction, WAL from `pg_current_wal_insert_lsn()` around it, time as the median of 7 runs:
+
+The synthetic comparison used regenerated keys. It excludes the cost of comparing stored URNs and derived columns directly and of replaying a collection with unrepresentable values. Treat the timings as estimates for clean data.
+
+| One publication | Item rows written before / after | WAL before / after | Time before / after |
+| --- | ---: | ---: | ---: |
+| one mint, 1 item | 1 / 1 | 1.4 KB / 1.2 KB | 9.5 / 8.2 ms |
+| one mint, 10 items | 10 / 1 | 5.9 KB / 1.2 KB | 9.0 / 7.8 ms |
+| one mint, 100 items | 100 / 1 | 160 KB / 1.3 KB | 18.4 / 12.1 ms |
+| one mint, 1,000 items | 1,000 / 1 | 1.7 MB / 1.2 KB | 74.3 / 19.9 ms |
+| 50 mints in 50 collections of 100 | 5,000 / 50 | 8.5 MB / 86 KB | 367 / 66 ms |
+
+A mint no longer rewrites the collection row. Before, 84 % of the rewritten item rows at 100 items, and 98 % at 1,000, were not HOT updates, so each added an entry to every `shop.items` index. The item offer journal gets one row per mint either way: the trigger's `WHEN` already dropped the unchanged rows. The catalogue lock and the cursor row are held for the whole publication, so their hold time is the time column. The time after still grows with the collection's size, because the fold reads and resumes every item of a touched collection; only the write is cut. At the deployment's 5.6 items per mint the gain is the 1-to-10-item rows of the table, about 1 ms and a few KB per mint; it grows with the size of the collections minted. An approval change or a creatorship transfer still rewrites every item it changes.
+
+**To measure after the deploy:** the item upsert's rows per call in `pg_stat_statements`, taken as a difference over a day and set against the day's mints; on resumes it approaches the number of item rows the events change.
+
+### Incremental collection discovery and bounded JSON batches (2026-12-12)
+
+**Before**
+
+The full check for walked collections missing from the catalogue read about 6,250 buffers at 6,200 collections and 5.6 million logged events. It took 4.5 to 5.5 ms warm and 72 to 152 ms with cold shared buffers.
+
+**After**
+
+The Polygon walk checks all creations every 64 committed generations. It rolls back a waiting publication and retries the same window. A direct projection that persists a positive pending count also triggers the full check. A touched collection without a usable row is always replayed.
+
+The table compares scanning every publication and copying each JSON chunk with incremental discovery and serializing only the current chunk. Local PostgreSQL 18.7, warm database, debug test builds. The fixture used the Polygon collection log, a proven seed, and 6,200 additional matched creation and collection rows. The single mint changed the supply of item 0 in the two-item fixture. The large write used 2,500 distinct items copied from that collection. Each trial rolled back to the same input. Projection timings cover `project_in` in an open transaction, including the catalogue lock and the marker update. The write timing covers `write` alone. All exclude commit.
+
+| Median across three runs per build | Before | After |
+| --- | ---: | ---: |
+| Quiet projection | 2.436 ms | 0.621 ms |
+| One mint | 2.760 ms | 1.229 ms |
+| Full 2,500-item write | 184.3 ms | 192.1 ms |
+| Peak test process RSS | 55.0 MiB | 43.6 MiB |
+
+Each run used 21 timed quiet and mint trials after three warmups and seven large writes after three warmups. The times are medians of those run medians. Runs alternated in pairs on a dedicated cluster, with other builds on the host. Peak RSS from macOS `/usr/bin/time -l` covers the entire test process. The full write traded lower memory for a slightly higher observed median, with overlapping run ranges (165–212 and 188–197 ms). Under concurrent database tests the full-write medians were 225 and 250 ms and peak RSS was 55.0 and 44.8 MiB. No write latency improvement is claimed. The quiet and mint measurements cover ordinary generations between audits.
+
+**To measure after the deploy**
+
+Include reconciliation passes when comparing production p95 and p99 publication times, and check the anti-join call count against committed generations in `pg_stat_statements`.
 
 ## Sales coverage of collections without an NFT watch (2026-12-06)
 

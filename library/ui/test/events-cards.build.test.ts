@@ -1,5 +1,5 @@
 import type { ViteDevServer } from 'vite'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { findBrowser, openSession } from '../figma/review/scripts/capture-browser.mjs'
 import { serveConsumerPage } from './consumer-page.helpers'
 import { HARNESS_START_TIMEOUT } from './harness-timeout'
@@ -499,7 +499,7 @@ describe('when Events cards reveal their controls', () => {
         })
       })
 
-      it('should put the cover first in the phone list, with the live bar on the trailing edge, and nowhere else', async () => {
+      it('should put the phone day list and Upcoming covers first while the standalone card keeps its trailing cover', async () => {
         await session.send('Emulation.setDeviceMetricsOverride', {
           width: 390,
           height: 900,
@@ -513,7 +513,7 @@ describe('when Events cards reveal their controls', () => {
         )
         const cards = await evaluate<
           {
-            list: boolean
+            standalone: boolean
             live: boolean
             coverFirst: boolean
             coverLast: boolean
@@ -527,7 +527,7 @@ describe('when Events cards reveal their controls', () => {
           const live = card.className.includes('isLive')
           const bar = getComputedStyle(card, '::before')
           return {
-            list: Boolean(card.closest('[data-calendar]')),
+            standalone: Boolean(card.closest('[data-live-small]')),
             live,
             coverFirst: cover.left === box.left && text.left >= cover.right,
             // The small card's leading inset mirrored: the design's 18px, closing to 12px in a card under 340px.
@@ -536,21 +536,23 @@ describe('when Events cards reveal their controls', () => {
             bar: live ? (parseFloat(bar.left) === 0 ? 'start' : parseFloat(bar.left) === box.width - 5 ? 'end' : bar.left) : null
           }
         })`)
-        const list = cards.filter((card) => card.list)
-        const others = cards.filter((card) => !card.list)
-        expect(list.length).toBeGreaterThan(1)
-        expect(others.length).toBeGreaterThan(1)
-        for (const card of list) {
+        const phoneCards = cards.filter((card) => !card.standalone)
+        const standalone = cards.filter((card) => card.standalone)
+        expect(phoneCards.length).toBeGreaterThan(1)
+        expect(standalone).toHaveLength(1)
+        for (const card of phoneCards) {
           expect(card).toMatchObject({ coverFirst: true, coverLast: false })
           expect(card.gap).toBeGreaterThanOrEqual(12)
           expect(card.gap).toBeLessThanOrEqual(18)
           if (card.live) expect(card.bar).toBe('end')
         }
-        for (const card of others) {
-          expect(card).toMatchObject({ coverFirst: false, coverLast: true })
-          if (card.live) expect(card.bar).toBe('start')
-        }
-        expect(list.some((card) => card.live) && others.some((card) => card.live)).toBe(true)
+        expect(standalone[0]).toMatchObject({
+          live: true,
+          coverFirst: false,
+          coverLast: true,
+          bar: 'start'
+        })
+        expect(phoneCards.some((card) => card.live)).toBe(true)
       })
 
       // A small card's layout at a width: the cover's box, and the actions' rows.
@@ -1008,7 +1010,7 @@ describe('when Events cards reveal their controls', () => {
           card: number
         }[]
       >(
-        `(()=>[...document.querySelectorAll(${JSON.stringify(UPCOMING)})].map(card=>{const title=card.querySelector('h3'),style=getComputedStyle(title),box=title.getBoundingClientRect(),cover=card.querySelector('[class*="media"]').getBoundingClientRect(),footer=card.querySelector('[class*="showOnHover"]');return {height:box.height,lineHeight:parseFloat(style.lineHeight),overflow:style.textOverflow,cut:title.scrollWidth>title.clientWidth,clearOfCover:box.right<=cover.left,footerInside:footer.getBoundingClientRect().bottom<=card.getBoundingClientRect().bottom,card:card.getBoundingClientRect().height}}))()`
+        `(()=>[...document.querySelectorAll(${JSON.stringify(UPCOMING)})].map(card=>{const title=card.querySelector('h3'),style=getComputedStyle(title),box=title.getBoundingClientRect(),cover=card.querySelector('[class*="media"]').getBoundingClientRect(),footer=card.querySelector('[class*="showOnHover"]');return {height:box.height,lineHeight:parseFloat(style.lineHeight),overflow:style.textOverflow,cut:title.scrollWidth>title.clientWidth,clearOfCover:innerWidth < 768 ? cover.right<=box.left : box.right<=cover.left,footerInside:footer.getBoundingClientRect().bottom<=card.getBoundingClientRect().bottom,card:card.getBoundingClientRect().height}}))()`
       )
       expect(titles).toHaveLength(2)
       for (const title of titles) {
@@ -1088,7 +1090,7 @@ describe('when Events cards reveal their controls', () => {
     )
     expect(contained).toBe(true)
   })
-  it.each([320, 390, 720])(
+  it.each([320, 360, 390, 720])(
     'should fit the active contents and tap targets on a %ipx touch screen',
     async (width) => {
       await session.send('Emulation.setDeviceMetricsOverride', {
@@ -1112,11 +1114,12 @@ describe('when Events cards reveal their controls', () => {
       const heading = card.querySelector('h3').getBoundingClientRect()
       const buttons = [...card.querySelectorAll('button, a[aria-label]')].map(el => el.getBoundingClientRect())
       const bottom = Math.max(...buttons.map(b => b.bottom))
+      const selectorIsRail = ${JSON.stringify(selector === UPCOMING)}
       return {
         // At its edge and never narrower than tall: full height when the card has room, else a smaller square.
-        flush: media.right === r.right && media.width >= media.height - 0.5 && media.height <= r.height,
+        flush: (selectorIsRail ? media.left === r.left : media.right === r.right) && media.width >= media.height - 0.5 && media.height <= r.height,
         centered: Math.abs((heading.top-r.top)-(r.bottom-bottom)) < 2 && heading.top-r.top >= 11,
-        inside: buttons.every(b => b.left >= r.left && b.right <= media.left+1 && b.bottom <= r.bottom),
+        inside: buttons.every(b => (selectorIsRail ? b.left >= media.right-1 && b.right <= r.right : b.left >= r.left && b.right <= media.left+1) && b.bottom <= r.bottom),
         hiddenHost: !card.querySelector('[class*="smallBy"]').getBoundingClientRect().height,
         time: !!card.querySelector('time').getBoundingClientRect().height,
         targets: buttons.map(b=>Math.min(b.width,b.height))
@@ -1257,6 +1260,97 @@ describe('when Events cards reveal their controls', () => {
       ])
     })
   })
+})
+
+describe('when the Events cards page opens on a touch screen', () => {
+  afterEach(async () => {
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await session.send('Emulation.clearDeviceMetricsOverride')
+  })
+
+  it.each([360, 390])(
+    'should open both compact covers by touch and keep card actions separate at %ipx',
+    async (width) => {
+      const errorStart = session.runtimeErrors.length
+      await session.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: true
+      })
+      await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+      await session.navigate(server.resolvedUrls!.local[0]!)
+      await session.send('Page.bringToFront')
+      await expect
+        .poll(() =>
+          evaluate(`document.querySelectorAll('[data-calendar] article[class*="small"]').length`)
+        )
+        .toBeGreaterThan(0)
+      await evaluate('document.fonts.ready')
+      // Record actual activations before navigation would unload the fixture.
+      await evaluate(`document.addEventListener('click', event => {
+      const control = event.target.closest('a, button')
+      if (control?.matches('a')) event.preventDefault()
+      document.body.dataset.activations = JSON.stringify([
+        ...JSON.parse(document.body.dataset.activations || '[]'),
+        control?.getAttribute('aria-label') || control?.getAttribute('href') || null
+      ])
+    }, true)`)
+      const tap = async (selector: string) => {
+        const point = await evaluate<{ x: number; y: number }>(`(async () => {
+        const control = document.querySelector(${JSON.stringify(selector)})
+        control.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'})
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const box = control.getBoundingClientRect()
+        // CDP dispatches in the visual viewport, which can pan inside the fixture's layout viewport.
+        return {x: box.left + box.width / 2 - visualViewport.offsetLeft, y: box.top + box.height / 2 - visualViewport.offsetTop}
+      })()`)
+        await evaluate(`document.body.dataset.activations = '[]'`)
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        return evaluate<string[]>(`JSON.parse(document.body.dataset.activations)`)
+      }
+      for (const [card, actions] of [
+        [UPCOMING, ['Remind me', 'Share']],
+        ['[data-calendar] article', ['Jump in', 'Share']]
+      ] as const) {
+        const link = await evaluate<string>(
+          `document.querySelector('${card} h3 a').getAttribute('href')`
+        )
+        expect(await tap(card + ' h3')).toEqual([link])
+        expect(await tap(card + ' [class*="_media_"]')).toEqual([link])
+        for (const action of actions) {
+          const selector = card + ' :is(a,button)[aria-label^="' + action + ':"]'
+          const label = await evaluate<string>(
+            `document.querySelector('${selector}').getAttribute('aria-label')`
+          )
+          expect(await tap(selector)).toEqual([label])
+          if (action === 'Share') {
+            await expect
+              .poll(() => evaluate("Boolean(document.querySelector('[role=menuitem]'))"))
+              .toBe(true)
+            await session.send('Input.dispatchKeyEvent', {
+              type: 'keyDown',
+              key: 'Escape',
+              code: 'Escape',
+              windowsVirtualKeyCode: 27
+            })
+            await session.send('Input.dispatchKeyEvent', {
+              type: 'keyUp',
+              key: 'Escape',
+              code: 'Escape',
+              windowsVirtualKeyCode: 27
+            })
+            await expect
+              .poll(() => evaluate("Boolean(document.querySelector('[role=menuitem]'))"))
+              .toBe(false)
+          }
+        }
+      }
+      expect(session.runtimeErrors.slice(errorStart)).toEqual([])
+    },
+    HARNESS_START_TIMEOUT
+  )
 })
 
 describe('when the Events cards page is served', () => {

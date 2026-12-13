@@ -237,42 +237,44 @@ describe('in-world shop campaign', () => {
     const f = serve({ campaign: CAMPAIGN, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     renderShop()
     await openTab('All')
-    expect(screen.queryByRole('switch', { name: 'JollyDays' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Show only JollyDays' })).toBeNull()
     await userEvent.click(await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 }))
-    const toggle = await screen.findByRole('switch', { name: 'JollyDays' })
+    const toggle = await screen.findByRole('switch', { name: 'Show only JollyDays' })
     expect(toggle).toBeChecked()
+    // read as the scope it sets, the campaign's name still its visible label
+    expect(toggle.closest('label')?.textContent).toBe('JollyDays')
     // the bar's tools, first: before Filters
     expect(toggle.compareDocumentPosition(screen.getByRole('button', { name: 'Filters' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Wearables' })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.get('contractAddress')).toBe(CONTRACT))
 
     await openTab('Emotes')
-    expect(await screen.findByRole('switch', { name: 'JollyDays' })).toBeChecked()
+    expect(await screen.findByRole('switch', { name: 'Show only JollyDays' })).toBeChecked()
     await waitFor(() => {
       const last = calls(f, '/v3/catalog/unified').at(-1)!
       expect([last.searchParams.get('category'), last.searchParams.get('contractAddress')]).toEqual(['emote', CONTRACT])
     })
 
-    await userEvent.click(screen.getByRole('switch', { name: 'JollyDays' }))
-    expect(screen.getByRole('switch', { name: 'JollyDays' })).not.toBeChecked()
+    await userEvent.click(screen.getByRole('switch', { name: 'Show only JollyDays' }))
+    expect(screen.getByRole('switch', { name: 'Show only JollyDays' })).not.toBeChecked()
     await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.has('contractAddress')).toBe(false))
 
     // on again: the scope's page was read already, so it comes back from the cache, with its decorations
-    await userEvent.click(screen.getByRole('switch', { name: 'JollyDays' }))
-    expect(screen.getByRole('switch', { name: 'JollyDays' })).toBeChecked()
+    await userEvent.click(screen.getByRole('switch', { name: 'Show only JollyDays' }))
+    expect(screen.getByRole('switch', { name: 'Show only JollyDays' })).toBeChecked()
     expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
 
     // a NAME or a LAND is in no campaign
     await openTab('Names')
-    expect(screen.queryByRole('switch', { name: 'JollyDays' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Show only JollyDays' })).toBeNull()
   })
 
   it('offers the toggle off on Wearables while a campaign runs, and on Emotes', async () => {
     serve({ campaign: CAMPAIGN, byIds: [catalogueRow()], listings: [[listingRow()]], trending: [] })
     renderShop()
-    expect(await screen.findByRole('switch', { name: 'JollyDays' }, { timeout: 5000 })).not.toBeChecked()
+    expect(await screen.findByRole('switch', { name: 'Show only JollyDays' }, { timeout: 5000 })).not.toBeChecked()
     await openTab('Emotes')
-    expect(screen.getByRole('switch', { name: 'JollyDays' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Show only JollyDays' })).not.toBeChecked()
   })
 
   it("hangs the holiday decorations only on the campaign's catalogue, with the night stage behind the avatar", async () => {
@@ -288,13 +290,13 @@ describe('in-world shop campaign', () => {
     expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
     expect(screen.getByTestId('snowfall-back')).toHaveAttribute('data-area', 'parent')
     expect(screen.getByTestId('snowfall-front')).toHaveAttribute('data-area', 'parent')
-    expect(screen.getByRole('switch', { name: 'JollyDays' }).closest('label')?.className).toMatch(/campaignToggleHolidays/)
+    expect(screen.getByRole('switch', { name: 'Show only JollyDays' }).closest('label')?.className).toMatch(/campaignToggleHolidays/)
     expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', 'holidays')
 
     await openTab('Emotes')
     expect(await screen.findByTestId('holiday-lights')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('switch', { name: 'JollyDays' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Show only JollyDays' }))
     expect(screen.queryByTestId('holiday-lights')).toBeNull()
     expect(screen.queryByTestId('snowfall-front')).toBeNull()
     expect(props.stage).toHaveBeenLastCalledWith(expect.anything(), 'catalog', undefined)
@@ -305,7 +307,7 @@ describe('in-world shop campaign', () => {
     const { props } = renderShop()
     await openTab('All')
     await userEvent.click(await screen.findByRole('button', { name: 'Explore collection' }, { timeout: 5000 }))
-    const toggle = await screen.findByRole('switch', { name: 'JollyDays' })
+    const toggle = await screen.findByRole('switch', { name: 'Show only JollyDays' })
     expect(toggle).toBeChecked()
     expect(toggle.closest('label')?.className).not.toMatch(/campaignToggleHolidays/)
     expect(screen.queryByTestId('holiday-lights')).toBeNull()
@@ -358,13 +360,13 @@ describe('in-world shop campaign', () => {
     await openTab('All')
     const row = await screen.findByRole('region', { name: 'JollyDays' }, { timeout: 5000 })
     await userEvent.click(within(row).getByRole('button', { name: 'View all' }))
-    expect(await screen.findByRole('switch', { name: 'JollyDays' })).toBeChecked()
+    expect(await screen.findByRole('switch', { name: 'Show only JollyDays' })).toBeChecked()
     await openTab('All')
     await openTab('Wearables')
-    expect(screen.getByRole('switch', { name: 'JollyDays' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Show only JollyDays' })).not.toBeChecked()
   })
 
-  const SCOPE = { name: 'JollyDays' }
+  const SCOPE = { name: 'Show only JollyDays' }
   /** The scope is on: its toggle stands checked. */
   const scoped = (): boolean => (screen.queryByRole('switch', SCOPE) as HTMLInputElement | null)?.checked === true
   const openScope = async (): Promise<void> => {

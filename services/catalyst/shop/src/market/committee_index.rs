@@ -12,7 +12,7 @@ use anyhow::{Context, ensure};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
-use super::chain_walk::{ChainIndex, ChainNet, INDEXER_COMMITTEE, LogGroup, topic_address};
+use super::chain_walk::{self, ChainIndex, ChainNet, INDEXER_COMMITTEE, LogGroup, topic_address};
 use crate::chain_index::rpc::{RpcLog, hex_to_i64};
 
 /// `keccak256("MemberSet(address,bool)")`.
@@ -148,12 +148,12 @@ impl ChainIndex for CommitteeIndex {
              ON CONFLICT (network, block_number, log_index) DO NOTHING",
         )
         .bind(ChainNet::Matic.db_name())
-        .bind(rows.iter().map(|r| r.block).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r| r.index).collect::<Vec<_>>())
+        .bind(chain_walk::event_column(&rows, |r| r.block))
+        .bind(chain_walk::event_column(&rows, |r| r.index))
         .bind(block_times)
-        .bind(rows.iter().map(|r| r.contract.as_str()).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r| r.member.as_str()).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r| r.is_member).collect::<Vec<_>>())
+        .bind(chain_walk::event_column(&rows, |r| r.contract.as_str()))
+        .bind(chain_walk::event_column(&rows, |r| r.member.as_str()))
+        .bind(chain_walk::event_column(&rows, |r| r.is_member))
         .execute(conn)
         .await?
         .rows_affected();

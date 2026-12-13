@@ -3293,3 +3293,457 @@ fn a_pass_repairing_issues_meets_a_held_store_fence_without_a_failure() {
             });
     });
 }
+
+/// What [`fold_many_receipts`] observed.
+struct ManyReceipts {
+    /// The most receipt requests the endpoint answered at once.
+    peak: usize,
+    /// Receipt requests sent as one call each.
+    single_reads: usize,
+    /// The requests open when each single read of the end witness arrived.
+    open_at_witness: Vec<Vec<String>>,
+    /// Requests in arrival order.
+    calls: Vec<String>,
+    /// The end witness's tag: the header at the window end.
+    witness: String,
+    /// `(block, log, receipt_read, settled)` of every payment.
+    states: Vec<(i64, i32, bool, bool)>,
+    /// `(log, recipient, amount)` of every payout.
+    payouts: Vec<(i32, String, String)>,
+    seller: Option<String>,
+    /// The pass's error, if it failed.
+    failed: Option<String>,
+    /// `(backend pid, idle_in_transaction_session_timeout)` of the session
+    /// that wrote the sales publication, read in the fold's transaction.
+    fold_session: Vec<(i32, String)>,
+    /// The same of every connection of the pool, all held at once after
+    /// the pass.
+    pool_sessions: Vec<(i32, String)>,
+}
+
+/// Orders in their own transactions, beside a store purchase and an order
+/// that share one: five receipt batches at the fold's default size.
+const MANY_ORDERS: u64 = 100;
+
+/// One sales accounting pass over [`MANY_ORDERS`] orders, one store purchase
+/// and one order in a shared transaction, every receipt held until two
+/// overlap (or half a second has passed). With `fail_batches` the endpoint refuses
+/// every receipt batch, so each receipt is read alone.
+async fn fold_many_receipts(fail_batches: bool) -> Option<ManyReceipts> {
+    let out = fold_many_receipts_stalled(fail_batches, None).await?;
+    assert_eq!(out.failed, None, "the sales accounting pass");
+    Some(out)
+}
+
+/// Connections [`ScratchDb`]'s pool opens at most.
+const SCRATCH_POOL_SIZE: usize = 4;
+
+/// [`fold_many_receipts`], the first receipt request answered only after
+/// `stall` (real time) when given, and the pass's error kept.
+async fn fold_many_receipts_stalled(
+    fail_batches: bool,
+    stall: Option<std::time::Duration>,
+) -> Option<ManyReceipts> {
+    let db = ScratchDb::create().await?;
+    // Record the session that writes the publication, inside the fold's
+    // transaction: its idle bound is a setting no other session can read.
+    sqlx::raw_sql(
+        "CREATE TABLE public.fold_session(pid int, idle_bound text);
+        CREATE FUNCTION public.record_fold_session() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO public.fold_session
+                VALUES (pg_backend_pid(), current_setting('idle_in_transaction_session_timeout'));
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER record_fold_session AFTER INSERT OR UPDATE ON shop.sale_publication
+            FOR EACH ROW EXECUTE FUNCTION public.record_fold_session();",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let net = ChainNet::Matic;
+    let (order_venue, deployed) = nft_index::deployments::Deployments::mainnet(net).markets[0];
+    let block = deployed.max(sales_index::POLYGON.start_block()) + 100;
+    let chain = FakeChain::new(block + 5, vec![], 1000, 100);
+    let url = serve(chain.clone()).await;
+    let st = state_over(db.pool.clone(), &url, index_settings(100, 100), false);
+    let rpc = Rpc::at(&st.http, &url);
+    let mana = listings::mana_token(137).unwrap();
+    let store = sales_index::STORE_MATIC;
+    seed_collection(
+        &db.pool,
+        "matic",
+        CARL,
+        block - 10,
+        "store-collection",
+        "Store collection",
+    )
+    .await;
+    for ix in ["nft", "sales", "trade_events"] {
+        sqlx::query("INSERT INTO shop.chain_cursor(indexer,network,chain_id,start_block,last_block,last_block_hash,
+            full_history,folded_block,folded_at,sale_input_version,sale_verified_through,sale_covered_rewinds)
+            VALUES($1,'matic',137,1,$2,$3,true,$2,timezone('UTC',now()),1,$2,0)")
+            .bind(ix).bind(block as i64).bind(chain.hash_of(block)).execute(&db.pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO shop.sale_fee_change(network,venue,field,block_number,log_index,value) VALUES('matic',$1,'fee_ppm',1,0,'0')")
+        .bind(store).execute(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO shop.nft_contract(network,contract_address,walked_from_block) VALUES($1,$2,$3)")
+        .bind(net.db_name()).bind(CARL).bind(block as i64).execute(&db.pool).await.unwrap();
+    let movement = |to, amount: u64, index| {
+        log_at(
+            mana,
+            vec![
+                nft_index::TOPIC_TRANSFER.into(),
+                topic_addr(BOB),
+                topic_addr(to),
+            ],
+            U256::from(amount).abi_encode(),
+            block,
+            index,
+        )
+    };
+    let order = |token: u64, index| {
+        log_at(
+            order_venue,
+            vec![
+                nft_index::TOPIC_ORDER_SUCCESSFUL.into(),
+                topic_word(U256::from(token)),
+                topic_addr(DAVE),
+                topic_addr(BOB),
+            ],
+            (
+                FixedBytes::<32>::repeat_byte(1),
+                Address::from_str(CARL).unwrap(),
+                U256::from(75),
+            )
+                .abi_encode_params(),
+            block,
+            index,
+        )
+    };
+    let insert_order = |token: u64, index: u64, hash: String| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query("INSERT INTO shop.nft_event(network,block_number,log_index,block_time,kind,emitter,contract_address,token_id,from_address,to_address,amount,tx_hash)
+                VALUES('matic',$1,$2,$3,'order_successful',$4,$5,$6,$7,$8,75,$9)")
+                .bind(block as i64).bind(index as i32).bind(time_of(block)).bind(order_venue).bind(CARL)
+                .bind(token as i64).bind(DAVE).bind(BOB).bind(hash).execute(&pool).await.unwrap();
+        }
+    };
+    let receipt = |hash: &str, logs: Vec<crate::chain_index::rpc::RpcLog>| {
+        let logs: Vec<Value> = logs
+            .iter()
+            .map(|l| {
+                let mut v = log_json(l);
+                v["transactionHash"] = json!(hash);
+                v["blockHash"] = json!(chain.hash_of(block));
+                v
+            })
+            .collect();
+        chain.receipts.lock().insert(
+            hash.to_owned(),
+            json!({"status":"0x1","transactionHash":hash,
+                "blockNumber":format!("0x{block:x}"),"blockHash":chain.hash_of(block),"logs":logs}),
+        );
+    };
+    // A store purchase and an order in one transaction.
+    let shared = format!("0x{:064x}", 82);
+    sqlx::query("INSERT INTO shop.sale_event(network,block_number,log_index,block_time,kind,emitter,contract_address,token_id,item_id,buyer,tx_hash)
+         VALUES('matic',$1,1,$2,'mint',$3,$3,1,0,$4,$5)").bind(block as i64).bind(time_of(block)).bind(CARL).bind(BOB).bind(&shared).execute(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO shop.store_sale_line(block_number,bought_log,ordinal,block_time,tx_hash,contract_address,item_id,beneficiary,price,issue_log)
+         VALUES($1,2,0,$2,$3,$4,0,$5,250,1)").bind(block as i64).bind(time_of(block)).bind(&shared).bind(CARL).bind(BOB).execute(&db.pool).await.unwrap();
+    insert_order(9, 4, shared.clone()).await;
+    receipt(
+        &shared,
+        vec![
+            movement(ALICE, 250, 0),
+            sales_index::tests::issue_log(CARL, BOB, U256::from(1), 0, store, block, 1),
+            sales_index::tests::bought_log(&[(CARL, 0, 250, BOB)], &shared, block, 2),
+            movement(DAVE, 75, 3),
+            order(9, 4),
+        ],
+    );
+    // Orders in their own transactions.
+    for n in 0..MANY_ORDERS {
+        let hash = format!("0x{:064x}", 1_000 + n);
+        let index = 10 + 2 * n;
+        insert_order(1_000 + n, index + 1, hash.clone()).await;
+        receipt(
+            &hash,
+            vec![movement(DAVE, 75, index), order(1_000 + n, index + 1)],
+        );
+    }
+    chain
+        .creators_at_hash
+        .lock()
+        .insert((CARL.into(), chain.hash_of(block)), ALICE.into());
+    chain
+        .fail_receipt_batch
+        .store(fail_batches, Ordering::SeqCst);
+    *chain.hold_receipts.lock() = Some(std::time::Duration::from_millis(500));
+    *chain.watch_header.lock() = Some(block);
+    *chain.stall_receipt.lock() = stall;
+    let failed = crate::market::sale_fold::pass(&db.pool, &rpc, net)
+        .await
+        .err()
+        .map(|e| format!("{e:#}"));
+    let fold_session = sqlx::query_as("SELECT pid,idle_bound FROM public.fold_session")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    let mut held = Vec::new();
+    for _ in 0..SCRATCH_POOL_SIZE {
+        held.push(db.pool.acquire().await.unwrap());
+    }
+    let mut pool_sessions = Vec::new();
+    for conn in &mut held {
+        pool_sessions.push(
+            sqlx::query_as::<_, (i32, String)>(
+                "SELECT pg_backend_pid(),current_setting('idle_in_transaction_session_timeout')",
+            )
+            .fetch_one(&mut **conn)
+            .await
+            .unwrap(),
+        );
+    }
+    drop(held);
+    let states = sqlx::query_as(
+        "SELECT block_number,log_index,receipt_read,settled FROM shop.sale_execution
+        JOIN shop.sale_payment USING(network,block_number,log_index) ORDER BY block_number,log_index",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let payouts = sqlx::query_as(
+        "SELECT log_index,recipient,amount::text FROM shop.sale_payout ORDER BY log_index,ordinal",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    // No row when the pass failed and rolled back.
+    let seller = sqlx::query_scalar(
+        "SELECT seller FROM shop.sale_asset WHERE network='matic' AND log_index=2",
+    )
+    .fetch_optional(&db.pool)
+    .await
+    .unwrap()
+    .flatten();
+    let calls = chain.calls.lock().clone();
+    let observed = ManyReceipts {
+        peak: chain.receipts_peak.load(Ordering::SeqCst),
+        single_reads: calls
+            .iter()
+            .filter(|c| *c == "eth_getTransactionReceipt")
+            .count(),
+        open_at_witness: chain.open_at_header.lock().clone(),
+        calls,
+        witness: format!("header {block}"),
+        states,
+        payouts,
+        seller,
+        failed,
+        fold_session,
+        pool_sessions,
+    };
+    db.drop().await;
+    Some(observed)
+}
+
+/// Every payment of [`fold_many_receipts`] read and settled, with its payouts.
+fn assert_many_receipts_settled(out: &ManyReceipts) {
+    assert_eq!(
+        out.states.len(),
+        MANY_ORDERS as usize + 2,
+        "{:?}",
+        out.states
+    );
+    assert!(
+        out.states
+            .iter()
+            .all(|(_, _, read, settled)| *read && *settled),
+        "{:?}",
+        out.states
+    );
+    let mut expected = vec![
+        (2, ALICE.to_owned(), "250".to_owned()),
+        (4, DAVE.to_owned(), "75".to_owned()),
+    ];
+    expected.extend((0..MANY_ORDERS).map(|n| {
+        (
+            i32::try_from(11 + 2 * n).unwrap(),
+            DAVE.to_owned(),
+            "75".to_owned(),
+        )
+    }));
+    assert_eq!(out.payouts, expected);
+    assert_eq!(
+        out.seller.as_deref(),
+        Some(ALICE),
+        "the creator read applied"
+    );
+}
+
+/// The end witness is read only once every receipt, header and creator read
+/// was answered: when it arrives no other request is open,
+/// and every receipt and creator request came before it.
+fn assert_witness_read_last(out: &ManyReceipts) {
+    let open = out
+        .open_at_witness
+        .last()
+        .expect("the end witness was read alone");
+    assert!(open.is_empty(), "open at the end witness: {open:?}");
+    let witness = out
+        .calls
+        .iter()
+        .rposition(|c| *c == out.witness)
+        .expect("the end witness among the calls");
+    let reads = |c: &String| {
+        c.contains("eth_getTransactionReceipt") || c.contains("call") || c.contains("logs at")
+    };
+    assert!(out.calls.iter().any(reads));
+    assert!(
+        out.calls[witness..]
+            .iter()
+            .all(|c| !reads(c) && !c.starts_with("batch [header")),
+        "reads after the end witness: {:?}",
+        &out.calls[witness..]
+    );
+}
+
+/// The end witness can take long enough for the head to leave the publishable range.
+#[tokio::test]
+async fn sales_measure_publication_lag_after_the_end_witness() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let net = ChainNet::Matic;
+    let block = nft_index::deployments::Deployments::mainnet(net).start + 100;
+    let head = block + net.confirmations() + net.publish_lag();
+    let chain = FakeChain::new(head, vec![], 1000, 100);
+    let url = serve(chain.clone()).await;
+    let st = state_over(db.pool.clone(), &url, index_settings(100, 100), false);
+    let rpc = Rpc::at(&st.http, &url);
+    for ix in ["nft", "sales", "trade_events"] {
+        sqlx::query("INSERT INTO shop.chain_cursor(indexer,network,chain_id,start_block,last_block,last_block_hash,
+            full_history,folded_block,folded_at,sale_input_version,sale_verified_through,sale_covered_rewinds)
+            VALUES($1,'matic',137,1,$2,$3,true,$2,timezone('UTC',now()),1,$2,0)")
+            .bind(ix).bind(block as i64).bind(chain.hash_of(block)).execute(&db.pool).await.unwrap();
+    }
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *chain.gate_at.lock() = Some((block, gate.clone()));
+    let advance = async {
+        while chain.probes_waiting.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // Give any concurrent head request time to answer at the boundary.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let early = chain.calls.lock().iter().any(|tag| tag == "head");
+        *chain.head.lock() += 1;
+        gate.add_permits(1);
+        early
+    };
+    let (result, early) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(crate::market::sale_fold::pass(&db.pool, &rpc, net), advance)
+    })
+    .await
+    .expect("end witness reached and released");
+    result.unwrap();
+    let published: bool = sqlx::query_scalar(
+        "SELECT published_at IS NOT NULL FROM shop.sale_publication WHERE network='matic' AND block_number=$1",
+    )
+    .bind(block as i64)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    db.drop().await;
+    assert!(!published, "a stale head renewed the publication");
+    assert!(
+        !early,
+        "the head was sampled before validating the end witness"
+    );
+}
+
+/// The fold reads its receipt batches [`RPC_READS_IN_FLIGHT`] at a time and
+/// applies them in order: never more receipt requests at once, and more than
+/// one.
+///
+/// [`RPC_READS_IN_FLIGHT`]: crate::market::sale_fold::RPC_READS_IN_FLIGHT
+#[tokio::test]
+async fn sales_receipt_batches_overlap_within_the_bound_before_the_end_witness() {
+    let Some(out) = fold_many_receipts(false).await else {
+        return;
+    };
+    assert_eq!(out.single_reads, 0, "{:?}", out.calls);
+    assert_eq!(
+        out.peak,
+        crate::market::sale_fold::RPC_READS_IN_FLIGHT,
+        "receipt requests answered at once"
+    );
+    assert!(out.peak > 1);
+    assert_witness_read_last(&out);
+    assert_many_receipts_settled(&out);
+}
+
+/// Refused batches still fall back to one call per receipt, read within the
+/// same bound, and settle as the batches would have.
+#[tokio::test]
+async fn sales_receipts_of_refused_batches_are_read_alone_within_the_bound() {
+    let Some(out) = fold_many_receipts(true).await else {
+        return;
+    };
+    assert_eq!(
+        out.single_reads,
+        MANY_ORDERS as usize + 1,
+        "{:?}",
+        out.calls
+    );
+    assert!(
+        out.peak <= 2,
+        "receipt requests answered at once: {}",
+        out.peak
+    );
+    assert_witness_read_last(&out);
+    assert_many_receipts_settled(&out);
+}
+
+/// The fold's transaction bounds its own idle time at 5 minutes
+/// (`sale_fold::FOLD_IDLE_TIMEOUT`) with `SET LOCAL`, and the
+/// connection goes back to the pool with the pool's 30 s.
+#[tokio::test]
+async fn the_sales_fold_transaction_sets_its_own_idle_bound_and_leaks_none() {
+    let Some(out) = fold_many_receipts(false).await else {
+        return;
+    };
+    let [(pid, bound)] = &out.fold_session[..] else {
+        panic!("one publication write: {:?}", out.fold_session);
+    };
+    assert_eq!(bound, "5min", "idle bound inside the fold's transaction");
+    assert_eq!(out.pool_sessions.len(), SCRATCH_POOL_SIZE);
+    assert!(
+        out.pool_sessions.iter().any(|(p, _)| p == pid),
+        "the fold's connection among the pool's: {:?}",
+        out.pool_sessions
+    );
+    assert!(
+        out.pool_sessions.iter().all(|(_, b)| b == "30s"),
+        "idle bound of the pool's connections after the pass: {:?}",
+        out.pool_sessions
+    );
+    assert_many_receipts_settled(&out);
+}
+
+/// A receipt read answered after 35 s, past the pool's 30 s idle bound, in
+/// real time (the bound is the server's clock): the fold's session survives
+/// it, and the pass settles every payment. Without the fold's own bound the
+/// server ends the session and the pass fails.
+#[tokio::test]
+#[ignore = "slow: stalls one receipt read for 35 s of real time"]
+async fn slow_a_receipt_read_past_the_pool_idle_bound_keeps_the_sales_fold_session() {
+    let Some(out) =
+        fold_many_receipts_stalled(false, Some(std::time::Duration::from_secs(35))).await
+    else {
+        return;
+    };
+    assert_eq!(out.failed, None, "the sales accounting pass");
+    assert_many_receipts_settled(&out);
+}

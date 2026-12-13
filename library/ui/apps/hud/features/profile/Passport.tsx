@@ -4,7 +4,7 @@
 // in the HUD-wide popup layer and reads the session via useSession() like the profile card.
 import { offersInvite, useInviteToCommunityItems } from '../communities/InviteToCommunity'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { openPopup, showConfirm } from '../../design'
+import { openPopup, showConfirm, topPopupOrder } from '../../design'
 import { useSession } from '../session/SessionContext'
 import type { ShopItemKind } from '../session/useEngineSession'
 import { requestPassport, useProfile } from '../session/profileStore'
@@ -85,11 +85,23 @@ export function Passport({
   const buyShopItem = session.shop.buyItem
   const showBackpack = useRef(session.backpack.show)
   showBackpack.current = session.backpack.show
+  // This passport's life, which ends as it closes: a purchase it opened is no longer followed to the Backpack, and an
+  // answer that comes later opens nothing.
+  const life = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const own = new AbortController()
+    life.current = own
+    return () => own.abort()
+  }, [])
   const buyItem = (urn: string, kind: ShopItemKind, input: 'pointer' | 'keyboard'): void => {
     if (buyShopItem == null) return shopItem(urn, kind)
     const toBackpack = (): void => leaveFor(showBackpack, (show) => show())
-    void buyShopItem(urn, input, toBackpack).then((opening) => {
-      if (opening === 'unavailable') shopItem(urn, kind)
+    const signal = life.current?.signal
+    const top = topPopupOrder()
+    void buyShopItem(urn, input, toBackpack, signal).then((opening) => {
+      // Only while this passport is still the top popup: closed, or covered by another popup, while the shell answered
+      // (up to its timeout), the Shop would take over whatever the player went to meanwhile.
+      if (opening === 'unavailable' && topPopupOrder() === top) shopItem(urn, kind)
     })
   }
   // Fetch the rich profile (badges/about) on open; render identity-only until it lands.

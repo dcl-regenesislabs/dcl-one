@@ -235,13 +235,14 @@ describe('shop item bought over the HUD', () => {
     const openItemPurchase = vi.fn(async () => 'opened' as const)
     const h = await world({ openItemPurchase })
     const onBackpack = vi.fn()
+    const life = new AbortController()
     let opening: unknown
     await act(async () => {
-      opening = await h.session().shop.buyItem?.(HAT.replace('0x1111111111111111111111111111111111111111', '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), 'keyboard', onBackpack)
+      opening = await h.session().shop.buyItem?.(HAT.replace('0x1111111111111111111111111111111111111111', '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), 'keyboard', onBackpack, life.signal)
     })
     expect(opening).toBe('opened')
-    // the surface's Go to backpack goes to the host with the purchase
-    expect(openItemPurchase).toHaveBeenCalledWith({ contract: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', itemId: '3' }, 'keyboard', onBackpack)
+    // the surface's Go to backpack goes to the host with the purchase, for as long as the surface lasts
+    expect(openItemPurchase).toHaveBeenCalledWith({ contract: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', itemId: '3' }, 'keyboard', onBackpack, life.signal)
     expect(h.session().shop).toMatchObject({ open: false, item: null })
   })
 

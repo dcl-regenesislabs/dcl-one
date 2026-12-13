@@ -22,7 +22,7 @@ function Upcoming({ cards }: { cards: readonly UpcomingEventCardProps[] }) {
       <ul ref={ref} className={styles.grid} onScroll={sync}>
         {cards.map((card) => (
           <li key={card.id} className={styles.item}>
-            <UpcomingCard {...card} reminderSurface />
+            <UpcomingCard {...card} coverPosition="start-on-mobile" reminderSurface />
           </li>
         ))}
       </ul>

@@ -22,7 +22,7 @@ const purchaseSceneItem =
   IN_WORLD_SHOP && inShell ? async (item: ItemPurchaseItem) => (await import('@dcl/one-ui/apps/shop/scenePurchase')).purchaseSceneItem(item) : undefined
 // The passport's BUY opens the same purchase there, over the passport.
 const openItemPurchase: OpenItemPurchase | undefined =
-  IN_WORLD_SHOP && inShell ? async (item, input, onBackpack) => (await import('@dcl/one-ui/apps/shop/scenePurchase')).openItemPurchase(item, input, onBackpack) : undefined
+  IN_WORLD_SHOP && inShell ? async (item, input, onBackpack, signal) => (await import('@dcl/one-ui/apps/shop/scenePurchase')).openItemPurchase(item, input, onBackpack, signal) : undefined
 
 // The HUD's one server-state cache (docs/web-app-standards.md, "QueryClient"), with the reference defaults.
 function Providers({ children }: { children: ReactNode }): React.JSX.Element {

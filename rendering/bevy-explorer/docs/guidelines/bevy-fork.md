@@ -92,6 +92,8 @@ across workers:
 - **Fallback materials**: `ExtendedMaterial` renders its base while the extension's assets
   aren't ready; `ForwardDecalMaterial<B>` is generic over the base; a material extension's
   `alpha_mode` receives the base as input.
+- The render world prepares the two prepass view bind groups once per frame. Their layouts
+  depend only on the render device. Each material still specializes its own prepass pipelines.
 - Pipeline cache: `PipelineCompilationMode::async_with_handler` with a
   `PipelineCompilationHandler` that is notified as pipelines compile.
 - **Skinning, where skins use storage buffers**: the joint matrix buffer holds one world matrix

@@ -7,7 +7,7 @@ web client) and two live sessions through a deployed Pulse server.
 | File | What it does |
 | --- | --- |
 | `rig-table.py` | Sums the rig's `cell` lines into its summary table |
-| `self-replica.mjs` | Plays scripted movements under `/net_impair` conditions and both delay modes in the web client, recording each with `/self_replica` |
+| `self-replica.mjs` | Plays scripted movements under `/net_impair` conditions in the web client, recording each with `/self_replica` |
 | `self-replica-table.py` | Turns those recordings into the self-replica table |
 
 Both Python scripts run with [uv](https://docs.astral.sh/uv/) (`uv run <script>`), which installs
@@ -29,6 +29,15 @@ network (median over the cells), the jerks and the jump apex errors (sums over t
 the position P95 of `glide_n2` and `jog_n4`. To compare two receivers, run the same command on each
 checkout and pass the earlier output as `--before`: only the cells both have are counted, and
 positions are taken at each cell's single best shift, so both receivers are measured the same way.
+
+Each cell's scenario lasts a few seconds, so a cell is mostly the start of a session, and a
+network's rarer events (a burst of loss every 15 s) may not fall in it. For a long session, the
+ignored tests under `looped` print the same `cell` lines with each scenario's script played ten
+times over, and hold them to nothing:
+
+```sh
+cargo test -p avatar --lib replication_sim::cells::looped -- --ignored --nocapture --test-threads=1 > rig-looped.txt
+```
 
 ### The self replica
 
@@ -58,7 +67,7 @@ the sender or the playback. The recorder below opens the page with `?preview`.
    It opens the page in preview (`?preview`) and signs in a guest (`?guest=1`) on the
    Locomotion Track (world `sdk7testscenes.dcl.eth` on
    `decentraland.zone`, parcel 20,40: open, flat ground) and plays every cell, 4 conditions × 6
-   scenarios × 2 modes, in about 20 minutes. It writes one `<profile>__<mode>__<scenario>.jsonl`
+   scenarios. It writes one `<profile>__<scenario>.jsonl`
    recording and a `.meta.json` per cell, then `table.md`. `--dry-run` prints the cells and each
    scenario's timeline without a browser; `--headed` shows the window (keep it in front: a
    hidden page stops drawing). Two builds compare with
@@ -88,12 +97,10 @@ Conditions (`--profiles`, any `/net_impair` name); the default four:
 sender at 10 to 20 frames a second) are the bad networks; the receiver should degrade gracefully
 there rather than meet the table's numbers.
 
-Delay modes (`--modes`): `responsive`, the default of remote avatars, plays the 60th percentile of
-what late updates needed; `smooth` plays their 95th percentile plus 10 ms. Each cell starts the
-ghost after `/remote_playback delay-mode <mode>` (every other setting at its default, after
-`/remote_playback reset`), so both run in every matrix.
+Each cell starts the ghost with every playback setting at its default, after
+`/remote_playback reset`.
 
-The table gives, per condition and mode, the median over the scenarios of:
+The table gives, per condition, the median over the scenarios of:
 
 - **L**, how far the ghost runs behind the player, ms: the single time shift that lines the ghost
   up with the player best (smallest median distance while the player moves).
@@ -107,26 +114,11 @@ The table gives, per condition and mode, the median over the scenarios of:
 `self-replica-table.py --help` gives the exact definitions and the frames left out around
 teleports; `--cells` adds one row per recording.
 
-Repeated runs of one receiver build gave these ranges; a build that leaves them by more than the
-spread is worth a look:
-
-| Profile | Mode | L, ms | E P95, cm | Extrapolating, % | Δv P99, m/s |
-| --- | --- | --- | --- | --- | --- |
-| `clean` | Smooth | 166–171 | 4.3–5.8 | 0.0–0.4 | 1.3–1.9 |
-| `clean` | Responsive | 132–136 | 4.9–5.7 | 3.7–6.3 | 1.4–1.8 |
-| `n1-nr` | Smooth | 254–261 | 5.9–6.2 | 0.1–0.4 | 2.2–2.6 |
-| `n1-nr` | Responsive | 210–214 | 6.1–7.6 | 7.8–8.6 | 2.2–2.5 |
-| `n2-nr` | Smooth | 362–389 | 29–36 | 8.0–9.5 | 7.8–12.0 |
-| `n2-nr` | Responsive | 287–297 | 42–94 | 22–26 | 7.5–10.6 |
-| `n4-nr` | Smooth | 260–266 | 7.9–8.4 | 5.9–6.5 | 4.3–5.5 |
-| `n4-nr` | Responsive | 210–217 | 7.9–9.4 | 13–14 | 4.4–6.1 |
-
-Under `n2-nr` one run moves E P95 by up to 20 cm with `Responsive` (its P95 sits on a tail of 3–5 % of frames over 50 cm) and Δv P99 by about 1.5 m/s, so compare that row
-over several runs.
+To judge a change, record the same matrix on the build before it and print both with
+`--before`. The profiles with loss vary from run to run, so compare their rows over several runs.
 
 By hand, in a page opened with `?preview` (natively, `--preview`): `/net_impair n2-nr`, then
-`/self_replica start --offset 1` (`/remote_playback
-delay-mode smooth` first for the other mode; `/remote_playback reset` brings the defaults back),
+`/self_replica start --offset 1` (`/remote_playback reset` brings the playback defaults back),
 and walk, jog, turn, stop and jump; the ghost, a metre east, follows without stepping back,
 popping or running past a stop. `/self_replica drain` until empty gives the same
 recording.

@@ -424,8 +424,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   by as one line of JSON, with `changed` (the keys that differ from the defaults) and `avatars`;
   `/remote_playback <key> <value>` sets one for every remote avatar from the next frame on, the self
   replica's ghost among them, and replies as `show`; `/remote_playback reset` restores the defaults,
-  the shipped playback. The keys: `delay-mode responsive|smooth`, `adaptive-delay on|off` (off:
-  `fixed-delay-ms`), `fixed-delay-ms`, `dilation`, `rate-min`, `rate-max`, `catch-up-rate`,
+  the shipped playback. The keys: `measured-delay`, `delay-ms`, `delay-deviations`,
+  `delay-margin-ms`, `dilation`, `rate-min`, `rate-max`, `catch-up-rate`,
   `catch-up-after-ms`, `jump-ahead-ms`, `edges shared|old|linear`, `spring`, `extrapolation`,
   `extrapolation-ms`, `snap-m`, `offscreen-snap`, `closing-share`, `closing-floor` and
   `turn-to-course`; a value out of its range is refused, changing nothing. The debug panel's
@@ -463,7 +463,7 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   recording's fields are documented in `crates/avatar/src/self_replica/record.rs`.
   `/net_impair` is preview only too, and so is the debug panel's "Self replica" section.
   `local-harness/replication/self-replica.mjs` plays scripted movements under these conditions
-  in both delay modes, set with `/remote_playback delay-mode`, and tabulates the recordings; its
+  and tabulates the recordings; its
   README, "Reproducing the measurements", covers it, the replication rig's table and live
   sessions by hand.
 - The preview-only commands (`/jump`, `/speed`, `/move_player_to`, `/self_replica`,

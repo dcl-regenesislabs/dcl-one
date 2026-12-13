@@ -2,7 +2,7 @@
 //!
 //! - `header`, first: `format` ([`FORMAT`]), `clock` (what `t` counts), `tickMs` (the server
 //!   model's tick), `seed`, `offsetEast` (metres the ghost is drawn east of where it plays; its
-//!   recorded `pos` has it taken off), `delayMode`, `tuning` (what reaches the ghost and where it is
+//!   recorded `pos` has it taken off), `tuning` (what reaches the ghost and where it is
 //!   drawn, as `/self_replica status` reports it), `playback` (how every remote avatar plays, the
 //!   ghost among them, as `/remote_playback show` reports it) and `net` (the conditions, as
 //!   `/net_impair` reports them).
@@ -192,7 +192,7 @@ fn yaw_degrees(radians: f32) -> f32 {
     (radians.to_degrees() + 180.0).rem_euclid(360.0) - 180.0
 }
 
-/// The ghost's playback in a frame: `mode`, `d` (the target delay, s), `tPlay` (the playhead,
+/// The ghost's playback in a frame: `d` (the delay, s), `tPlay` (the playhead,
 /// server seconds), `tSrc` (the playhead on the recording's clock: when the state it plays reached
 /// the server model, one uplink delay after the player sent it), `tSent` (`t_sent`: when the
 /// player sent the state the playhead plays, on the recording's clock, so `t - tSent` is how far
@@ -201,8 +201,7 @@ fn yaw_degrees(radians: f32) -> f32 {
 pub(super) fn playback_json(probe: &PlaybackProbe, t_sent: Option<f64>) -> Value {
     let server_zero = CLOCK_START_MS / 1000.0;
     json!({
-        "mode": probe.mode.name(),
-        "d": round(probe.target_delay, 4),
+        "d": probe.target_delay.map(|delay| round(delay, 4)),
         "tPlay": probe.t_play.map(|t| round(t, 4)),
         "tSrc": probe.t_play.map(|t| round(t - server_zero, 4)),
         "tSent": t_sent.map(|t| round(t, 4)),
@@ -344,8 +343,7 @@ mod tests {
             clips: Some(vec![clip("Walk", 1.0, 0.3, 1.2)]),
         };
         let probe = PlaybackProbe {
-            mode: crate::remote_timeline::delay::DelayMode::Responsive,
-            target_delay: 0.145,
+            target_delay: Some(0.145),
             t_play: Some(CLOCK_START_MS / 1000.0 + 2.5),
             rate: Some(1.0),
             hard_reset: false,
@@ -370,7 +368,7 @@ mod tests {
         assert_eq!(line["player"]["sel"]["clip"], "Walk");
         assert_eq!(line["player"]["anim"][0]["t"], 0.25);
         let play = &line["ghost"]["play"];
-        assert_eq!(play["mode"], "responsive");
+        assert_eq!(play["d"], 0.145);
         assert_eq!(play["tSrc"], 2.5);
         assert_eq!(play["tSent"], 2.41);
         assert_eq!(play["lead"], 0.1);

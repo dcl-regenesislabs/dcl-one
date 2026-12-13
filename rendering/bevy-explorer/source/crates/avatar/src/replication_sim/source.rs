@@ -2,6 +2,8 @@
 //! send, and the clip its own avatar shows. Speeds, jump heights and the glide follow the movement
 //! scene's constants (`movement-scene/src/constants.ts`).
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
 use common::{movement_clip::ClipMotion, structs::MoveKind};
 
@@ -87,6 +89,10 @@ pub struct Scenario {
     pub name: &'static str,
     pub duration: f64,
     pub frames: Vec<SourceFrame>,
+    /// What the player does at each moment of one play of the script.
+    script: Arc<dyn Fn(f64) -> Input + Send + Sync>,
+    /// How long one play of the script takes, seconds.
+    period: f64,
 }
 
 /// What the script asks of the body for one frame.
@@ -253,7 +259,27 @@ impl Body {
 
 impl Scenario {
     /// Run `script` at the source's frame rate for `duration` seconds.
-    fn record(name: &'static str, duration: f64, script: impl Fn(f64) -> Input) -> Self {
+    fn record(
+        name: &'static str,
+        duration: f64,
+        script: impl Fn(f64) -> Input + Send + Sync + 'static,
+    ) -> Self {
+        Self::play(name, duration, 1, Arc::new(script))
+    }
+
+    /// This scenario with its script played `times` over, back to back: each play starts with the
+    /// body where and as the one before left it.
+    pub fn repeated(&self, times: usize) -> Self {
+        Self::play(self.name, self.period, times, self.script.clone())
+    }
+
+    /// Run `script`, `period` seconds long, `times` over at the source's frame rate.
+    fn play(
+        name: &'static str,
+        period: f64,
+        times: usize,
+        script: Arc<dyn Fn(f64) -> Input + Send + Sync>,
+    ) -> Self {
         let mut body = Body {
             pos: START,
             vel: Vec3::ZERO,
@@ -264,16 +290,26 @@ impl Scenario {
             took_off: None,
             landed_at: None,
         };
-        let frames = (0..=(duration / SOURCE_FRAME).round() as usize)
+        let per_play = (period / SOURCE_FRAME).round() as usize;
+        let last = per_play * times;
+        let frames = (0..=last)
             .map(|i| {
-                let t = i as f64 * SOURCE_FRAME;
-                body.step(t, SOURCE_FRAME as f32, script(t))
+                // The script's own time: the last frame ends the last play, every other frame is
+                // in the play it starts.
+                let played = if i == last { per_play } else { i % per_play };
+                body.step(
+                    i as f64 * SOURCE_FRAME,
+                    SOURCE_FRAME as f32,
+                    script(played as f64 * SOURCE_FRAME),
+                )
             })
             .collect();
         Self {
             name,
-            duration,
+            duration: period * times as f64,
             frames,
+            script,
+            period,
         }
     }
 

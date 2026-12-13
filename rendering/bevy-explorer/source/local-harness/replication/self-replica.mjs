@@ -1,19 +1,19 @@
-// The self-replica matrix: scripted movements of the player under `/net_impair` conditions and
-// both delay modes (`/remote_playback`, the defaults otherwise), each recorded with
-// `/self_replica`, then the table of self-replica-table.py.
+// The self-replica matrix: scripted movements of the player under `/net_impair` conditions, at
+// the `/remote_playback` defaults, each recorded with `/self_replica`, then the table of
+// self-replica-table.py.
 // See README.md, "Reproducing the measurements".
 //
 //   node local-harness/replication/self-replica.mjs [--url http://localhost:5173/] [--out <dir>]
-//     [--profiles clean,n1-nr,n2-nr,n4-nr] [--modes responsive,smooth]
+//     [--profiles clean,n1-nr,n2-nr,n4-nr]
 //     [--scenarios startstop,reverse,turn90,zigzag,turn-stop,cold-start]
 //     [--realm sdk7testscenes.dcl.eth] [--base-domain decentraland.zone] [--position 20,40]
 //     [--seed 1] [--offset 1] [--fps 60] [--headed] [--no-table] [--dry-run]
 //
 // One Chrome (the web driver's, a temporary profile, muted) opens the page in preview mode
 // (`?preview`, which the commands need) and signs in as a guest (`?guest=1`), and
-// plays every cell: profiles x scenarios x modes, the modes of a scenario back to back. A cell
+// plays every cell: profiles x scenarios. A cell
 // that fails or comes back incomplete gets a new Chrome and one retry. Per cell it writes
-// `<profile>__<mode>__<scenario>.jsonl` (the recording) and `.meta.json` (the replies, the marks
+// `<profile>__<scenario>.jsonl` (the recording) and `.meta.json` (the replies, the marks
 // of the scenario on the recording's clock, errors); then `matrix.json` and, unless `--no-table`,
 // `table.md` from `uv run self-replica-table.py <out>`. Exit 0 when every cell is complete.
 import { spawnSync } from 'node:child_process'
@@ -26,7 +26,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 // /net_impair's names (crates/avatar/src/self_replica/impair.rs); `custom` takes parameters
 export const PROFILES = ['clean', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5-livekit-late', 'n5-pulse-late', 'n6', 'n7', 'n8',
   'n9', 'n10', 'weak-sender', 'n1-nr', 'n2-nr', 'n4-nr', 'n5-livekit-late-nr', 'n5-pulse-late-nr', 'n6-nr']
-export const MODES = ['responsive', 'smooth']
 // the flags of the web client's benchmark runs, muted; no vsync or frame cap (the engine's cap is
 // /session_graphics fps)
 const CHROME_FLAGS = ['--disable-search-engine-choice-screen', '--disable-session-crashed-bubble',
@@ -173,7 +172,7 @@ async function nominal(name) {
 
 export function parseArgs(argv) {
   const o = {
-    url: 'http://localhost:5173/', out: null, profiles: ['clean', 'n1-nr', 'n2-nr', 'n4-nr'], modes: [...MODES],
+    url: 'http://localhost:5173/', out: null, profiles: ['clean', 'n1-nr', 'n2-nr', 'n4-nr'],
     scenarios: Object.keys(SCENARIOS), realm: 'sdk7testscenes.dcl.eth', baseDomain: 'decentraland.zone',
     position: [20, 40], seed: 1, offset: 1, fps: 60, drainEvery: 2, headed: false, table: true, dryRun: false,
   }
@@ -185,7 +184,6 @@ export function parseArgs(argv) {
       case '--url': o.url = v(); break
       case '--out': o.out = v(); break
       case '--profiles': o.profiles = list(v()); break
-      case '--modes': o.modes = list(v()); break
       case '--scenarios': o.scenarios = list(v()); break
       case '--realm': o.realm = v(); break
       case '--base-domain': o.baseDomain = v(); break
@@ -200,7 +198,6 @@ export function parseArgs(argv) {
     }
   }
   for (const p of o.profiles) if (!PROFILES.includes(p)) throw new Error(`profile ${p}: one of ${PROFILES.join(', ')}`)
-  for (const m of o.modes) if (!MODES.includes(m)) throw new Error(`mode ${m}: ${MODES.join(' or ')}`)
   for (const s of o.scenarios) if (!SCENARIOS[s]) throw new Error(`scenario ${s}: one of ${Object.keys(SCENARIOS).join(', ')}`)
   if (o.position.length !== 2 || !o.position.every(Number.isInteger)) throw new Error('--position takes a parcel x,y')
   if (!Number.isInteger(o.seed) || o.seed < 0) throw new Error('--seed takes a non-negative integer')
@@ -214,12 +211,12 @@ export function parseArgs(argv) {
   return o
 }
 
-export const cellFile = (o, profile, mode, scenario) => path.join(o.out, `${profile}__${mode}__${scenario}.jsonl`)
+export const cellFile = (o, profile, scenario) => path.join(o.out, `${profile}__${scenario}.jsonl`)
 
-/** The cells in run order: per profile and scenario every mode, so the modes of a pair run minutes apart. */
+/** The cells in run order: per profile every scenario. */
 export function cells(o) {
-  return o.profiles.flatMap((profile) => o.scenarios.flatMap((scenario) =>
-    o.modes.map((mode) => ({ profile, scenario, mode, out: cellFile(o, profile, mode, scenario) }))))
+  return o.profiles.flatMap((profile) => o.scenarios.map((scenario) =>
+    ({ profile, scenario, out: cellFile(o, profile, scenario) })))
 }
 
 export function pageUrl(o) {
@@ -279,7 +276,7 @@ export async function runCell(driver, o, cell) {
   const metaPath = cell.out.replace(/\.jsonl$/, '.meta.json')
   fs.mkdirSync(path.dirname(cell.out), { recursive: true })
   fs.writeFileSync(cell.out, '')
-  const meta = { cell: { profile: cell.profile, mode: cell.mode, scenario: cell.scenario }, seed: o.seed, offset: o.offset,
+  const meta = { cell: { profile: cell.profile, scenario: cell.scenario }, seed: o.seed, offset: o.offset,
     fps: o.fps, startedAt: new Date().toISOString(), marks: [], replies: {}, errors: [] }
   const con = (line, timeout = 60_000) => driver.console(line, { timeout })
   const json = async (line, timeout) => JSON.parse(await con(line, timeout))
@@ -303,8 +300,7 @@ export async function runCell(driver, o, cell) {
 
   // --- the conditions and the playback settings, then the replica
   meta.replies.netImpair = await json(`/net_impair ${cell.profile}`)
-  await con('/remote_playback reset')
-  meta.replies.playback = await json(`/remote_playback delay-mode ${cell.mode}`)
+  meta.replies.playback = await json('/remote_playback reset')
   let started
   for (let attempt = 0; ; attempt++) {
     try {
@@ -405,7 +401,7 @@ async function record(o) {
           error = String(e?.message ?? e)
           try { fs.writeFileSync(c.out.replace(/\.jsonl$/, `.error${attempt}.jpg`), await driver.screenshot()) } catch {}
         }
-        log({ cell: `${c.profile}/${c.scenario}/${c.mode}`, attempt, error })
+        log({ cell: `${c.profile}/${c.scenario}`, attempt, error })
         if (attempt === 1) await fresh()
       }
       journal.cells.push({ ...c, seconds: (Date.now() - t) / 1000, complete: !!meta?.complete, error })

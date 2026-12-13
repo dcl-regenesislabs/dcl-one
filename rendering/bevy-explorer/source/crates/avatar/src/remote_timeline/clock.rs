@@ -16,7 +16,7 @@ const CLOCK_WINDOW_SECS: f64 = 10.0;
 const CLOCK_MIN_PROBES: u64 = 30;
 
 /// A server time this far behind the newest regular delta is a server restart (its tick counts
-/// from ~0 again), not a late datagram. The delay controller re-anchors by the same rule.
+/// from ~0 again), not a late datagram.
 pub(crate) const CLOCK_ROLLBACK_SECS: f64 = 60.0;
 
 /// One regular delta's offset in the floor's window.

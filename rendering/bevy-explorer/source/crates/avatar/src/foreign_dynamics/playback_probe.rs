@@ -3,19 +3,14 @@
 use bevy::prelude::*;
 
 use super::RemoteTimeline;
-use crate::remote_timeline::{
-    buffer::Point,
-    curve::evaluate,
-    delay::{DelayMode, Tier},
-};
+use crate::remote_timeline::{buffer::Point, curve::evaluate, delay::Tier};
 
 /// One frame of a remote avatar's playback, as [`RemoteTimeline::probe`] reads it after the
 /// playback systems ran.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlaybackProbe {
-    pub(crate) mode: DelayMode,
-    /// The target delay behind the newest state's server time, seconds.
-    pub(crate) target_delay: f64,
+    /// The target delay behind the server's clock, seconds; `None` while none is measured yet.
+    pub(crate) target_delay: Option<f64>,
     /// This frame's playhead, server seconds; `None` before the first state.
     pub(crate) t_play: Option<f64>,
     /// Server seconds played per real second this frame.
@@ -49,7 +44,6 @@ pub(crate) struct PlaybackView {
 impl RemoteTimeline {
     pub(crate) fn probe(&self) -> PlaybackProbe {
         PlaybackProbe {
-            mode: self.delay.mode(),
             target_delay: self.target_delay(),
             t_play: self.step.map(|step| step.t_play),
             rate: self.step.map(|step| step.rate),

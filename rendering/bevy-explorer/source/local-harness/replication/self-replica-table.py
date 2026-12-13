@@ -7,9 +7,9 @@
   uv run self-replica-table.py <matrix dir> [--before <matrix dir>] [--cells] [--json <file>]
   uv run self-replica-table.py --selftest
 
-A matrix dir holds `<profile>__<mode>__<scenario>.jsonl` recordings (format `dcl-self-replica/2`,
+A matrix dir holds `<profile>__<scenario>.jsonl` recordings (format `dcl-self-replica/2`,
 crates/avatar/src/self_replica/record.rs), as self-replica.mjs writes them. Each recording gets four
-numbers; the table gives, per profile and delay mode, the median of each over the scenarios.
+numbers; the table gives, per profile, the median of each over the scenarios.
 `--before` prints `before → after` for the same rows. `--cells` adds one row per recording.
 
   L        how far the ghost runs behind the player, ms: the one time shift with the smallest median
@@ -63,7 +63,7 @@ STAGE_FRAMES = 1         # the sender's stage the fit may choose instead of none
 VJ_WINDOW, VJ_SPAN = 0.1, 0.05   # metrics.rs VELOCITY_WINDOW, VELOCITY_SPAN
 METRICS = (("L", "L, ms", 0), ("e_p95", "E P95, cm", 1), ("extrap_pct", "Extrapolating, % of moving frames", 1),
            ("dv_p99", "Δv P99, m/s", 2))
-CELL = re.compile(r"^(?P<profile>.+?)__(?P<mode>[a-z]+)__(?P<scenario>.+)\.jsonl$")
+CELL = re.compile(r"^(?P<profile>.+?)__(?P<scenario>.+)\.jsonl$")
 
 
 def hnorm(v):
@@ -353,7 +353,7 @@ def analyze(rec):
 # ----------------------------------------------------------------------------------------- the table
 
 def matrix(directory):
-    """{(profile, mode): {scenario: metrics}} of a matrix dir's recordings."""
+    """{profile: {scenario: metrics}} of a matrix dir's recordings."""
     out = {}
     for name in sorted(os.listdir(directory)):
         c = CELL.match(name)
@@ -363,9 +363,9 @@ def matrix(directory):
         if os.path.getsize(path) == 0:
             continue
         m = analyze(Recording(path))
-        out.setdefault((c["profile"], c["mode"]), {})[c["scenario"]] = m
+        out.setdefault(c["profile"], {})[c["scenario"]] = m
     if not out:
-        raise SystemExit(f"{directory}: no <profile>__<mode>__<scenario>.jsonl recordings")
+        raise SystemExit(f"{directory}: no <profile>__<scenario>.jsonl recordings")
     return out
 
 
@@ -383,27 +383,26 @@ def fmt(v, dec):
     return "-" if v is None or not math.isfinite(v) else f"{v:.{dec}f}"
 
 
-def order(key):
-    profile, mode = key
-    return (profile != "clean", profile, mode != "smooth", mode)
+def order(profile):
+    return (profile != "clean", profile)
 
 
 def table(after, before=None):
-    head = "| Network | Mode | Scenarios | " + " | ".join(label for _, label, _ in METRICS) + " |"
-    out = [head, "|" + "---|" * (3 + len(METRICS))]
+    head = "| Network | Scenarios | " + " | ".join(label for _, label, _ in METRICS) + " |"
+    out = [head, "|" + "---|" * (2 + len(METRICS))]
     for key in sorted(after, key=order):
         a, b = after[key], (before or {}).get(key)
         cells = [f"{fmt(b[k], d)} → {fmt(a[k], d)}" if b else fmt(a[k], d) for k, _, d in METRICS]
-        out.append(f"| {key[0]} | {key[1].capitalize()} | {a['n']} | " + " | ".join(cells) + " |")
+        out.append(f"| {key} | {a['n']} | " + " | ".join(cells) + " |")
     return "\n".join(out)
 
 
 def cell_table(cells):
-    out = ["| Network | Mode | Scenario | " + " | ".join(label for _, label, _ in METRICS) + " |",
-           "|" + "---|" * (3 + len(METRICS))]
+    out = ["| Network | Scenario | " + " | ".join(label for _, label, _ in METRICS) + " |",
+           "|" + "---|" * (2 + len(METRICS))]
     for key in sorted(cells, key=order):
         for scenario, m in sorted(cells[key].items()):
-            out.append(f"| {key[0]} | {key[1]} | {scenario} | " + " | ".join(fmt(m[k], d) for k, _, d in METRICS) + " |")
+            out.append(f"| {key} | {scenario} | " + " | ".join(fmt(m[k], d) for k, _, d in METRICS) + " |")
     return "\n".join(out)
 
 
@@ -439,14 +438,14 @@ def selftest():
     with tempfile.TemporaryDirectory() as d:
         checks = []
         for delay in (0.15, 0.2):
-            p = os.path.join(d, f"custom__smooth__d{int(delay * 1000)}.jsonl")
+            p = os.path.join(d, f"custom__d{int(delay * 1000)}.jsonl")
             synthetic(p, delay)
             m = analyze(Recording(p))
             checks += [(f"L = {delay * 1000:.0f} ms", abs(m["L"] - delay * 1000) <= 2, m["L"]),
                        ("E P95 under 1 cm", m["e_p95"] < 1, m["e_p95"]),
                        ("no extrapolation", m["extrap_pct"] == 0, m["extrap_pct"]),
                        ("Δv P99 under 0.05 m/s", m["dv_p99"] < 0.05, m["dv_p99"])]
-        p = os.path.join(d, "custom__responsive__extrap.jsonl")
+        p = os.path.join(d, "custom__extrap.jsonl")
         synthetic(p, 0.15, extrap_from=2.0)
         m = analyze(Recording(p))
         checks.append(("extrapolating from 2 s: a share of the moving frames", 30 < m["extrap_pct"] < 100, m["extrap_pct"]))
@@ -467,7 +466,7 @@ def jsonable(v):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Δ and → on a Windows console
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("matrix", nargs="?", help="a matrix dir of <profile>__<mode>__<scenario>.jsonl recordings")
+    ap.add_argument("matrix", nargs="?", help="a matrix dir of <profile>__<scenario>.jsonl recordings")
     ap.add_argument("--before", help="a matrix dir to print as `before → after`")
     ap.add_argument("--cells", action="store_true", help="also one row per recording")
     ap.add_argument("--json", help="write every recording's numbers and the rows as JSON to this file")
@@ -486,8 +485,8 @@ def main():
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(jsonable({
-                "rows": {f"{p}__{m}": r for (p, m), r in rows(after).items()},
-                "cells": {f"{p}__{m}__{s}": v for (p, m), by in after.items() for s, v in by.items()},
+                "rows": rows(after),
+                "cells": {f"{p}__{s}": v for p, by in after.items() for s, v in by.items()},
             }), f, indent=1)
     return 0
 

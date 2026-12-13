@@ -5,9 +5,10 @@
 //!   per avatar for states without a receipt, on their sender's clock) estimates the offset of
 //!   local time from server time as the lower envelope of receive time minus server time over
 //!   recent regular deltas.
-//! - [`DelayController`](delay::DelayController) (one per avatar) measures how long each segment
-//!   between two deltas takes to arrive in full, keeps the target delay at a quantile of that,
-//!   and moves the avatar's playhead toward `now − offset − delay` by time dilation.
+//! - [`DelayController`](delay::DelayController) (one per avatar) measures how long after a
+//!   state's position was due to change the next delta arrived, keeps the target delay above a
+//!   weighted mean of that, and moves the avatar's playhead toward `now − offset − delay` by time
+//!   dilation. An avatar with nothing measured yet is drawn at its newest state.
 //! - [`SampleBuffer`](buffer::SampleBuffer) (one per avatar) keeps its received states in
 //!   server-time order and resolves them into the points of its path.
 //! - [`PoseSampler`](curve::PoseSampler) (one per avatar) reads that path at the playhead and

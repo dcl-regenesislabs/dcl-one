@@ -737,7 +737,6 @@ fn header_json(
         "tickMs": TICK_SECS * 1000.0,
         "seed": seed,
         "offsetEast": offset_east,
-        "delayMode": playback.delay_mode.name(),
         "tuning": settings.json(),
         "playback": playback.json(),
         "net": impairment_json(impairment),
@@ -809,7 +808,6 @@ fn start(
         "net": impairment_json(impairment),
         "seed": options.seed,
         "offsetEast": options.offset_east,
-        "delayMode": playback.delay_mode.name(),
         "tuning": settings.json(),
         "playback": playback.json(),
     });
@@ -1038,7 +1036,6 @@ fn status(
         "net": impairment_json(impairment),
         "recording": replica.recording.json(),
         "view": replica.view.json(),
-        "delayMode": playback.delay_mode.name(),
         "tuning": replica.settings.json(),
         "playback": playback.json(),
         "shiftLoss": { "held": shift_held },
@@ -1755,7 +1752,6 @@ mod tests {
     use crate::{
         foreign_dynamics::{add_playback_systems, PlaybackProbe},
         link_sim::{LinkSpec, Net},
-        remote_timeline::delay::DelayMode,
     };
 
     /// 60 frames a second.
@@ -2057,24 +2053,24 @@ mod tests {
         );
     }
 
-    /// in the smooth delay mode of the remote playback settings the ghost plays that mode from its
+    /// at a delay set in the remote playback settings the ghost plays that far behind from its
     /// first state on, not from the frame after, and the recording's header says so
     #[test]
-    fn the_ghost_plays_in_the_settings_delay_mode_from_its_first_state() {
+    fn the_ghost_plays_at_the_settings_delay_from_its_first_state() {
         let (mut app, player) = app();
-        set_playback(&mut app, "delay-mode", "smooth");
+        set_playback(&mut app, "delay-ms", "300");
+        set_playback(&mut app, "measured-delay", "off");
         try_start(&mut app, Net::N1, options(1.0)).unwrap();
         walk(&mut app, player, 1.5);
         let lines = drain_all(&mut app);
-        assert_eq!(lines[0]["delayMode"], "smooth");
-        assert_eq!(lines[0]["playback"]["delayMode"], "smooth");
-        let modes: Vec<&Value> = frames(&lines)
+        assert_eq!(lines[0]["playback"]["delayMs"], 300.0);
+        let delays: Vec<&Value> = frames(&lines)
             .into_iter()
             .filter(|frame| !frame["ghost"].is_null())
-            .map(|frame| &frame["ghost"]["play"]["mode"])
+            .map(|frame| &frame["ghost"]["play"]["d"])
             .collect();
-        assert!(modes.len() > 30, "{} frames with the ghost", modes.len());
-        assert!(modes.iter().all(|mode| *mode == "smooth"), "{modes:?}");
+        assert!(delays.len() > 30, "{} frames with the ghost", delays.len());
+        assert!(delays.iter().all(|delay| *delay == 0.3), "{delays:?}");
     }
 
     /// a scene animation reaches the ghost from the wallet that sent it, which the packet names,
@@ -2538,21 +2534,22 @@ mod tests {
         }
     }
 
-    /// a delay mode set mid-run reaches every remote avatar, the real one beside the ghost as much
-    /// as the ghost, which is not spawned again: both move to its delay without a jump of the
-    /// playhead and keep drawing the same frames, and the recording marks the change
+    /// a delay set mid-run reaches every remote avatar, the real one beside the ghost as much as
+    /// the ghost, which is not spawned again: both move to it without a jump of the playhead and
+    /// keep drawing the same frames, and the recording marks the change
     #[test]
     fn a_playback_setting_reaches_every_remote_avatar_the_ghost_among_them() {
         let (mut app, player, twin) = app_with_twin(false);
         start_run(&mut app, Net::N1, 0.0);
         let before = play(&mut app, player, twin, 2.0, east);
         let ghost_before = ghost(&mut app);
-        set_playback(&mut app, "delay-mode", "smooth");
+        set_playback(&mut app, "delay-ms", "300");
+        set_playback(&mut app, "measured-delay", "off");
         let frames = play(&mut app, player, twin, 2.0, east);
         assert_eq!(ghost(&mut app), ghost_before);
         for (ghost, twin) in &frames {
-            assert_eq!(ghost.probe.mode, DelayMode::Smooth);
-            assert_eq!(twin.probe.mode, DelayMode::Smooth);
+            assert_eq!(ghost.probe.target_delay, Some(0.3));
+            assert_eq!(twin.probe.target_delay, Some(0.3));
             assert_eq!(ghost.pos, twin.pos);
             // the longer delay is reached by slowing down, not by a jump back
             assert!(
@@ -2560,10 +2557,10 @@ mod tests {
                 "{twin:?}"
             );
         }
-        let (responsive, smooth) = (&before.last().unwrap().1, &frames.last().unwrap().1);
+        let (shorter, longer) = (&before.last().unwrap().1, &frames.last().unwrap().1);
         assert!(
-            smooth.probe.target_delay > responsive.probe.target_delay,
-            "{responsive:?} {smooth:?}"
+            longer.probe.target_delay > shorter.probe.target_delay,
+            "{shorter:?} {longer:?}"
         );
         assert!(frames
             .iter()
@@ -2571,13 +2568,14 @@ mod tests {
         let lines = drain_all(&mut app);
         let marks: Vec<&Value> = lines.iter().filter(|l| l["type"] == "playback").collect();
         assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0]["playback"]["delayMode"], "smooth");
+        assert_eq!(marks[0]["playback"]["delayMs"], 300.0);
+        assert_eq!(marks[0]["playback"]["measuredDelay"], false);
     }
 
-    /// a fixed delay replaces the measured one on every remote avatar, which then plays that far
-    /// behind; `reset` brings the measured one back to both
+    /// a delay set holds every remote avatar, which then plays that far behind; `reset` brings
+    /// the shipped one back to both
     #[test]
-    fn a_fixed_delay_holds_every_remote_avatar() {
+    fn a_delay_set_holds_every_remote_avatar() {
         let (mut app, player, twin) = app_with_twin(false);
         start_run(&mut app, Net::N1, 0.0);
         // how far behind the player the twin was drawn at the end of `frames`, s
@@ -2586,24 +2584,28 @@ mod tests {
             (player_x - frames.last().unwrap().1.pos.x) / SPEED
         };
         let frames = play(&mut app, player, twin, 1.5, east);
-        let measured = frames.last().unwrap().1.probe.target_delay;
-        let measured_lag = lag(&app, &frames);
-        assert!(measured < 0.29, "{measured}");
-        set_playback(&mut app, "fixed-delay-ms", "300");
-        set_playback(&mut app, "adaptive-delay", "off");
+        let shipped = frames.last().unwrap().1.probe.target_delay;
+        let shipped = shipped.expect("the walk measured a delay");
+        let shipped_lag = lag(&app, &frames);
+        set_playback(&mut app, "delay-ms", "300");
+        set_playback(&mut app, "measured-delay", "off");
         let frames = play(&mut app, player, twin, 3.0, east);
         let (ghost, twin_drawn) = frames.last().unwrap();
-        assert_eq!(ghost.probe.target_delay, 0.3);
-        assert_eq!(twin_drawn.probe.target_delay, 0.3);
+        assert_eq!(ghost.probe.target_delay, Some(0.3));
+        assert_eq!(twin_drawn.probe.target_delay, Some(0.3));
         assert_eq!(ghost.pos, twin_drawn.pos);
-        // the playhead, ahead of its goal, slowed down to it: 3 s on it plays the fixed delay
-        let later = lag(&app, &frames) - measured_lag;
-        let expected = 0.3 - measured as f32;
+        // the playhead, ahead of its goal, slowed down to it: 3 s on it plays the delay set
+        let later = lag(&app, &frames) - shipped_lag;
+        let expected = 0.3 - shipped as f32;
         assert!((later - expected).abs() < 0.04, "{later} s, {expected} s");
         *app.world_mut().resource_mut::<RemotePlayback>() = RemotePlayback::default();
         let frames = play(&mut app, player, twin, 0.5, east);
         let (ghost, twin) = frames.last().unwrap();
-        assert!(ghost.probe.target_delay < 0.29 && twin.probe.target_delay < 0.29);
+        assert_eq!(ghost.probe.target_delay, twin.probe.target_delay);
+        assert!(
+            ghost.probe.target_delay.is_some_and(|delay| delay < 0.3),
+            "{ghost:?}"
+        );
     }
 
     /// without dilation every remote avatar's playhead plays at rate 1 every frame, where with it
@@ -2659,7 +2661,11 @@ mod tests {
         start_run(&mut app, Net::N4, 0.0);
         set_playback(&mut app, "extrapolation", "off");
         let frames = play(&mut app, player, twin, 3.5, east);
-        let past_newest = |drawn: &Drawn| drawn.probe.extrapolating == Some(true);
+        // past it, not on it: an avatar without a delay yet is drawn on its newest state
+        let past_newest = |drawn: &Drawn| {
+            drawn.probe.extrapolating == Some(true)
+                && drawn.probe.t_play > drawn.probe.newest_server_secs
+        };
         let picks: [fn(&(Drawn, Drawn)) -> Drawn; 2] = [|f| f.0, |f| f.1];
         for pick in picks {
             let held: Vec<Drawn> = frames.iter().map(pick).filter(|d| past_newest(d)).collect();
@@ -2676,6 +2682,9 @@ mod tests {
     #[test]
     fn linear_interpolation_cuts_every_remote_avatars_path_inside_the_curve() {
         let (mut app, player, twin) = app_with_twin(false);
+        // a set delay keeps both between two states: a measured one lets the playhead run a
+        // step of the grid past the newest, off either path
+        set_playback(&mut app, "measured-delay", "off");
         start_run(&mut app, Net::N0, 0.0);
         let curves = play(&mut app, player, twin, 3.0, circle);
         set_playback(&mut app, "edges", "linear");
@@ -2865,8 +2874,8 @@ mod tests {
                 },
             )
             .unwrap();
-        walk(&mut app, player, 3.0);
-        // both Pulse hops 100 ms longer, and as long a playback delay at least
+        walk(&mut app, player, 12.0);
+        // both Pulse hops 100 ms longer; the downlink's shows once the clock floor's window passed
         let after = lag(&mut app);
         assert!(after - before > 0.15, "{before} s, then {after} s");
     }
@@ -2887,7 +2896,7 @@ mod tests {
             .set("warp", "on")
             .unwrap_err()
             .contains("shift-loss"));
-        for moved in ["delay-mode", "spring", "fixed-delay-ms", "linear"] {
+        for moved in ["measured-delay", "spring", "delay-ms", "linear"] {
             assert!(settings
                 .set(moved, "on")
                 .unwrap_err()
@@ -2899,13 +2908,7 @@ mod tests {
     }
 
     #[test]
-    fn delay_modes_and_profiles_are_named() {
-        assert_eq!(DelayMode::named("smooth"), Ok(DelayMode::Smooth));
-        assert_eq!(DelayMode::named("Responsive"), Ok(DelayMode::Responsive));
-        assert!(DelayMode::named("fast")
-            .unwrap_err()
-            .contains("responsive or smooth"));
-        assert_eq!(DelayMode::default(), DelayMode::Responsive);
+    fn profiles_are_named() {
         assert!(impair::profiles().any(|(name, _)| name == "n4"));
         assert_eq!(
             label(

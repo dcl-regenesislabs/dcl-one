@@ -18,14 +18,13 @@ use serde_json::{json, Value};
 use super::RemoteTimeline;
 use crate::remote_timeline::{
     curve::{EdgeMode, Shaping},
-    delay::{DelayMode, Pace},
+    delay::{DelayRule, Pace},
 };
 
-/// The longest fixed playback delay, milliseconds.
-const FIXED_DELAY_MS: RangeInclusive<f64> = 0.0..=2000.0;
-/// The fixed playback delay until one is set, milliseconds: about what the smooth delay settles on
-/// in ordinary conditions ([`DelayMode::Smooth`]).
-const DEFAULT_FIXED_DELAY_MS: f64 = 180.0;
+/// The longest playback delay, milliseconds.
+const DELAY_MS: RangeInclusive<f64> = 0.0..=2000.0;
+const DELAY_DEVIATIONS: RangeInclusive<f64> = 0.0..=10.0;
+const DELAY_MARGIN_MS: RangeInclusive<f64> = 0.0..=500.0;
 const RATE_MIN: RangeInclusive<f64> = 0.5..=1.0;
 const RATE_MAX: RangeInclusive<f64> = 1.0..=2.0;
 const CATCH_UP_RATE: RangeInclusive<f64> = 1.1..=4.0;
@@ -38,9 +37,10 @@ const CLOSING_FLOOR: RangeInclusive<f64> = 0.5..=50.0;
 
 /// The settings' keys.
 const KEYS: &[&str] = &[
-    "delay-mode",
-    "adaptive-delay",
-    "fixed-delay-ms",
+    "measured-delay",
+    "delay-ms",
+    "delay-deviations",
+    "delay-margin-ms",
     "dilation",
     "rate-min",
     "rate-max",
@@ -63,45 +63,25 @@ fn unknown(key: &str) -> String {
     format!("`{key}`: use show, reset or a setting: {}", KEYS.join(", "))
 }
 
-/// How every remote avatar plays: its delay, how its playhead moves toward it ([`Pace`]) and how
-/// its pose is drawn from the path and corrected ([`Shaping`]). The default is the shipped
-/// playback.
-#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+/// How every remote avatar plays: how its delay follows from its measured needs ([`DelayRule`]),
+/// how its playhead moves toward it ([`Pace`]) and how its pose is drawn from the path and
+/// corrected ([`Shaping`]). The default is the shipped playback.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct RemotePlayback {
-    pub(crate) delay_mode: DelayMode,
-    /// The playhead plays the measured delay behind the newest state, else
-    /// [`Self::fixed_delay_ms`].
-    pub(crate) adaptive_delay: bool,
-    pub(crate) fixed_delay_ms: f64,
+    pub(crate) delay: DelayRule,
     pub(crate) pace: Pace,
     pub(crate) shaping: Shaping,
 }
 
-impl Default for RemotePlayback {
-    fn default() -> Self {
-        Self {
-            delay_mode: DelayMode::default(),
-            adaptive_delay: true,
-            fixed_delay_ms: DEFAULT_FIXED_DELAY_MS,
-            pace: Pace::default(),
-            shaping: Shaping::default(),
-        }
-    }
-}
-
 impl RemotePlayback {
-    /// The delay held fixed, seconds, instead of the measured one; `None` plays the measured one.
-    pub(crate) fn fixed_delay(&self) -> Option<f64> {
-        (!self.adaptive_delay).then_some(self.fixed_delay_ms / 1000.0)
-    }
-
     /// The settings as `/remote_playback show` replies them, one key a setting.
     pub(crate) fn json(&self) -> Value {
-        let (pace, shaping) = (&self.pace, &self.shaping);
+        let (delay, pace, shaping) = (&self.delay, &self.pace, &self.shaping);
         json!({
-            "delayMode": self.delay_mode.name(),
-            "adaptiveDelay": self.adaptive_delay,
-            "fixedDelayMs": self.fixed_delay_ms,
+            "measuredDelay": delay.measured,
+            "delayMs": ms(delay.set),
+            "delayDeviations": delay.deviations,
+            "delayMarginMs": ms(delay.margin),
             "dilation": pace.dilation,
             "rateMin": pace.rate_min,
             "rateMax": pace.rate_max,
@@ -141,18 +121,22 @@ impl RemotePlayback {
     /// Sets the setting `key` names to `value`, as `/remote_playback <key> <value>` does; refuses a
     /// key it does not know and a value outside the setting's range, changing nothing.
     pub(crate) fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
-        let (pace, shaping) = (&mut self.pace, &mut self.shaping);
+        let (delay, pace, shaping) = (&mut self.delay, &mut self.pace, &mut self.shaping);
         let flag = match key {
-            "delay-mode" => {
-                self.delay_mode = DelayMode::named(value)?;
-                return Ok(());
-            }
             "edges" => {
                 shaping.edge = edges_named(value)?;
                 return Ok(());
             }
-            "fixed-delay-ms" => {
-                self.fixed_delay_ms = number(key, value, FIXED_DELAY_MS)?;
+            "delay-ms" => {
+                delay.set = number(key, value, DELAY_MS)? / 1000.0;
+                return Ok(());
+            }
+            "delay-deviations" => {
+                delay.deviations = number(key, value, DELAY_DEVIATIONS)?;
+                return Ok(());
+            }
+            "delay-margin-ms" => {
+                delay.margin = number(key, value, DELAY_MARGIN_MS)? / 1000.0;
                 return Ok(());
             }
             "rate-min" => {
@@ -191,7 +175,7 @@ impl RemotePlayback {
                 shaping.closing_floor = number(key, value, CLOSING_FLOOR)?;
                 return Ok(());
             }
-            "adaptive-delay" => &mut self.adaptive_delay,
+            "measured-delay" => &mut delay.measured,
             "dilation" => &mut pace.dilation,
             "spring" => &mut shaping.spring,
             "extrapolation" => &mut shaping.extrapolate,
@@ -259,9 +243,12 @@ fn number(key: &str, value: &str, range: RangeInclusive<f64>) -> Result<f64, Str
 /// `show` replies the settings as one line of JSON, with `changed` (the keys that differ from the
 /// defaults) and `avatars` (how many remote avatars play by them); `reset` restores the defaults,
 /// the shipped playback; `<key> <value>` sets one and replies as `show`. The keys:
-/// `delay-mode` (`responsive`, the default, or `smooth`), `adaptive-delay` (on: the measured delay;
-/// off: `fixed-delay-ms`), `fixed-delay-ms` (0 to 2000, 180), `dilation` (off: the playhead plays at
-/// rate 1), `rate-min` (0.5 to 1, 0.9) and `rate-max` (1 to 2, 1.06), the dilation's bounds,
+/// `measured-delay` (off: every avatar plays `delay-ms` behind the server's clock), `delay-ms` (0
+/// to 2000, 200), `delay-deviations` (0 to 10, 0: how many mean deviations of an avatar's
+/// measured needs its delay stays above their mean), `delay-margin-ms` (0 to 500, 50: added on
+/// top), `dilation`
+/// (off: the playhead plays at rate 1), `rate-min` (0.5 to 1, 0.9) and `rate-max` (1 to 2, 1.06),
+/// the dilation's bounds,
 /// `catch-up-rate` (1.1 to 4, 1.7), `catch-up-after-ms` (10 to 2000, 250: how far behind in motion
 /// the playhead catches up at that rate), `jump-ahead-ms` (100 to 5000, 700: how far behind it
 /// jumps instead), `edges` (`two-piece`, the default: each pair from its own two states;
@@ -338,27 +325,38 @@ const ACTIONS: &[(&str, &str)] = &[
 /// The debug panel's controls, each bound to its setting's key in the status.
 const INPUTS: &[DebugInput<'static>] = &[
     DebugInput {
-        label: "Delay mode",
-        field: "delayMode",
-        command: "/remote_playback delay-mode {value}",
-        kind: DebugInputKind::Select(&[
-            ("Responsive: 60th percentile of the need", "responsive"),
-            ("Smooth: 95th percentile plus 10 ms", "smooth"),
-        ]),
-    },
-    DebugInput {
-        label: "Measured delay (off: the fixed delay)",
-        field: "adaptiveDelay",
-        command: "/remote_playback adaptive-delay {value}",
+        label: "Measured delay (off: the delay below)",
+        field: "measuredDelay",
+        command: "/remote_playback measured-delay {value}",
         kind: DebugInputKind::Toggle,
     },
     DebugInput {
-        label: "Fixed delay (ms)",
-        field: "fixedDelayMs",
-        command: "/remote_playback fixed-delay-ms {value}",
+        label: "Delay when not measured (ms)",
+        field: "delayMs",
+        command: "/remote_playback delay-ms {value}",
         kind: DebugInputKind::Number {
-            min: *FIXED_DELAY_MS.start(),
-            max: *FIXED_DELAY_MS.end(),
+            min: *DELAY_MS.start(),
+            max: *DELAY_MS.end(),
+            step: 1.0,
+        },
+    },
+    DebugInput {
+        label: "Measured delay: deviations above the mean need",
+        field: "delayDeviations",
+        command: "/remote_playback delay-deviations {value}",
+        kind: DebugInputKind::Number {
+            min: *DELAY_DEVIATIONS.start(),
+            max: *DELAY_DEVIATIONS.end(),
+            step: 0.1,
+        },
+    },
+    DebugInput {
+        label: "Measured delay: margin on top (ms)",
+        field: "delayMarginMs",
+        command: "/remote_playback delay-margin-ms {value}",
+        kind: DebugInputKind::Number {
+            min: *DELAY_MARGIN_MS.start(),
+            max: *DELAY_MARGIN_MS.end(),
             step: 1.0,
         },
     },
@@ -527,7 +525,7 @@ mod tests {
         ));
         add_remote_playback_console(&mut app);
         for _ in 0..avatars {
-            app.world_mut().spawn(RemoteTimeline::new(None));
+            app.world_mut().spawn(RemoteTimeline::new());
         }
         app.update();
         app
@@ -555,12 +553,12 @@ mod tests {
         let shipped = RemotePlayback::default();
         assert_eq!(shipped.pace, Pace::default());
         assert_eq!(shipped.shaping, Shaping::default());
-        assert_eq!(shipped.delay_mode, DelayMode::Responsive);
-        assert_eq!(shipped.fixed_delay(), None);
+        assert_eq!(shipped.delay, DelayRule::default());
         assert_eq!(
             shipped.json(),
             json!({
-                "delayMode": "responsive", "adaptiveDelay": true, "fixedDelayMs": 180.0,
+                "measuredDelay": true, "delayMs": 200.0, "delayDeviations": 0.0,
+                "delayMarginMs": 50.0,
                 "dilation": true, "rateMin": 0.9, "rateMax": 1.06, "catchUpRate": 1.7,
                 "catchUpAfterMs": 250.0, "jumpAheadMs": 700.0, "edges": "two-piece", "spring": true,
                 "extrapolation": true, "extrapolationMs": 200.0, "snapM": 100.0,
@@ -582,9 +580,10 @@ mod tests {
         assert_eq!(shown["avatars"], 2);
 
         for (key, value, field, read) in [
-            ("delay-mode", "Smooth", "delayMode", json!("smooth")),
-            ("adaptive-delay", "off", "adaptiveDelay", json!(false)),
-            ("fixed-delay-ms", "300", "fixedDelayMs", json!(300.0)),
+            ("measured-delay", "off", "measuredDelay", json!(false)),
+            ("delay-ms", "300", "delayMs", json!(300.0)),
+            ("delay-deviations", "3", "delayDeviations", json!(3.0)),
+            ("delay-margin-ms", "25", "delayMarginMs", json!(25.0)),
             ("dilation", "false", "dilation", json!(false)),
             ("rate-min", "0.8", "rateMin", json!(0.8)),
             ("rate-max", "1.2", "rateMax", json!(1.2)),
@@ -610,17 +609,26 @@ mod tests {
             );
         }
         let set = *app.world().resource::<RemotePlayback>();
-        assert_eq!(set.fixed_delay(), Some(0.3));
+        assert_eq!(
+            set.delay,
+            DelayRule {
+                measured: false,
+                set: 0.3,
+                deviations: 3.0,
+                margin: 0.025,
+            }
+        );
         assert_eq!(set.pace.catch_up_after, 0.3);
         assert_eq!(set.shaping.edge, EdgeMode::Straight);
 
         for (args, refusal) in [
-            (&["fixed-delay-ms", "5000"][..], "between"),
+            (&["delay-ms", "5000"][..], "between"),
+            (&["delay-deviations", "11"], "between"),
+            (&["measured-delay", "maybe"], "on or off"),
             (&["rate-min", "1.5"], "between"),
             (&["rate-max", "nan"], "between"),
             (&["catch-up-rate", "fast"], "give a number"),
             (&["spring", "maybe"], "on or off"),
-            (&["delay-mode", "fast"], "responsive or smooth"),
             (&["edges", "round"], "shared, old or linear"),
             (&["warp", "on"], "turn-to-course"),
             (&["warp"], "turn-to-course"),
@@ -639,7 +647,7 @@ mod tests {
             *app.world().resource::<RemotePlayback>(),
             RemotePlayback::default()
         );
-        assert_eq!(show(&mut app)["delayMode"], "responsive");
+        assert_eq!(show(&mut app)["delayMs"], 200.0);
     }
 
     /// `/debug_panel` lists the section, beside the other multiplayer sections by its title, with

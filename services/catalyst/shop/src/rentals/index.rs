@@ -780,6 +780,10 @@ impl RentalsIndex {
 
 #[async_trait::async_trait]
 impl ChainIndex for RentalsIndex {
+    fn cursor_only_publication(&self) -> bool {
+        true
+    }
+
     fn indexer(&self) -> &'static str {
         self.chain.indexer()
     }

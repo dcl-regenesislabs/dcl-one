@@ -116,6 +116,10 @@ impl<E: StoredEvent> EventIndex<E> {
 
 #[async_trait::async_trait]
 impl<E: StoredEvent> ChainIndex for EventIndex<E> {
+    fn cursor_only_publication(&self) -> bool {
+        true
+    }
+
     fn indexer(&self) -> &'static str {
         E::INDEXER
     }

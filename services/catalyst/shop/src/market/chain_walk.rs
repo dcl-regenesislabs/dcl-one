@@ -1208,13 +1208,24 @@ pub async fn record_fold(pool: &PgPool, owner: &Owner, block: i64) -> anyhow::Re
     .bind(owner.chain_id)
     .execute(pool)
     .await?;
-    if recorded.rows_affected() == 0 {
-        // A moved cursor or an already recorded fold is harmless. A lost
-        // generation must still invalidate the supervisor's cached claim.
-        let mut conn = pool.acquire().await?;
-        owner.check(&mut conn).await?;
-    }
+    checked_cursor_update(pool, owner, recorded).await?;
     Ok(())
+}
+
+/// A single-statement update guarded by generation, chain and quarantine
+/// already checked its owner when it wrote the row. On a miss, distinguish
+/// an ineligible cursor from a lost claim that the supervisor must forget.
+async fn checked_cursor_update(
+    pool: &PgPool,
+    owner: &Owner,
+    updated: sqlx::postgres::PgQueryResult,
+) -> anyhow::Result<bool> {
+    if updated.rows_affected() == 1 {
+        return Ok(true);
+    }
+    let mut conn = pool.acquire().await?;
+    owner.check(&mut conn).await?;
+    Ok(false)
 }
 
 /// Sets `folded_block` to the block a completed fold covered, only on the
@@ -1229,18 +1240,21 @@ pub async fn mark_folded(
     owner: &Owner,
     block: i64,
 ) -> anyhow::Result<bool> {
-    let mut tx = pool.begin().await?;
-    let updated = sqlx::query(
+    let update = sqlx::query(
         "UPDATE shop.chain_cursor SET folded_block = last_block, folded_at = timezone('UTC', now()) \
          WHERE indexer = $1 AND network = $2 AND last_block = $3 AND full_history AND last_block_hash IS NOT NULL \
-           AND fold_through = $3 AND quarantine_reason IS NULL",
+           AND fold_through = $3 AND quarantine_reason IS NULL AND owner_generation = $4 AND chain_id = $5",
     )
     .bind(owner.indexer)
     .bind(owner.net.db_name())
     .bind(block)
-    .execute(&mut *tx)
-    .await?;
-    let published = updated.rows_affected() == 1;
+    .bind(owner.generation)
+    .bind(owner.chain_id);
+    if ix.cursor_only_publication() {
+        return checked_cursor_update(pool, owner, update.execute(pool).await?).await;
+    }
+    let mut tx = pool.begin().await?;
+    let published = update.execute(&mut *tx).await?.rows_affected() == 1;
     if published
         && let Some(why) = ix
             .publish(&mut tx, block)
@@ -1746,15 +1760,21 @@ pub trait ChainIndex: Send + Sync {
         upto: i64,
         owner: &Owner,
     ) -> anyhow::Result<bool>;
+    /// Opt in to publishing with a single fenced cursor update. This skips
+    /// [`Self::publish`], so implementations that override that hook must keep
+    /// the default here. Post-commit hooks still run on either path.
+    fn cursor_only_publication(&self) -> bool {
+        false
+    }
     /// Writes what readers take from the fold at `upto` beside the fold's
     /// own rows, inside the transaction that publishes it ([`mark_folded`]),
     /// so a reader's snapshot sees the publication and that state together,
     /// never one without the other. Runs only when the fold is published.
     /// `Some(why)` says the fold may not be published yet: the transaction is
     /// rolled back, so the standing publication and what it derived stay as
-    /// they are (nothing is withdrawn), and a later pass publishes. Every
-    /// index but the collections index (its catalogue projection) derives
-    /// nothing here.
+    /// they are (nothing is withdrawn), and a later pass publishes. A hook
+    /// like the collections catalogue must leave [`Self::cursor_only_publication`]
+    /// disabled so its writes commit or roll back with the cursor.
     async fn publish(
         &self,
         _conn: &mut PgConnection,

@@ -833,6 +833,10 @@ impl TradeEventsIndex {
 
 #[async_trait::async_trait]
 impl ChainIndex for TradeEventsIndex {
+    fn cursor_only_publication(&self) -> bool {
+        true
+    }
+
     fn indexer(&self) -> &'static str {
         INDEXER_TRADE_EVENTS
     }

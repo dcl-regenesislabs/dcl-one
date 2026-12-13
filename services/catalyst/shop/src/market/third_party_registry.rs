@@ -412,6 +412,10 @@ fn log_group(contract: &str) -> LogGroup {
 
 #[async_trait::async_trait]
 impl ChainIndex for ThirdPartyRegistryIndex {
+    fn cursor_only_publication(&self) -> bool {
+        true
+    }
+
     fn indexer(&self) -> &'static str {
         INDEXER_THIRD_PARTY_REGISTRY
     }

@@ -1985,6 +1985,48 @@ mod tests {
         assert!(rewritten(&i0, &i1).is_empty(), "no item carries it");
     }
 
+    #[tokio::test]
+    async fn deferred_publication_rolls_back_the_catalogue_and_cursor_together() {
+        let Some((pool, owner)) = setup(false).await else {
+            return;
+        };
+        let ix = CollectionsIndex::on(collections_index::POLYGON, true);
+        let block = 97_895_000_i64;
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET last_block = $1, last_block_hash = $2,
+             fold_through = $1, folded_block = $1::bigint - 1, folded_at = timezone('UTC', now())
+             WHERE indexer = $3 AND network = 'matic'",
+        )
+        .bind(block)
+        .bind(WALKED)
+        .bind(owner.indexer)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let cursor = || chain_walk::cursor(&pool, owner.indexer, NET);
+        let standing = cursor().await.unwrap().unwrap();
+        let mirrored = catalogue(&pool).await;
+        assert_eq!(mirrored.0.len(), 1);
+        // Publishing would replace the mirror, but one creation read is missing.
+        assert!(
+            !chain_walk::mark_folded(&pool, &ix, &owner, block)
+                .await
+                .unwrap()
+        );
+        assert_eq!(cursor().await.unwrap().unwrap(), standing);
+        assert_eq!(catalogue(&pool).await, mirrored);
+
+        proven(&pool, &[seed()]).await;
+        assert!(
+            chain_walk::mark_folded(&pool, &ix, &owner, block)
+                .await
+                .unwrap()
+        );
+        assert_eq!(cursor().await.unwrap().unwrap().folded_block, Some(block));
+        assert_eq!(catalogue(&pool).await.1.len(), 2);
+        assert_eq!(completeness(&pool).await, (0, 1));
+    }
+
     /// A walked collection without its creation read waits, without
     /// holding the projection back; once read, the next projection writes it.
     #[tokio::test]

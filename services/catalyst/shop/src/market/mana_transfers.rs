@@ -94,6 +94,10 @@ pub struct ManaTransfersIndex {
 
 #[async_trait::async_trait]
 impl ChainIndex for ManaTransfersIndex {
+    fn cursor_only_publication(&self) -> bool {
+        true
+    }
+
     fn indexer(&self) -> &'static str {
         INDEXER_MANA
     }

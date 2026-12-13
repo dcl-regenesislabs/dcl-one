@@ -351,6 +351,56 @@ async fn idle_committee_renews_publication_without_rewriting_fold_progress() {
     db.drop().await;
 }
 
+#[tokio::test]
+async fn cursor_only_publication_fences_stale_owners_and_rejects_ineligible_rows() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    assert!(POLYGON.cursor_only_publication());
+    let block = POLYGON.start_block();
+    let replay = Replay::new(&db.pool, &POLYGON, block, vec![], index_settings(100, 100)).await;
+    assert!(replay.run().await.unwrap().published);
+    let block = block as i64;
+    let old = chain_walk::test_owner(&db.pool, &POLYGON, &replay.settings).await;
+    chain_walk::unpublish(&db.pool, &old, block).await.unwrap();
+    let current = chain_walk::test_owner(&db.pool, &POLYGON, &replay.settings).await;
+    let before = replay.cursor().await;
+    assert_eq!(before.folded_block, None);
+    let mut wrong = current.clone();
+    wrong.chain_id = AMOY.chain_id();
+    for owner in [&old, &wrong] {
+        let err = chain_walk::mark_folded(&db.pool, &POLYGON, owner, block)
+            .await
+            .unwrap_err();
+        assert!(fenced(&err), "{err:#}");
+    }
+    assert!(
+        !chain_walk::mark_folded(&db.pool, &POLYGON, &current, block - 1)
+            .await
+            .unwrap()
+    );
+    assert_eq!(replay.cursor().await, before);
+    assert!(
+        chain_walk::mark_folded(&db.pool, &POLYGON, &current, block)
+            .await
+            .unwrap()
+    );
+    replay.assert_published(POLYGON.start_block()).await;
+
+    chain_walk::unpublish(&db.pool, &current, block)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE shop.chain_cursor SET quarantine_reason = 'test', quarantined_at = now() WHERE indexer = 'committee'")
+        .execute(&db.pool).await.unwrap();
+    let quarantined = replay.cursor().await;
+    let err = chain_walk::mark_folded(&db.pool, &POLYGON, &current, block)
+        .await
+        .unwrap_err();
+    assert!(fenced(&err), "{err:#}");
+    assert_eq!(replay.cursor().await, quarantined);
+    db.drop().await;
+}
+
 /// The fold marker write must never become visible under a stale owner,
 /// a different chain binding or a quarantine.
 #[tokio::test]

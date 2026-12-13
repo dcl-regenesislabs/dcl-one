@@ -56,14 +56,51 @@ def write(root, files):
         path.write_text(text, encoding='utf-8')
 
 
+MOVED_FROM = 'pub const OLD_LIMIT: u32 = 77;\n// as in Unity\nfn kept() {}\n'
+MOVED_TO = 'pub const OLD_LIMIT: u32 = 77;\n// as in Unity\nconst LIMIT: u32 = 4u;\n'
+SPLIT = {
+    SOURCE + 'crates/d/src/lib.rs': (
+        '#[cfg(\n    feature = "test-only"\n)]\n'
+        'fn h() {}\n'
+        'const OLD_LIMIT: u32 = 77;\n'
+        '// see [Porting from Unity](porting-from-unity.md)\n'
+        'const URL: &str = "https://github.com/decentraland/unity-explorer";\n'
+        '#[test]\n'
+        'fn reads() {\n'
+        '    let text = include_str!(\n        concat!(env!("CARGO_MANIFEST_DIR"), "/assets/foo.wgsl")\n    );\n'
+        '    assert!(shader\n        .contains("LIMIT"));\n'
+        '    assert!(descriptor.shader_defs.contains(&def));\n'
+        '}\n'),
+}
+
+
+def commit(root, files):
+    write(root, files)
+    git(root, 'init', '-q')
+    git(root, 'add', '.')
+    git(root, '-c', 'user.name=ci', '-c', 'user.email=ci@example.com', 'commit', '-qm', 'base')
+
+
 class RepeatChecksTest(unittest.TestCase):
+    def test_moved_lines_and_split_forms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commit(root, {**BASE, SOURCE + 'crates/a/src/old.rs': MOVED_FROM})
+            write(root, {SOURCE + 'crates/a/src/old.rs': 'fn kept() {}\n', SOURCE + 'crates/e/src/lib.rs': MOVED_TO, **SPLIT})
+            git(root, 'add', '.')
+            found = check.hits(root, check.added_lines(root, 'HEAD'))
+        self.assertEqual([(rel.removeprefix(SOURCE), line, name) for rel, line, name, _ in found], [
+            ('crates/d/src/lib.rs', 1, 'test-feature'),
+            ('crates/d/src/lib.rs', 5, 'repeated-const'),
+            ('crates/d/src/lib.rs', 10, 'shader-text-test'),
+            ('crates/d/src/lib.rs', 13, 'shader-text-test'),
+            ('crates/e/src/lib.rs', 3, 'repeated-const'),
+        ])
+
     def test_added_lines_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write(root, BASE)
-            git(root, 'init', '-q')
-            git(root, 'add', '.')
-            git(root, '-c', 'user.name=ci', '-c', 'user.email=ci@example.com', 'commit', '-qm', 'base')
+            commit(root, BASE)
             self.assertEqual(check.hits(root, check.added_lines(root, 'HEAD')), [])
             write(root, ADDED)
             git(root, 'add', '.')
@@ -81,6 +118,7 @@ class RepeatChecksTest(unittest.TestCase):
             ('crates/c/src/lib.rs', 2, 'repeated-const'),
         ])
         self.assertIn((SOURCE + 'crates/a/src/lib.rs', 2, 'other-client', ''), listed)
+        self.assertEqual(check.ADVISORY, {'other-client'})
 
 
 if __name__ == '__main__':

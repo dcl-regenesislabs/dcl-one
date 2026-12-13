@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fail on lines a change adds to the Explorer that repeat findings its reviews keep raising.
-Only added lines count, against the merge base with origin/main or `--base`; `--all` lists every existing hit."""
+Only added lines that were not moved count, against the merge base or `--base`; `--all` lists every existing hit."""
 import argparse
 import importlib.util
 from pathlib import Path
@@ -18,7 +18,7 @@ PROSE_EXEMPT = {GUIDELINES + name for name in ('contributing.md', 'decisions.md'
                                                 'porting-from-unity.md', 'benchmark.md')}
 LEGAL = re.compile(r'(^|/)(LICEN[CS]E[^/]*|[A-Z_]*NOTICE[^/]*)$')
 OTHER_CLIENT = re.compile(r'\bunity(?:\b|[-_])|unity-explorer|\b[A-Z]\w*\.cs\b(?!\.\w)', re.I)
-PORTING_LINK = re.compile(r'porting-from-unity\.md', re.I)
+PORTING_LINK = re.compile(r'\[[^\]]*\]\([^)]*porting-from-unity\.md[^)]*\)|porting-from-unity\.md', re.I)
 CODE_SUFFIXES = {'.rs', '.wgsl', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
 HASH_COMMENT_SUFFIXES = {'.toml', '.yml', '.yaml', '.sh', '.py', '.nix'}
 JS_SUFFIXES = {'.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx'}
@@ -31,9 +31,12 @@ JS_CONST = re.compile(r'(?m)^[ \t]*(?:export\s+)?const\s+([A-Z][A-Z0-9_]+)\s*(?:
 SYNC_NOTE = re.compile(r'\bmust\s+(?:match|equal|mirror)|\bkeep\w*\s+(?:\w+\s+)?in\s+sync|\bkept\s+in\s+sync|\bin\s+sync\s+with', re.I)
 TEST_PART = re.compile(r'(^|[_-])(tests?|fixtures?|__tests__)($|[_-])|\.(test|spec)$')
 TEST_ITEM = re.compile(r'#\s*\[\s*(?:cfg\s*\(\s*(?:all\s*\(\s*)?test\b|(?:\w+\s*::\s*)*test\b)')
-TEST_FEATURE_CFG = re.compile(r'\bcfg(?:_attr)?\s*!?\s*\(.*\bfeature\s*=\s*"[^"]*test[^"]*"', re.I)
-WGSL_TEXT = re.compile(r'(?:include_str!|read_to_string)\s*\([^)]*\.wgsl')
+CFG_START = re.compile(r'\bcfg(?:_attr)?\s*!?\s*\(')
+TEST_FEATURE = re.compile(r'\bfeature\s*=\s*"[^"]*test[^"]*"', re.I)
+WGSL_READ = re.compile(r'\b(?:include_str!|read_to_string)\s*\(')
 SHADER_SEARCH = re.compile(r'\b(\w*(?:shader|wgsl)\w*)\s*\.\s*contains\s*\(', re.I)
+# Advisory: the other client may be named where the public-prose rule allows it, so these only warn.
+ADVISORY = {'other-client'}
 CHECKS = {
     'other-client': 'names the other Decentraland client: apply the public-prose rule in docs/guidelines/contributing.md',
     'repeated-const': 'reuse the existing constant instead of a copy kept in step by hand',
@@ -65,7 +68,32 @@ def added_lines(root, base):
             start, _, count = re.match(r'@@ -\S+ \+(\d+)(,(\d+))? @@', line).groups()
             count = 1 if count is None else int(count)
             added.setdefault(path, set()).update(range(int(start), int(start) + count))
-    return {path: lines for path, lines in added.items() if in_scope(path) and lines}
+    moved = moved_lines(root, base)
+    return {path: lines - moved.get(path, set()) for path, lines in added.items()
+            if in_scope(path) and lines - moved.get(path, set())}
+
+
+ANSI = re.compile(r'\x1b\[[0-9;]*m')
+MOVED_COLOR = '\x1b[36m'
+
+
+def moved_lines(root, base):
+    """Map each path to the added line numbers git marks as moved from elsewhere in the same diff."""
+    diff = git(root, '-c', 'color.diff.new=green', '-c', 'color.diff.newMoved=cyan', '-c', 'color.diff.meta=normal',
+               '-c', 'color.diff.frag=normal', 'diff', '-U0', '--find-renames', '--no-ext-diff', '--color=always',
+               '--color-moved=plain', '--color-moved-ws=allow-indentation-change', base, '--', EXPLORER)
+    moved, path, number = {}, None, 0
+    for raw in diff.splitlines():
+        line = ANSI.sub('', raw)
+        if line.startswith('+++ '):
+            path = line[6:] if line.startswith('+++ b/') else None
+        elif line.startswith('@@') and path:
+            number = int(re.match(r'@@ -\S+ \+(\d+)', line).group(1))
+        elif line.startswith('+') and path:
+            if raw.startswith(MOVED_COLOR):
+                moved.setdefault(path, set()).add(number)
+            number += 1
+    return moved
 
 
 def tracked(root):
@@ -159,8 +187,8 @@ def comment_text(path, line):
         stripped = line.lstrip()
         if stripped.startswith(('*', '/*')):
             return line
-        index = line.find('//')
-        return line[index:] if index >= 0 else ''
+        match = re.search(r'(?<!:)//', line)
+        return line[match.start():] if match else ''
     if suffix(path) in HASH_COMMENT_SUFFIXES:
         index = line.find('#')
         return line[index:] if index >= 0 else ''
@@ -185,21 +213,32 @@ def check_test_feature(path, lines, added):
             elif number in added and table == 'features' and re.match(r'\s*"?[\w-]*test[\w-]*"?\s*=', line, re.I):
                 yield number, 'test-feature'
     elif path.startswith(SOURCE) and suffix(path) == '.rs':
-        for number in added:
-            if TEST_FEATURE_CFG.search(lines[number - 1]):
-                yield number, 'test-feature'
+        code = '\n'.join(lines)
+        for number in spans(code, CFG_START, lambda body: TEST_FEATURE.search(body), added):
+            yield number, 'test-feature'
 
 
-def check_shader_text(path, code_lines, added, tests):
+def spans(code, start, matches, added):
+    """First line of each bracketed call or attribute `start` opens whose text `matches`, when any line of it is added."""
+    blank = _dead_code.without_comments(code, blank_literals=True)
+    code = _dead_code.without_comments(code)
+    for match in start.finditer(blank):
+        end = _dead_code.closing(blank, match.end() - 1, '(', ')')
+        first, last = line_of(code, match.start()), line_of(code, end)
+        if matches(re.sub(r'\s+', ' ', code[match.start():end + 1])) and added & set(range(first, last + 1)):
+            yield first
+
+
+def check_shader_text(path, code, added, tests):
     if suffix(path) != '.rs':
         return
-    for number in added:
-        if not is_test(tests, number):
-            continue
-        line = code_lines[number - 1]
-        searches = [m for m in SHADER_SEARCH.finditer(line) if not m.group(1).lower().endswith('defs')]
-        if WGSL_TEXT.search(line) or searches:
+    for number in spans(code, WGSL_READ, lambda body: '.wgsl' in body, added):
+        if is_test(tests, number):
             yield number, 'shader-text-test'
+    for match in SHADER_SEARCH.finditer(code):
+        first, last = line_of(code, match.start()), line_of(code, match.end())
+        if not match.group(1).lower().endswith('defs') and is_test(tests, first) and added & set(range(first, last + 1)):
+            yield first, 'shader-text-test'
 
 
 def check_repeated_consts(files, added):
@@ -254,7 +293,7 @@ def hits(root, added):
         found += [(path, n, check, '') for n, check in check_other_client(path, lines, numbers)]
         found += [(path, n, check, '') for n, check in check_test_feature(path, lines, numbers)]
         if code is not None:
-            found += [(path, n, check, '') for n, check in check_shader_text(path, code.splitlines(), numbers, tests)]
+            found += [(path, n, check, '') for n, check in check_shader_text(path, code, numbers, tests)]
     consts = {path: parsed for path, parsed in files.items()
               if path.startswith(SOURCE) and suffix(path) in CONST_SUFFIXES and parsed[1] is not None}
     found += list(check_repeated_consts(consts, added))
@@ -273,12 +312,16 @@ def main():
         base = args.base or git(args.root, 'merge-base', 'origin/main', 'HEAD').strip()
         found = hits(args.root, added_lines(args.root, base))
     for path, number, check, note in found:
-        print(f'{path}:{number}: [{check}] {CHECKS[check]}' + (f' ({note})' if note else ''), file=sys.stderr)
+        message = CHECKS[check] + (f' ({note})' if note else '')
+        if check in ADVISORY and not args.all:
+            print(f'::warning file={path},line={number}::[{check}] {message}')
+        else:
+            print(f'{path}:{number}: [{check}] {message}', file=sys.stderr)
     if args.all:
         for check in CHECKS:
             print(f'{check}: {sum(1 for hit in found if hit[2] == check)}')
         return 0
-    return 1 if found else 0
+    return 1 if any(hit[2] not in ADVISORY for hit in found) else 0
 
 
 if __name__ == '__main__':

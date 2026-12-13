@@ -62,3 +62,41 @@ test('a sandbox retries on worker takeover and reports unresolved policy failure
   assert.deepEqual(attempts, [true, false, false, false])
   assert.deepEqual(failures, ['policy missing'])
 })
+
+test('scene shutdown releases tracked IDs in either message order', async t => {
+  t.mock.method(console, 'debug', () => {})
+  let reply
+  globalThis.Worker = class {
+    postMessage({ payload }) {
+      reply = (type, sceneId) => this.onmessage({ data: { type, sceneId, killToken: payload.killToken } })
+      queueMicrotask(() => reply('INIT_COMPLETE'))
+    }
+  }
+
+  // Observe the host's private sets only during construction. No diagnostic API in production.
+  const sets = []
+  const NativeSet = globalThis.Set
+  let host
+  try {
+    globalThis.Set = class extends NativeSet {
+      constructor(...args) {
+        super(...args)
+        sets.push(this)
+      }
+    }
+    host = createSandboxHost({ compiledModule: {}, sharedMemory: {}, onWorkerCrash: error => assert.fail(error) })
+  } finally {
+    globalThis.Set = NativeSet
+  }
+
+  for (let id = 1n; id <= 100n; id++) {
+    await host.spawn()
+    if (id % 3n === 0n) host.terminate(id)
+    reply('SCENE_READY', id)
+    if (id % 3n === 1n) host.terminate(id)
+    reply('SHUTDOWN_COMPLETE', id)
+    if (id % 3n === 2n) host.terminate(id)
+  }
+  assert.ok(sets.length > 0)
+  assert.equal(sets.flatMap(set => [...set]).filter(value => typeof value === 'bigint').length, 0)
+})

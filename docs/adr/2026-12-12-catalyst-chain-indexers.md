@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-12
 
-For the component diagram, pass sequence and migration decisions, see
+For the component diagram, pass sequence and migration guidance, see the proposed ADR
 [Shared runtime for Catalyst chain indexers](2026-12-13-catalyst-index-runtime.md).
 Use this handbook to implement, test and operate a projection.
 

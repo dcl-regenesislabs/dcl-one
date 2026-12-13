@@ -15,6 +15,40 @@ a writer, testing recovery and diagnosing a stalled publication. This record
 explains which responsibilities belong together and where to draw the boundary
 when moving another writer.
 
+## From a block to a reader
+
+Catalyst follows the chain by polling. Each Shop projection declares which
+logs it needs. A supervisor decides when to run each projection, and a
+walker fetches a range of blocks for one or more of them. The processors
+run inside the index process. Readers query PostgreSQL and can run elsewhere.
+
+For example, suppose Polygon block 108 revokes a committee membership.
+The Committee writer decodes the log and stores it with its position in
+the block. If the published height is still 107, Builder cannot use the
+revocation yet. Once the writer publishes through 108, the membership
+query considers the latest event per wallet up to that height, ordered
+by block and log index. If the publication expires, the answer becomes
+unavailable. An empty member list would be a different answer.
+
+```mermaid
+flowchart LR
+    S["Supervisor picks due work"] --> W["Walker plans filters"]
+    W --> Q["Read and verify a block range"]
+    Q --> R["Route matching logs"]
+    R --> A["Committee events"]
+    R --> B["Other projection events"]
+    A --> PA["Committee publication"]
+    B --> PB["Independent publication"]
+    PA --> U["Builder reads membership"]
+```
+
+A **pass** is one scheduled attempt. It can scan several **windows**, each
+a bounded inclusive block range. A **checkpoint** identifies a block and
+hash so the next pass can verify the branch. A **fold** processes captured
+history into the form a reader uses. Committee can derive its answer at
+query time, while Rentals maintains derived rows. **Publication** records
+which result readers may use subject to their freshness and coverage checks.
+
 ## Why this boundary
 
 An empty log response can prove that a range was scanned. It cannot tell
@@ -73,16 +107,64 @@ flowchart TB
   comparison cannot advance the writer. Mirrors, derived jobs and financial
   settlement retain separate schedules and replay rules.
 
+## Polling, leases and replicas
+
+Each eligible index process runs a Shop supervisor for each enabled network.
+It tracks one scheduling slot per projection. A **lease** gives one process
+the turn to run that projection on that network. The supervisor asks for
+leases independently and waits for a due time, a task completion or lease
+loss. The scheduler decides *when to scan*. The walker and the projection
+decide *what to read and how to process it*.
+
+- A projection has at most one attempt in flight. Different projections
+  can run concurrently. By default the next regular attempt starts five
+  seconds after completion. A failed attempt increases that projection's
+  retry delay. An endpoint cooldown can defer several users of that endpoint.
+- Even at the tip, a pass can check freshness or perform time-dependent
+  work. Only Committee opts into slower polling when idle backoff is
+  enabled. See the [cadence and reset rules](2026-12-12-catalyst-chain-indexers.md#scheduling-and-publication).
+- A lagging projection resumes from its own durable progress. A pass can
+  exhaust its budget before catching up. A later pass continues the scan.
+
+Suppose replica A holds the Polygon NFT and Sales leases and replica B
+holds Collections. A can group NFT and Sales locally. B can query some
+of the same blocks independently. No process distributes a global stream
+of logs to the other replicas. If A stops, an eligible successor can
+acquire either lease, load that writer's cursor and verify its hash.
+The new lease clears local scheduling state and preserves committed history.
+
+### How one read serves two processors
+
+Suppose NFT and Sales are idle at the same checkpoint on A and use the
+same endpoint. When one is due, the other can join if it is due or eligible
+for an early invitation. The [group walker](../../services/catalyst/shop/src/market/chain_group.rs)
+checks whether the projections can share this window.
+
+1. Each projection supplies its filters. The walker combines allowed first
+   topics per contract and groups addresses with the same resulting topic
+   set. One window can still require several `eth_getLogs` calls.
+2. After verification the walker tests each log against each member's
+   original filter. A transfer matching both reaches both. A sale matching
+   only Sales reaches Sales. Each member receives its own coverage even
+   when its matching set is empty.
+3. Members commit in order, each under its own ownership check. They can
+   finish folding and publishing at different times.
+
+A filter that constrains later topic positions needs a solo walk. A writer
+can also request one for backfill. After a shared read fails, a fallback
+uses the remaining budget and the next full attempt runs alone. This gives
+the projection a chance to progress even when a combined query keeps failing.
+
 ## Interfaces in the implementation
 
 | Boundary | Contract | Invariant |
 | --- | --- | --- |
 | Registration | [`Registration::expected` and `bind`](../../services/catalyst/shop/src/market/chain_jobs/registration.rs) | Monitoring can retain a missing source. Execution needs a bound source, lease name and factory. |
-| Scheduling | [`Slot` and `IdleCadence`](../../services/catalyst/chain-index/src/runtime/schedule.rs) | A fallback spends its remaining budget. A new lease discards the old checkpoint and fallback state. |
+| Scheduling | [`Slot` and `IdleCadence`](../../services/catalyst/chain-index/src/runtime/schedule.rs) | A fallback spends its remaining budget. A new lease clears the in-memory checkpoint and fallback state. |
 | Read admission | [`Budget` and `ScanRange`](../../services/catalyst/chain-index/src/runtime/scan.rs) | Shop allows a first paid read for progress. LAND applies a strict remaining allowance. A returned prefix must end inside the requested inclusive range. |
 | Source | [`LogSource`](../../services/catalyst/chain-index/src/logs.rs) | The Shop walker validates headers, timestamps and coverage before offering a window to a writer. A network label such as `matic` alone cannot distinguish Polygon from Amoy. |
-| Projection | [`ChainIndex`](../../services/catalyst/shop/src/market/chain_walk.rs) | The writer defines filters, capture, extra coverage, rewind, fold, publication and repair. `walks_alone` controls sharing. `holds_fold` controls whether the fold can run. |
-| Commit | `commit_window` and `CommitReceipt` | A receipt reports committed height, input logs and written rows only after commit. The durable cursor and hash remain the source of truth after restart. |
+| Projection | [`ChainIndex`](../../services/catalyst/shop/src/market/chain_walk.rs) | The writer defines filters, capture, extra coverage, rewind, fold, publication and repair. `walks_alone` controls sharing. `holds_fold` can defer folding while an existing publication is within `READY_WINDOW`. |
+| Commit | [`commit_window` and `CommitReceipt`](../../services/catalyst/shop/src/market/chain_walk.rs) | A receipt reports committed height, input logs and written rows only after commit. The durable cursor and hash remain the source of truth after restart. |
 
 Logical budget charges and physical HTTP attempts answer different
 questions. A grouped read can debit several logical budgets while sending
@@ -150,7 +232,8 @@ sequenceDiagram
     participant G as Group walker
     participant R as Chain source
     participant A as Writer A
-    participant B as Writer B
+    participant B as Original owner of B
+    participant N as Successor for B
     participant D as PostgreSQL
     G->>R: Request blocks 101 through 120
     R-->>G: Return prefix through 108
@@ -159,12 +242,13 @@ sequenceDiagram
     A->>D: Commit events and cursor at 108
     D-->>A: Success
     G->>B: Deliver empty event set
+    Note over B,D: B loses its lease and the successor advances owner_generation
     B->>D: Attempt cursor advance to 108
     D-->>B: Ownership fence fails
     Note over A,B: A retains 108 and B must reload durable state
-    B->>D: New owner reads cursor and hash
-    D-->>B: Still at 100 in this example
-    B->>R: Revalidate the branch before resuming at 101
+    N->>D: Read cursor and hash
+    D-->>N: Still at 100 in this example
+    N->>R: Revalidate the branch before resuming at 101
 ```
 
 Lease loss cancels participating work. A completed transaction survives
@@ -180,6 +264,34 @@ checks. Sharing a response therefore creates neither a group transaction
 nor a simultaneous publication guarantee.
 
 ## Choosing the domain boundary
+
+Start with the reader. If an existing publication covers the question,
+query it directly. Otherwise choose the smallest interface that can express
+the history, recovery and publication rules. The arrows below describe
+Rust implementations and type relationships.
+
+```mermaid
+flowchart BT
+    MemberSet -->|implements| StoredEvent
+    StoredEvent -->|payload bound for| Adapter["EventIndex&lt;E&gt;"]
+    Adapter -->|implements| EventProjection
+    Custom["MANA and registry"] -->|implement| EventProjection
+    EventProjection -->|blanket implementation| ChainIndex
+    Full["Stateful and custom writers"] -->|implement directly| ChainIndex
+```
+
+| Writer | Entry point | Reason |
+| --- | --- | --- |
+| Committee | `StoredEvent` | One event signature and fixed contracts |
+| MANA transfers and third-party registry | `EventProjection` | Custom batch checks or repair |
+| Collections and NFT | `ChainIndex` | Discovery and coverage can depend on earlier work |
+| Sales, including Ethereum sales | `ChainIndex` | Venue-specific processing and derived sales |
+| Rentals | `ChainIndex` | Time can change the result between events |
+| [Trade events](../../services/catalyst/shop/src/market/trade_events.rs) | `ChainIndex` | Dedicated capture and recovery logic |
+| LAND authorization | Independent runner with shared scan policies | Registry and rights evidence have their own lifecycle |
+
+Follow the [implementation checklist](2026-12-12-catalyst-chain-indexers.md#adding-a-projection)
+to register and test a writer.
 
 **Committee.** [MemberSet](../../services/catalyst/shop/src/market/committee_index.rs)
 implements `StoredEvent`. The [event adapter](../../services/catalyst/shop/src/market/event_index.rs)
@@ -207,8 +319,8 @@ published empty membership have different meanings.
 **MANA and the registry.** Implement `EventProjection` directly when the
 filter is fixed but the batch has additional rules. [MANA](../../services/catalyst/shop/src/market/mana_transfers.rs)
 checks the transaction hash and emitter. The [registry](../../services/catalyst/shop/src/market/third_party_registry.rs)
-orders changes before deriving provider state and repairs historical reviews
-after publication. Both readers can bound their history by a published height.
+orders changes before deriving provider state and can repair historical reviews
+after publication when budget remains. Both readers can bound their history by a published height.
 
 **Stateful Shop writers.** Collections, NFTs, sales and rentals use the full
 contract. A materialized table can change before the next publication, even
@@ -224,6 +336,23 @@ coverage and freshness according to the consumer. The [reader contracts](../../s
 allow ten minutes for public queries, thirty minutes for deployment checks
 and 330 seconds for scene rewards. Missing evidence must leave the
 authorization decision unavailable.
+
+## Performance and alternatives
+
+Grouping saves repeated header reads and overlapping log queries when
+writers align. Independent polling preserves progress when they diverge.
+A single shared cursor would make a slow writer delay its peers or lose
+its place. Per-writer cursors cost additional database updates. Skipping
+unchanged fold writes and using a single guarded update for cursor-only
+publication limit that cost without relaxing the ownership check.
+
+A central reader with a durable event stream could share work across
+replicas. It would need to prove coverage even for empty ranges, handle
+newly discovered contracts, invalidate orphaned history and retain enough
+data for delayed readers. Eager reads could increase traffic for a writer
+that currently batches several blocks. Revisit this option if measured
+cross-replica duplication justifies storage, delivery and replay costs.
+Request counts alone cannot establish which reads were interchangeable.
 
 ## Migration and consequences
 

@@ -1344,6 +1344,8 @@ jobs:
         uses: ./.github/actions/bevy-explorer-scene-runtime
         with:
           place: --web
+      - name: Test the WebGPU cache
+        run: node --test deploy/web/scripts/gpu_cache.test.mjs
       - name: Build and test the local web app
         env:
           pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store

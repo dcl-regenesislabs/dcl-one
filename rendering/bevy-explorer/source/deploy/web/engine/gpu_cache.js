@@ -109,6 +109,16 @@ async function fetchRequiredItems() {
   });
 }
 
+// A burst of new shaders and layouts changes one index. Share the write until
+// the next microtask, then allow new changes even while IndexedDB is busy.
+let pendingIndexWrite;
+function scheduleIndexWrite() {
+  return pendingIndexWrite ??= Promise.resolve().then(() => {
+    pendingIndexWrite = undefined;
+    return storeRequiredItems();
+  });
+}
+
 async function storeRequiredItems() {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -162,7 +172,7 @@ async function fetchInstance(type, hash) {
   });
 }
 
-async function storeInstance(type, hash, value) {
+async function storeInstance(type, hash, jsonArgs) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(type, "readwrite");
@@ -173,7 +183,7 @@ async function storeInstance(type, hash, value) {
       console.log("[GPU Cache] failed to store ${type} instance");
       reject(tx.error);
     };
-    tx.objectStore(type).put(JSON.stringify(value), hash);
+    tx.objectStore(type).put(jsonArgs, hash);
   });
 }
 
@@ -262,33 +272,34 @@ function patchWebgpuAdapter(fakeAsync) {
     // The precache device is only armed if the engine ends up using it (the branch above).
     if (!precaching) armDeviceLost(device);
 
+    function createItem(itemType, originalFunction, args, jsonArgs, hash) {
+      const item = originalFunction.apply(device, args);
+      item.__gpu_item_type = itemType;
+      item.__gpu_hash = hash;
+      gpuSessionState[itemType].set(hash, item);
+
+      if (!precaching) {
+        console.log(`[GPU Cache] no cached ${itemType} for ${hash}`);
+        if (!requiredItemTypes.has(itemType)) {
+          requiredItemTypes.set(itemType, new Set());
+        }
+        const requiredItems = requiredItemTypes.get(itemType);
+        if (!requiredItems.has(hash)) {
+          requiredItems.add(hash);
+          scheduleIndexWrite();
+          // Persist the exact snapshot we hashed, even if the caller reuses the descriptor.
+          storeInstance(itemType, hash, jsonArgs);
+        }
+      }
+      return item;
+    }
+
     function wrapDeviceFunction(itemType, originalFunction) {
       return (...args) => {
         const jsonArgs = JSON.stringify(args);
         const hash = simpleHash(jsonArgs);
-        const cachedItem = gpuSessionState[itemType].get(hash);
-        if (cachedItem !== undefined) {
-          return cachedItem;
-        }
-
-        const item = originalFunction.apply(device, args);
-        item.__gpu_item_type = itemType;
-        item.__gpu_hash = hash;
-        gpuSessionState[itemType].set(hash, item);
-
-        if (!precaching) {
-          console.log(`[GPU Cache] no cached ${itemType} for ${hash}`);
-          if (!requiredItemTypes.has(itemType)) {
-            requiredItemTypes.set(itemType, new Set());
-          }
-          const requiredItems = requiredItemTypes.get(itemType);
-          if (!requiredItems.has(hash)) {
-            requiredItems.add(hash);
-            storeRequiredItems();
-            storeInstance(itemType, hash, args);
-          }
-        }
-        return item;
+        return gpuSessionState[itemType].get(hash) ??
+          createItem(itemType, originalFunction, args, jsonArgs, hash);
       };
     }
 
@@ -310,7 +321,7 @@ function patchWebgpuAdapter(fakeAsync) {
         device.createRenderPipeline
       );
     } else {
-      let inline_function = wrapDeviceFunction("pipeline", device.createRenderPipeline);
+      const createPipeline = device.createRenderPipeline;
 
       globalThis.pendingAsyncPipelineCount = 0;
       globalThis.lastPipelineWasValidFlag = false;
@@ -331,7 +342,7 @@ function patchWebgpuAdapter(fakeAsync) {
         console.log(`[GPU Cache] (async) no cached ${itemType} for ${hash}`);
 
         if (!globalThis.nextPipelineCanFail) {
-          return inline_function.apply(device, args);
+          return createItem(itemType, createPipeline, args, jsonArgs, hash);
         }
         globalThis.__setShaderCompiling?.(true);
         globalThis.nextPipelineCanFail = false;
@@ -350,8 +361,8 @@ function patchWebgpuAdapter(fakeAsync) {
           const requiredItems = requiredItemTypes.get(itemType);
           if (!requiredItems.has(hash)) {
             requiredItems.add(hash);
-            await storeRequiredItems();
-            await storeInstance(itemType, hash, args);
+            await scheduleIndexWrite();
+            await storeInstance(itemType, hash, jsonArgs);
           }
 
           if (globalThis.pendingAsyncPipelineCount === 0) {

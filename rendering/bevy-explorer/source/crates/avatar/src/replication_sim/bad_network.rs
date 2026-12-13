@@ -232,9 +232,7 @@ macro_rules! bad_network_cells {
 // a pair whose receive stamps N7's queue packed into milliseconds leave the rest behind. An
 // avatar placed by a late teleport that the playhead then jumps past (N8, N10) runs to the path
 // instead of snapping there (`curve::crosses_teleport`). An avatar in the air through an outage
-// (`jump_n9`) with no collider under it comes down to the height it last stood at, which the
-// buffer keeps when pruning drops every point it stood on (`SampleBuffer::floor_behind`), and
-// which is not its take-off, sent on the ground but already rising (`curve::stood`).
+// (`jump_n9`) comes down to the ground found under it, here the rig's flat ground.
 bad_network_cells! {
     jog_n7: Scenario::jog_start_stop(false), Net::N7 => [];
     jog_n8: Scenario::jog_start_stop(false), Net::N8 => [];

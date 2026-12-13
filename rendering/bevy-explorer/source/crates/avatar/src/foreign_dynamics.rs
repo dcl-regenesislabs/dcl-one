@@ -151,8 +151,8 @@ impl Plugin for PlayerMovementPlugin {
             });
         remote_playback::add_remote_playback_console(app);
         add_playback_systems(app);
-        // The scenes' colliders only in the Explorer: without them an avatar hanging in the air
-        // comes down to the height it last stood at.
+        // The scenes' colliders are only in the Explorer. Without a ground an avatar in the air
+        // past its newest state falls on through the extrapolation's window and stays there.
         app.add_systems(
             Update,
             find_remote_ground
@@ -183,6 +183,22 @@ pub(crate) fn add_playback_systems(app: &mut App) {
                 // animation must see that frame
                 .before(SceneSets::PostLoop),
         );
+}
+
+/// A flat ground at `height` under every remote avatar, where the Explorer looks under each for
+/// its scenes' colliders ([`find_remote_ground`]): for tests that have none.
+#[cfg(test)]
+pub(crate) fn add_flat_ground(app: &mut App, height: f32) {
+    app.add_systems(
+        Update,
+        (move |mut timelines: Query<&mut RemoteTimeline>| {
+            for mut timeline in timelines.iter_mut() {
+                timeline.ground = timeline.in_the_air_at().map(|_| height);
+            }
+        })
+        .after(advance_remote_playheads)
+        .before(sample_remote_poses),
+    );
 }
 
 #[derive(Resource, Default)]
@@ -399,7 +415,7 @@ pub(crate) struct RemoteTimeline {
     /// This frame's movement state, from [`sample_remote_poses`].
     locomotion: Option<Locomotion>,
     /// This frame's ground under the avatar, m, from [`find_remote_ground`]: looked for only
-    /// while it hangs in the air past its newest state, `None` otherwise or with no collider
+    /// while it is drawn in the air past its newest state, `None` otherwise or with no collider
     /// under it.
     ground: Option<f32>,
 }
@@ -424,12 +440,12 @@ impl RemoteTimeline {
     }
 
     /// Where to look for the ground under the avatar this frame: where it was last drawn, while
-    /// its playhead is past the newest state of an avatar in the air and the extrapolation's
-    /// window ([`PoseSampler::hangs`]). `None` otherwise: no other avatar is asked about.
-    fn hanging_at(&self) -> Option<Vec3> {
+    /// its playhead is past the newest state of an avatar in the air
+    /// ([`PoseSampler::in_the_air_past_newest`]). `None` otherwise: no other avatar is asked about.
+    fn in_the_air_at(&self) -> Option<Vec3> {
         let (step, pose) = (self.step?, self.pose?);
         self.sampler
-            .hangs(&self.buffer, step.t_play)
+            .in_the_air_past_newest(&self.buffer, step.t_play)
             .then_some(pose.position)
     }
 
@@ -868,9 +884,10 @@ fn advance_remote_playheads(
     }
 }
 
-/// The ground under each remote avatar that hangs in the air past its newest state, for it to
-/// come down to: the highest collider under where it was last drawn, in the scenes there and the
-/// ground outside them. Only such avatars are asked about, one ball cast each per scene.
+/// The ground under each remote avatar drawn in the air past its newest state, for its fall to
+/// stop at and, once it hangs there, for it to come down to: the highest collider under where it
+/// was last drawn, in the scenes there and the ground outside them. Only such avatars are asked
+/// about, one ball cast each per scene.
 fn find_remote_ground(
     mut timelines: Query<&mut RemoteTimeline>,
     containing: ContainingScene,
@@ -878,7 +895,7 @@ fn find_remote_ground(
     global_ground: Query<Entity, With<GlobalGroundCollider>>,
 ) {
     for mut timeline in timelines.iter_mut() {
-        let Some(at) = timeline.hanging_at() else {
+        let Some(at) = timeline.in_the_air_at() else {
             timeline.ground = None;
             continue;
         };

@@ -161,16 +161,21 @@ successful range retry can contribute two sends and one refusal.
 | `seeds` | Collections creation reads during fold |
 | `accounting` | Periodic sales accounting |
 
-LAND reports `indexer="land_authz"` with phases `walk` and `repair` and
-its registry network label. Portal HTTP requests and database work are
+Shop uses `network="ethereum"` or `network="matic"`. LAND reports
+`indexer="land_authz"` with phases `walk` and `repair` and registry labels
+`network="ethereum-mainnet"` or `network="ethereum-sepolia"` (`other` for an
+unknown registry). The same Ethereum endpoint can appear under two labels.
+To include both on mainnet, use `network=~"ethereum|ethereum-mainnet"`.
+
+Portal HTTP requests and database work are
 outside these counters. Only the sender counts an attempt when projections
 share a response. Each Shop follower increments
 `catalyst_index_shared_heads_total{indexer,network}` once per reused head
 observation. On Polygon this observation includes the finalized height.
 
-Import the [index runtime dashboard](services/catalyst/docs/index-runtime-dashboard.json)
-in Grafana and select the deployment's Prometheus source. Use a source scoped
-to one deployment. The commit panel uses `catalyst_index_commit_seconds` from
+Import or provision the [index runtime dashboard](services/catalyst/docs/index-runtime-dashboard.json)
+in Grafana. Select a source scoped to one deployment using the dashboard's
+Prometheus selector. The commit panel uses `catalyst_index_commit_seconds` from
 pool acquisition through a successful forward commit, including application
 work within the transaction. RPC counts are physical attempts. Monetary cost
 requires the provider's per-method tariff and billing data.

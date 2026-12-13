@@ -11977,7 +11977,28 @@ mod supervisor {
         let Some(db) = ScratchDb::create().await else {
             return;
         };
+        let recorder = dcl_metrics::Registry::new(&[chain_walk::FAMILIES])
+            .unwrap()
+            .builder(dcl_metrics::PrometheusBuilder::new())
+            .unwrap()
+            .build_recorder();
+        let handle = recorder.handle();
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         run_idle_heads(db, 1, true).await;
+        // Either projection can lead. Only the follower of the successful
+        // observation records a reuse. The failed observation adds none.
+        let scrape = handle.render();
+        let followers: Vec<_> = scrape
+            .lines()
+            .filter(|line| line.starts_with("catalyst_index_shared_heads_total{"))
+            .collect();
+        assert_eq!(followers.len(), 1, "{scrape}");
+        assert!(
+            [chain_walk::INDEXER_MANA, INDEXER_TRADE_EVENTS].iter().any(|index| {
+                followers[0] == format!(r#"catalyst_index_shared_heads_total{{indexer="{index}",network="matic"}} 1"#)
+            }),
+            "{scrape}"
+        );
     }
 
     async fn run_idle_heads(db: ScratchDb, passes: usize, check_repair_and_failure: bool) {
@@ -15949,7 +15970,9 @@ mod recovery {
         let st = state_over(db.pool.clone(), &url, index_settings(100, 1_000), false);
         let err = try_pass(&st, &url, &ix).await.unwrap_err();
         assert!(format!("{err:#}").contains("invalid MANA amount width"));
-        assert!(!handle.render().contains("catalyst_index_committed_"));
+        let failed = handle.render();
+        assert!(!failed.contains("catalyst_index_committed_"));
+        assert!(!failed.contains("catalyst_index_commit_seconds_count"));
 
         *chain.logs.lock() = vec![log_json(&event)];
         chain.calls.lock().clear();
@@ -15967,6 +15990,7 @@ mod recovery {
         );
         let scrape = handle.render();
         for (name, expected) in [
+            ("commit_seconds_count", 1),
             ("committed_blocks_total", 89),
             ("committed_logs_total", 1),
             ("committed_rows_total", 1),

@@ -14,7 +14,6 @@
 // pick to that row instead of leaving both ticked over a disabled Buy.
 import { ShopManaMark } from './ShopManaMark'
 import { GeneralCheck, GeneralClose } from '../../foundations/icons/general'
-import { ShopCredits } from '../../foundations/icons/shop'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { formatCredits, formatCreditsFull } from '../../../shop/checkout/lib/currency'
@@ -22,6 +21,8 @@ import { rarityCardPalette } from '../../../shop/discovery/lib/rarity'
 import { formatMana, formatManaPrice, type ManaWei } from '../../../shop/model/money'
 import type { MixedPayment } from '../../../shop/payment/presentation'
 import creditsCoin from './assets/modal/payment-credits-coin.webp'
+// The Credits coin in full colour, as the navbar and the item page draw it (Figma shop/credits-coin).
+import creditsMark from '../../assets/credits-coin.svg'
 import styles from './ShopPaymentMethodStep.module.css'
 
 const TEXT = {
@@ -209,7 +210,7 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
             {props.creator ? <div className={styles.creator}>{props.creator}</div> : null}
           </div>
           <div className={styles.assetPrice}>
-            <ShopCredits aria-hidden="true" className={styles.assetPriceIco} />
+            <img src={creditsMark} alt="" aria-hidden="true" className={styles.assetPriceIco} />
             <span title={formatCreditsFull(props.priceCredits)}>
               {formatCredits(props.priceCredits)}
             </span>
@@ -244,7 +245,7 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
                 <span className={styles.label}>{TEXT.credits}</span>
                 <span className={styles.balance}>
                   {TEXT.creditsBalance}
-                  <ShopCredits aria-hidden="true" className={styles.balanceIco} />
+                  <img src={creditsMark} alt="" aria-hidden="true" className={styles.balanceIco} />
                   <span
                     className={styles.balanceValue}
                     title={
@@ -260,7 +261,7 @@ export function ShopPaymentMethodStep(props: ShopPaymentMethodStepProps) {
             </span>
             <span className={styles.priceCol}>
               <span className={styles.price}>
-                <ShopCredits aria-hidden="true" className={styles.priceIco} />
+                <img src={creditsMark} alt="" aria-hidden="true" className={styles.priceIco} />
                 <span data-testid="pay-with-credits-amount" title={formatCreditsFull(creditsLeg)}>
                   {formatCredits(creditsLeg)}
                 </span>

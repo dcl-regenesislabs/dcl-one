@@ -12,6 +12,8 @@ import { FIXTURE_NOW, LEGACY_BID_ROW, MADE_BIDS, MANA, nftRow, OWNED_NAMES, OWNE
 import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
 import { fakeChain, fakeWallet, type FakeRoute } from "@/features/shop/market/testing";
 import { mountShop } from "./market-test-harness";
+import { createBidTrade } from "@/features/shop/market/lib/trades";
+import { reviewAttempt } from "@shop/model/review";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 const MARKET = latestOffChainMarketplace(CHAIN.POLYGON).address;
@@ -112,13 +114,16 @@ describe("My items", () => {
     await waitFor(() => expect(m.shop.requests.some((r) => r.url.searchParams.get("isOnSale") === "true")).toBe(true));
   });
 
-  it("without the Marketplace (a web2 session, or the rollout off), owned items carry no manage actions and no LAND or Bids", async () => {
+  it("LAND and Bids are anyone's sections (a bidder always reaches its own bids); none with the rollout off", async () => {
     const web2 = mountShop({ path: "/shop/my-items?section=land", who: "web2", routes: [nfts(), importable(0)] });
-    const tiles = await screen.findAllByTestId("shop-asset-tile");
-    expect(within(tiles[0]!).queryByRole("link", { name: "Update price" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Lands" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Bids" })).toBeInTheDocument();
+    web2.unmount();
+    const off = mountShop({ path: "/shop/my-items?section=land", who: "web3", marketplace: false, routes: [nfts(), importable(0)] });
+    await screen.findAllByTestId("shop-asset-tile");
     expect(screen.queryByRole("button", { name: "Lands" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Bids" })).toBeNull();
-    web2.unmount();
+    off.unmount();
     mountShop({ path: "/shop/my-items", who: "web3", marketplace: false, routes: [nfts(), importable(0)] });
     expect(within((await screen.findAllByTestId("shop-asset-tile"))[0]!).queryByRole("link", { name: "Transfer" })).toBeNull();
   });
@@ -142,8 +147,11 @@ describe("My items", () => {
   it("Wearables open to their sub-categories, as upstream's My Assets: one narrows the owned list and shows as a chip", async () => {
     const m = mountShop({ path: "/shop/my-items", who: "web3", routes: [nfts(), importable(0)] });
     await screen.findAllByTestId("shop-asset-tile");
-    // The design's shop-filters: an open Items section holds the categories. My Store's way in is the Shop's tab.
-    expect(within(screen.getByTestId("my-items-sidebar")).getByRole("button", { name: "Items" })).toHaveAttribute("aria-expanded", "true");
+    // The design's shop-filters: a section titled My Items, always open, holds the categories. My Store's way in is the
+    // Shop's tab.
+    const sidebar = within(screen.getByTestId("my-items-sidebar"));
+    expect(sidebar.getByText("My Items")).toBeInTheDocument();
+    expect(sidebar.queryByRole("button", { name: /^(My )?Items$/ })).toBeNull();
     expect(within(screen.getByTestId("my-items-sidebar")).queryByRole("link", { name: /my store/i })).toBeNull();
     const last = () => m.shop.requests.filter((r) => r.url.pathname.endsWith("/v1/nfts")).at(-1)!.url.searchParams;
     // A group is its flag, as the catalog's: never a list of categories the server would narrow to the first.
@@ -163,12 +171,18 @@ describe("My items", () => {
     await waitFor(() => expect(last().get("isWearableHead")).toBe("true"));
     fireEvent.click(within(screen.getByTestId("filter-chips").parentElement!).getByRole("button", { name: /Clear all/i }));
     await waitFor(() => expect(last().get("isWearableHead")).toBeNull());
-    // Wearables pressed again while one of its sub-categories narrows the list: every wearable again.
+    // Wearables pressed closes its group, as the Shop's on decentraland.org: the list stays narrowed, and pressed again
+    // it opens with the same row picked.
     fireEvent.click(await screen.findByRole("button", { name: "Upper Body" }));
     await waitFor(() => expect(last().getAll("wearableCategory")).toEqual(["upper_body"]));
-    fireEvent.click(screen.getByRole("button", { name: "Wearables" }));
-    await waitFor(() => expect(last().getAll("wearableCategory")).toEqual([]));
-    expect(last().get("category")).toBe("wearable");
+    const wearables = screen.getByRole("button", { name: "Wearables" });
+    const asked = m.shop.requests.length;
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Upper Body" })).toHaveAttribute("aria-pressed", "true");
+    expect(m.shop.requests.length).toBe(asked);
   });
 
   it("a sub-category stays with its section: a section change from outside the sidebar drops it, and Back does not bring it back", async () => {
@@ -380,10 +394,11 @@ describe("Transfer", () => {
     expect(screen.getByRole("button", { name: "Transfer" })).toBeDisabled();
   });
 
-  it("signed out, the transfer page is not drawn: the visitor goes to the overview, with no read made", async () => {
+  it("signed out, the transfer page asks to sign in, with no form", async () => {
     const m = mountShop({ path: `/shop/token/${BOOK.collection}/105312/transfer`, who: "signedOut", routes: [nfts([owned(BOOK.reseller)])] });
-    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
-    expect(m.shop.requests.some((r) => r.url.pathname === "/v1/nfts")).toBe(false);
+    expect(await screen.findByText("Get Started")).toBeInTheDocument();
+    expect(m.router.state.location.pathname).toBe(`/shop/token/${BOOK.collection}/105312/transfer`);
+    expect(screen.queryByPlaceholderText("0x...")).toBeNull();
   });
 
   it("a wallet moved to another account never signs for the session: the switch is explicit", async () => {
@@ -394,26 +409,134 @@ describe("Transfer", () => {
     expect(screen.queryByPlaceholderText("0x...")).toBeNull();
   });
 
-  it("a web2 session owning the token never reaches the transfer page: transfers are the Marketplace's", async () => {
+  it("a web2 owner transfers a Polygon wearable through the relay, signing with its in-app wallet", async () => {
     const wallet = fakeWallet();
-    const m = mountShop({ path: `/shop/token/${BOOK.collection}/105312/transfer`, who: "web2", wallet, routes: [nfts([owned(wallet.address)])] });
-    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
+    chain();
+    mountShop({ path: `/shop/token/${BOOK.collection}/105312/transfer`, who: "web2", wallet, host: { provider: () => wallet }, routes: [nfts([owned(wallet.address)])] });
+    const input = await screen.findByPlaceholderText("0x...");
+    fireEvent.change(input, { target: { value: BOOK.reseller } });
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Proceed" }));
+    expect(await screen.findByTestId("shop-transfer-done")).toBeInTheDocument();
+    const inner = decodeFunctionData({ abi: COLLECTION_V2_ABI, data: relayed[0]! }).args![1] as Hex;
+    expect(decodeFunctionData({ abi: ERC721_ABI, data: inner }).functionName).toBe("transferFrom");
+  });
+
+  it("a web2 owner of a NAME (on Ethereum, which needs gas) is told it needs a web3 wallet, with no form", async () => {
+    const wallet = fakeWallet();
+    const name = nftRow({ tokenId: "105312", name: "nacho", category: "ens", owner: wallet.address });
+    mountShop({ path: `/shop/token/${BOOK.collection}/105312/transfer`, who: "web2", wallet, host: { provider: () => wallet }, routes: [nfts([name])] });
+    expect(await screen.findByText(/Transferring an item needs a web3 wallet/)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("0x...")).toBeNull();
   });
 });
 
 describe("Place a bid: MANA only", () => {
   const listed = nftRow({ tokenId: "77", itemId: "7", name: "Glow Visor", owner: BOOK.reseller });
 
-  it("bids are a web3 session's: signed out or web2, a token or an item bid goes to the overview", async () => {
+  it("bids are for a web3 session or MANA held: signed out, or web2 with none, a token or an item bid goes to the overview", async () => {
     for (const [who, path] of [
       ["signedOut", `/shop/token/${BOOK.collection}/77/bid`],
       ["signedOut", `/shop/item/${BOOK.collection}/7/bid`],
       ["web2", `/shop/token/${BOOK.collection}/77/bid`],
     ] as const) {
-      const m = mountShop({ path, who, routes: [nfts([listed])] });
+      const m = mountShop({ path, who, manaHeld: false, routes: [nfts([listed])] });
       await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
       m.unmount();
     }
+  });
+
+  it("a web2 account holding MANA places a Polygon bid with its in-app signer: approval relayed, trade signed and posted", async () => {
+    const wallet = fakeWallet();
+    chain();
+    const posted: unknown[] = [];
+    mountShop({
+      path: `/shop/token/${BOOK.collection}/77/bid`,
+      who: "web2",
+      wallet,
+      manaHeld: true,
+      host: { provider: () => wallet },
+      routes: [
+        nfts([listed]),
+        { method: "GET", path: /^\/v1\/bids$/, reply: () => ({ body: { ok: true, data: { results: [], total: 0, page: 0, pages: 0, limit: 1000 } } }) },
+        { method: "POST", path: /^\/v1\/trades$/, reply: ({ body }) => { posted.push(body); return { status: 201, body: { ok: true, data: { ...(body as object), id: "bid-2", contract: MARKET } } }; } },
+      ],
+    });
+    fireEvent.change(await screen.findByPlaceholderText("1000"), { target: { value: "2.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Bid" }));
+    const confirm = await screen.findByTestId("shop-bid-confirm");
+    fireEvent.change(within(confirm).getByRole("textbox", { name: "Confirm the price" }), { target: { value: "2.5" } });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Proceed" }));
+    expect(await screen.findByTestId("shop-bid-done")).toHaveTextContent("2.5 MANA");
+    expect(posted).toHaveLength(1);
+    expect((posted[0] as { signer: string }).signer.toLowerCase()).toBe(wallet.address.toLowerCase());
+  });
+
+  it("a web2 bidder cancels its own Polygon bid with its in-app signer, through the relay only", async () => {
+    const wallet = fakeWallet();
+    chain();
+    const trade = await createBidTrade({ provider: wallet, review: reviewAttempt(), asset: { contractAddress: BOOK.collection, chainId: CHAIN.POLYGON, tokenId: "77" }, priceWei: 3n * 10n ** 18n, expiresAtMs: Date.now() + 86_400_000 });
+    const made = MADE_BIDS.map((b) => ({ ...b, bidder: wallet.address }));
+    mountShop({
+      path: "/shop/my-items?section=bids",
+      who: "web2",
+      wallet,
+      manaHeld: true,
+      host: { provider: () => wallet },
+      routes: [
+        importable(0),
+        { method: "GET", path: /^\/v1\/bids$/, reply: ({ url }) => ({ body: { ok: true, data: { results: url.searchParams.get("bidder") ? made : [], total: 1, page: 0, pages: 1, limit: 1000 } } }) },
+        { method: "GET", path: /^\/v1\/trades\/bid-trade-b3$/, reply: () => ({ body: { ok: true, data: { ...trade, id: "bid-trade-b3", contract: MARKET } } }) },
+      ],
+    });
+    fireEvent.click(await screen.findByRole("tab", { name: "Made" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel bid" });
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(relayed).toHaveLength(1));
+    const outer = decodeFunctionData({ abi: MARKETPLACE_ABI, data: relayed[0]! });
+    expect(outer.functionName).toBe("executeMetaTransaction");
+    expect(decodeFunctionData({ abi: MARKETPLACE_ABI, data: outer.args![1] as Hex }).functionName).toBe("cancelSignature");
+  });
+
+  it("a web2 account sees no Review on a bid it received: reviewing and accepting stay a web3 wallet's", async () => {
+    const received = RECEIVED_BIDS.map((b) => ({ ...b, seller: BOOK.buyer }));
+    mountShop({
+      path: "/shop/my-items?section=bids",
+      who: "web2",
+      manaHeld: true,
+      routes: [importable(0), { method: "GET", path: /^\/v1\/bids$/, reply: ({ url }) => ({ body: { ok: true, data: { results: url.searchParams.get("bidder") ? [] : received, total: received.length, page: 0, pages: 1, limit: 1000 } } }) }],
+    });
+    const rows = await screen.findAllByTestId("shop-bid-row");
+    expect(within(rows[0]!).queryByRole("link", { name: "Review" })).toBeNull();
+  });
+
+  it("an item bid on an item the catalogue doesn't know is refused, never signed on whatever contract the link names", async () => {
+    mountShop({
+      path: `/shop/item/${BOOK.collection}/7/bid`,
+      who: "web2",
+      manaHeld: true,
+      routes: [{ method: "GET", path: /^\/v3\/catalog\/items$/, reply: () => ({ body: { data: [], total: 0 } }) }],
+    });
+    expect(await screen.findByTestId("shop-item-bid-unknown")).toHaveTextContent("isn't in the Shop's catalogue");
+    expect(screen.queryByRole("button", { name: "Bid" })).toBeNull();
+  });
+
+  it("a web2 bidder holding no MANA now still reaches its bids in My items, to cancel them", async () => {
+    const made = MADE_BIDS.map((b) => ({ ...b, bidder: BOOK.buyer }));
+    mountShop({
+      path: "/shop/my-items?section=bids",
+      who: "web2",
+      manaHeld: false,
+      routes: [importable(0), { method: "GET", path: /^\/v1\/bids$/, reply: ({ url }) => ({ body: { ok: true, data: { results: url.searchParams.get("bidder") ? made : [], total: 1, page: 0, pages: 1, limit: 1000 } } }) }],
+    });
+    fireEvent.click(await screen.findByRole("tab", { name: "Made" }));
+    expect(await screen.findByTestId("shop-bid-row")).toBeInTheDocument();
+  });
+
+  it("a web2 account holding no MANA never reaches the bid page", async () => {
+    const m = mountShop({ path: `/shop/token/${BOOK.collection}/77/bid`, who: "web2", manaHeld: false, routes: [nfts([listed])] });
+    await waitFor(() => expect(m.router.state.location.pathname).toBe("/shop/overview"));
   });
 
   it("web3: places a bid (MANA approval relayed, trade signed and posted) with the phases shown", async () => {

@@ -35,8 +35,8 @@ export type CartCheckoutPhase =
 export default function CartCheckoutModal(props: {
   phase: CartCheckoutPhase;
   lines: CheckoutLine[];
-  /** The Credits balance as the head shows it. */
-  balance: string;
+  /** The buyer's Credits, as the head shows them; null when they can't be read. */
+  balance: number | null;
   onClose(): void;
   /** Runs again what did not complete; absent when nothing can run now (the cart's banner says why). */
   onRetry?: () => void;
@@ -58,7 +58,7 @@ export default function CartCheckoutModal(props: {
   const units = props.lines.reduce((n, l) => n + l.quantity, 0);
   return createPortal(
     <DialogShell dialog={dialog} label={TEXT.label} testId="cart-checkout" busy={busy} onClose={close} tall={busy} phase={phase.kind}>
-      <DialogHead title={title} balance={props.balance} busy={busy} onClose={close} testId="cart-checkout" />
+      <DialogHead title={title} balance={{ credits: props.balance }} busy={busy} onClose={close} testId="cart-checkout" />
       {phase.kind === "nofunds" ? (
         <NoFundsBody
           testId="cart-checkout"

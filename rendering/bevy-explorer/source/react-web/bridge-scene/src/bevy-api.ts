@@ -60,9 +60,10 @@ import type {
 export type { FriendData, FriendStatusData, FriendRequestData }
 export type BlockingStatus = BlockingStatusData
 
-// Per-player AvatarModifierArea flags and Pulse absence. For example, hideProfile disables
-// opening the player's passport. A room-only peer appears with pulseAbsent even when both hide
-// flags are false. An entry is present when at least one flag is set.
+// Per-player AvatarModifierArea flags, moderation and Pulse absence. For example, hideProfile
+// disables opening the player's passport, and moderated marks a player blocked either way or
+// banned from the scene. A room-only peer appears with pulseAbsent even when both hide flags are
+// false. An entry is present when at least one flag is set.
 export type { AvatarModifierState }
 
 export type SocialApi = {
@@ -178,9 +179,10 @@ export type BevyApiInterface = {
   /** The settings list now, then again whenever a value or choice changes (a microphone plugged in
    *  or out). Optional: absent on runtimes whose SystemApi predates it. */
   getSettingsStream?: () => Promise<AsyncIterable<Setting[]>>
-  /** Full binding table: [Action, InputIdentifier[]] pairs, e.g. [{System:'Map'}, ['KeyM','Tab']].
+  /** Full binding table: [Action, InputIdentifier[]] pairs, e.g. [{System:'Map'}, ['KeyM','Tab']],
+   *  and the engine's default table in the same shape.
    *  Shapes pinned to crates/common/src/inputs.rs (see protocol.ts wire types). */
-  getInputBindings: () => Promise<{ bindings: Array<[ActionWire, string[]]> }>
+  getInputBindings: () => Promise<{ bindings: Array<[ActionWire, string[]]>; defaults: Array<[ActionWire, string[]]> }>
   /** Whole-table replace; persists engine-side. */
   setInputBindings: (data: { bindings: Array<[ActionWire, string[]]> }) => Promise<void>
   /** Resolves with the next physical input pressed (press-a-key capture). No cancel: a stale

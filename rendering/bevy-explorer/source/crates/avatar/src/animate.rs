@@ -75,17 +75,17 @@ pub struct AvatarAnimPlayer(pub Entity);
 
 // engine-emote urns used every frame by the velocity selector; parsed once
 // (EmoteUrn::new re-validates and re-allocates several times per call)
-static URN_IDLE: std::sync::LazyLock<EmoteUrn> =
+pub(crate) static URN_IDLE: std::sync::LazyLock<EmoteUrn> =
     std::sync::LazyLock::new(|| EmoteUrn::new("idle_male").unwrap());
-static URN_JUMP: std::sync::LazyLock<EmoteUrn> =
+pub(crate) static URN_JUMP: std::sync::LazyLock<EmoteUrn> =
     std::sync::LazyLock::new(|| EmoteUrn::new("jump").unwrap());
-static URN_WALK: std::sync::LazyLock<EmoteUrn> =
+pub(crate) static URN_WALK: std::sync::LazyLock<EmoteUrn> =
     std::sync::LazyLock::new(|| EmoteUrn::new("walk").unwrap());
-static URN_RUN: std::sync::LazyLock<EmoteUrn> =
+pub(crate) static URN_RUN: std::sync::LazyLock<EmoteUrn> =
     std::sync::LazyLock::new(|| EmoteUrn::new("run").unwrap());
-static URN_DOUBLE_JUMP: std::sync::LazyLock<EmoteUrn> =
+pub(crate) static URN_DOUBLE_JUMP: std::sync::LazyLock<EmoteUrn> =
     std::sync::LazyLock::new(|| EmoteUrn::new("double_jump").unwrap());
-static URN_GLIDE: std::sync::LazyLock<EmoteUrn> =
+pub(crate) static URN_GLIDE: std::sync::LazyLock<EmoteUrn> =
     std::sync::LazyLock::new(|| EmoteUrn::new("glide").unwrap());
 
 // per-avatar animate state previously held in per-frame-rebuilt Local HashMaps
@@ -127,6 +127,33 @@ pub const LOWER_BODY_BONES: [&str; 9] = [
 /// bones it animates. Capped short of 1 to keep the weight finite; the remaining locomotion share
 /// is invisible.
 const MASKED_MAX_SHARE: f32 = 0.999;
+
+/// How long the velocity fallback's damped velocity takes to follow the avatar's, seconds.
+pub(crate) const VELOCITY_DAMPING_SECS: f32 = 0.1;
+/// The velocity fallback plays idle up to this damped horizontal speed, m/s.
+const FALLBACK_STILL_SPEED: f32 = 0.1;
+/// The velocity fallback walks up to this damped horizontal speed and runs beyond it, m/s.
+const FALLBACK_WALK_SPEED: f32 = 2.6;
+/// The transition into each clip the velocity fallback picks, seconds.
+pub(crate) const FALLBACK_TRANSITION: f32 = 0.4;
+/// The speeds the walk and run clips show at their own pace, m/s.
+const WALK_CLIP_SPEED: f32 = 1.5;
+const RUN_CLIP_SPEED: f32 = 4.5;
+
+/// The gait the velocity fallback picks on the ground for a damped horizontal speed: idle, walk
+/// or jog (the run clip).
+pub(crate) fn fallback_gait(damped_speed: f32) -> MoveKind {
+    let speed = damped_speed.abs();
+    if speed > FALLBACK_STILL_SPEED {
+        if speed <= FALLBACK_WALK_SPEED {
+            MoveKind::Walk
+        } else {
+            MoveKind::Jog
+        }
+    } else {
+        MoveKind::Idle
+    }
+}
 
 fn masked_weight(share: f32) -> f32 {
     let share = share.min(MASKED_MAX_SHARE);
@@ -870,7 +897,7 @@ pub fn animate(
 
         // calculate/store damped velocity
         let prior_velocity = anim_state.damped_velocity;
-        let ratio = time.delta_secs().clamp(0.0, 0.1) / 0.1;
+        let ratio = time.delta_secs().clamp(0.0, VELOCITY_DAMPING_SECS) / VELOCITY_DAMPING_SECS;
         let damped_velocity = dynamic_state.velocity * ratio + prior_velocity * (1.0 - ratio);
         let damped_velocity_len = damped_velocity.xz().length();
         anim_state.damped_velocity = damped_velocity;
@@ -1103,51 +1130,25 @@ pub fn animate(
             } else {
                 let directional_velocity_len =
                     (damped_velocity * (Vec3::X + Vec3::Z)).dot(gt.forward().as_vec3());
-                if damped_velocity_len.abs() > 0.1 {
-                    if damped_velocity_len.abs() <= 2.6 {
-                        (
-                            ActiveEmote {
-                                playback: EmotePlayback {
-                                    urn: URN_WALK.clone(),
-                                    repeat: true,
-                                    ..Default::default()
-                                },
-                                speed: directional_velocity_len / 1.5,
-                                transition_seconds: 0.4,
-                                ..Default::default()
-                            },
-                            MoveKind::Walk,
-                        )
-                    } else {
-                        (
-                            ActiveEmote {
-                                playback: EmotePlayback {
-                                    urn: URN_RUN.clone(),
-                                    repeat: true,
-                                    ..Default::default()
-                                },
-                                speed: directional_velocity_len / 4.5,
-                                transition_seconds: 0.4,
-                                ..Default::default()
-                            },
-                            MoveKind::Jog,
-                        )
-                    }
-                } else {
-                    (
-                        ActiveEmote {
-                            playback: EmotePlayback {
-                                urn: URN_IDLE.clone(),
-                                repeat: true,
-                                ..Default::default()
-                            },
-                            speed: 1.0,
-                            transition_seconds: 0.4,
+                let gait = fallback_gait(damped_velocity_len);
+                let (urn, speed) = match gait {
+                    MoveKind::Walk => (&*URN_WALK, directional_velocity_len / WALK_CLIP_SPEED),
+                    MoveKind::Jog => (&*URN_RUN, directional_velocity_len / RUN_CLIP_SPEED),
+                    _ => (&*URN_IDLE, 1.0),
+                };
+                (
+                    ActiveEmote {
+                        playback: EmotePlayback {
+                            urn: urn.clone(),
+                            repeat: true,
                             ..Default::default()
                         },
-                        MoveKind::Idle,
-                    )
-                }
+                        speed,
+                        transition_seconds: FALLBACK_TRANSITION,
+                        ..Default::default()
+                    },
+                    gait,
+                )
             };
 
         // play requested emote

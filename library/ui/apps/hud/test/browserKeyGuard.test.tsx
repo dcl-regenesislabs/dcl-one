@@ -289,7 +289,7 @@ describe('the notice after a kept chord', () => {
 
 describe('the bound keys', () => {
   it('bound keys only: a pad or a stick binding has no code', () => {
-    expect(boundKeyCodes({ bindings: [[{ Scene: 'IaJump' }, ['Gamepad North', 'MouseWheel Up', 'Mouse Left']]], layout: null })).toEqual([])
+    expect(boundKeyCodes({ bindings: [[{ Scene: 'IaJump' }, ['Gamepad North', 'MouseWheel Up', 'Mouse Left']]], defaults: [], layout: null })).toEqual([])
   })
 })
 

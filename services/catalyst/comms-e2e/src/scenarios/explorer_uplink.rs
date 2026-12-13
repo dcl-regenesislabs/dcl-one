@@ -121,7 +121,7 @@ static QUEUED_STALL_AT_2000_MS: Scenario = Scenario {
 const DATA_BYTES: usize = 20;
 /// A gap between two data datagrams is a silence only past one and a half beats of the walk and
 /// past this. Movement goes out at most every 100 ms (`movement_pacing`, 10 a second), on the
-/// next frame after: about 133 ms at the headless explorer's frame rate, measured on a plain link.
+/// next frame after: about 117 ms at the headless explorer's 60 frames a second (133 ms measured at 30).
 const SILENCE_FLOOR: Duration = Duration::from_millis(180);
 /// What each walk leg leaves out at its start and its end, where the explorer starts and stops.
 const LEG_TRIM: Duration = Duration::from_millis(500);

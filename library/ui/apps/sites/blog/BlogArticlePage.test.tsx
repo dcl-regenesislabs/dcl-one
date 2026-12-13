@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BlogArticlePage, type BlogArticlePageProps } from './BlogArticlePage'
-import { BlogNotFound, BlogUnavailable } from './BlogNotFound'
+import { BlogNotFound, BlogPreviewRefused, BlogUnavailable } from './BlogNotFound'
 import { article, image } from './fixtures.test-utils'
 
 const categories = [{ slug: 'platform', title: 'Platform' }]
@@ -381,6 +381,70 @@ describe('BlogUnavailable', () => {
 
     it('should not give any detail of why', () => {
       expect(container.textContent).not.toMatch(/https?:|cms/i)
+    })
+  })
+})
+
+describe('BlogArticlePage as a draft preview', () => {
+  describe('when a draft is previewed', () => {
+    beforeEach(() => {
+      render(<BlogArticlePage preview post={article()} categories={categories} />)
+    })
+
+    it('should say it is an unpublished post', () => {
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Preview ModeYou are viewing an unpublished post from Contentful'
+      )
+    })
+
+    it('should still render the post title', () => {
+      expect(screen.getByRole('heading', { level: 1, name: 'A post' })).toBeInTheDocument()
+    })
+
+    it('should offer no share links, as a draft has no public URL', () => {
+      expect(screen.queryByRole('link', { name: /Share on/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('when the post is published', () => {
+    beforeEach(() => {
+      renderArticle()
+    })
+
+    it('should show no preview banner', () => {
+      expect(screen.queryByText('Preview Mode')).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('BlogPreviewRefused', () => {
+  describe('when the preview link is malformed', () => {
+    beforeEach(() => {
+      render(<BlogPreviewRefused reason="invalid-link" />)
+    })
+
+    it('should name the parameters the link needs', () => {
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'This preview link is incomplete' })
+      ).toBeInTheDocument()
+      expect(screen.getByText(/Required: contentful_id, contentful_env, token/)).toBeInTheDocument()
+    })
+  })
+
+  describe('when the preview token is refused', () => {
+    beforeEach(() => {
+      render(<BlogPreviewRefused reason="denied" />)
+    })
+
+    it('should ask to check the preview link', () => {
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'This preview link is not valid' })
+      ).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Back to the Blog' })).toHaveAttribute(
+        'href',
+        '/blog'
+      )
     })
   })
 })

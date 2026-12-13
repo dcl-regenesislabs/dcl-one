@@ -13,8 +13,8 @@ import { menuTheEngineKnows } from './shopRequest'
 
 export function registerBindings(ctx: Ctx): void {
   const pushBindings = async (): Promise<void> => {
-    const { bindings } = await BevyApi.getInputBindings()
-    ctx.send({ kind: 'bindings', bindings })
+    const { bindings, defaults } = await BevyApi.getInputBindings()
+    ctx.send({ kind: 'bindings', bindings, defaults })
   }
 
   ctx.on('getBindings', pushBindings)

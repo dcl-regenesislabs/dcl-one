@@ -5,9 +5,8 @@
 //       decentraland-ui@RarityBadge (small) and AssetImage's rarity wash; @dcl/schemas rarity colours.
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace, decentraland-ui, schemas), Apache-2.0.
 
-import accessibility from "../../../ShopAccessibility.module.css";
 
-import { ShopManaMark, useMediaQuery } from "@dcl/one-ui";
+import { ManaAmount, useMediaQuery } from "@dcl/one-ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
@@ -92,11 +91,7 @@ function Fiat({ wei }: { wei: string }) {
 function Mana({ wei, network = "polygon", fiat = true }: { wei: string; network?: "polygon" | "ethereum"; fiat?: boolean }) {
   return (
     <span className="shop-rk__mana">
-      <span className="shop-rk__mana-amount">
-        <ShopManaMark size={14} network={network} />
-        {manaText(wei)}
-        <span className={accessibility.visuallyHidden}> MANA</span>
-      </span>
+      <ManaAmount className="shop-rk__mana-amount" amount={manaText(wei)} network={network} iconSize={14} />
       {fiat ? <Fiat wei={wei} /> : null}
     </span>
   );

@@ -45,6 +45,7 @@ import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { isPublicResponsePath, pageSid, parseCookies, publicResponseContext, readVerifiedWallet, sessionMiddleware } from "@/core/lib/telemetry/session";
 import { useNotFoundPageView, useRoutePageView } from "@/core/lib/telemetry/page-view";
 import { sitesSegmentPublicConfig } from "@/core/lib/telemetry/public-config.server";
+import { installSigningIntentReporter } from "@/data/lib/auth/signing-intent-report";
 import { readWallet } from "@/data/lib/auth/wallet-cookie";
 import { browserCatalystBase } from "@/data/lib/catalyst/bases";
 import { isCommitteeMember } from "@/data/lib/catalyst/creator-hub/committee-membership.server";
@@ -215,7 +216,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     | undefined;
   const [selectedLocale, setLocale] = useState<SitesLocale>();
   const homeData = useRouteLoaderData("routes/_index") as { locale?: SitesLocale } | undefined;
-  const locale = selectedLocale ?? homeData?.locale ?? data?.locale ?? "en";
+  const downloadSuccess = useRouteLoaderData("routes/download_success") as { locale?: SitesLocale } | undefined;
+  const locale = downloadSuccess?.locale ?? selectedLocale ?? homeData?.locale ?? data?.locale ?? "en";
   const localized = useMatches().some(({ handle }) => (handle as SitesLocaleHandle | undefined)?.sitesLocalized === true);
   const publicEnv = JSON.stringify({
     thirdwebClientId: data?.thirdwebClientId ?? "",
@@ -405,7 +407,12 @@ export default function App() {
     if (import.meta.env.DEV) {
       import("@/features/lib/dev/dev-kit").then((m) => m.installDevKit());
     }
-    return installClientErrorReporter();
+    const stopIntentReports = installSigningIntentReporter();
+    const stopErrorReports = installClientErrorReporter();
+    return () => {
+      stopErrorReports();
+      stopIntentReports();
+    };
   }, []);
   return (
     <QueryClientProvider client={queryClient}>

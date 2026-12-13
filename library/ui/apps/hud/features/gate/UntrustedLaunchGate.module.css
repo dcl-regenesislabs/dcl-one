@@ -69,6 +69,15 @@
   font-size: var(--fs-md);
   color: var(--ink-7);
 }
+/* The option to stop asking: the shared checkbox with its label, and what it means underneath. */
+.remember {
+  text-align: left;
+}
+.rememberNote {
+  margin: 4px 0 0;
+  font-size: var(--fs-md);
+  color: var(--ink-7);
+}
 
 .exit {
   background: var(--error);

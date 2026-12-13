@@ -24,7 +24,7 @@ import { REMOTE_FLAG } from '@shop/discovery/lib/rolloutFlags'
 import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput, validateName } from '@shop/names/name'
 import { Chip, ChevronDown, ChevronLeft, OptionMenu, openPopup, Pager, SearchField, showToast, Tabs, type TabItem } from '@hud/design'
 import { addressSuffix } from '@explorer-core/engine/profileEdit'
-import type { EngineViewportRegion, PreviewFocus, PreviewNametag, PreviewStageFraming, Wearable } from '@explorer-core/engine/protocol'
+import type { EngineViewportRegion, PreviewFocus, PreviewNametag, PreviewStageFraming, PreviewStageTheme, Wearable } from '@explorer-core/engine/protocol'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { splitName } from '@explorer-core/lib/identity'
 import { subscribeHudScale } from '@explorer-core/lib/hudScale'
@@ -51,13 +51,15 @@ import { ObservedNamePurchases, nameFallbackStatus, purchaseQueries, useBuyCredi
 import { categoryGlyph, CreatorName, LandCard, SelectedItemPanel, ShopCard } from './ShopItems'
 import { isSaved, useFavoriteIds, useFavoritePage, useToggleFavorite } from './favoritesQuery'
 import { DEFAULT_LANDS_FILTERS, LANDS_KEY, landPageCount, useLands, type LandsFilters, type ShopLand } from './landsQuery'
-import { hiddenBy } from '@explorer-core/engine/avatarHides'
+import { wornTryingOn } from './tryOn'
 import { InWorldSearch } from './InWorldSearch'
 import { listingKey, priceTerms, sameListing, samePrice } from './listingKey'
 import { suggestedItemWithSale } from './searchSuggestions'
 import { ClosedWidth, useCardColumns, useClosedWidth, type CardColumns } from './cardColumns'
-import { Button, CampaignBanner, EmptyState, GeneralFavorites, GeneralMapPin, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner } from '@dcl/one-ui'
+import { Button, CampaignBanner, EmptyState, GeneralFavorites, GeneralMapPin, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner, Switch } from '@dcl/one-ui'
 import { CreditsPill, EmoteControls, LandFilterMenu, ManaPill, NameFilterMenu, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopConfirm, ShopFilters, ShopHome, ShopItemPanel, ShopNameCard, ShopNames, ShopNameTile, pressedWith, type PressedWith, type ShopConfirmChoice, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
+import { HolidayLights } from './holiday/HolidayLights'
+import { Snowfall } from './holiday/Snowfall'
 import styles from './InWorldShop.module.css'
 import { inShell } from '@explorer-core/lib/shell'
 import { trackCreditsFallback, trackShop } from '@explorer-core/features/shop/commerceAnalytics'
@@ -83,8 +85,8 @@ const NAME_TYPED_MAX = NAME_MAX_LENGTH + 1
 const SEARCH_DEBOUNCE_MS = 350
 /** The design's scroll thumb: 203px, whatever the page's length. */
 const THUMB_LENGTH = 203
-/** The stage image (assets/stage.jpg) is the design's 1920×1080 frame, its top 70px under the top bar. */
-const STAGE = { width: 1920, height: 1080, top: 70 }
+/** The stage image (assets/stage.jpg) is the design's 1920×1080 frame, its foot on the canvas's foot. */
+const STAGE = { width: 1920, height: 1080 }
 /** What Names' nametag reads while no NAME is typed, in the design's silver (DCL/Silver, #a09ba8). The engine draws
  *  the tag, so the colour goes to it as numbers, which a CSS token can't reach. */
 export const NAMETAG_PLACEHOLDER = 'YourName'
@@ -106,7 +108,7 @@ export interface InWorldShopProps {
   focus: (focus: PreviewFocus) => void
   /** Where the page draws its stage image, for the engine to draw the same behind the avatar, and how the page
    *  draws the avatar; null restores the Backpack's backdrop. */
-  stage: (rect: Rect | null, framing?: PreviewStageFraming) => void
+  stage: (rect: Rect | null, framing?: PreviewStageFraming, theme?: PreviewStageTheme) => void
   /** The nametag the engine draws over the preview avatar; null takes it away. */
   nametag: (nametag: PreviewNametag | null) => void
   /** Plays an emote on the preview avatar (again on every call); null stops it. */
@@ -232,8 +234,9 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
       setPage(0)
     }
   }
-  // An item another HUD surface asked for (the passport's SHOP) opens the Shop on its home, as a scene's request does,
-  // with the item's panel beside it once the item is read (below). Taken while rendering, as the request is.
+  // An item another HUD surface asked for (a passport card) opens the Shop on its catalogue, Wearables or Emotes as
+  // the item is one, with the item's panel beside it once the item is read (below). Taken while rendering, as the
+  // request is.
   const itemAsk = shop.item ?? null
   const [itemTaken, setItemTaken] = useState<typeof itemAsk>(null)
   // the urn of the item asked for, until its panel opens (or the catalogue turns out not to list it)
@@ -241,16 +244,19 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   if (itemAsk !== itemTaken) {
     setItemTaken(itemAsk)
     if (itemAsk != null) {
-      setSection('all')
-      setFilters((current) => ({ ...defaultFilters('wearable'), search: current.search }))
+      setSection(itemAsk.kind === 'emote' ? 'emotes' : 'wearables')
+      setFilters((current) => ({ ...defaultFilters(itemAsk.kind), search: current.search }))
       setPage(0)
       setAskedUrn(itemAsk.urn)
     }
   }
-  // Read while the Shop is open, so the catalogue's campaign chip can name it too.
+  // Read while the Shop is open, so the catalogue's campaign toggle can name it too.
   const campaignRead = useActiveCampaign(shop.open)
   const campaign = campaignRead.data ?? null
   const campaignId = campaign?.id ?? null
+  // The holiday campaign's decorations (lights under the bar, snow and a night stage), only while the catalogue shows
+  // the campaign's collections: the rest of the Shop stays as it is.
+  const holidays = campaign?.theme === 'holidays' && filters.contracts.length > 0
   const campaignScope = campaign != null ? [...campaignContracts(campaign)].sort() : []
   // A scope is the running campaign's collections as they were when it was opened: once the Shop reads others (another
   // campaign, an operator's edit, or none after it ended) the catalogue leaves it. Kept until the campaign is read, so a
@@ -646,6 +652,13 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     framingRef.current = framing
     pushStage.current?.()
   }, [framing])
+  // The holiday theme's night stage goes behind the avatar too, so its window shows the page's own stage.
+  const stageTheme: PreviewStageTheme | undefined = holidays ? 'holidays' : undefined
+  const stageThemeRef = useRef(stageTheme)
+  useLayoutEffect(() => {
+    stageThemeRef.current = stageTheme
+    pushStage.current?.()
+  }, [stageTheme])
   // LAND has no avatar to dress (the design's Lands frame): there the engine draws none, the backdrop has no hole for it and
   // the grid takes the page's width.
   const avatarShown = section !== 'lands'
@@ -656,14 +669,15 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   }, [avatarShown])
 
   // The engine draws the stage image behind the avatar where the page draws it, so the avatar's window
-  // shows no seam: the backdrop's top-left, the image 70px above it, at the reference canvas's scale.
+  // shows no seam: on the backdrop's foot at its left edge (70px above its top at 16:9), at the reference
+  // canvas's scale.
   useLayoutEffect(() => {
     const el = backdrop.current
     if (!shop.open || noEngine || el == null) return
     const push = (): void => {
       const r = el.getBoundingClientRect()
       const scale = el.offsetHeight > 0 ? r.height / el.offsetHeight : 1
-      stage({ x: r.left, y: r.top - STAGE.top * scale, width: STAGE.width * scale, height: STAGE.height * scale }, framingRef.current)
+      stage({ x: r.left, y: r.bottom - STAGE.height * scale, width: STAGE.width * scale, height: STAGE.height * scale }, framingRef.current, stageThemeRef.current)
     }
     push()
     pushStage.current = push
@@ -713,8 +727,8 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   selectedNow.current = selected
 
   // The item asked for opens its panel once read, tried on as a pick is: an emote at once, a wearable once the look it
-  // dresses is known. One the catalogue does not list, or a read that failed, leaves the Shop on its home. The pick
-  // (select, below) is the open Shop's own, so the effect reads the latest one through a ref.
+  // dresses is known. One the catalogue does not list, or a read that failed, leaves the Shop on its catalogue. The
+  // pick (select, below) is the open Shop's own, so the effect reads the latest one through a ref.
   const selectLatest = useRef<((item: CatalogItem) => void) | null>(null)
   const askedItem = asked.data
   const askedFailed = asked.isError
@@ -750,20 +764,9 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     previewTicket.current++
     setTryingOn(listingKey(item))
     previewing.current = true
-    // Off with what it replaces, and with what would hide it (a skin, a one-piece that hides the legs): kept on, the
-    // tried item would be worn but not seen, its card saying TAKE OFF over an avatar that doesn't show it. "Would hide"
-    // as the engine draws it (hiddenBy): a category the Backpack forces to show is never hidden, so its hider stays on.
-    const category = item.wearableCategory
-    let look = equipped.filter((w) => w.category !== category)
-    if (category != null) {
-      const forced = [...forceRender]
-      // Each pass takes one hider off (it is worn, so the look shrinks), until nothing left hides the category.
-      for (let hider = hiddenBy(look, forced).get(category); hider != null; hider = hiddenBy(look, forced).get(category)) {
-        const off = hider
-        look = look.filter((w) => w.category !== off)
-      }
-    }
-    preview([...look.map((w) => w.urn), urn])
+    // Off with what it replaces and with what would hide it (./tryOn): kept on, the tried item's card would say TAKE OFF
+    // over an avatar that doesn't show it.
+    preview(wornTryingOn(equipped, forceRender, item.wearableCategory, urn))
   }
   const takeOff = (): void => {
     setTryingOn(null)
@@ -1213,13 +1216,31 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
       </MainMenuShell>
     )
   return shell(
-      <div className={modal ? `${styles.page} ${styles.inModal}` : styles.page}>
+      <div className={modal ? `${styles.page} ${styles.inModal}` : styles.page} data-theme={holidays ? 'holidays' : undefined}>
         <div ref={backdrop} className={`${styles.backdrop} ${avatarShown ? '' : styles.landBackdrop} ${noEngine || !avatarShown || (modal && !previewReady) ? '' : styles.cutout}`.trim()} aria-hidden="true" />
+        {holidays && (
+          <div className={styles.snow}>
+            <Snowfall depth="back" area="parent" />
+          </div>
+        )}
         {modal && <div ref={engineClip} className={styles.engineClip} aria-hidden="true" />}
         <header className={styles.head}>
           <h1 className={styles.title}>Shop</h1>
           <Tabs variant="shop" items={marketplaceFlag ? SECTIONS : SECTIONS_WITHOUT_LANDS} value={section} onChange={pickSection} aria-label="Shop sections" />
           <div className={styles.tools}>
+            {/* A running campaign's scope, first of the tools: Wearables and Emotes show only its collections while
+                it is on, and keep it between them. A NAME or a LAND is in no campaign. */}
+            {isCatalogue(section) && campaignScope.length > 0 && (
+              <Switch
+                appearance="hud"
+                className={`${styles.campaignToggle} ${campaign?.theme === 'holidays' ? styles.campaignToggleHolidays : ''}`.trim()}
+                label={campaignName || 'Campaign'}
+                // Read as what it does, a scope over the whole Shop, the campaign's name kept as its visible label.
+                aria-label={`Show only ${campaignName || 'Campaign'}`}
+                checked={filters.contracts.length > 0}
+                onCheckedChange={(on) => patch({ contracts: on ? campaignScope : [] })}
+              />
+            )}
             {/* Filters and Sort are the catalogue's: its rarities, prices and orders mean nothing to a NAME or a LAND. */}
             {isCatalogue(section) && (
             <>
@@ -1351,6 +1372,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
               )}
             </div>
           </div>
+          {holidays && <HolidayLights />}
         </header>
         {/* Mounted while the page is, so a screen reader announces the toast as it lands in it. */}
         <div className={styles.toast} role="status" aria-live="polite">
@@ -1443,7 +1465,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                 onRetry={nameCheck.retry}
               />
             ) : section === 'all' ? (
-              <div className={`${styles.body} ${styles.homeBody} ${selected != null ? styles.withPanel : ''}`.trim()}>
+              <div className={`${styles.body} ${selected != null ? styles.withPanel : ''}`.trim()}>
                 <div className={styles.scrollWrap}>
                 <div ref={homeScroller} className={styles.scroller}>
                   <ShopHome
@@ -1580,17 +1602,6 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
             ) : (
             <>
             <div className={styles.chips}>
-              {/* First, so a long row of categories never hides the scope the catalogue is in; not one of them. */}
-              {filters.contracts.length > 0 && (
-                <Chip
-                  variant="dark"
-                  selected
-                  clearOnly
-                  label={campaignName || 'Campaign'}
-                  clearLabel={`Show the whole Shop, not only ${campaignName || 'the campaign'}`}
-                  onClear={() => patch({ contracts: [] })}
-                />
-              )}
               <div className={styles.categories} role="group" aria-label="Categories">
                 {categories.map((c) => (
                   <Chip
@@ -1657,6 +1668,11 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
             )}
           </section>
         </div>
+        {holidays && (
+          <div className={`${styles.snow} ${styles.snowFront}`}>
+            <Snowfall depth="front" area="parent" />
+          </div>
+        )}
       </div>
   )
 }

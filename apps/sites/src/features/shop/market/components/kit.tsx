@@ -3,18 +3,18 @@
 // exact MANA amounts, the outage explanation for a route whose index has not caught up, the wrong-network
 // notice (switching only on the owner's click), and the progress of a wallet write.
 
-import accessibility from "../../ShopAccessibility.module.css";
 import type { ReviewToken } from "@shop/model/review";
 import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
-import { Button, EmptyState, ShopManaMark, Spinner } from "@dcl/one-ui";
+import { Button, EmptyState, ManaAmount as SharedManaAmount, Spinner } from "@dcl/one-ui";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { chainLabel, isPolygon } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
+import { marketplaceSession } from "@shop/market/access-rule";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { dataUnavailable } from "@shop/market/lib/api";
 import { declined, isTxPending, isTxReverted } from "../lib/tx";
@@ -30,10 +30,17 @@ export function EnsureQueryClient({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={fallbackClient}>{children}</QueryClientProvider>;
 }
 
-/** The connected web3 wallet's provider; null for a web2 session (it has no wallet to sign with). */
-export function useShopProvider(): Eip1193Provider | null {
+/**
+ * The provider a write signs with: the connected web3 wallet's. With `managed`, a web2 account's in-app signer too: it
+ * signs typed data only, so only a write that never sends a transaction of its own may take it (a relayed Polygon
+ * meta-transaction, an off-chain trade).
+ */
+export function useShopProvider({ managed = false }: { managed?: boolean } = {}): Eip1193Provider | null {
   const wallet = useShopWallet();
-  return useMemo(() => (wallet.session.kind === "web3" ? (wallet.host?.provider?.() ?? null) : null), [wallet.session.kind, wallet.host]);
+  // As the Marketplace decides (marketplaceSession): a web3 kind the host only guessed signs as web2 would.
+  const kind = marketplaceSession(wallet.session, wallet.host?.web3Usable !== false).kind;
+  const signs = kind === "web3" || (managed && kind === "web2");
+  return useMemo(() => (signs ? (wallet.host?.provider?.() ?? null) : null), [signs, wallet.host]);
 }
 
 export function ShopPage({ title, actions, children, className }: { title: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
@@ -87,16 +94,16 @@ export function WalletRequired({ what }: { what: string }) {
  * a web2 session is told to connect a wallet, and a wallet moved to another account is an explicit
  * switch (sign in again as it, or move the wallet back), never a silent signature for someone else.
  */
-export function WalletGate({ what, children }: { what: string; children: ReactNode }) {
-  const block = useWalletBlock(what);
+export function WalletGate({ what, managed = false, children }: { what: string; managed?: boolean; children: ReactNode }) {
+  const block = useWalletBlock(what, { managed });
   return <>{block ?? children}</>;
 }
 
 /** What stands in for a write's form when it cannot sign for the signed-in account; null when it can. */
-export function useWalletBlock(what: string): ReactNode | null {
+export function useWalletBlock(what: string, { managed = false }: { managed?: boolean } = {}): ReactNode | null {
   const wallet = useShopWallet();
-  const provider = useShopProvider();
-  if (wallet.session.kind !== "web3" || !provider) return <WalletRequired what={what} />;
+  const provider = useShopProvider({ managed });
+  if (!provider) return <WalletRequired what={what} />;
   if (wallet.accountMismatch && wallet.walletAccount && wallet.account)
     return (
       <div className="mk-note mk-note--warning" role="alert" data-testid="shop-account-mismatch">
@@ -116,11 +123,12 @@ export function useWalletBlock(what: string): ReactNode | null {
 
 export function ManaAmount({ wei, network = "polygon", className, decimals }: { wei: bigint; network?: "polygon" | "ethereum"; className?: string; decimals?: number }) {
   return (
-    <span className={`mk-mana${className ? ` ${className}` : ""}`}>
-      <ShopManaMark size={14} network={network} />
-      <span>{formatMana(wei as ManaWei, { group: true, decimals })}</span>
-      <span className={accessibility.visuallyHidden}> MANA</span>
-    </span>
+    <SharedManaAmount
+      className={`mk-mana${className ? ` ${className}` : ""}`}
+      amount={formatMana(wei as ManaWei, { group: true, decimals })}
+      network={network}
+      iconSize={14}
+    />
   );
 }
 

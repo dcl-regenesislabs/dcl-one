@@ -88,6 +88,19 @@ describe('Dropdown', () => {
       expect(combobox()).toHaveTextContent('Name')
     })
 
+    it('takes an id for a label element outside it, which presses the control and leaves its name alone', async () => {
+      render(
+        <>
+          <label htmlFor="sort">Order</label>
+          <Dropdown label="Sort by" labelHidden controlId="sort" options={SORTS} value="name" onChange={() => {}} />
+        </>
+      )
+      const control = screen.getByRole('combobox', { name: 'Sort by' })
+      expect(control).toHaveAttribute('id', 'sort')
+      await userEvent.click(screen.getByText('Order'))
+      expect(control).toHaveAttribute('aria-expanded', 'true')
+    })
+
     it('renders on the server without a browser', () => {
       const html = renderToString(<Dropdown label="Sort by" options={SORTS} value="name" onChange={() => {}} />)
       expect(html).toContain('role="combobox"')
@@ -458,6 +471,23 @@ describe('Dropdown', () => {
       await user.keyboard('{ArrowDown}{Enter}')
       expect(onChange).toHaveBeenCalledWith('cheapest')
       expect(screen.queryByRole('listbox')).toBeNull()
+    })
+  })
+
+  describe('when semi-transparent', () => {
+    it('draws its own field and chevron over the dark list, with the same listbox and keyboard', async () => {
+      const user = userEvent.setup()
+      const onChange = vi.fn()
+      const { container } = render(
+        <Dropdown variant="semiTransparent" label="Sort listings" labelHidden options={SORTS} value="newest" onChange={onChange} />
+      )
+      expect(container.firstElementChild).toHaveAttribute('data-variant', 'semiTransparent')
+      // Figma's 16px chevron, not the dark variant's caret.
+      expect(combobox('Sort listings').querySelector('svg[viewBox="0 0 16 16"]')).not.toBeNull()
+      await user.click(combobox('Sort listings'))
+      expect(screen.getByRole('option', { name: 'Newest' })).toHaveAttribute('aria-selected', 'true')
+      await user.keyboard('{ArrowDown}{Enter}')
+      expect(onChange).toHaveBeenCalledWith('cheapest')
     })
   })
 

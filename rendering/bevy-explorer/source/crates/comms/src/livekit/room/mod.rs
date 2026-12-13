@@ -1,6 +1,6 @@
 mod control;
 pub(super) mod diagnostics;
-pub(super) mod plugin;
+pub(crate) mod plugin;
 
 pub use plugin::ServerRoomTerminal;
 

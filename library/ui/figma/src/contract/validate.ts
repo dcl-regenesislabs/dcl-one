@@ -4,7 +4,7 @@ import path from 'node:path'
 import semver from 'semver'
 import { diagnostic, type Diagnostic, type ReasonOf } from './diagnostics.js'
 import type { FigmaSet } from './figma-index.js'
-import type { LibraryInfo } from './library.js'
+import { relativeToLibrary, type LibraryInfo } from './library.js'
 import { FIGMA_FILE_PLACEHOLDER, SUPPORTED_CONTRACT, type ParsedMapping } from './mapping-file.js'
 
 type ValidationContext = {
@@ -29,7 +29,7 @@ async function validateAgainstLibrary(
   { library, libraryRange }: ValidationContext
 ): Promise<Diagnostic[]> {
   const found: Diagnostic[] = [...mapping.issues]
-  const rel = path.relative(library.rootDir, mapping.file)
+  const rel = relativeToLibrary(library.rootDir, mapping.file)
 
   if (mapping.header.contract !== String(SUPPORTED_CONTRACT)) {
     found.push(

@@ -242,6 +242,90 @@ describe('when the snow runs', () => {
   })
 })
 
+/** A box laid out at `width` × `height` (jsdom lays out nothing), told of its resizes by a ResizeObserver it can trigger. */
+function sizedBox(width: number, height: number) {
+  const size = { width, height }
+  const box = document.createElement('div')
+  Object.defineProperty(box, 'clientWidth', { configurable: true, get: () => size.width })
+  Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => size.height })
+  document.body.append(box)
+  const observers: { cb: () => void; targets: Element[]; disconnected: boolean }[] = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      entry: { cb: () => void; targets: Element[]; disconnected: boolean }
+      constructor(cb: () => void) {
+        this.entry = { cb, targets: [], disconnected: false }
+        observers.push(this.entry)
+      }
+      observe(target: Element) {
+        this.entry.targets.push(target)
+      }
+      disconnect() {
+        this.entry.disconnected = true
+      }
+    }
+  )
+  return {
+    box,
+    observers,
+    resize: (w: number, h: number) => {
+      size.width = w
+      size.height = h
+      act(() => observers.filter((o) => !o.disconnected && o.targets.includes(box)).forEach((o) => o.cb()))
+    }
+  }
+}
+
+describe('when the snow keeps to its parent', () => {
+  it('should size its sheet to the layout box of its parent, whatever the window, and mark the canvas', () => {
+    motion(false)
+    drawable()
+    vi.stubGlobal('devicePixelRatio', 1)
+    vi.stubGlobal('innerWidth', 1280)
+    vi.stubGlobal('innerHeight', 720)
+    const { box } = sizedBox(1740, 1000)
+    render(<Snowfall depth="back" area="parent" />, { container: box })
+    const canvas = screen.getByTestId<HTMLCanvasElement>('snowfall-back')
+    expect([canvas.width, canvas.height]).toEqual([1740, 1000])
+    expect([canvas.style.width, canvas.style.height]).toEqual(['1740px', '1000px'])
+    expect(canvas).toHaveAttribute('data-area', 'parent')
+  })
+
+  it('should draw a parent drawn scaled at the pixels the screen shows of it, within each layer cap', () => {
+    motion(false)
+    drawable()
+    vi.stubGlobal('devicePixelRatio', 1)
+    const { box } = sizedBox(1740, 1000)
+    box.getBoundingClientRect = () => ({ width: 3480, height: 2000 }) as DOMRect
+    render(
+      <>
+        <Snowfall depth="back" area="parent" />
+        <Snowfall depth="front" area="parent" />
+      </>,
+      { container: box }
+    )
+    const back = screen.getByTestId<HTMLCanvasElement>('snowfall-back')
+    const front = screen.getByTestId<HTMLCanvasElement>('snowfall-front')
+    expect([back.width, back.height]).toEqual([2610, 1500])
+    expect([back.style.width, back.style.height]).toEqual(['1740px', '1000px'])
+    expect([front.width, front.height]).toEqual([1740, 1000])
+  })
+
+  it('should follow a resize of the parent and let go of it when it unmounts', () => {
+    motion(false)
+    drawable()
+    vi.stubGlobal('devicePixelRatio', 1)
+    const { box, observers, resize } = sizedBox(1740, 1000)
+    const { unmount } = render(<Snowfall depth="front" area="parent" />, { container: box })
+    const canvas = screen.getByTestId<HTMLCanvasElement>('snowfall-front')
+    resize(1160, 667)
+    expect([canvas.width, canvas.height]).toEqual([1160, 667])
+    unmount()
+    expect(observers.every((o) => o.disconnected)).toBe(true)
+  })
+})
+
 describe('when the Snowfall is rendered on the server and hydrated', () => {
   async function hydrate(reduceOnClient: boolean) {
     // The server has no window: it never knows the reader's preference.

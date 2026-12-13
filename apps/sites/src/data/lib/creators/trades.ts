@@ -10,7 +10,7 @@ import {
   type TradeCreation
 } from '@dcl/schemas'
 import { ContractName, getContract, getMarketplaceName } from './chain/contracts'
-import { numberToHex, zeroAddress } from 'viem'
+import { numberToHex, recoverTypedDataAddress, zeroAddress, type Hex } from 'viem'
 import { toBytes32 } from './bytes32'
 import { MARKET_PREFIX, catalystUrl } from '../catalyst/bases'
 import { config } from './config'
@@ -171,6 +171,31 @@ export function getTradeContract(trade: Pick<Trade, 'contract' | 'chainId'>) {
     throw new UnknownTradeContractError(`Trade contract ${trade.contract} does not match ${name} on this chain`)
   }
   return contract
+}
+
+/**
+ * Whether `account` provably signed `trade`: its signature recovers to `account` over the typed data the trade's own
+ * marketplace signs. What a stored order says about itself (its `signer`, its terms) is the server's word until then.
+ */
+export async function isTradeSignedBy(trade: Trade, account: string): Promise<boolean> {
+  try {
+    const contract = getTradeContract(trade)
+    const recovered = await recoverTypedDataAddress({
+      domain: {
+        name: contract.name,
+        version: contract.version,
+        salt: numberToHex(Number(trade.chainId), { size: 32 }),
+        verifyingContract: contract.address
+      },
+      types: OFFCHAIN_MARKETPLACE_TYPES,
+      primaryType: 'Trade',
+      message: toTradeTypedValues(trade),
+      signature: trade.signature as Hex
+    } as Parameters<typeof recoverTypedDataAddress>[0])
+    return recovered.toLowerCase() === account.toLowerCase()
+  } catch {
+    return false
+  }
 }
 
 /** A stored trade in the struct the marketplace contract takes for `cancelSignature` / `accept`. */

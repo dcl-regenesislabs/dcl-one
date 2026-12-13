@@ -20,6 +20,29 @@ const CDN_LIBS = [
   }
 ]
 
+/** The engine's wasm under the host's engine dir, as deploy/web/engine/engine.js names it in
+ *  initEngine: change both together (react-web's enginePreload test compares them). */
+export const ENGINE_WASM_PATH = 'pkg/webgpu_build_bg.wasm'
+
+let preloaded = false
+/** Starts the engine wasm's download without booting anything, for a page that holds the boot on a
+ *  question to the user (App.tsx's launch gate). No query param moves the address, and the bytes
+ *  are only fetched: nothing of the engine runs. The host's launch options are built to reach the
+ *  engine dir and discarded, never handed to the page. initEngine's own fetch of the same address
+ *  then takes this response instead of starting over. */
+export function preloadEngine(): void {
+  // as injectEngine: a host page that set the boot config itself loads the engine itself
+  if (preloaded || window.__bevyBootConfig != null) return
+  preloaded = true
+  const link = document.createElement('link')
+  link.rel = 'preload'
+  link.setAttribute('as', 'fetch')
+  // a fetch() only takes a preload made in its own mode: cors, with no credentials across origins
+  link.crossOrigin = 'anonymous'
+  link.href = `${engineLaunch(new URLSearchParams(location.search)).engineDir}/${ENGINE_WASM_PATH}`
+  document.head.appendChild(link)
+}
+
 let injected = false
 function injectEngine(): void {
   // Seed window.__bridgeSession BEFORE the engine boots: engine.js forwards it to the scene

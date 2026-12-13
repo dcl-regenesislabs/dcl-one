@@ -1,3 +1,4 @@
+import type { SitesLocaleHandle } from "@dcl/one-ui";
 import SitesLayout from "@/features/components/chrome/SitesLayout";
 import { useEffect, useRef } from "react";
 
@@ -10,6 +11,8 @@ import { HelpView } from "@/features/help/HelpView";
 import { publicBase } from "../lib/social-meta";
 import { staticPageMeta } from "../lib/static-page-meta";
 import type { Route } from "./+types/help";
+
+export const handle = { sitesLocalized: true } satisfies SitesLocaleHandle;
 
 const STORY: StoryId = "landings/help";
 const FALLBACK: PageDefaults = { variant: "config_driven" };

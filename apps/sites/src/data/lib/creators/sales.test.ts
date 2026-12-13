@@ -3,9 +3,19 @@ import './test/setup'
 import { describe, expect, it, vi } from 'vitest'
 import { Network, TradeAssetType, TradeType, type Trade } from '@dcl/schemas'
 import { ContractName, getContract } from './chain/contracts'
-import { zeroAddress } from 'viem'
+import { numberToHex, zeroAddress } from 'viem'
 import { TEST_SIGNER, signTypedDataWithTestKey, toTransaction } from './test/chain'
-import { TradeConflictError, TradeNotFoundError, tradeSigner } from './trades'
+import { managedShopProvider } from '../auth/shop-wallet'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
+import type { ListingIntent } from '@shop/market/lib/signingIntent'
+import { signTypedData } from './auth'
+import {
+  OFFCHAIN_MARKETPLACE_TYPES,
+  TradeConflictError,
+  TradeNotFoundError,
+  toTradeTypedValues,
+  tradeSigner
+} from './trades'
 import type { Collection } from './collections'
 import { ItemType, type Item } from './items'
 import { WrongAccountError, WrongChainError } from './walletErrors'
@@ -16,6 +26,7 @@ import {
   buildEnableSalesCall,
   buildItemOrder,
   getListingTerms,
+  listingIntent,
   removeListing,
   removeStoreListing,
   updatePrice,
@@ -528,6 +539,21 @@ describe('a stale listing id', () => {
   })
 })
 
+// The stored order as the creator signed it (with the test key): re-pricing reads its terms only from an order
+// provably theirs.
+const SIGNER = TEST_SIGNER.toLowerCase()
+async function signedByCreator(trade: Trade): Promise<Trade> {
+  const contract = getContract(ContractName.OffChainMarketplaceV2, CHAIN_ID)
+  const unsigned = { ...trade, signer: SIGNER }
+  const signature = await signTypedDataWithTestKey(
+    { name: contract.name, version: contract.version, salt: numberToHex(CHAIN_ID, { size: 32 }), verifyingContract: contract.address },
+    OFFCHAIN_MARKETPLACE_TYPES,
+    'Trade',
+    toTradeTypedValues(unsigned)
+  )
+  return { ...unsigned, signature }
+}
+
 describe('updating the price', () => {
   it('keeps the beneficiary and expiration of the old order, paying the signer for a giveaway', () => {
     expect(getListingTerms(storedTrade, ADDRESS)).toEqual({ beneficiary: BENEFICIARY, expiresAt: NO_EXPIRATION })
@@ -537,7 +563,9 @@ describe('updating the price', () => {
 
   it('cancels the old order, then signs and stores a new one at the new price with the same terms', async () => {
     const deps = {
-      fetchTrade: vi.fn().mockResolvedValue(storedTrade),
+      // An email account's in-app wallet: the old order must be provably the account's own.
+      signsWithoutAsking: true,
+      fetchTrade: vi.fn().mockResolvedValue(await signedByCreator(storedTrade)),
       fetchItemTradeId: vi.fn().mockResolvedValue(null),
       sendTransaction: vi.fn().mockResolvedValue('0xhash'),
       waitForTransaction: vi.fn().mockResolvedValue(true),
@@ -549,7 +577,7 @@ describe('updating the price', () => {
     }
     const listing = await updatePrice(
       {
-        address: ADDRESS,
+        address: SIGNER,
         chainId: CHAIN_ID,
         collection,
         item,
@@ -564,6 +592,17 @@ describe('updating the price', () => {
     const signed = deps.signTrade.mock.calls[0][0]
     expect(signed.received[0]).toMatchObject({ amount: creditsToUsdWei(80), beneficiary: BENEFICIARY })
     expect(signed.checks.expiration).toBe(NO_EXPIRATION)
+    // The signer is told what the creator confirmed: the new price, the old order's own payee and expiry.
+    expect(deps.signTrade.mock.calls[0][1]).toEqual({
+      kind: 'listing',
+      account: SIGNER,
+      chainId: CHAIN_ID,
+      asset: { kind: 'item', contract: CONTRACT, itemId: 3n },
+      price: { kind: 'usdPegged', wei: BigInt(creditsToUsdWei(80)) },
+      beneficiary: BENEFICIARY,
+      uses: signed.checks.uses,
+      expiresAtMs: NO_EXPIRATION
+    })
     expect(listing).toEqual({
       itemId: '3',
       tradeId: 'trade-2',
@@ -575,7 +614,9 @@ describe('updating the price', () => {
 
   it('can switch the listing to MANA, keeping the same terms', async () => {
     const deps = {
-      fetchTrade: vi.fn().mockResolvedValue(storedTrade),
+      // An email account's in-app wallet: the old order must be provably the account's own.
+      signsWithoutAsking: true,
+      fetchTrade: vi.fn().mockResolvedValue(await signedByCreator(storedTrade)),
       fetchItemTradeId: vi.fn().mockResolvedValue(null),
       sendTransaction: vi.fn().mockResolvedValue('0xhash'),
       waitForTransaction: vi.fn().mockResolvedValue(true),
@@ -585,7 +626,7 @@ describe('updating the price', () => {
     }
     const listing = await updatePrice(
       {
-        address: ADDRESS,
+        address: SIGNER,
         chainId: CHAIN_ID,
         collection,
         item,
@@ -608,8 +649,65 @@ describe('updating the price', () => {
     })
   })
 
+  it('refuses an old order the account cannot be shown to have signed, before cancelling it', async () => {
+    const deps = {
+      // An email account's in-app wallet: the old order must be provably the account's own.
+      signsWithoutAsking: true,
+      fetchTrade: vi.fn().mockResolvedValue(storedTrade),
+      fetchItemTradeId: vi.fn(),
+      sendTransaction: vi.fn(),
+      waitForTransaction: vi.fn(),
+      fetchSignatureIndexes: vi.fn(),
+      signTrade: vi.fn(),
+      createTrade: vi.fn()
+    }
+    const run = (address: string, trade: Trade) =>
+      updatePrice(
+        { address, chainId: CHAIN_ID, collection, item, tradeId: 'trade-1', price: { kind: 'credits', credits: 80 } },
+        { ...deps, fetchTrade: vi.fn().mockResolvedValue(trade) }
+      )
+    // A signature that recovers to nobody, the creator's order claimed by another account, and the creator's order
+    // with its payee swapped after signing.
+    await expect(run(SIGNER, storedTrade)).rejects.toMatchObject({ reason: 'generic' })
+    const theirs = await signedByCreator(storedTrade)
+    await expect(run(ADDRESS, { ...theirs, signer: ADDRESS })).rejects.toMatchObject({ reason: 'generic' })
+    const swapped = { ...theirs, received: [{ ...theirs.received[0], beneficiary: '0x00000000000000000000000000000000000000ee' }] }
+    await expect(run(SIGNER, swapped as Trade)).rejects.toMatchObject({ reason: 'generic' })
+    expect(deps.sendTransaction).not.toHaveBeenCalled()
+    expect(deps.signTrade).not.toHaveBeenCalled()
+  })
+
+  it("re-prices for a browser wallet without recovering the old order: a contract wallet's, say", async () => {
+    // An EIP-1271 signature (a Safe's) recovers to no key; a browser wallet shows the new order to its user anyway.
+    const contractSigned = { ...storedTrade, signer: SIGNER, signature: `0x${'00'.repeat(65)}` } as Trade
+    const deps = {
+      signsWithoutAsking: false,
+      fetchTrade: vi.fn().mockResolvedValue(contractSigned),
+      fetchItemTradeId: vi.fn(),
+      sendTransaction: vi.fn().mockResolvedValue('0xhash'),
+      waitForTransaction: vi.fn().mockResolvedValue(true),
+      fetchSignatureIndexes: vi.fn().mockResolvedValue(indexes),
+      signTrade: vi.fn().mockResolvedValue('0xsigned'),
+      createTrade: vi.fn().mockResolvedValue('trade-2')
+    }
+    const run = (signsWithoutAsking: boolean) =>
+      updatePrice(
+        { address: SIGNER, chainId: CHAIN_ID, collection, item, tradeId: 'trade-1', price: { kind: 'credits', credits: 80 } },
+        { ...deps, signsWithoutAsking }
+      )
+    await expect(run(false)).resolves.toMatchObject({ tradeId: 'trade-2' })
+    expect(deps.sendTransaction).toHaveBeenCalledTimes(1)
+    expect(deps.signTrade).toHaveBeenCalledTimes(1)
+    // The same order, for the in-app wallet: refused before anything is cancelled.
+    await expect(run(true)).rejects.toMatchObject({ reason: 'generic' })
+    expect(deps.sendTransaction).toHaveBeenCalledTimes(1)
+    expect(deps.signTrade).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses a sold-out item before cancelling its order', async () => {
     const deps = {
+      // An email account's in-app wallet: the old order must be provably the account's own.
+      signsWithoutAsking: true,
       fetchTrade: vi.fn(),
       fetchItemTradeId: vi.fn(),
       sendTransaction: vi.fn(),
@@ -636,7 +734,9 @@ describe('updating the price', () => {
 
   it('stops before cancelling anything when the wallet prompt is dismissed', async () => {
     const deps = {
-      fetchTrade: vi.fn().mockResolvedValue(storedTrade),
+      // An email account's in-app wallet: the old order must be provably the account's own.
+      signsWithoutAsking: true,
+      fetchTrade: vi.fn().mockResolvedValue(await signedByCreator(storedTrade)),
       fetchItemTradeId: vi.fn(),
       sendTransaction: vi.fn().mockRejectedValue({ code: 4001 }),
       waitForTransaction: vi.fn(),
@@ -648,7 +748,7 @@ describe('updating the price', () => {
     await expect(
       updatePrice(
         {
-          address: ADDRESS,
+          address: SIGNER,
           chainId: CHAIN_ID,
           collection,
           item,
@@ -660,6 +760,33 @@ describe('updating the price', () => {
     ).rejects.toMatchObject({ reason: 'rejected' })
     expect(deps.onCancelled).not.toHaveBeenCalled()
     expect(deps.signTrade).not.toHaveBeenCalled()
+  })
+})
+
+describe("a creator's order signed by the in-app wallet", () => {
+  it('is signed as the creator confirmed it, through the wallet client the creators use, and refused otherwise', async () => {
+    const signed: unknown[] = []
+    const managed = managedShopProvider(
+      ADDRESS,
+      async typed => {
+        signed.push(typed)
+        return '0x' + '1'.repeat(130)
+      },
+      async () => undefined
+    )
+    const sign = (intent: ListingIntent, built: SellItemParams = params) =>
+      tradeSigner((domain, types, primaryType, value) => {
+        const provider = intentProvider(managed, confirmIntent(intent), () => true)
+        return signTypedData({ address: ADDRESS, kind: 'managed', provider }, domain, types, primaryType, value)
+      }, CHAIN_ID)(buildItemOrder(built, indexes, SALT))
+    for (const price of [params.price, { kind: 'free' } as const, { kind: 'mana', manaWei: 10n ** 18n } as const]) {
+      await expect(sign(listingIntent({ ...params, price }), { ...params, price })).resolves.toBe('0x' + '1'.repeat(130))
+    }
+    // An order built for another payee, price or item than the one confirmed.
+    await expect(sign(listingIntent(params), { ...params, beneficiary: '0x00000000000000000000000000000000000000ee' })).rejects.toThrow()
+    await expect(sign(listingIntent(params), { ...params, price: { kind: 'credits', credits: 1 } })).rejects.toThrow()
+    await expect(sign(listingIntent(params), { ...params, item: { ...item, tokenId: '4' } })).rejects.toThrow()
+    expect(signed).toHaveLength(3)
   })
 })
 

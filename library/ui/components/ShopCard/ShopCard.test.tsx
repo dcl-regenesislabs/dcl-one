@@ -558,6 +558,18 @@ describe('ShopCardPrice', () => {
     })
   })
 
+  describe('when a Credits price asks for the coin', () => {
+    it('should draw the coloured coin in place of the outline mark, and name the price the same', () => {
+      const outline = render(<ShopCardPrice kind="credits" amount="13" />)
+      const outlineMark = outline.container.querySelector('svg')?.getAttribute('viewBox')
+      outline.unmount()
+      const { container } = render(<ShopCardPrice kind="credits" coin amount="13" />)
+      expect(container.querySelector('svg')?.getAttribute('viewBox')).not.toBe(outlineMark)
+      expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+      expect(screen.getByText(/Price:/).parentElement).toHaveTextContent('Price: 13 credits')
+    })
+  })
+
   describe('when there is no price', () => {
     beforeEach(() => {
       render(<ShopCardPrice kind="none" label="Not for sale" />)
@@ -581,6 +593,17 @@ describe('ShopCardSkeleton', () => {
     const card = screen.getByTestId('loading-card')
     expect(card).toHaveClass('skeleton', 'skeletonCatalogue')
     expect(card).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it("marks a skeleton for cards with a note, whose stylesheet keeps the note's room, and only that one", () => {
+    render(
+      <>
+        <ShopCardSkeleton variant="catalogue" note data-testid="with-note" />
+        <ShopCardSkeleton variant="catalogue" data-testid="without-note" />
+      </>
+    )
+    expect(screen.getByTestId('with-note')).toHaveAttribute('data-note', 'true')
+    expect(screen.getByTestId('without-note')).not.toHaveAttribute('data-note')
   })
 
   describe('when rendered', () => {
@@ -680,7 +703,7 @@ describe('ShopCard motion', () => {
       expect(
         blockOf(
           reduced,
-          '.card::after,\n    .catalogue .actions,\n    .catalogue .creator,\n    .catalogue .meta'
+          '.card::after,\n    .tile,\n    .catalogue .actions,\n    .catalogue .creator,\n    .catalogue .meta'
         )
       ).toContain('transition: none')
       expect(blockOf(reduced, '.catalogue .actions')).toContain('transform: none')
@@ -794,5 +817,139 @@ describe('ShopDiscountBadge', () => {
       expect(screen.getByTestId('sale')).toHaveTextContent('🔥-10%')
       expect(screen.getByTestId('sale')).toHaveAttribute('data-size', 'sm')
     })
+  })
+})
+
+describe('ShopCard note', () => {
+  it("draws a suggestion's note under the creator, marking the card for its hover room", () => {
+    setup({ note: 'Because you own one' })
+    expect(screen.getByTestId('card-note')).toHaveTextContent('Because you own one')
+    expect(screen.getByRole('article')).toHaveAttribute('data-note')
+  })
+
+  it('draws no note, and no mark, when there is none', () => {
+    setup()
+    expect(screen.queryByTestId('card-note')).toBeNull()
+    expect(screen.getByRole('article')).not.toHaveAttribute('data-note')
+  })
+})
+
+describe('ShopCard ribbon', () => {
+  it('lays its words over the thumbnail, in the card\'s own text', () => {
+    render(<ShopCard {...item} ribbon="On sale" data-testid="card" />)
+    const ribbon = screen.getByText('On sale')
+    expect(screen.getByTestId('card-media')).toContainElement(ribbon)
+    expect(ribbon.parentElement).toHaveClass('ribbon')
+    expect(screen.getByRole('article')).toHaveTextContent('On sale')
+  })
+
+  it('draws none without one', () => {
+    const { container } = render(<ShopCard {...item} />)
+    expect(container.querySelector('.ribbon')).toBeNull()
+  })
+
+  it('turns the flap to the bottom right, on a fill white reads on', () => {
+    const ribbon = blockOf(css, '.ribbon')
+    expect(ribbon).toContain('right: 0')
+    expect(ribbon).toContain('bottom: 0')
+    expect(blockOf(css, '.ribbon > .flapShape')).toContain('transform: rotate(180deg)')
+    // Primary Dark 2 (#d80029): white is 5.3:1 on it; on the ruby it would be 3.6:1.
+    expect(blockOf(css, '.ribbon .flapSolid')).toContain('fill: var(--dcl-primary-primary-dark-2)')
+    expect(blockOf(css, '.ribbon')).toContain('color: var(--dcl-neutrals-white)')
+  })
+})
+
+describe('ShopCard tile variant', () => {
+  const lifted = '.tile.lifts:is(:hover, :has(:focus-visible))'
+
+  describe('when it has a price and actions', () => {
+    beforeEach(() => {
+      render(
+        <ShopCard
+          {...item}
+          variant="tile"
+          price={<ShopCardPrice kind="credits" amount="13" />}
+          actions={<button type="button">Buy</button>}
+        />
+      )
+    })
+
+    it('should mark the card as one that lifts, with both rooms', () => {
+      expect(screen.getByRole('article')).toHaveClass('tile', 'lifts', 'priced', 'hasActions')
+    })
+
+    it('should hold the price and the actions in the panel, out of the label\'s row', () => {
+      const panel = screen.getByRole('button', { name: 'Buy' }).closest('.panel')
+      expect(panel).toHaveTextContent('Price: 13 credits')
+      expect(screen.getByText('epic').closest('.meta')).not.toHaveTextContent('13')
+    })
+
+    it('should keep the actions reachable by keyboard while the panel is hidden', () => {
+      expect(screen.getByRole('button', { name: 'Buy' })).not.toHaveAttribute('tabindex')
+      expect(blockOf(css, '.panel')).not.toMatch(/display: none|visibility: hidden/)
+    })
+  })
+
+  describe('when it has neither a price nor actions', () => {
+    it('should not lift, and should draw no panel', () => {
+      const { container } = render(<ShopCard {...item} variant="tile" />)
+      expect(screen.getByRole('article')).toHaveClass('tile')
+      expect(screen.getByRole('article')).not.toHaveClass('lifts')
+      expect(container.querySelector('.panel')).toBeNull()
+    })
+
+    it('should not ring under the pointer, only on keyboard focus or selection', () => {
+      expect(
+        blockOf(css, '.tile:not(.lifts):hover:not(.selected, :has(:focus-visible))::after')
+      ).toContain('opacity: 0')
+    })
+  })
+
+  it('should grow by a tenth from its top edge in 100ms, over the cards around it', () => {
+    const rest = blockOf(css, '.tile')
+    expect(rest).toContain('transform-origin: 50% 0')
+    expect(rest).toContain('transition: transform 100ms linear')
+    const up = blockOf(css, lifted)
+    expect(up).toContain('transform: scale(1.1)')
+    expect(zIndex(up)).toBeGreaterThan(0)
+  })
+
+  it('should show the panel and its backdrop only while lifted, taking the pointer only then', () => {
+    expect(blockOf(css, '.panel')).toContain('opacity: 0')
+    expect(blockOf(css, '.panel')).toContain('pointer-events: none')
+    expect(blockOf(css, '.tile::before')).toContain('opacity: 0')
+    expect(blockOf(css, '.tile::before')).toContain('pointer-events: none')
+    const shown = blockOf(css, `${lifted}::before,\n  ${lifted} .panel`)
+    expect(shown).toContain('opacity: 1')
+    expect(shown).toContain('pointer-events: auto')
+  })
+
+  it('should hang the panel under the card and stretch the frame over its rooms, so the grid keeps its rows', () => {
+    expect(blockOf(css, '.panel')).toContain('position: absolute')
+    expect(blockOf(css, '.panel')).toContain('top: 100%')
+    expect(blockOf(css, '.tile.priced')).toContain('--shop-card-price-room: 32px')
+    expect(blockOf(css, '.tile.hasActions')).toContain('--shop-card-actions-room: 48px')
+    expect(blockOf(css, '.tile::before')).toContain('inset: -6px -6px calc(-6px - var(--shop-card-panel))')
+    expect(blockOf(css, `${lifted}::after`)).toContain('inset: -6px -6px calc(-6px - var(--shop-card-panel))')
+  })
+
+  it('should ring only the card while it is not lifted, so a selected tile is not ringed around a hidden panel', () => {
+    expect(blockOf(css, '.tile::after')).toContain('inset: -6px;')
+  })
+
+  it('should size the ribbon and the price from the type tokens', () => {
+    expect(blockOf(css, '.ribbonText')).toContain('font-size: var(--dcl-font-size-caption)')
+    expect(blockOf(css, '.tile .price')).toContain('font-size: var(--dcl-font-size-heading-4)')
+  })
+
+  it('should keep the rarity label while the actions show', () => {
+    expect(blockOf(css, '.tile.hasActions:is(:hover, :has(:focus-visible)) .meta')).toContain(
+      'opacity: 1'
+    )
+  })
+
+  it('should give the first action the spare width and leave the rest their own', () => {
+    expect(blockOf(css, '.tile .actions > *')).toContain('flex: none')
+    expect(blockOf(css, '.tile .actions > :first-child')).toContain('flex: 1')
   })
 })

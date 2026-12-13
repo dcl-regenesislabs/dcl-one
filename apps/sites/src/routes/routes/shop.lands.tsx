@@ -14,7 +14,7 @@ export const headers = shopHeaders;
 export default function ShopLandsRoute() {
   return (
     <ShopPage>
-      <MarketplaceGate>
+      <MarketplaceGate audience="everyone">
         <Page />
       </MarketplaceGate>
     </ShopPage>

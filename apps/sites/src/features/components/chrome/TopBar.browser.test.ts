@@ -56,6 +56,9 @@ describe.each([320, 360, 390, 430])("the signed-in Sites top bar at %ipx", (widt
       expect(box!.left).toBeGreaterThanOrEqual(0);
       expect(box!.right).toBeLessThanOrEqual(width);
     }
+    const [firstGroup] = await boxes(`${PANEL} ul > li:first-child`);
+    expect(firstGroup).not.toBeNull();
+    expect(Math.max(...shown.map(([box]) => box!.bottom))).toBeLessThanOrEqual(firstGroup!.top);
     // The drawer scrolls on its own: an overflow inside it would not show in the document's width.
     const drawer = await page.evaluate<{ scrollWidth: number; clientWidth: number }>(`(() => {
       const el = document.querySelector("${PANEL}");

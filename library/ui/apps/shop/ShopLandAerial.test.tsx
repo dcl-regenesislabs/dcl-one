@@ -554,6 +554,26 @@ describe('ShopLandCard aerial', () => {
     expect(badge.matches('span[data-active] ~ *')).toBe(false)
   })
 
+  it('takes the pin flap away while the photo shows, and brings it back after', () => {
+    const { getByTestId } = render(<ShopLandCard {...base} aerial={shot} />)
+    const card = getByTestId('land-card')
+    const layer = card.querySelector('[data-state]')!
+    // the flap is the media box's last child, after the shot layer (ShopCard draws it over the artwork)
+    const flap = layer.parentElement!.lastElementChild!
+    expect(flap).not.toBe(layer)
+    expect(flap.querySelector('svg')).not.toBeNull()
+    // jsdom applies no CSS modules: the rule is read from ShopCard's stylesheet and its selector matched against the card
+    const css = readFileSync(join(__dirname, '../../components/ShopCard/ShopCard.module.css'), 'utf8')
+    expect(css).toMatch(/\[data-covers-flap\] ~ \.flap \{\s*opacity: 0;/)
+    expect(flap.matches('[data-covers-flap] ~ *')).toBe(false)
+    fireEvent.pointerEnter(card)
+    act(() => card.querySelectorAll('[data-state] img').forEach((img) => fireEvent.load(img)))
+    expect(layer.getAttribute('data-active')).toBe('true')
+    expect(flap.matches('[data-covers-flap] ~ *')).toBe(true)
+    fireEvent.pointerLeave(card)
+    expect(flap.matches('[data-covers-flap] ~ *')).toBe(false)
+  })
+
   it('offers no BUY on a LAND listed only for rent, nor on one not for sale', () => {
     const rented = render(<ShopLandCard {...base} rent="5" aerial={shot} />)
     expect(rented.getByText('Listed for rent')).toBeTruthy()

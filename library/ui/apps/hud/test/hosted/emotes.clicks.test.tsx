@@ -1,7 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { EmotesWheel } from '../../features/emotes/EmotesWheel'
 import { fakeSession } from '../harness'
+import { setBindingsSnapshot } from '../../lib/bindingLabels'
+
+afterEach(() => setBindingsSnapshot([])) // module store leaks across tests
 
 describe('emotes wheel slot play', () => {
   it('clicking a filled slot plays that emote', () => {
@@ -38,10 +41,25 @@ describe('emotes wheel slot play', () => {
     render(<EmotesWheel emotes={s.emotes} onCustomise={onCustomise} />)
     const centre = screen.getByRole('button', { name: 'Customise [E]' })
     expect(centre).toContainElement(screen.getByText('EMOTES'))
-    expect(centre).toHaveAccessibleDescription(/while the wheel is closed/)
+    expect(centre).toHaveAccessibleDescription("Press [1 .. 0] to play a slot's emote")
     expect(centre).toHaveAttribute('data-ui-sound', 'press') // the pointer crosses it between slots: no highlight
     fireEvent.click(screen.getByText('EMOTES')) // anywhere in the centre, not only its label
     expect(onCustomise).toHaveBeenCalledTimes(1)
+  })
+
+  it("the hint names the first and last slot's bound keys", () => {
+    act(() =>
+      setBindingsSnapshot([
+        [{ System: 'QuickEmote1' }, ['Numpad1', 'Digit1']],
+        [{ System: 'QuickEmote0' }, ['KeyZ']]
+      ])
+    )
+    const s = fakeSession()
+    s.emotes = { ...s.emotes, open: true }
+    render(<EmotesWheel emotes={s.emotes} onCustomise={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Customise [E]' })).toHaveAccessibleDescription(
+      "Press [Num 1 .. Z] to play a slot's emote"
+    )
   })
 })
 

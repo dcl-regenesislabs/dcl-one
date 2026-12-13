@@ -14,7 +14,7 @@ export const headers = shopHeaders;
 export default function ShopTokenBidRoute() {
   return (
     <ShopPage>
-      <MarketplaceGate>
+      <MarketplaceGate audience="mana">
         <Page />
       </MarketplaceGate>
     </ShopPage>

@@ -1,0 +1,109 @@
+{
+  "query": "disableBackground=true&disableAutoRotate=true&projection=orthographic&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { localStorage.setItem('PreviewAvatarShown', '1'); window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        1024,
+        1024
+      ]
+    },
+    {
+      "waitMs": 500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "probe": "(() => { document.getElementById('show-item').click(); return localStorage.getItem('PreviewAvatarShown'); })()"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot"
+      ]
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        1024,
+        1024
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "step": 2,
+      "equals": true
+    },
+    {
+      "step": 4,
+      "alphaSome": [
+        "topFifth"
+      ]
+    },
+    {
+      "step": 5,
+      "alphaZero": [
+        "corners",
+        "bottomRow",
+        "edges"
+      ]
+    },
+    {
+      "step": 7,
+      "alphaSome": [
+        "topFifth"
+      ]
+    },
+    {
+      "step": 8,
+      "equals": "0"
+    },
+    {
+      "step": 10,
+      "alphaZero": [
+        "topFifth"
+      ]
+    },
+    {
+      "step": 11,
+      "alphaZero": [
+        "corners",
+        "bottomRow",
+        "edges"
+      ]
+    },
+    {
+      "step": 11,
+      "sameAs": 5
+    }
+  ]
+}

@@ -49,3 +49,21 @@ export function BlogUnavailable() {
     />
   )
 }
+
+export type BlogPreviewRefusal = 'invalid-link' | 'denied'
+
+const REFUSALS: Record<BlogPreviewRefusal, { title: string; text: string }> = {
+  'invalid-link': {
+    title: 'This preview link is incomplete',
+    text: 'Missing preview parameters. Required: contentful_id, contentful_env, token'
+  },
+  denied: {
+    title: 'This preview link is not valid',
+    text: 'Failed to load preview. Please check your preview URL and try again.'
+  }
+}
+
+/** The page for a draft preview link that is malformed (the route answers 400) or whose token is refused (401). */
+export function BlogPreviewRefused({ reason }: { reason: BlogPreviewRefusal }) {
+  return <BlogMessage {...REFUSALS[reason]} back />
+}

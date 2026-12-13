@@ -6,6 +6,7 @@ import { createRoutesStub } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import { Layout, RouteHeadScripts } from "./root";
+import { handle as downloadSuccessHandle } from "./routes/download_success";
 
 vi.hoisted(() => {
   Object.assign(window, { __vite_plugin_react_preamble_installed__: true });
@@ -20,6 +21,22 @@ describe("root document head", () => {
     const html = renderToString(<Stub initialEntries={["/"]} />);
     const head = html.slice(html.indexOf("<head>"), html.indexOf("</head>"));
     expect(head).toContain(`<script>${EMBED_BOOT}</script>`);
+  });
+
+  it("uses the download confirmation's requested language in the server-rendered document", () => {
+    const Stub = createRoutesStub([{
+      id: "root",
+      path: "/",
+      Component: () => <Layout>{null}</Layout>,
+      children: [{ id: "routes/download_success", path: "download_success", handle: downloadSuccessHandle }],
+    }]);
+    const html = renderToString(
+      <Stub
+        initialEntries={["/download_success?lang=es"]}
+        hydrationData={{ loaderData: { root: { locale: "fr" }, "routes/download_success": { locale: "es" } } }}
+      />,
+    );
+    expect(html).toContain('<html lang="es"');
   });
 
   describe("when the root loader read the node's network", () => {

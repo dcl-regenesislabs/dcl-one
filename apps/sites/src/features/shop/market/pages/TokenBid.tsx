@@ -10,7 +10,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import type { EvmAddress } from "@shop/model/address";
-import { CHAIN, chainLabel, isPolygon, nativeGasRequired, type ChainId } from "@shop/model/chain";
+import { chainLabel, isPolygon, nativeGasRequired, type ChainId } from "@shop/model/chain";
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import type { WalletGuidance } from "@shop/model/settlement";
@@ -18,6 +18,7 @@ import { shopPath } from "@shop/route-pages";
 import ManaGuidance from "../../wallet/ManaGuidance";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchBidsByAsset } from "@shop/market/lib/api";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
 import { parseManaInput, readManaBalance } from "../lib/mana";
 import { DEFAULT_BID_DAYS, placeBid, type BidPhase, type BidTarget } from "../purchase/bids";
 import { EnsureQueryClient, formatDate, LoadFailure, Loading, NetworkNotice, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
@@ -63,7 +64,9 @@ export function BidForm({ subject, now = Date.now }: { subject: BidSubject; now?
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { account } = useShopWallet();
-  const provider = useShopProvider();
+  // A Polygon bid never sends a transaction of its own (the MANA approval is relayed, the bid is a signed trade), so a
+  // web2 account's in-app signer may place it.
+  const provider = useShopProvider({ managed: isPolygon(subject.target.chainId) });
   const id = useId();
   const [price, setPrice] = useState("");
   const [expiresAt, setExpiresAt] = useState(() => dateInputValue(now() + DEFAULT_BID_DAYS * DAY));
@@ -96,11 +99,22 @@ export function BidForm({ subject, now = Date.now }: { subject: BidSubject; now?
 
   const submit = () => {
     if (!amount) return;
+    const target = subject.target;
     void write.run("Preparing your bid…", "Bid placed.", async (progress, review) => {
+      // The wallet signs this bid and no other: the item, the MANA and the expiry confirmed here.
+      const confirmed = confirmIntent({
+        kind: "bid",
+        account: account ?? "",
+        chainId: target.chainId,
+        asset: "tokenId" in target ? { kind: "token", contract: target.contractAddress, tokenId: BigInt(target.tokenId) } : { kind: "item", contract: target.contractAddress, itemId: BigInt(target.itemId) },
+        priceWei: amount,
+        expiresAtMs,
+      });
+      const bound = intentProvider(provider!, confirmed, () => review.live());
       const trade = await placeBid({
-        provider: provider!,
+        provider: bound,
         review,
-        target: subject.target,
+        target,
         priceWei: amount,
         expiresAtMs,
         onPhase: (phase) => progress(PHASE_TEXT[phase]),
@@ -184,14 +198,18 @@ export function BidForm({ subject, now = Date.now }: { subject: BidSubject; now?
 }
 
 export function TokenBidView({ subject, isOwner }: { subject: BidSubject; isOwner: boolean }) {
-  const { session } = useShopWallet();
-  const provider = useShopProvider();
+  const { session, account } = useShopWallet();
+  // On Polygon a web2 account bids with its in-app signer too (the route lets it in while it holds MANA); elsewhere a
+  // bid's MANA approval is a transaction that needs a web3 wallet's gas.
+  const relayed = isPolygon(subject.target.chainId);
+  const provider = useShopProvider({ managed: relayed });
+  const signs = !!provider && (session.kind === "web3" || (relayed && session.kind === "web2"));
   const existing = useQuery({
     queryKey: ["bids-by-asset", subject.target.contractAddress, "tokenId" in subject.target ? subject.target.tokenId : subject.target.itemId],
     queryFn: () => fetchBidsByAsset(shopClient(), subject.target),
-    enabled: session.kind === "web3",
+    enabled: signs,
   });
-  const mine = existing.data?.results.filter((b) => session.kind === "web3" && b.bidder.toLowerCase() === session.wallet) ?? [];
+  const mine = existing.data?.results.filter((b) => signs && !!account && b.bidder.toLowerCase() === account.toLowerCase()) ?? [];
   return (
     <TokenActionRoot rarity={subject.rarity}>
       <TokenFrame token={{ name: subject.name, image: subject.image, contractAddress: subject.target.contractAddress, tokenId: "tokenId" in subject.target ? subject.target.tokenId : "0" }} title="Place a bid">
@@ -202,7 +220,7 @@ export function TokenBidView({ subject, isOwner }: { subject: BidSubject; isOwne
           <p className="shop-ta-subtitle shop-ta-subtitle--error" role="alert" data-testid="shop-own-item">
             You own <b>{subject.name}</b>, so you cannot bid on it. Bids others place show up in My items.
           </p>
-        ) : session.kind !== "web3" || !provider ? (
+        ) : !signs ? (
           <BidGuidance subject={subject} amount={null} />
         ) : (
           <>
@@ -212,7 +230,7 @@ export function TokenBidView({ subject, isOwner }: { subject: BidSubject; isOwne
                 You already have {mine.length === 1 ? "a bid" : `${mine.length} bids`} on this item. A new bid does not replace it; cancel the old one from My items if you like.
               </p>
             ) : null}
-            <WalletGate what="Placing a bid">
+            <WalletGate what="Placing a bid" managed={relayed}>
               <BidForm subject={subject} />
             </WalletGate>
           </>
@@ -267,12 +285,26 @@ function ItemBidRoute({ contractAddress, itemId }: { contractAddress: string; it
       </Frame>
     );
   const item = query.data;
+  // A bid names the collection and item it is for, and is signed (by an in-app signer, without a prompt): only on an
+  // item the catalogue knows, never on whatever contract a link names.
+  if (!item)
+    return query.isError ? (
+      <Frame>
+        <LoadFailure error={query.error} what="This item's details" onRetry={() => void query.refetch()} />
+      </Frame>
+    ) : (
+      <Frame>
+        <p role="status" data-testid="shop-item-bid-unknown">
+          This item isn&apos;t in the Shop&apos;s catalogue, so it can&apos;t take bids.
+        </p>
+      </Frame>
+    );
   const subject: BidSubject = {
-    target: { contractAddress, chainId: (item?.chainId ?? CHAIN.POLYGON) as ChainId, itemId },
-    name: item?.name ?? `Item ${itemId}`,
-    image: item?.thumbnail ?? "",
+    target: { contractAddress, chainId: item.chainId as ChainId, itemId },
+    name: item.name,
+    image: item.thumbnail ?? "",
     owner: null,
-    rarity: item?.rarity ?? null,
+    rarity: item.rarity ?? null,
     href: shopPath("itemDetail", { contractAddress, itemId }),
   };
   if (!isPolygon(subject.target.chainId))
@@ -283,12 +315,7 @@ function ItemBidRoute({ contractAddress, itemId }: { contractAddress: string; it
         </p>
       </Frame>
     );
-  return (
-    <>
-      {query.isError ? <LoadFailure error={query.error} what="This item's details" onRetry={() => void query.refetch()} /> : null}
-      <TokenBidView subject={subject} isOwner={false} />
-    </>
-  );
+  return <TokenBidView subject={subject} isOwner={false} />;
 }
 
 export default function TokenBid() {

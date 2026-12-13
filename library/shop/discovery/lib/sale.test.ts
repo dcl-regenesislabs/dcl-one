@@ -7,7 +7,8 @@ import {
   formatCountdown,
   countdownTickMs,
   saleUnitsHint,
-  SALE_UNITS_HINT_MAX
+  SALE_UNITS_HINT_MAX,
+  offerStockShown
 } from "./sale"
 
 const NOW = 1_000_000_000_000 // fixed epoch ms for deterministic time math
@@ -152,6 +153,49 @@ describe("when deciding whether to tell the buyer how few units are left", () =>
   describe("and the count arrives fractional", () => {
     it("should floor it, so the buyer is never promised a unit that is not there", () => {
       expect(saleUnitsHint(2.9)).toBe(2)
+    })
+  })
+})
+
+describe("when the item page decides whether to draw the offer's stock", () => {
+  describe("and the coupon runs out before the stock", () => {
+    it("should draw the coupon's claimed and total uses", () => {
+      expect(offerStockShown({ used: 12, uses: 24 }, 35)).toEqual({ claimed: 12, total: 24 })
+    })
+
+    it("should draw it when the coupon and the stock end on the same unit", () => {
+      expect(offerStockShown({ used: 2, uses: 10 }, 8)).toEqual({ claimed: 2, total: 10 })
+    })
+  })
+
+  describe("and the coupon has more uses left than the stock", () => {
+    it("should draw nothing, for a creator's sale on a coupon of a million uses", () => {
+      expect(offerStockShown({ used: 1, uses: 1_000_000 }, 8)).toBeNull()
+    })
+
+    it("should draw nothing when one use more than the stock is left", () => {
+      expect(offerStockShown({ used: 1, uses: 10 }, 8)).toBeNull()
+    })
+  })
+
+  describe("and the counts say nothing", () => {
+    it("should draw nothing without a coupon or a known stock", () => {
+      expect(offerStockShown(null, 8)).toBeNull()
+      expect(offerStockShown({ used: 1, uses: 2 }, null)).toBeNull()
+      expect(offerStockShown({ used: 1, uses: 2 }, Number.NaN)).toBeNull()
+    })
+
+    it("should draw nothing for a coupon with no uses, or one fully claimed", () => {
+      expect(offerStockShown({ used: 0, uses: 0 }, 8)).toBeNull()
+      expect(offerStockShown({ used: 24, uses: 24 }, 8)).toBeNull()
+    })
+
+    it("should draw nothing once the stock is gone", () => {
+      expect(offerStockShown({ used: 1, uses: 2 }, 0)).toBeNull()
+    })
+
+    it("should count a negative claim as none", () => {
+      expect(offerStockShown({ used: -3, uses: 5 }, 8)).toEqual({ claimed: 0, total: 5 })
     })
   })
 })

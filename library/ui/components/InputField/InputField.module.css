@@ -207,8 +207,13 @@
   .root[data-surface='explorer'] .status:has(.error) {
     color: var(--dcl-feedback-error);
   }
+  /* A caller sets `--field-error-ink` on an ancestor where the red does not read, such as a surface that is itself
+     purple or red. */
+  .errorRow[data-surface='explorer'] {
+    color: var(--field-error-ink, var(--dcl-feedback-error));
+  }
   .errorRow[data-surface='explorer'] .error {
-    color: var(--dcl-feedback-error);
+    color: var(--field-error-ink, var(--dcl-feedback-error));
     font-size: var(--dcl-font-size-body-sm);
     line-height: 20px;
   }

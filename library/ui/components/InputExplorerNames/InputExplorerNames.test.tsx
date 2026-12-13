@@ -31,6 +31,13 @@ describe('when InputExplorerNames takes the hud appearance', () => {
     expect(screen.getByRole('textbox', { name: 'Find debug controls' })).toBeInTheDocument()
   })
 
+  it('should mark the control size, the box and type of the Dropdown control', () => {
+    render(<InputExplorerNames appearance="hud" label="Profession" variant="light" fieldSize="control" />)
+    const field = screen.getByRole('textbox', { name: 'Profession' })
+    expect(field.className).toMatch(/hudControl/)
+    expect(field.className).not.toMatch(/hudLarge/)
+  })
+
   it('should mark the light variant, the large size and an invalid value', () => {
     render(<InputExplorerNames appearance="hud" label="Name" variant="light" fieldSize="lg" invalid />)
     const field = screen.getByRole('textbox', { name: 'Name' })
@@ -179,6 +186,11 @@ describe('when InputExplorerNames is the textarea-white field', () => {
 })
 
 describe('when the hud InputExplorerNames is multiline', () => {
+  it('should mark the control size on the textarea', () => {
+    render(<InputExplorerNames appearance="hud" multiline label="About me" variant="light" fieldSize="control" />)
+    expect(screen.getByRole('textbox', { name: 'About me' }).className).toMatch(/hudAreaControl/)
+  })
+
   it('should render a textarea alone, four rows tall by default, with its variant and class', () => {
     const { container } = render(
       <InputExplorerNames appearance="hud" multiline label="About me" variant="light" className="mine" />

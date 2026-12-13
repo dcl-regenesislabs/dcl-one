@@ -177,6 +177,10 @@ export function setGrounded(g: boolean) {
     grounded = g;
 }
 
+export function setPrevGrounded(g: boolean) {
+    prevGrounded = g;
+}
+
 // height of the ground the avatar stood on at the end of the previous tick (NaN: not grounded). On an edge it is the
 // edge's top, where the capsule touches it.
 var prevGroundY = NaN;

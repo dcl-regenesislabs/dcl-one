@@ -23,8 +23,14 @@
   }
 
   /* The Lobby's dots sit 10px apart, so each 14px dot's target is 24px square and meets the next one's without overlapping it. */
-  .root[data-appearance='lobby'] {
+  .root[data-appearance='lobby'],
+  .root[data-spacing='minimum-target'] {
     --pagination-dot-gap: calc(var(--dcl-space-24) - var(--pagination-dot));
+  }
+
+  /* Reserve the target's full height inside carousels that clip their slides. */
+  .root[data-spacing='minimum-target'] {
+    min-block-size: var(--dcl-space-24);
   }
 
   .root[data-spacing='wide'] {

@@ -44,7 +44,7 @@ type AllEventsProps = {
   id?: string
   days: readonly AllEventsDay[]
   /** One column per day from tablet up; one list on phones, as source. */
-  layout: 'columns' | 'list'
+  layout: 'columns' | 'list' | 'responsive'
   canGoBack: boolean
   /** False at the last day the page offers. */
   canGoForward?: boolean
@@ -125,6 +125,31 @@ function DayColumn({ day }: { day: AllEventsDay }) {
   )
 }
 
+function DayList({
+  days,
+  direction
+}: {
+  days: readonly AllEventsDay[]
+  direction?: PageDirection
+}) {
+  const { text } = useEventsCopy()
+  const cards = days.flatMap((day) => day.cards)
+  if (!cards.length) return <p className={styles.message}>{text('No events this day.')}</p>
+  return (
+    <ul
+      className={styles.list}
+      data-direction={direction}
+      aria-label={days[0] && text('Events for {day}', { day: days[0].fullLabel })}
+    >
+      {cards.map((card) => (
+        <li key={card.id}>
+          <UpcomingCard {...card} coverPosition="start" reminderSurface />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** Every event, day by day, with previous and next days. */
 function AllEvents({
   days,
@@ -145,21 +170,19 @@ function AllEvents({
   const titleId = useId()
   const panelId = useId()
   const [direction, setDirection] = useState<PageDirection>()
-  const list = days.flatMap((day) => day.cards)
   // An arrow is disabled at its end of the days; if it had the keyboard focus, the focus moves to the other one.
   const previousArrow = useRef<HTMLButtonElement>(null)
   const nextArrow = useRef<HTMLButtonElement>(null)
-  const noteArrowFocus = useArrowFocusHandoff(
-    previousArrow,
-    nextArrow,
-    `${days[0]?.key}/${days.length}/${canGoBack}/${canGoForward}`
-  )
+  // Keyed on the first day alone: a press moves it, while a resize that changes the columns (and so the count of days
+  // or which arrow can move) does not, so it neither uses up a press's note nor moves the focus with no press.
+  const noteArrowFocus = useArrowFocusHandoff(previousArrow, nextArrow, days[0]?.key)
   const panel = views ? { role: 'tabpanel', id: panelId } : {}
   return (
     <section
       id={id}
       ref={sectionRef}
       className={styles.root}
+      data-layout={layout}
       aria-labelledby={views ? undefined : titleId}
       aria-label={views ? text('All Events') : undefined}
     >
@@ -240,34 +263,28 @@ function AllEvents({
             </div>
           ) : status === 'loading' ? (
             <Busy layout="page">{text('Loading events…')}</Busy>
-          ) : layout === 'list' ? (
-            list.length ? (
-              <ul
-                className={styles.list}
-                data-direction={direction}
-                aria-label={
-                  days[0] ? text('Events for {day}', { day: days[0].fullLabel }) : undefined
-                }
-              >
-                {list.map((card) => (
-                  <li key={card.id}>
-                    <UpcomingCard {...card} />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className={styles.message}>{text('No events this day.')}</p>
-            )
           ) : (
-            <div
-              className={styles.columns}
-              data-direction={direction}
-              style={{ '--columns': days.length } as CSSProperties}
-            >
-              {days.map((day) => (
-                <DayColumn key={day.key} day={day} />
-              ))}
-            </div>
+            <>
+              {layout !== 'columns' && (
+                <div className={layout === 'responsive' ? styles.narrowList : undefined}>
+                  <DayList
+                    days={layout === 'responsive' ? days.slice(0, 1) : days}
+                    direction={direction}
+                  />
+                </div>
+              )}
+              {layout !== 'list' && (
+                <div
+                  className={styles.columns}
+                  data-direction={direction}
+                  style={{ '--columns': days.length } as CSSProperties}
+                >
+                  {days.map((day) => (
+                    <DayColumn key={day.key} day={day} />
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

@@ -20,14 +20,22 @@
     background: var(--dcl-transparencies-white-10);
   }
 
-  /* The capture's two stops (#ff2d55 to #ffbc5b) run along the bar; the Flare token holds the same
-   * stops at its own angle. */
+  .root[data-size='sm'] {
+    min-height: 8px;
+  }
+
+  .root[data-size='sm'] .track {
+    height: 8px;
+  }
+
+  /* Figma's progress-bar (3189:119): Brand/Ruby to Brand/Yellow from the start of the fill to its end, where the
+   * gradient stops hard and the track goes on. */
   .fill {
     display: block;
     width: var(--progress-bar-share, 0%);
     height: 100%;
     border-radius: var(--dcl-radius-full);
-    background: var(--dcl-gradient-flare);
+    background: linear-gradient(90deg, var(--dcl-brand-ruby) 0%, var(--dcl-brand-yellow) 100%);
   }
 
   .value {

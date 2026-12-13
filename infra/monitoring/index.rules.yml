@@ -62,6 +62,15 @@ groups:
         labels: {team: operators, severity: warning}
         annotations:
           summary: '{{ $labels.source }} on {{ $labels.network }} has stayed near the chain head for 30 minutes without a publication'
+      - alert: CatalystIndexSalesReceiptsDeferred
+        expr: |
+          sum by (cluster, job, network) (
+            rate(catalyst_index_sales_deferred_receipts_total{job="catalyst-index"}[10m])
+          ) > 0
+        for: 15m
+        labels: {team: operators, severity: warning}
+        annotations:
+          summary: 'Sales receipt retries on {{ $labels.network }} keep exceeding the transaction budget'
       - alert: CatalystIndexMirrorLagging
         expr: catalyst_index_mirror_age_seconds{job="catalyst-index"} > catalyst_index_mirror_age_limit_seconds
         for: 5m

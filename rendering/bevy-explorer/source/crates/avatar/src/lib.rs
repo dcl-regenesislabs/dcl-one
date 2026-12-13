@@ -90,6 +90,8 @@ mod two_bone_ik;
 
 #[cfg(test)]
 mod outline_emission;
+#[cfg(all(test, feature = "explorer"))]
+mod replication_sim;
 #[cfg(test)]
 mod tests;
 
@@ -2284,10 +2286,14 @@ fn process_avatar(
 
         // color the components of wearables
         // wearable_instances is built from the wearables with models, in order
-        let wearable_models = def.wearables.iter().filter_map(|(_, w)| w.model.as_ref());
+        let wearable_models = def
+            .wearables
+            .iter()
+            .filter_map(|(urn, w)| w.model.as_ref().map(|model| (urn, model)));
         let mut spring_chains = Vec::new();
         let mut moved_branches = HashSet::new();
-        for (instance, model) in loaded_avatar.wearable_instances.iter().zip(wearable_models) {
+        for (instance, (urn, model)) in loaded_avatar.wearable_instances.iter().zip(wearable_models)
+        {
             let Some(instance) = instance else {
                 warn!("failed to load instance for wearable");
                 continue;
@@ -2402,6 +2408,7 @@ fn process_avatar(
                 .filter(|joint| seen.insert(*joint))
                 .collect();
             spring_chains.extend(spring_bones::wearable_chains(
+                Some(urn.clone()),
                 &skin_joints,
                 &name_and_parent,
                 |joint| armature_map.get(&joint).map(|target| **target),

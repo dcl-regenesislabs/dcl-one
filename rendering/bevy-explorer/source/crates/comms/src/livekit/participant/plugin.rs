@@ -15,6 +15,7 @@ use livekit::prelude::Participant;
 use livestream_manager::ActiveVideoCast;
 use prost::Message;
 use system_bridge::VoiceMessage;
+use tokio::sync::mpsc::error::TrySendError;
 
 use crate::livekit::room::UnannouncedParticipants;
 #[cfg(target_arch = "wasm32")]
@@ -475,39 +476,45 @@ fn participant_payload(
         return;
     };
 
-    let task = if let Some(address) = identity.as_str().as_h160() {
+    let update: NetworkUpdate = if let Some(address) = identity.as_str().as_h160() {
         trace!(
             "[{}] received [{}] packet {message:?} from {address}",
             room_entity,
             packet.protocol_version
         );
-        livekit_runtime.spawn(async move {
-            sender
-                .send(
-                    PlayerUpdate {
-                        transport_id: room,
-                        message: PlayerMessage::PlayerData(message),
-                        address,
-                    }
-                    .into(),
-                )
-                .await
-        })
+        PlayerUpdate {
+            transport_id: room,
+            message: PlayerMessage::PlayerData(message),
+            address,
+        }
+        .into()
     } else {
-        let address = identity.to_string();
-        livekit_runtime.spawn(async move {
-            sender
-                .send(
-                    NonPlayerUpdate {
-                        transport_id: room,
-                        address,
-                        message,
-                    }
-                    .into(),
-                )
-                .await
-        })
+        // e.g. the `authoritative-server` identity, which carries authoritative scene messages
+        NonPlayerUpdate {
+            transport_id: room,
+            address: identity.to_string(),
+            message,
+        }
+        .into()
     };
+
+    // Straight into the channel when every earlier send has completed. A spawned send can land
+    // after this frame's transport update (on the web the runtime only advances in `First`), a
+    // frame late. A finished task has already sent, so it does not count as ahead of this one;
+    // `verify_player_update_tasks` still collects its result. Otherwise fall back to the task,
+    // which keeps the order.
+    let nothing_ahead = player_update_tasks
+        .iter()
+        .all(|pending| pending.task.is_finished());
+    let update = if nothing_ahead {
+        match sender.try_send(update) {
+            Ok(()) => return,
+            Err(TrySendError::Full(u) | TrySendError::Closed(u)) => u,
+        }
+    } else {
+        update
+    };
+    let task = livekit_runtime.spawn(async move { sender.send(update).await });
 
     player_update_tasks.push(PlayerUpdateTask {
         runtime: (*livekit_runtime).clone(),

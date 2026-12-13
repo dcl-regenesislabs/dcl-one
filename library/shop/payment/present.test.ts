@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ASSET_KINDS, SALE_KINDS, type AssetKind, type SaleKind } from "../model/asset";
 import { CHAIN } from "../model/chain";
-import { manaFromWhole, manaWei, usdCents } from "../model/money";
+import { manaFromWhole, manaWei, usdCents, type ManaWei } from "../model/money";
 import type { PurchaseOffer } from "../model/purchase";
-import { CREDIT_REASONS, hasWallet, type Session } from "../model/settlement";
+import { CREDIT_REASONS, type Session } from "../model/settlement";
 import { optionStateText, reasonText } from "./copy";
 import {
   BOOK,
@@ -17,6 +17,7 @@ import {
   creatorOrder,
   foreignMint,
   l1Mint,
+  legacyOrder,
   nameRegistration,
   nameResale,
   offerFor,
@@ -68,13 +69,13 @@ describe("the rule mirror (src/shop/policy.rs tests)", () => {
       for (const sale of SALE_KINDS) {
         for (const chainId of [CHAIN.POLYGON, CHAIN.ETHEREUM]) {
           for (const bundle of [false, true]) {
-            for (const session of SESSIONS) {
+            for (const [session, relayed] of SESSIONS.flatMap((s) => [[s, true], [s, false]] as const)) {
               const eligible =
                 !bundle &&
                 (((sale === "primaryMint" && (kind === "wearable" || kind === "emote")) && chainId === CHAIN.POLYGON) ||
                   (sale === "primaryNameRegistration" && kind === "name"));
-              const got = present(restrictions(kind, sale, chainId, bundle), session, chainId);
-              const kase = `${kind} ${sale} ${chainId} bundle=${bundle} ${session.kind}`;
+              const got = present(restrictions(kind, sale, chainId, bundle), session, chainId, relayed);
+              const kase = `${kind} ${sale} ${chainId} bundle=${bundle} ${session.kind} relayed=${relayed}`;
               if (eligible) {
                 expect(got.default, kase).toBe("credits");
                 expect(got.guidance, kase).toBeNull();
@@ -88,7 +89,11 @@ describe("the rule mirror (src/shop/policy.rs tests)", () => {
                 expect(got.default, kase).toBe("mana");
                 expect(got.reasons.length, kase).toBeGreaterThan(0);
                 expect(got.reasons.some((r) => CREDIT_REASONS.includes(r)), `${kase}: a MANA-only line never mentions credits`).toBe(false);
-                expect(got.guidance !== null, kase).toBe(!hasWallet(session));
+                // a wallet is asked for where the session can't pay the MANA, written out: web2 off Polygon, or on a route
+                // the relay doesn't take (the buyer's own transaction), which also needs gas wherever it settles
+                const asks = session.kind !== "web3" && (!relayed || !paysManaExpected(session, chainId));
+                expect(got.guidance !== null, kase).toBe(asks);
+                if (got.guidance) expect(got.guidance.nativeGasRequired, kase).toBe(chainId === CHAIN.ETHEREUM || !relayed);
                 if (kind === "parcel" || kind === "estate" || kind === "rental") expect(got.reasons, kase).toContain("landOrRental");
                 if (sale === "secondary") expect(got.reasons, kase).toContain("secondarySale");
               }
@@ -145,7 +150,9 @@ describe("presentPayment renders the server's answer (tests/shop/policy.rs)", ()
             expect(view.options.map((o) => o.method), kase).toEqual(["mana"]);
             expect(view.primary, kase).toBe("mana");
             expect(view.manaOnly, kase).toBe(true);
-            expect(view.guidance !== null, kase).toBe(!hasWallet(session));
+            expect(view.guidance !== null, kase).toBe(!paysManaExpected(session, manaChainOf(offer)));
+            // a session that can pay the MANA here is not asked for a wallet; one that can't is
+            expect(view.options[0]!.state.kind === "walletRequired", kase).toBe(!paysManaExpected(session, manaChainOf(offer)));
             expect(view.reasons, kase).not.toContain("creditsFirst");
             expect(view.options[0]!.mixed, `${kase}: no credits+MANA option`).toBeNull();
           }
@@ -160,7 +167,8 @@ describe("presentPayment renders the server's answer (tests/shop/policy.rs)", ()
     const { view } = show(wearableResale(web3()), web3());
     expect(view.options.map((o) => o.method)).toEqual(["mana"]);
     expect(view.reasons).toEqual(["secondarySale"]);
-    expect(view.options[0]!.quote).toEqual({ method: "mana", amount: manaFromWhole(2) });
+    // $1 at RATE, and its $1: a USD-pegged trade's MANA quote carries its USD price.
+    expect(view.options[0]!.quote).toEqual({ method: "mana", amount: manaFromWhole(2), usdCents: 100 });
   });
 
   it("LAND, estates and rentals are MANA only, with network, gas and account guidance for web2", () => {
@@ -179,6 +187,30 @@ describe("presentPayment renders the server's answer (tests/shop/policy.rs)", ()
     const resale = show(nameResale(web2()), web2()).view;
     expect(resale.options.map((o) => o.method)).toEqual(["mana"]);
     expect(resale.guidance?.chainId).toBe(CHAIN.ETHEREUM);
+  });
+
+  it("a web2 account pays a Polygon resale or bundle's MANA with no wallet, and is asked for one on Ethereum", () => {
+    // a Polygon wearable resale and a creator-order bundle: MANA ready (the balance read says whether it pays)
+    for (const offer of [wearableResale(web2()), bundleOrder(web2())]) {
+      const { view } = show(offer, web2(), { manaBalance: manaFromWhole(1000) as never });
+      expect(view.options.map((o) => [o.method, o.state.kind])).toEqual([["mana", "ready"]]);
+      expect(view.guidance).toBeNull();
+    }
+    // a legacy order on the Polygon marketplace is the buyer's own wallet's executeOrder: a wallet is asked for
+    const legacy = legacyOrder(web2());
+    const { view: legacyView } = show(legacy, web2(), { manaBalance: manaFromWhole(1000) as never });
+    expect(legacyView.options.map((o) => [o.method, o.state.kind])).toEqual([["mana", "walletRequired"]]);
+    // the wallet sends its executeOrder itself, so it pays the gas, on Polygon too
+    expect(legacyView.guidance).toMatchObject({ chainId: CHAIN.POLYGON, nativeGasRequired: true });
+    // a relayed trade on the same chain keeps the fee-free path (no guidance at all for a web2 account)
+    expect(show(wearableResale(web2()), web2(), { manaBalance: manaFromWhole(1000) as never }).view.guidance).toBeNull();
+    expect(show(legacyOrder(web3()), web3()).view.options.map((o) => o.state.kind)).toEqual(["ready"]);
+    // a NAME resale and LAND settle on Ethereum, which needs gas: a wallet is asked for, with its guidance
+    for (const offer of [nameResale(web2()), parcelResale(web2())]) {
+      const { view } = show(offer, web2(), { manaBalance: manaFromWhole(1000) as never });
+      expect(view.options.map((o) => [o.method, o.state.kind])).toEqual([["mana", "walletRequired"]]);
+      expect(view.guidance?.nativeGasRequired).toBe(true);
+    }
   });
 
   it("bundles, foreign contracts and L1 mints are MANA only", () => {
@@ -367,6 +399,15 @@ describe("balances decide an option's state, never its method", () => {
     expect(mixed({ ...priced, splittable: false }, { ...balances, split: true })).toBeNull();
   });
 
+  it("offers no credits+MANA split when the wallet's MANA cannot cover the rest", () => {
+    const offer = storeMint(web3());
+    const mixed = (manaBalance: ManaWei | null) => show(offer, web3(), { creditsBalance: usdCents(50), manaBalance }).view.options.find((v) => v.method === "mana")!.mixed;
+    // 5 Credits paid, 1.3 MANA left for the wallet.
+    expect(mixed(null)).toEqual(expect.objectContaining({ credits: 5, creditsCents: 50, manaWei: 13n * 10n ** 17n }));
+    expect(mixed(manaWei(13n * 10n ** 17n))).not.toBeNull();
+    expect(mixed(manaFromWhole(1))).toBeNull();
+  });
+
   it("a USD-pegged listing offers no credits+MANA split: its MANA is only fixed at settlement", () => {
     const { view } = show(creatorOrder(web3()), web3(), { creditsBalance: usdCents(30), manaBalance: manaFromWhole(10) });
     expect(view.options.map((o) => o.method)).toEqual(["credits", "mana"]);
@@ -415,6 +456,26 @@ describe("outages keep the correct choices with an explanation", () => {
     expect(optionStateText("credits", view.options[0]!.state)).toBe(
       "The Credits price is unavailable right now: the MANA price feed is not answering. Try again in a moment.",
     );
+  });
+
+  it("web2: a Polygon resale whose MANA can't be priced is unavailable, not a wallet's to pay, with no rule mismatch", () => {
+    // the server sends no MANA settlement when the MANA quote is incomplete: no call to read the route from
+    const manaOutage = (offer: PurchaseOffer): PurchaseOffer => ({
+      ...offer,
+      quotes: offer.quotes.filter((q) => q.method !== "mana"),
+      settlement: offer.settlement.filter((x) => x.method !== "mana"),
+      unavailable: [{ method: "mana", missing: "manaUsdRate" }],
+    });
+    for (const offer of [wearableResale(web2()), bundleOrder(web2())]) {
+      const { view, issues } = show(manaOutage(offer), web2(), { manaBalance: manaFromWhole(1000) as never });
+      expect(issues).toEqual([]);
+      expect(view.guidance).toBeNull();
+      expect(view.options.map((o) => [o.method, o.state.kind])).toEqual([["mana", "unavailable"]]);
+    }
+    const { view, issues } = show(manaOutage(legacyOrder(web2())), web2(), { manaBalance: manaFromWhole(1000) as never });
+    expect(issues).toEqual([]);
+    // a legacy order reads the same during the outage: MANA unavailable, the server and the rule agreeing
+    expect(view.options.map((o) => [o.method, o.state.kind])).toEqual([["mana", "unavailable"]]);
   });
 
   it("web2: the credits option stays, unavailable, and MANA is not offered in its place without MANA held", () => {

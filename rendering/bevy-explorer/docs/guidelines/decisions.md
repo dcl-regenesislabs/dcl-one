@@ -321,6 +321,15 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     still the scene's refusal, with its toast. The call mic is unaffected. The choice is the
     engine's `Hear Nearby Voice` audio setting, saved with the rest and also listed in Settings;
     the popover switch writes it. Don't keep a copy in the HUD or mute by zeroing Voice Volume.
+  - A nearby voice fades on its own curve, not the scene-sound rolloff: full volume to 3 m, half
+    at 8 m, silent from 16 m (`Rolloff::NearbyVoice`). Its distance is the speaker's from the
+    listening player and its side is read in the camera's frame. Don't measure from the camera:
+    a third-person camera sits about 4.5 m behind the avatar, so a player beside you would be
+    quieter and less to that side than one further ahead. A voice inside half a metre fades to
+    the centre, and one nobody hears is centred, so neither flips ears on a few centimetres.
+    The panner stays at full strength, as the stereo panner's own law, and speakers beyond the
+    audible range are silent but still subscribed: neither is capped to the strength and decode
+    band another client uses.
   - A nearby mic the `Microphone` key opened plays the mic on/off sounds at 0.2 of the System
     volume, so quick presses stay quiet; one Speak opened, and a call's, play them in full.
   - While the nearby mic is open the popover says "Release [T] to stop speaking" during a key
@@ -1483,6 +1492,61 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   shared menu header, the picture beside the name and wallet, and the passport header copies both.
 - **The passport's header tips open below their buttons.** unity-explorer's open above, over the
   panel's top edge; here the panel clips at that edge, so the tips open below.
+- **The passport's badge categories come with the badges.** As in unity-explorer the Badges tab
+  has a pill for All and for each category the profile has badges in (none for a single
+  category), heads each category's cards under All, lists a category's cards in the badges
+  service's order with the earned ones first, and names a tiered card with the tier reached. Two
+  things differ. unity-explorer asks the service for its category list and drops a badge whose
+  category is not on it; here the five categories and their order are held in the HUD, so the tab
+  needs one request, and a badge of any other category is listed under its own heading after
+  them, and a badge that comes with no category among ones that do under Other, last. A source
+  that sends no category at all gets one grid with no pills.
+- **The passport's item cards lift into a panel, and BUY opens the Shop.** As in unity-explorer
+  an equipped item or a creation is a 150x214 card that grows by a tenth under the pointer, over
+  its neighbours, into a framed panel: while the item is on primary sale it wears the ON SALE
+  ribbon and the panel holds its Credits price, BUY and a square link to its page, else VIEW. The
+  equipped items ask the catalogue once which of them are on sale, and stay on VIEW when it does
+  not answer; a card with no listing does not lift. These differ. BUY opens the item in the
+  in-world Shop, where the purchase is made, on a host that has it, and VIEW does too;
+  unity-explorer opens a purchase dialog from BUY and the web page from VIEW. On a host without
+  the in-world Shop both are the web link, and BUY and the square then lead to the same page: the
+  pair stays, so a card on sale reads the same on every host. Keyboard focus lifts a card as the
+  pointer does. The rarity colours are the design tokens, and the ribbon is the darker Primary
+  Dark 2, on which its white words read at 5.3:1 (3.6:1 on the ruby). The price is the
+  catalogue's own (`priceCredits` of `/v3/catalog/items`), and the catalogue is all the passport
+  reads: a sale the creator is running on the listing comes from the listings feed, which the
+  in-world Shop reads, so the Shop can show a lower price than the card it was opened from.
+  Creations keep the order the catalogue returns: the tab reads the first 100 of each kind, and
+  reversing that page, as unity-explorer does, orders a longer list neither way. Equipped Items
+  still lists a wearable that another equipped item hides, since the equipped set carries no
+  item's hides and replaces lists, and it has no placeholder cards, since a profile arrives with
+  its items.
+- **A profile field holding one of its list's values opens as that list.** unity-explorer shows
+  every stored value as typed text and offers the list only for an empty field. Here the list
+  stays a list showing the value, so a choice is changed with one pick, and only a value the list
+  does not have (another client's, or what follows picking Other) is typed.
+- **A refused profile save keeps its section open.** unity-explorer closes the editor whatever the
+  deploy answered. Here the section stays with its message and the edits, since a refused deploy
+  is common enough (a catalyst that is down) that losing what was typed would be the usual result.
+- **Unsaved profile edits are asked about before they are dropped.** CANCEL, another tab, the close
+  button and Escape ask first, the same question the popup layer asks before closing a passport
+  with work in progress, where unity-explorer's editor does not ask. With nothing changed none of
+  them asks.
+- **A birth date that is not a date holds SAVE back.** The field is marked once focus leaves it,
+  and SAVE waits for a real date or an empty field, which unity-explorer's editor does not do: the
+  profile then never takes text the read view cannot write as a date.
+- **SAVE with nothing changed deploys no profile.** It closes the section, as CANCEL would. The
+  engine deploys a new profile version per save, and a version that changes nothing costs a deploy
+  and a wait for no result.
+- **The profile editor's fields are 40px tall, not unity-explorer's 36px.** They are the shared
+  Dropdown control and the shared field in its size, so a field and a list in one row match and
+  neither is restyled for this form.
+- **Add Link is the HUD's dialog.** unity-explorer draws it as a panel of its own colour inside the
+  passport. Here it is the modal every other HUD dialog is, so it takes Escape, the backdrop and
+  the focus trap from the popup layer rather than from code of its own.
+- **The profile editor's controls show where the keyboard is.** unity-explorer's fields show no
+  mark of their own. Here each control keeps the one it has everywhere in the HUD, for a keyboard
+  user: a typed field's border turns ruby, and a list and a button draw a ring.
 - **A guest's Call from the passport is refused by a notice.** unity-explorer asks a guest to
   upgrade the account for Call and for a new direct message; here Call says voice chat is not
   available to guests, and Chat opens the conversation.
@@ -1884,47 +1948,76 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     Kept difference from unity-explorer, which eases the position with a smoothstep and picks
     the gait from each frame's speed: the speed here is constant, so one gait plays for the
     whole move.
-- **Scene pushes and gravity make one vertical speed.** In the movement scene
-  (`movement-scene/src/vertical.ts`) impulses, forces and gravity add into one ballistic speed.
-  While it rises it fades with a 0.55 s time constant; a fall does not fade. The pushes' part is
-  capped at 50 m/s over gravity's, and the speed sent at 50 m/s horizontally and 50 m/s
-  vertically, apart. While gliding the whole
-  vertical speed, up and down, fades toward the sink speed (`gliding_falling_speed`) with time
-  constant sink / g. The engine sums a tick's impulses and forces into one push: the part of it
-  up to g over the tick acts across the frame against gravity, as a force would, and only the
-  rest arrives at once. Each step is exact and the reply sends the step's travel, so a push
-  gives nearly the same height at any frame rate: an impulse's part spread over its first frame
-  moves its peak by up to about 4 mm at 30 fps, and a force over g settles at the same speed at
-  any rate but reaches a height under 0.5% apart. A jump from the ground is the exception: its
-  launch tick sends the launch speed as it is, so a jump, and a pad it takes off from, reach a
-  few centimetres higher or lower with the frame rate. unity-explorer keeps impulses in a speed
-  of their own that fades at 1.5/s, cancels the fall on an upward impulse, adds forces to its
-  gravity speed, which counts gravity 4× while it points up, and while gliding clamps only the
-  fall at the sink speed and scales forces by 1.5. Consequences:
-  - An impulse from standing reaches within 5% of unity-explorer's height, from 3 to 50 m/s;
-    above 50 m/s the cap holds it at the 50 m/s height (20.5 m).
-  - An impulse that arrives while the player falls keeps the fall speed. On the tick the player
-    lands the ground stops the fall first, so a pad whose trigger fires on contact launches
-    alike at any landing speed, and one whose trigger fires above the surface does not (it
-    varies in unity-explorer too).
-  - The movement scene caps the speed it sends at 50 m/s horizontally and 50 m/s vertically,
-    apart. A fall, the player's own and the pushes' together, stops speeding up at the same
-    50 m/s, after 5 s from rest, so the model falls as far as the avatar at any sideways speed.
-    Gravity that a push balances is not part of that fall. Horizontal knockbacks up to 50 m/s
-    get through, during a fall too, so the player can move at about 71 m/s in all. An angled
-    push over 50 m/s keeps each part up to 50 m/s: a 60 m/s push at 45° sends about 42 m/s up,
-    where a cap on the whole speed would send about 35, and the model and the avatar agree on it.
-    unity-explorer limits neither a fall nor the speed sent.
-  - A steady upward force up to g takes that much of gravity, so at g the player holds its
-    speed. Over g it lifts the player and settles at (F − g) × 0.55 m/s.
-    unity-explorer hovers below 4g and accelerates without limit above it.
-  - An impulse while gliding fades with the glide's time constant: a 25 m/s ring lifts about
-    2 m, about 14 m in unity-explorer. The time constant follows the sink speed: at a sink of 0
-    the glider cancels every push, and at a sink of 10 m/s it fades pushes over 1 s, so a pad
-    throws a glider higher than a player who isn't gliding.
+- **Scene pushes come in two styles: legacy pushes keep unity-explorer's rules, physics pushes
+  are physical.** `PhysicsCombinedImpulse` and `PhysicsCombinedForce` carry both: `vector`, the
+  legacy push that scenes built for unity-explorer write and the SDK helpers' default, and
+  `physics_vector`, which the helpers write with `{ legacy: false }`. The engine reports them
+  apart in `AvatarMovementInfo` (`avatar_movement.rs`); `external_velocity` keeps their total.
+  unity-explorer applies only `vector`.
+  - Legacy pushes (`movement-scene/src/legacy-push.ts`) follow unity-explorer's rules, so the
+    scenes built for it behave as they do there. Impulses, and the horizontal part of forces,
+    build a push velocity of their own that fades at 1.5/s (5.5/s on the ground), capped at 50 m/s
+    as a whole vector, with its vertical part dropped on the ground. An upward impulse stops the
+    fall, leaves the ground and, within 1 m of it, gives the jumps back. A vertical force takes
+    the vertical speed over from the physical model until the rise it gave ends: stepped on a
+    fixed 50 Hz tick, the speed gains F − g per second while it does not rise and F − 4g while it
+    rises, with no fade; gliding, the force is 1.5 times as strong and the speed falls no faster
+    than the sink speed. That speed is held within the 50 m/s the reply sends, so a force over 4g
+    builds no speed the player never moves at. A jump made while such a force acts rises in the
+    physical model, under its own gravity and held-key extension, with the force added, as
+    unity-explorer adds the force to the gravity a jump rises against: under a near-zero force it
+    peaks as it would alone, and let go under F it peaks at v0² / (2 (4g − F)). The jump sets the
+    vertical speed, as unity-explorer's does: it replaces the speed the force had built, up or
+    down, and the force adds to it from the jump's own tick. Held, it peaks up to about 3% lower
+    than unity-explorer's rule gives, as the force's speed left once the jump's own rise ends
+    slows at 4g without the held key's halving. The fixed tick is what makes a force
+    between g and 4g hold the player with unity-explorer's slow drift (30 N climbs about 0.2 m/s,
+    11 N sinks about 0.29 m/s). The drift depends on the speed and the tick phase the force starts
+    from, so it is stepped rather than computed. In the native client, boosters and rings from the
+    ground, while gliding and while falling land within 0.5 m of unity-explorer's recorded runs; a
+    shove against a pillar goes about 1.9 m further, as unity-explorer keeps the player grounded
+    an extra tick on the pillar's edge. A takeover, a timed `movePlayerTo` or the engine applying
+    another velocity than the scene's, drops the legacy pushes, that tick's own included: during a
+    timed move the takeover comes on every tick, and a legacy force taken in after it would build
+    speed through the move and release it when the move ends. A scene that mixes legacy and
+    physics pushes gets no guarantees: while a legacy vertical force acts, the vertical part of
+    physics and collider pushes moves into the legacy speed and takes its rules. For collider
+    pushes this is left as it is: an upward one is the platform's own movement, and a downward one
+    mixes with everything else that moves the player.
+  - Physics pushes and gravity make one ballistic speed in the physical model
+    (`movement-scene/src/vertical.ts`). While it rises it fades with a time constant of 1/1.5 s,
+    the rate the horizontal pushes fade at; a fall does not fade. The pushes' part is capped at
+    50 m/s over gravity's, and the speed sent at 50 m/s horizontally and 50 m/s vertically,
+    apart. While gliding the whole vertical speed, up and down, fades toward the sink speed
+    (`gliding_falling_speed`) with time constant sink / g. The model takes a tick's physics
+    impulses and forces as one push: the part of it up to g over the tick acts across the frame
+    against gravity, as a force would, and only the rest arrives at once. Each step is exact and
+    the reply sends the step's travel, so a push gives nearly the same height at any frame rate.
+    A jump from the ground is the exception: its launch tick sends the launch speed as it is, so a
+    jump, and a pad it takes off from, reach a few centimetres higher or lower with the frame
+    rate. Consequences:
+    - An impulse peaks within 0.5% of the closed-form height at 30, 60 and 144 fps.
+    - An impulse that arrives while the player falls keeps the fall speed. On the tick the player
+      lands the ground stops the fall first, so a pad whose trigger fires on contact launches
+      alike at any landing speed, and one whose trigger fires above the surface does not.
+    - The movement scene caps the speed it sends at 50 m/s horizontally and 50 m/s vertically,
+      apart. A fall, the player's own and the pushes' together, stops speeding up at the same
+      50 m/s, after 5 s from rest, so the model falls as far as the avatar at any sideways speed.
+      Gravity that a push balances is not part of that fall. Horizontal knockbacks up to 50 m/s
+      get through, during a fall too, so the player can move at about 71 m/s in all. An angled
+      push over 50 m/s keeps each part up to 50 m/s: a 60 m/s push at 45° sends about 42 m/s up,
+      where a cap on the whole speed would send about 35, and the model and the avatar agree on
+      it. unity-explorer limits neither a fall nor the speed sent.
+    - A steady upward force up to g takes that much of gravity, so at g the player holds its
+      speed. Over g it lifts the player and settles at (F − g) × 2/3 m/s.
+    - An impulse while gliding fades with the glide's time constant: a 25 m/s ring lifts about
+      2 m. The time constant follows the sink speed: at a sink of 0 the glider cancels every
+      push, and at a sink of 10 m/s it fades pushes over 1 s, so a pad throws a glider higher
+      than a player who isn't gliding.
 
-  Don't copy the fall cancel or the 4× gravity on forces: a net upward acceleration should
-  mirror the same net downward one.
+    Physics pushes don't take the fall cancel or the 4× gravity: a net upward acceleration
+    mirrors the same net downward one. Legacy pushes keep both, since the scenes that use them
+    rely on them.
 - **The local player slides down a face too steep to stand on, and walks or falls off the edge
   of a step or a ledge.**
   The movement scene (`movement-scene/src/slope.ts`) finds the face from two ground casts: the
@@ -1992,10 +2085,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     the top of a jump against a face, or the start of a slide, asks for as little and the avatar
     makes it: it is no ground to jump from again at any frame rate, so jumps into the face do not
     climb it.
-  - A scene's steady force down stops on the face with a push's vertical speed: the engine
-    reports a frame's impulses and forces as one push, and the model tells a force from an
-    impulse only for the part up to g that pushes up. unity-explorer adds that force to gravity,
-    so it speeds the slide up.
+  - A steady physics force down stops on the face with a push's vertical speed: the model takes
+    a frame's physics impulses and forces as one push, and tells a force from an impulse only for
+    the part up to g that pushes up. unity-explorer adds that force to gravity, so it speeds the
+    slide up. A legacy force is outside this rule: while one acts, `legacy-push.ts` carries the
+    vertical speed (above).
 - **The engine moves the local player at most 50 m/s horizontally and 50 m/s vertically,
   whatever a scene asks.** Any scene the player is in can write `AvatarMovement`, so
   `avatar_movement.rs` caps the horizontal part of the velocity it applies at 50 m/s in the same
@@ -2098,7 +2192,12 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   because a link can set it; a preview served from loopback passes anyway. The web page reads the
   server list only when the link leaves the session's catalyst where the gate does not ask about
   it: with an untrusted `baseDomain`, `gateway` or `catalyst` the lookup is skipped and the realm
-  is asked about, so no server a link chose is contacted before the player answers.
+  is asked about, so no server a link chose is contacted before the player answers. The gate can
+  also stop asking: behind Advanced the player may have it remember the exact values shown, on that
+  device, and take that back in Settings, where unity-explorer asks at every start. A remembered
+  value is one exact `name=value` pair, never a parameter as a whole, and never a `systemScene` or
+  a cleartext address off the machine: whoever answers there at a later launch is not who the
+  player allowed.
 - **`/open_deep_link` refuses a realm the launch would ask about.** unity-explorer opens its
   ChangeRealm prompt for a deep link that reaches a running client. No link reaches a running
   client here yet, and the permission prompt belongs to a scene, so the command that stands in
@@ -2207,6 +2306,33 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   lone character comes out as in a label, but an emoji with a variation selector is drawn by
   the face in the text's colour where the face has its character (❤️ in Inter). The engine's own
   UI does not split emoji out either.
+- **Chinese scene text is drawn from a face fetched on first use.** No bundled face has kana
+  or ideographs. A run of them the text's face lacks (`is_cjk` in `update_world/fonts.rs`) is
+  drawn in Noto Sans SC, in the text's colour.
+  - *Fetched, not shipped.* The face is one 2.5 MB file, 7,946 characters, at Fontsource's
+    jsDelivr path, pinned to a package version. That is the host a `fontSrc` family name already
+    resolves through, and no build grows for a player who never meets such text. A player that
+    host does not reach sees the missing-glyph rectangles.
+  - *The text waits for the fetch.* A text with such a character is drawn when the fetch ends or
+    fails, its other characters included, as a text waits for its `fontSrc`. Drawing it first
+    would shape it twice and move it when the face lands. A text already drawn keeps what it
+    shows meanwhile. Where the host does not answer, the wait is about two minutes (30 s for the
+    headers, four attempts) and then the rectangles are drawn; a transfer that keeps making
+    progress is never cut off.
+  - *A full atlas drops glyphs.* A `TextShape` draws these glyphs from an atlas of their own
+    (`CJK_ATLAS`), so thousands of distinct ideographs fill that one and no family's. It is
+    shared by every scene and kept for the rest of the session: one scene can churn or drop
+    another scene's Chinese glyphs, and a glyph that does not fit draws nothing. Rastering at a
+    lower resolution to make room would change the spread the outline and shadow are measured
+    in.
+  - *Not covered.* Japanese beyond kana: the file is the Simplified Chinese one, so kanji take
+    those forms, and it lacks 378 of the 2,965 JIS level-1 kanji (労, 仏, 厳), the wave dash 〜
+    and the half-width katakana. Rare Chinese characters (1,042 of GB2312's 3,008 level-2 ones;
+    4 of its 3,755 level-1 ones). Hangul. Bold and italic: the face is the regular weight for
+    every style. A character `is_cjk` names that the file lacks waits for the fetch and then
+    draws the rectangle. A scene `Input`, a `Dropdown`, name tags and the engine's own UI do not
+    split these runs out or start the fetch; once another text has, glyph fallback reaches the
+    face for them.
 - **glTF occlusion textures are ignored.** Scene materials drop a glTF's occlusion texture, so
   baked ambient occlusion does not darken the ambient light. The Unity client's scene shader
   does not sample it either, and content is authored against that look.

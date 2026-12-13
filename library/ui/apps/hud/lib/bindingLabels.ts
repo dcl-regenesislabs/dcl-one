@@ -17,18 +17,21 @@ import type { ActionWire, BindingEntry, InputIdentifierWire } from '@explorer-co
 
 export interface BindingsSnapshot {
   bindings: BindingEntry[]
+  /** The engine's default table (`InputMap::default()`), in the same shape. */
+  defaults: BindingEntry[]
   /** KeyboardEvent.code → the character that key produces in the viewer's layout, or null
    *  until (unless) getLayoutMap resolves. Covers writing-system keys only. */
   layout: Map<string, string> | null
 }
 
-let snapshot: BindingsSnapshot = { bindings: [], layout: null }
+let snapshot: BindingsSnapshot = { bindings: [], defaults: [], layout: null }
 const listeners = new Set<() => void>()
 const emit = (): void => listeners.forEach((l) => l())
 
-/** Mirror the engine's binding table (called by useEngineSession on every `bindings` message). */
-export function setBindingsSnapshot(bindings: BindingEntry[]): void {
-  snapshot = { ...snapshot, bindings }
+/** Mirror the engine's binding table and its defaults (called by useEngineSession on every
+ *  `bindings` message). */
+export function setBindingsSnapshot(bindings: BindingEntry[], defaults: BindingEntry[] = []): void {
+  snapshot = { ...snapshot, bindings, defaults }
   emit()
 }
 

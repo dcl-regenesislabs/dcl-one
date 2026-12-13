@@ -44,9 +44,10 @@ export function hasWallet(session: Session): boolean {
 }
 
 /**
- * `Session::pays_mana_on`: whether this session may pay a credits-eligible line in MANA settling on `chainId`. A web3
- * wallet anywhere; a web2 (managed) account only where the payment is relayed (Polygon, no native gas), since its in-app
- * signer signs EIP-712 data and holds no gas. The rule's half: whether a buyer is OFFERED it is `offersMana`.
+ * `Session::pays_mana_on`: whether this session may pay MANA settling on `chainId`. A web3 wallet anywhere; a web2
+ * (managed) account only where the payment is relayed (Polygon, no native gas), since its in-app signer signs EIP-712 data
+ * and holds no gas. For a MANA-only line the route must also be one the relay takes (`present`'s `relayed`). The rule's
+ * half: whether a buyer is OFFERED it is `offersMana`.
  */
 export function paysManaOn(session: Session, chainId: ChainId): boolean {
   if (session.kind === "web3") return true;

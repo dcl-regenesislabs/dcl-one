@@ -5,7 +5,7 @@
 
 import { useId, useState } from 'react'
 import { catalystThumbUrl } from '@explorer-core/lib/identity'
-import { isEditableTarget } from '../../lib/bindingLabels'
+import { isEditableTarget, keyHintFor, useBindingsSnapshot } from '../../lib/bindingLabels'
 import { useWindowKeyDown } from '../../lib/useWindowKeyDown'
 import { EmoteSlot, emoteSlotHeight } from './EmoteSlot'
 import type { EmotesState } from '../session/useEngineSession'
@@ -30,6 +30,9 @@ export function EmotesWheel({
 }): React.JSX.Element | null {
   const [hover, setHover] = useState<number | null>(null)
   const hintId = useId()
+  // the hint names the keys the quick emotes of the first and last slot are bound to
+  const snap = useBindingsSnapshot()
+  const slotKeys = `[${keyHintFor(snap, 'QuickEmote1') ?? '1'} .. ${keyHintFor(snap, 'QuickEmote0') ?? '0'}]`
   // The wheel closes under the pointer when a slot is clicked, with no mouseleave: the hover
   // ends with the wheel, or the slot is still highlighted when it opens again.
   if (!emotes.open && hover != null) setHover(null)
@@ -109,7 +112,7 @@ export function EmotesWheel({
             <span className={styles.title}>EMOTES</span>
             <span className={styles.customise}>Customise [E]</span>
             <span id={hintId} className={styles.hint}>
-              Hold <b>[b+num]</b> to run an emote while the wheel is closed
+              Press <b>{slotKeys}</b> to play a slot's emote
             </span>
           </span>
         </button>

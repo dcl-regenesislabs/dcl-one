@@ -217,19 +217,25 @@ const isScrollAction = (a: ActionWire): boolean => 'System' in a && a.System.sta
 
 // The defaults put Quick Emote 1 to 4 on the digits that Action 3 to 6 hold. A quick emote plays
 // only while the emotes wheel is open, and scenes get neither the press nor the release of a key
-// pressed there, so that pair never both act and raises no warning. Only the default pairs are
-// let through, the line the engine draws when it gives a saved table the digits
-// (`AppConfig::migrate_inputs`): a quick emote on any other scene action's input is marked.
+// pressed there, so that pair never both act and raises no warning. Only the pairs the engine's
+// default table makes (`defaults`, `InputMap::default()`) are let through, the line the engine
+// draws when it gives a saved table the digits (`AppConfig::migrate_inputs`): a quick emote on
+// any other scene action's input is marked.
 // That is on purpose. The engine treats every such pair alike (Action 3 moved to Digit5 would
 // never act with Quick Emote 5 either), but a pair the player made is shown to them, as the
 // migration leaves a digit they gave away alone; only the pairs they did not choose are silent.
-const sharesByDefault = (emote: ActionWire, scene: ActionWire, input: InputIdentifierWire): boolean => {
-  if (!('System' in emote) || !('Scene' in scene)) return false
-  const slot = /^QuickEmote([1-4])$/.exec(emote.System)?.[1]
-  return slot != null && input === `Digit${slot}` && scene.Scene === `IaAction${Number(slot) + 2}`
+const sharesByDefault = (
+  defaults: BindingEntry[],
+  emote: ActionWire,
+  scene: ActionWire,
+  input: InputIdentifierWire
+): boolean => {
+  if (!('System' in emote) || !emote.System.startsWith('QuickEmote') || !('Scene' in scene)) return false
+  const snap: BindingsSnapshot = { bindings: defaults, defaults, layout: null }
+  return bindingsForAction(snap, emote).includes(input) && bindingsForAction(snap, scene).includes(input)
 }
-const sharedOnPurpose = (a: ActionWire, b: ActionWire, input: InputIdentifierWire): boolean =>
-  sharesByDefault(a, b, input) || sharesByDefault(b, a, input)
+const sharedOnPurpose = (defaults: BindingEntry[], a: ActionWire, b: ActionWire, input: InputIdentifierWire): boolean =>
+  sharesByDefault(defaults, a, b, input) || sharesByDefault(defaults, b, a, input)
 
 /** The wheel's scroll role is FIXED (engine-enforced): HUD and scene scrollables use native
  *  wheel scrolling, which can't follow rebinds, so MouseWheel entries on Scroll rows can be
@@ -247,7 +253,7 @@ function buildConflictIndex(table: BindingEntry[]): ConflictIndex {
   const cached = conflictIndexCache.get(table)
   if (cached) return cached
 
-  const snap: BindingsSnapshot = { bindings: table, layout: null }
+  const snap: BindingsSnapshot = { bindings: table, defaults: [], layout: null }
   const byInput: ConflictIndex = new Map()
   for (const [action, label] of ALL_LISTED) {
     if (isScrollAction(action)) continue
@@ -266,14 +272,20 @@ function buildConflictIndex(table: BindingEntry[]): ConflictIndex {
   return byInput
 }
 
-/** Friendly names of OTHER listed actions also bound to `input` (the duplicate warning). */
-export function conflictsFor(table: BindingEntry[], action: ActionWire, input: InputIdentifierWire): string[] {
+/** Friendly names of OTHER listed actions also bound to `input` (the duplicate warning).
+ *  `defaults` is the engine's default table, for the pairs it shares on purpose. */
+export function conflictsFor(
+  table: BindingEntry[],
+  defaults: BindingEntry[],
+  action: ActionWire,
+  input: InputIdentifierWire
+): string[] {
   if (isScrollAction(action)) return []
   const entries = buildConflictIndex(table).get(input)
   if (!entries) return []
   const result: string[] = []
   for (const entry of entries) {
-    if (!sameAction(entry.action, action) && !sharedOnPurpose(entry.action, action, input)) result.push(entry.label)
+    if (!sameAction(entry.action, action) && !sharedOnPurpose(defaults, entry.action, action, input)) result.push(entry.label)
   }
   return result
 }
@@ -306,7 +318,7 @@ function BindingRow({
               </span>
             )
           }
-          const conflicts = conflictsFor(snap.bindings, action, input)
+          const conflicts = conflictsFor(snap.bindings, snap.defaults, action, input)
           return (
             <span key={`${input}${i}`} className={styles.chipWrap}>
               <button

@@ -1835,10 +1835,12 @@ fn listing_contracts(f: &CatalogFilters) -> Vec<String> {
 /// The contracts that bound the order aggregation, as a `text[]` expression:
 /// [`listing_contracts`] bound as given, else, for a filter that names item
 /// URNs, the contracts of the items holding those URNs in any of their
-/// spellings ([`expand_urn_network_forms`]), read once per statement. `None`
-/// leaves the aggregation unbounded. Every row the page can return is an
-/// item of one of these contracts, and an item's aggregated orders all sell
-/// from its own contract, so the bound changes no row the page returns.
+/// spellings ([`expand_urn_network_forms`]): an uncorrelated subquery on the
+/// `urn` key, evaluated once where it appears (once per trade leg and per
+/// legacy network branch). `None` leaves the aggregation unbounded. Every
+/// row the page can return is an item of one of these contracts, and an
+/// item's aggregated orders all sell from its own contract, so the bound
+/// changes no row the page returns.
 fn bind_listing_contracts(b: &mut Builder, f: &CatalogFilters) -> Option<String> {
     let contracts = listing_contracts(f);
     if !contracts.is_empty() {
@@ -3401,7 +3403,11 @@ async fn catalog_scope(
                     .is_none_or(|network| network.db_name() == net.db_name())
         })
         .collect();
-    if !f.contract_addresses.is_empty() || !f.ids.is_empty() || f.item_id.is_some() {
+    if !f.contract_addresses.is_empty()
+        || !f.ids.is_empty()
+        || f.item_id.is_some()
+        || !f.urns.is_empty()
+    {
         let mut b = Builder::new();
         b.push("SELECT DISTINCT items.network");
         catalog_item_joins(&mut b, false);

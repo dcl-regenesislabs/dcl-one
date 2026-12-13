@@ -16,6 +16,7 @@ import { CHARACTER_ANIMATOR, GLIDE_POSE, LOCOMOTION } from './character-animator
 import { AnimationParameters, emoteWaits, LocomotionClip } from './animation-parameters';
 import { GLIDER_LOOPS, GliderLoop, GliderLoopName, GliderLoopSource, GliderSound, gliderLoopSources, writeGliderLoops } from './glider-sound';
 import { AvatarSounds, SOUND_FILES } from './sounds';
+import { arriveLegacy, resetLegacy, stepLegacy } from './legacy-push';
 
 // Every GLB clip the scene can drive and every sound it plays, pre-loaded by a single AssetLoad entity in main(). The
 // engine keeps each loaded file while that AssetLoad exists, so for the scene's lifetime: otherwise the first use of a
@@ -91,10 +92,16 @@ function initFrame() {
   if (movementInfo !== null) {
     Vector3.copyFrom(movementInfo.requestedVelocity ?? VEC3_ZERO, prevRequestedVelocity);
     Vector3.copyFrom(engineMoveVelocity === undefined ? movementInfo.actualVelocity ?? VEC3_ZERO : VEC3_ZERO, prevActualVelocity);
+    // the models take the pushes other than the legacy ones, which legacy-push.ts takes: the engine adds legacy forces
+    // to externalVelocity as force * frame, which over the period is the mean force * previousStepTime
+    const legacyForce = Vector3.scale(movementInfo.legacyForce ?? VEC3_ZERO, movementInfo.previousStepTime);
     Vector3.copyFrom(movementInfo.externalVelocity ?? VEC3_ZERO, prevExternalVelocity);
+    Vector3.subtractToRef(prevExternalVelocity, movementInfo.legacyImpulse ?? VEC3_ZERO, prevExternalVelocity);
+    Vector3.subtractToRef(prevExternalVelocity, legacyForce, prevExternalVelocity);
     stepTime = movementInfo.stepTime;
     prevStepTime = movementInfo.previousStepTime;
   }
+  arriveLegacy(movementInfo?.legacyImpulse, movementInfo?.legacyForce);
   tickTime = Math.min(prevStepTime > 0 ? prevStepTime : stepTime, MAX_TICK_TIME);
   beginTick(tickTime, stepTime);
   time += tickTime;
@@ -114,6 +121,10 @@ function initFrame() {
   }
   engineDriven = movementInfo?.requestedVelocity === undefined
     && Vector3.distanceSquared(prevPlayerPosition, playerPosition) > 1e-8;
+  // a takeover (a timed movePlayerTo, or the engine applying another velocity than ours) drops the legacy pushes; a
+  // carry with no requested velocity is not one: the engine reports none while the scene sends zero, as it does
+  // standing still, on a moving platform too
+  if (horizontalResync || engineMoveVelocity !== undefined) resetLegacy();
 }
 
 // The engine's report of the scene animation it plays, read in initFrame: the glide pose swap and the footsteps read
@@ -282,7 +293,10 @@ export function capSpeed(v: Vector3.MutableVector3) {
 
 function applyMovement() {
   updateVerticalVelocity();
-  updateHorizontalVelocity();
+  // the legacy pushes step after the vertical model; their horizontal part goes through the horizontal model's cuts
+  const legacy = stepLegacy(tickTime, grounded, isGliding);
+  updateHorizontalVelocity(legacy);
+  velocity.y += legacy.y;
   const ground = groundSpeed(velocity.x, velocity.z);
   velocity.y += ground.follow;
 

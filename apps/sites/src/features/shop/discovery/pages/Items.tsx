@@ -22,6 +22,7 @@ import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { dealsRequestedIn, defaultSortFor, emoteFilterBindings, ITEMS_PAGE_SIZE, itemsFilterDefaults, itemsGrid, itemsQuery } from "../lib/itemsGrid";
 import { itemsPageIndex, itemsPageRequest, type ItemsFilterState } from "@shop/discovery/lib/itemsGrid";
+import { peekShopQuery } from "@shop/discovery/queryCache";
 import { listingKey } from "@shop/discovery/lib/listingKey";
 import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { NAMES_ROUTE } from "@shop/discovery/lib/routes";
@@ -59,8 +60,11 @@ export default function Items({ contracts, itemIds, hideNames = false, seo, lock
   useSeo({ title: seo?.title ?? (rawQuery ? seoSearchTitle(rawQuery) : SEO_TITLE) });
 
   const flags = useShopFlags();
-  const marketplace = useMarketplace();
-  const marketplaceAccess = useMarketplaceAccess();
+  const marketplace = useMarketplace("mana");
+  // The grid's resale results follow the `mana` audience: wait for it before fetching them on a cold navigation.
+  const marketplaceAccess = useMarketplaceAccess("mana");
+  // NAME resales settle on Ethereum, which only a web3 wallet can pay gas on.
+  const nameResaleAccess = useMarketplaceAccess("web3");
   const dealsRequested = dealsRequestedIn(searchParams, flags.creatorSales);
   const filterDefaults = useMemo(() => ({ ...itemsFilterDefaults(q, dealsRequested), ...(paginated ? { page: null } : {}) }), [dealsRequested, paginated, q]);
   const [filterState, patchFilters] = useUrlFilters(filterDefaults);
@@ -75,8 +79,11 @@ export default function Items({ contracts, itemIds, hideNames = false, seo, lock
   const collectionName = useCollectionName(collection);
 
   const request = itemsPageRequest(key, page);
-  const numbered = useShopQuery(request.key, (signal) => fetchPage(request.skip, shopReads(signal)), { enabled: paginated, keepPrevious: true });
-  const infinite = useInfiniteShopQuery<CatalogItem, { freshness: IndexFreshness | null }>(key, (skip, signal) => fetchPage(skip, shopReads(signal)), { enabled: !paginated });
+  // The public loader already knows the primary results. Keep them visible during hydration,
+  // but on a cold navigation wait for the session before asking which listings to show.
+  const waitingForAccess = marketplaceAccess === "pending" && isUnified && request.key !== null && peekShopQuery(request.key, Infinity) === undefined;
+  const numbered = useShopQuery(request.key, (signal) => fetchPage(request.skip, shopReads(signal)), { enabled: paginated && !waitingForAccess, keepPrevious: true });
+  const infinite = useInfiniteShopQuery<CatalogItem, { freshness: IndexFreshness | null }>(key, (skip, signal) => fetchPage(skip, shopReads(signal)), { enabled: !paginated && !waitingForAccess });
   const grid = paginated
     ? {
         ...numbered,
@@ -89,7 +96,7 @@ export default function Items({ contracts, itemIds, hideNames = false, seo, lock
   const pages = Math.max(1, Math.ceil(grid.total / ITEMS_PAGE_SIZE));
   const currentPage = paginated && numbered.data && !numbered.isPlaceholder ? Math.min(page, pages - 1) : page;
   const correctingPage = currentPage !== page;
-  const showSkeletons = grid.isLoading || grid.isPlaceholder || correctingPage;
+  const showSkeletons = waitingForAccess || grid.isLoading || grid.isPlaceholder || correctingPage;
   useEffect(() => {
     if (!paginated) return;
     const value = currentPage === 0 ? null : String(currentPage + 1);
@@ -114,8 +121,8 @@ export default function Items({ contracts, itemIds, hideNames = false, seo, lock
   // NAMEs: the resale browse for a visitor with the Marketplace (NAME resale is its), else the claim page; while the
   // access is unread nothing is sent anywhere.
   if (category === "names") {
-    if (marketplaceAccess === "pending") return null;
-    return <Navigate to={marketplaceAccess === "on" ? `${NAMES_ROUTE}?section=resale` : NAMES_ROUTE} replace />;
+    if (nameResaleAccess === "pending") return null;
+    return <Navigate to={nameResaleAccess === "on" ? `${NAMES_ROUTE}?section=resale` : NAMES_ROUTE} replace />;
   }
 
   const pickCategory = (key: string) => setFilters({ category: key, subCategory: null, ...emoteFilters.resetFor(key) });

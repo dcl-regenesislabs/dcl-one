@@ -128,7 +128,7 @@ export async function fetchWearablesPage(
 }
 
 type ResolveOpts = {
-  /** Opt-in: only the passport's EquippedItemCard renders a SHOP action — the Backpack's
+  /** Opt-in: only the passport's item cards render a shop action — the Backpack's
    *  WearableCard ignores it — and resolving a legacy (collections-v1) item costs a marketplace-api
    *  round trip the Backpack and outfit equip would pay for nothing. */
   shopUrls?: boolean

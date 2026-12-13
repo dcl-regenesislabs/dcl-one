@@ -113,6 +113,7 @@
 
 /* The shared search field's width: the row's free space on a phone, the reference's width from 1024px. */
 .search {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -121,6 +122,30 @@
   .search {
     flex: 0 1 auto;
     width: clamp(340px, 27.083vw, 520px);
+  }
+}
+
+.suggestions {
+  composes: nativeWeb from '../../../components/ScrollThumb/ScrollThumb.module.css';
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + var(--dcl-space-4)) 0 auto;
+  max-height: min(45dvh, 400px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--dcl-space-4);
+}
+
+.suggestion {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (forced-colors: active) {
+  .suggestion[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

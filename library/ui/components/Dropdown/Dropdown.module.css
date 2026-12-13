@@ -220,6 +220,27 @@
     }
   }
 
+  /* Figma's dropdown-trigger, theme Semi-transparent, as the item page's activity sorts it: 48px of White 5 inside a 1.5px
+     White 40 border at radius/md, space/12 at the sides, body/md text/primary and the 24px chevron. Its list is the
+     dark variant's. */
+  .root[data-variant='semiTransparent'] .control {
+    height: 48px;
+    padding: 0 var(--dcl-space-12);
+    border: 1.5px solid var(--dcl-transparencies-white-40);
+    /* Figma's White 5: the design system has no colour variable for it (foundations/colors.css comes from Figma). */
+    background: rgb(255 255 255 / 0.05);
+    color: var(--dcl-text-primary);
+    font-weight: 400;
+    font-size: var(--dcl-font-size-body-md);
+    line-height: 1.5;
+  }
+
+  @media (hover: hover) {
+    .root[data-variant='semiTransparent'] .control:hover:not(:disabled) {
+      background: var(--dcl-transparencies-white-10);
+    }
+  }
+
   .root[data-variant='dark'] .value[data-placeholder] {
     color: var(--dcl-text-secondary);
   }
@@ -236,7 +257,7 @@
   }
 
   /* At least the field's width; a label longer than a narrow field widens the list instead of breaking mid-word. */
-  .root[data-variant='dark'] .list {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .list {
     top: 100%;
     width: max-content;
     min-width: 100%;
@@ -252,12 +273,12 @@
     scrollbar-color: var(--dcl-transparencies-white-20) transparent;
   }
 
-  .root[data-variant='dark'] .list[data-side='top'] {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .list[data-side='top'] {
     top: auto;
     bottom: 100%;
   }
 
-  .root[data-variant='dark'] .option {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .option {
     min-height: 36px;
     padding: 6px var(--dcl-space-16);
     border-radius: 0;
@@ -268,30 +289,30 @@
 
   /* A finger gets the reference's 48px rows. */
   @media (max-width: 767px), (pointer: coarse) {
-    .root[data-variant='dark'] .option {
+    .root:is([data-variant='dark'], [data-variant='semiTransparent']) .option {
       min-height: 48px;
     }
   }
 
-  .root[data-variant='dark'] .option[data-active] {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .option[data-active] {
     background: var(--dcl-transparencies-white-10);
   }
 
-  .root[data-variant='dark'] .option[aria-selected='true'] {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .option[aria-selected='true'] {
     background: color-mix(in srgb, var(--dcl-brand-ruby) 16%, transparent);
   }
 
-  .root[data-variant='dark'] .option[aria-selected='true'][data-active] {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .option[aria-selected='true'][data-active] {
     background: color-mix(in srgb, var(--dcl-brand-ruby) 28%, transparent);
   }
 
-  .root[data-variant='dark'] .check {
+  .root:is([data-variant='dark'], [data-variant='semiTransparent']) .check {
     display: none;
   }
 
   /* Forced colours drop the ruby fill, so the dark list shows the check again. */
   @media (forced-colors: active) {
-    .root[data-variant='dark'] .check {
+    .root:is([data-variant='dark'], [data-variant='semiTransparent']) .check {
       display: block;
     }
   }
@@ -656,6 +677,121 @@
     height: 8px;
     border-radius: 50%;
     background: var(--dcl-brand-orange);
+  }
+}
+
+/* The language variant, as the Sites footers drew their language selector: the chosen option's flag and label in
+   button/lg weight 600 on the page, a 20px chevron, and above it a list with body/sm rows whose chosen one is white
+   and bold. The list fades and rises in and out; the 4px rise and the 150ms have no motion token. */
+@layer dcl.components {
+  .icon {
+    flex: none;
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+  }
+
+  .root[data-variant='language'] {
+    width: auto;
+    gap: 0;
+  }
+
+  .root[data-variant='language'] .control {
+    gap: var(--dcl-space-8);
+    width: auto;
+    height: auto;
+    padding: 0;
+    border-radius: var(--dcl-radius-xs);
+    background: none;
+    color: var(--dcl-neutrals-white);
+    font-size: var(--dcl-font-size-button-lg);
+    line-height: 24px;
+  }
+
+  /* An option's icon sits before its label in the trigger of every variant. */
+  .value:has(> .icon) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+  }
+
+  .languageChevron {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+    transition: transform 0.3s ease;
+  }
+
+  .control[aria-expanded='true'] .languageChevron {
+    transform: rotate(180deg);
+  }
+
+  .root[data-variant='language'] .list,
+  .root[data-variant='language'] .list[data-side='top'] {
+    top: auto;
+    bottom: calc(100% + var(--dcl-space-8));
+    min-width: calc(var(--dcl-space-96) + var(--dcl-space-48));
+    max-height: none;
+    padding: var(--dcl-space-4) 0;
+    border: 1px solid var(--dcl-border-default);
+    border-radius: var(--dcl-radius-sm);
+    background: var(--dcl-bg-surface);
+    color: var(--dcl-text-secondary-on-brand);
+    opacity: 1;
+    transform: translate(var(--dropdown-shift, 0px), 0);
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease,
+      display 150ms allow-discrete;
+  }
+
+  /* Closed, the fading list takes no pointer. */
+  .root[data-variant='language'] .list[hidden] {
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(var(--dropdown-shift, 0px), 4px);
+  }
+
+  @starting-style {
+    .root[data-variant='language'] .list:not([hidden]) {
+      opacity: 0;
+      transform: translate(var(--dropdown-shift, 0px), 4px);
+    }
+  }
+
+  .root[data-variant='language'] .option {
+    justify-content: flex-start;
+    gap: var(--dcl-space-8);
+    min-height: 0;
+    padding: var(--dcl-space-8) var(--dcl-space-16);
+    border-radius: 0;
+    color: inherit;
+    font-weight: 400;
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+
+  .root[data-variant='language'] .option[data-active] {
+    background: var(--dcl-bg-hover);
+  }
+
+  .root[data-variant='language'] .option[aria-selected='true'] {
+    color: var(--dcl-neutrals-white);
+    font-weight: 600;
+  }
+
+  .root[data-variant='language'] .check {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .languageChevron,
+    .root[data-variant='language'] .list {
+      transition: none;
+    }
   }
 }
 

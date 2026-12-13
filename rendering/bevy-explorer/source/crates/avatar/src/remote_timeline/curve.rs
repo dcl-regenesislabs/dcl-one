@@ -33,7 +33,8 @@ const CARRY_PAIR_MIN_SECS: f64 = 0.1 / (1.0 + CLOSING_SHARE);
 /// Past the newest sample the avatar keeps its velocity for half this, then slows to a halt over
 /// the other half as a time constant: it never goes further than `v·0.2 s`, 200 ms of travel.
 /// Braking and a rise only shorten that. An avatar in the air at the newest sample hangs there
-/// once this window has passed; from then on it comes down to the ground ([`descent`]). And an
+/// once this window has passed; from then on one sent falling or speeding up downward comes down
+/// to the ground ([`descent`]). And an
 /// offset across the ground no longer than this many seconds of the sender's speed is what an
 /// extrapolation alone leaves when the sender stopped or turned: the avatar is not run to it facing
 /// its course ([`PoseSampler::turn_to_course`]). A stop drawn past by up to `v·0.2 s` closes
@@ -874,9 +875,8 @@ fn hovers(points: &[Point]) -> bool {
 /// without a step in speed. `g` is the avatar's own downward acceleration, measured on its newest
 /// airborne pair ([`measured_fall`]): no gravity is assumed, as a scene may move its player
 /// otherwise. An avatar sent neither falling nor speeding up downward (no velocities, or a rise
-/// held at its apex with no acceleration measured) comes down at the closing floor
-/// ([`CLOSING_FLOOR`] as shipped), the slowest a correction closes at. The window is `shaping`'s
-/// reach ([`EXTRAPOLATE_REACH_SECS`] as shipped).
+/// with no acceleration measured) stays where its extrapolation left it. The window is
+/// `shaping`'s reach ([`EXTRAPOLATE_REACH_SECS`] as shipped).
 fn descent(points: &[Point], ahead: f64, shaping: &Shaping) -> (f32, f32) {
     let Some(last) = points.last() else {
         return (0.0, 0.0);
@@ -886,12 +886,7 @@ fn descent(points: &[Point], ahead: f64, shaping: &Shaping) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let gravity = f64::from(measured_fall(points));
-    let sent = f64::from(last.velocity.map_or(0.0, |v| -v.y).max(0.0));
-    let fall = if sent < f64::from(REST_SPEED) && gravity <= 0.0 {
-        shaping.closing_floor
-    } else {
-        sent
-    };
+    let fall = f64::from(last.velocity.map_or(0.0, |v| -v.y).max(0.0));
     let fade = 0.5 * shaping.reach;
     let ramp = 1.0 - (-tau / fade).exp();
     let depth = fall * (tau - fade * ramp) + 0.5 * gravity * tau * tau;
@@ -966,11 +961,12 @@ pub(crate) struct RenderedPose {
 /// offset together are drawn no faster across the ground than [`drawn_cap`]: what a frame would
 /// move past it, a path run faster than its sender went, stays behind as an offset.
 ///
-/// An avatar left in the air past the newest point does not hang there once the extrapolation's
-/// window is over: it comes down ([`descent`]) to the ground under it, the ground the caller
-/// found there or else the height it last stood at, and stops on it; one sent holding still in the
-/// air stays there ([`hovers`]). When samples come again the path's change is a correction like
-/// any other, closed at the cap, not snapped.
+/// An avatar left in the air past the newest point, sent falling or speeding up downward, does not
+/// hang there once the extrapolation's window is over: it comes down ([`descent`]) to the ground
+/// under it, the ground the caller found there or else the height it last stood at, and stops on
+/// it; one sent neither stays where it is, as does one sent holding still in the air
+/// ([`hovers`]). When samples come again the path's change is a correction like any other, closed
+/// at the cap, not snapped.
 ///
 /// While a correction is run over (see [`Self::turn_to_course`]) the avatar turns to face the way
 /// it is drawn moving across the ground, at the sender's own rate of turn, and turns back to the
@@ -3556,7 +3552,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_with_no_fall_measured_comes_down_at_its_sent_sink_or_the_floor_speed() {
+    fn a_body_with_no_fall_measured_comes_down_at_its_sent_sink_or_not_at_all() {
         // Sinking steadily at 2 m/s, as under a glider: no acceleration to measure, so a second
         // past the window it sinks on at 2 m/s.
         let sinking = |velocity: Option<Vec3>| {
@@ -3581,14 +3577,16 @@ mod tests {
             &Shaping::default(),
         );
         assert!((speed - 2.0).abs() < 1e-3, "{speed}");
-        // Sent no velocity at all (the far tier): it comes down at the floor speed.
+        // Sent no velocity at all (the far tier): it stays where it is.
         let unknown = sinking(None);
-        let (_, speed) = descent(
-            unknown.points(),
-            EXTRAPOLATE_REACH_SECS + 1.0,
-            &Shaping::default(),
+        assert_eq!(
+            descent(
+                unknown.points(),
+                EXTRAPOLATE_REACH_SECS + 1.0,
+                &Shaping::default(),
+            ),
+            (0.0, 0.0)
         );
-        assert!((speed - CLOSING_FLOOR as f32).abs() < 1e-3, "{speed}");
     }
 
     #[test]

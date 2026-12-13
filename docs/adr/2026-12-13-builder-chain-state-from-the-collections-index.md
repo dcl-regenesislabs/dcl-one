@@ -85,7 +85,8 @@ timing opts in per database (`docs/development.md`, "Data profiles").
   for one collection would bypass the readiness rule the shop and Social
   share, and would add an external call to the request path.
 - **Read the contract live.** Every decision would depend on the RPC's
-  availability and latency, which the chain-state ADR already rejected.
+  availability and latency, the cost the chain-state ADR found in a
+  per-decision RPC check.
 - **Enable the index in the development profiles.** Every new development
   database would then pay the first walk before `/create` works. The
   default stays the mirror, with an opt-in.

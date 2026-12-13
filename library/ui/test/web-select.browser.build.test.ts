@@ -100,6 +100,26 @@ describe('when a keyboard user opens the profile network select', () => {
     await b.session.send('Emulation.clearDeviceMetricsOverride')
   })
 
+  it.each(['labelled-input', 'labelled-select', 'labelled-textarea'])(
+    'should keep a visible %s boundary and a distinct focus ring in forced colors',
+    async (name) => {
+      const start = b.session.runtimeErrors.length
+      await b.session.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'forced-colors', value: 'active' }]
+      })
+      await ready()
+      const styles = await b.evaluate(`(() => {
+        const control = document.querySelector('[data-case="${name}"]')
+        const frame = getComputedStyle(control.parentElement)
+        const border = frame.borderTopStyle + ' ' + frame.borderTopWidth
+        control.focus()
+        return [border, frame.outlineStyle, frame.outlineWidth, frame.outlineOffset]
+      })()`)
+      expect(styles).toEqual(['solid 1px', 'solid', '2px', '2px'])
+      expect(b.session.runtimeErrors.slice(start)).toEqual([])
+    }
+  )
+
   it.each(['none', 'active'])(
     'should paint one focus ring with forced colors %s',
     async (forcedColors) => {

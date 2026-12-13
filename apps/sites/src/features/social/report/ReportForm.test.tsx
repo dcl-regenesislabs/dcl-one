@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { StrictMode, type ReactNode } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Link, MemoryRouter } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as reports from "@/data/lib/catalyst/landings/report";
 import { safeRedirectTarget } from "../../auth/login/redirect";
 import { installHostSignIn, openSignIn } from "../../components/auth/signin-store";
 import ReportForm from "./ReportForm";
@@ -115,7 +116,7 @@ describe("when a signed-out visitor fills the report form", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty("value", description);
   });
 
-  it("should preserve typing during client-side navigation to a saved report URL", async () => {
+  it("should start fresh on target change without consuming a saved login draft", async () => {
     const original = openReport(returnTo);
     await user.type(screen.getByRole("textbox", { name: "Description" }), description);
     await user.click(screen.getByRole("button", { name: "Sign In" }));
@@ -123,15 +124,31 @@ describe("when a signed-out visitor fills the report form", () => {
 
     const other = openReport("/report?reported_address=0x2222222222222222222222222222222222222222");
     await user.type(screen.getByRole("textbox", { name: "Description" }), "A report I started in this view");
+    await user.selectOptions(screen.getByRole("combobox"), "scam_phishing");
+    await user.type(screen.getByRole("textbox", { name: "Additional Comments" }), "Private");
+    await user.upload(screen.getByLabelText("Evidence", { selector: "input" }), new File(["image"], "proof.png", { type: "image/png" }));
+    await user.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Remove proof.png" })).toBeTruthy();
     await user.click(screen.getByRole("link", { name: "Original report" }));
     expect(screen.getByRole("textbox", { name: "Reported User Wallet" })).toHaveProperty(
       "value",
       "0x1234567890abcdef1234567890abcdef12345678",
     );
-    expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty("value", "A report I started in this view");
+    expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty("value", "");
+    expect(screen.getByRole("textbox", { name: "Additional Comments" })).toHaveProperty("value", "");
+    expect(screen.getByRole("combobox")).toHaveProperty("value", "");
+    expect(screen.getByRole("checkbox")).toHaveProperty("checked", false);
+    expect(screen.queryByRole("button", { name: "Remove proof.png" })).toBeNull();
     other.unmount();
 
     openReport(returnTo);
+    expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty("value", description);
+  });
+
+  it("should keep edits across casing, query and fragment changes for the same wallet", async () => {
+    openReport(returnTo.replaceAll("abcdef", "ABCDEF").replace("#evidence", "&from=profile"));
+    await user.type(screen.getByRole("textbox", { name: "Description" }), description);
+    await user.click(screen.getByRole("link", { name: "Original report" }));
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveProperty("value", description);
   });
 
@@ -249,6 +266,43 @@ describe("when a signed-out visitor fills the report form", () => {
     openReport(returnTo);
     await user.click(screen.getByRole("button", { name: "Sign In" }));
     expect(assign).toHaveBeenCalledWith("/auth/login?redirectTo=" + encodeURIComponent(returnTo));
+  });
+});
+
+describe("when the target changes while a report is being submitted", () => {
+  it("should stay on the new report when the earlier request succeeds", async () => {
+    const user = userEvent.setup();
+    auth.address = "0x1111111111111111111111111111111111111111";
+    auth.isConnected = true;
+    let finish!: (result: reports.SubmitReportResult) => void;
+    const pending = new Promise<reports.SubmitReportResult>((resolve) => {
+      finish = resolve;
+    });
+    const submit = vi.fn(() => pending);
+    vi.spyOn(reports, "buildSubmitReport").mockReturnValue(submit);
+    render(
+      <MemoryRouter initialEntries={["/report?reported_address=0x2222222222222222222222222222222222222222"]}>
+        <Routes>
+          <Route path="/report" element={<ReportForm trackCtx={{ sid: "sid", story: "report" } as never} />} />
+          <Route path="/report/success" element={<p>Success</p>} />
+        </Routes>
+        <Link to="/report">New report</Link>
+      </MemoryRouter>,
+    );
+
+    await user.selectOptions(screen.getByRole("combobox"), "harassment");
+    await user.type(screen.getByRole("textbox", { name: "Description" }), "A test report");
+    await user.upload(screen.getByLabelText("Evidence", { selector: "input" }), new File(["image"], "proof.png", { type: "image/png" }));
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Submit Report" }));
+    expect(submit).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("link", { name: "New report" }));
+    await act(async () => {
+      finish({ reportId: "first", evidenceKeys: [] });
+      await pending;
+    });
+    expect(screen.getByRole("textbox", { name: "Reported User Wallet" })).toHaveProperty("value", "");
+    expect(screen.getByRole("button", { name: "Submit Report" })).toHaveProperty("disabled", false);
   });
 });
 

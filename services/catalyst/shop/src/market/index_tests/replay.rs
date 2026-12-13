@@ -216,6 +216,184 @@ async fn committee_replay(ix: CommitteeIndex, other: i64) {
 }
 
 #[tokio::test]
+async fn checkpoint_retention_counts_only_proven_points_before_appending() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let start = POLYGON.start_block();
+    let kept = chain_walk::CHECKPOINTS_KEPT as u64;
+    let tip = start + kept + 5;
+    let replay = Replay::new(&db.pool, &POLYGON, tip, vec![], index_settings(100, 100)).await;
+    assert!(replay.run().await.unwrap().published);
+
+    // Seed a long canonical prefix plus stale points both at and beyond
+    // the incoming height. Leave the real checkpoint at tip in place.
+    let point = |n| (n as i64, replay.chain.hash_of(n), time_of(n));
+    let mut points: Vec<_> = (start..tip).map(point).collect();
+    for n in [tip + 1, tip + 2] {
+        points.push((n as i64, replay.chain.hash_of(n + 1), time_of(n + 1)));
+    }
+    sqlx::QueryBuilder::new(
+        "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) ",
+    )
+    .push_values(&points, |mut row, (number, hash, time)| {
+        row.push_bind("committee").push_bind("matic").push_bind(number).push_bind(hash).push_bind(time);
+    })
+    .push(" ON CONFLICT DO NOTHING")
+    .build()
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    *replay.chain.head.lock() += 1;
+    assert!(replay.run().await.unwrap().published);
+    let actual: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT block_number, block_hash, block_time FROM shop.chain_checkpoint
+         WHERE indexer = 'committee' AND network = 'matic' ORDER BY block_number",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actual,
+        (tip + 2 - kept..=tip + 1).map(point).collect::<Vec<_>>()
+    );
+    db.drop().await;
+}
+
+/// A failed append must preserve the entire checkpoint set and cursor.
+/// The next successful attempt replaces the stale suffix even when there
+/// are too few earlier points for a retention cutoff.
+#[tokio::test]
+async fn checkpoint_append_failure_rolls_back_pruning_and_cursor_progress() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let tip = POLYGON.start_block() + 1;
+    let replay = Replay::new(&db.pool, &POLYGON, tip, vec![], index_settings(100, 100)).await;
+    assert!(replay.run().await.unwrap().published);
+    sqlx::query(
+        "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time)
+         SELECT indexer, network, block_number + 2, block_hash, block_time
+         FROM shop.chain_checkpoint WHERE indexer = 'committee' AND network = 'matic'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let heights = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT block_number FROM shop.chain_checkpoint
+             WHERE indexer = 'committee' AND network = 'matic' ORDER BY block_number",
+        )
+        .fetch_all(&db.pool)
+    };
+    sqlx::query(
+        "ALTER TABLE shop.chain_checkpoint ADD CONSTRAINT reject_append CHECK (false) NOT VALID",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    *replay.chain.head.lock() += 1;
+    let error = replay.run().await.unwrap_err();
+    assert!(format!("{error:#}").contains("reject_append"));
+    replay.assert_published(tip).await;
+    assert_eq!(heights().await.unwrap(), [tip as i64, tip as i64 + 2]);
+
+    sqlx::query("ALTER TABLE shop.chain_checkpoint DROP CONSTRAINT reject_append")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(replay.run().await.unwrap().published);
+    replay.assert_published(tip + 1).await;
+    assert_eq!(heights().await.unwrap(), [tip as i64, tip as i64 + 1]);
+    db.drop().await;
+}
+
+/// An idle pass renews the publication under the same owner without even
+/// issuing a fold marker update. A successor must still fence that idle pass.
+#[tokio::test]
+async fn idle_committee_renews_publication_without_rewriting_fold_progress() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let block = POLYGON.start_block();
+    let replay = Replay::new(&db.pool, &POLYGON, block, vec![], index_settings(100, 100)).await;
+    assert!(replay.run().await.unwrap().published);
+    replay.assert_published(block).await;
+    sqlx::raw_sql(
+        "UPDATE shop.chain_cursor SET folded_at = timezone('UTC', now()) - interval '1 day'
+         WHERE indexer = 'committee' AND network = 'matic';
+         CREATE FUNCTION public.reject_fold_update() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'unexpected fold marker update'; END $$;
+         CREATE TRIGGER reject_fold_update BEFORE UPDATE OF fold_through ON shop.chain_cursor
+         FOR EACH STATEMENT EXECUTE FUNCTION public.reject_fold_update()",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let stale = replay.cursor().await;
+    assert_eq!(members(&db.pool, POLYGON.chain_id()).await.unwrap(), None);
+    let idle = replay.run().await.unwrap();
+    assert!(idle.folded && idle.published && idle.blocks() == 0);
+    let fresh = replay.cursor().await;
+    assert_eq!(fresh.owner_generation, stale.owner_generation);
+    assert_eq!(fresh.fold_through, stale.fold_through);
+    assert!(fresh.folded_at > stale.folded_at);
+    assert_eq!(
+        members(&db.pool, POLYGON.chain_id()).await.unwrap(),
+        Some(vec![])
+    );
+
+    let successor = chain_walk::test_owner(&db.pool, &POLYGON, &replay.settings).await;
+    assert_ne!(successor.generation, fresh.owner_generation);
+    let before = replay.cursor().await;
+    assert!(fenced(&replay.run().await.unwrap_err()));
+    assert_eq!(replay.cursor().await, before);
+    db.drop().await;
+}
+
+/// The fold marker write must never become visible under a stale owner,
+/// a different chain binding or a quarantine.
+#[tokio::test]
+async fn recording_new_fold_progress_requires_the_current_owner_and_chain() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let settings = index_settings(100, 100);
+    let old = chain_walk::test_owner(&db.pool, &POLYGON, &settings).await;
+    let current = chain_walk::test_owner(&db.pool, &POLYGON, &settings).await;
+    let block = POLYGON.start_block() as i64;
+    sqlx::query("UPDATE shop.chain_cursor SET last_block = $1 WHERE indexer = 'committee'")
+        .bind(block)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let cursor = || chain_walk::cursor(&db.pool, POLYGON.indexer(), POLYGON.net());
+    let mut wrong = current.clone();
+    wrong.chain_id = AMOY.chain_id();
+    for owner in [&old, &wrong] {
+        assert!(fenced(
+            &chain_walk::record_fold(&db.pool, owner, block)
+                .await
+                .unwrap_err()
+        ));
+        assert_eq!(cursor().await.unwrap().unwrap().fold_through, None);
+    }
+    chain_walk::record_fold(&db.pool, &current, block - 1)
+        .await
+        .unwrap();
+    assert_eq!(cursor().await.unwrap().unwrap().fold_through, None);
+    sqlx::query("UPDATE shop.chain_cursor SET quarantine_reason = 'test', quarantined_at = now() WHERE indexer = 'committee'")
+        .execute(&db.pool).await.unwrap();
+    assert!(fenced(
+        &chain_walk::record_fold(&db.pool, &current, block)
+            .await
+            .unwrap_err()
+    ));
+    assert_eq!(cursor().await.unwrap().unwrap().fold_through, None);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn polygon_committee_replay_matches_a_single_window() {
     committee_replay(POLYGON, AMOY.chain_id()).await;
 }

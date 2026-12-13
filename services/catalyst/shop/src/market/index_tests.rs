@@ -11891,7 +11891,13 @@ mod supervisor {
             .finalized_lag
             .store(net.confirmations(), Ordering::SeqCst);
         let url = serve(chain.clone()).await;
-        let st = state_over(db.pool.clone(), &url, index_settings(100, 1024), false);
+        const WINDOWS: u64 = 4;
+        let st = state_over(
+            db.pool.clone(),
+            &url,
+            index_settings(100, WIDTH / WINDOWS),
+            false,
+        );
         let ready = Arc::new(Notify::new());
         let admit = Arc::new(Notify::new());
         let mut job = projection("committee-index", net, &url, Arc::new(|| Arc::new(POLYGON)));
@@ -11925,7 +11931,14 @@ mod supervisor {
         assert_eq!(advisory_locks(&db.pool).await, 1);
         let per_pass = if dense { WIDTH as usize / STRIDE } else { 0 };
         let mut publication = None;
-        for sample in 0..11 {
+        // Four windows per advance. Fill the checkpoint history before
+        // measuring 40 passes with active retention. Emit the warmup too
+        // so startup and the transition to pruning remain observable.
+        let warmup = u64::try_from(chain_walk::CHECKPOINTS_KEPT)
+            .unwrap()
+            .div_ceil(WINDOWS);
+        let warmup = usize::try_from(warmup).unwrap();
+        for sample in 0..warmup + 40 {
             let through = from + WIDTH - 1;
             *chain.head.lock() = through + net.confirmations();
             if dense {
@@ -11966,6 +11979,7 @@ mod supervisor {
                     json!({
                         "indexer": POLYGON.indexer(), "chain": POLYGON.chain_id(),
                         "sample": sample, "workload": workload, "startup_us": startup_us,
+                        "warmup": sample < warmup,
                         "blocks": if advancing { WIDTH } else { 0 },
                         "logs": if advancing { per_pass } else { 0 },
                         "elapsed_us": elapsed.as_micros(), "http_requests": requests,

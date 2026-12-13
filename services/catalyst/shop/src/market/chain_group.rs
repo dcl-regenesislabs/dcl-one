@@ -41,7 +41,7 @@ use super::casts;
 use super::chain_jobs::Gate;
 use super::chain_walk::{
     self, Budget, ChainIndex, Cursor, Fenced, Holdings, IndexSettings, LogGroup, LogSource,
-    Opening, Owner, PassOutcome, RpcSource, WrongChain, requests_for,
+    Opening, Owner, PassOutcome, RpcSource, ScanRange, WrongChain, requests_for,
 };
 use crate::chain_index::portal::admit::{Admission, AdmittedPortal};
 use crate::chain_index::portal::compare::AcceptedView;
@@ -613,10 +613,13 @@ pub async fn walk_together(
 
     // The windows.
     let mut chunk = settings.address_chunk.max(1);
-    let mut next = casts::to_u64(at.block + 1).unwrap_or(0);
     let mut first = true;
-    while next <= target && !walking.is_empty() {
-        let to = (next + settings.window_blocks.max(1) - 1).min(target);
+    while let Some(leader) = walking.first() {
+        let Some(ScanRange { from: next, to }) =
+            ScanRange::after(leader.expected.0, target, settings.window_blocks)
+        else {
+            break;
+        };
         // Each member's filters for this window, its own work, side by side.
         let begin = first;
         let filtered = futures::future::join_all(walking.into_iter().map(|w| async move {
@@ -664,7 +667,7 @@ pub async fn walk_together(
         let mut paying = Vec::new();
         for mut w in walking {
             let need = requests_for(&w.groups, window_chunk).max(1);
-            if need > w.budget.remaining && w.budget.first_window_used {
+            if !w.budget.admits(need) {
                 w.out.paused = true;
                 // The walk's requests are the group's, reported once.
                 w.out.requests = 0;
@@ -680,8 +683,7 @@ pub async fn walk_together(
                 ));
                 continue;
             }
-            w.budget.remaining = w.budget.remaining.saturating_sub(need);
-            w.budget.first_window_used = true;
+            w.budget.charge(need);
             paying.push(w);
         }
         walking = paying;
@@ -694,7 +696,7 @@ pub async fn walk_together(
             .map(|w| w.filter.as_ref().expect("set above"))
             .collect();
         let groups = union(&filters);
-        let extends = walking[0].expected.clone();
+        let extends = &walking[0].expected;
         let read = chain_walk::read_window(
             &source,
             next,
@@ -705,17 +707,13 @@ pub async fn walk_together(
             Some((extends.0, &extends.1)),
         )
         .await;
-        let read = read.and_then(|r| Ok((casts::to_i64(r.window.reached)?, r)));
-        let (
-            reached_at,
-            chain_walk::VerifiedWindow {
-                window,
-                times,
-                header,
-                diverged,
-                ..
-            },
-        ) = match read {
+        let chain_walk::VerifiedWindow {
+            window,
+            times,
+            header,
+            diverged,
+            ..
+        } = match read {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(error = %format!("{e:#}"), "marketplace chain index: a shared read failed; its members go on alone");
@@ -765,8 +763,8 @@ pub async fn walk_together(
         for (mut w, owned) in walking.into_iter().zip(shares) {
             let ix = w.member.index.clone();
             let expected = (w.expected.0, Some(w.expected.1.as_str()));
-            let written = timed(deadline, async {
-                let written = chain_walk::commit_window(
+            let result = timed(deadline, async {
+                let receipt = chain_walk::commit_window(
                     pool,
                     ix.as_ref(),
                     &w.owner,
@@ -778,25 +776,23 @@ pub async fn walk_together(
                 .await?;
                 #[cfg(test)]
                 ix.window_committed().await;
-                Ok(written)
+                Ok(receipt)
             })
             .await;
-            match written {
+            match result {
                 Err(e) => {
                     let end = e.end("its commit");
                     ends.push((w.member.slot, failed(&w.member, end)));
                 }
-                Ok(written) => {
-                    w.out.logs += owned.len();
-                    w.out.rows_written += written;
-                    w.out.indexed_to = reached_at;
-                    w.expected = (reached_at, header.hash.clone());
+                Ok(receipt) => {
+                    receipt.record(&mut w.out);
+                    w.expected.0 = w.out.indexed_to;
+                    w.expected.1.clone_from(&header.hash);
                     committed.push(w);
                 }
             }
         }
         walking = committed;
-        next = window.reached + 1;
     }
     for mut w in walking {
         // The walk's requests are the group's, reported once by its caller;

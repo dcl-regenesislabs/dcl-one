@@ -315,6 +315,10 @@ across workers:
 
 ## UI
 
+- Each font face, physical size and smoothing combination starts with a 256 × 256
+  glyph atlas instead of 512 × 512. This saves 768 KiB of CPU image data for a sparse
+  page. Additional pages start at 512 × 512. Any page grows to fit its first glyph
+  plus padding when necessary.
 - `BorderColor { left, top, right, bottom }` with `BorderColor::all` (upstream #18682).
 - `CameraCursorPosition` on a camera gives UI picking a per-camera cursor, for render-to-texture
   UI; cursor positions are in physical coordinates.

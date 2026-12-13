@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000
+Subject: Start sparse font atlases with smaller pages
+Date: 2026-12-13T23:33:18+00:00
+
+---
+diff --git a/crates/bevy_text/src/font_atlas_set.rs b/crates/bevy_text/src/font_atlas_set.rs
+index 1a498127ba49d606b8f62881723acf274dfe06d9..0d2ac801263c3e9e6ff02cef92ff27ae0fa45b23 100644
+--- a/crates/bevy_text/src/font_atlas_set.rs
++++ b/crates/bevy_text/src/font_atlas_set.rs
+@@ -109,14 +109,7 @@ impl FontAtlasSet {
+                 physical_glyph.cache_key.font_size_bits,
+                 font_smoothing,
+             ))
+-            .or_insert_with(|| {
+-                vec![FontAtlas::new(
+-                    textures,
+-                    texture_atlases,
+-                    UVec2::splat(512),
+-                    font_smoothing,
+-                )]
+-            });
++            .or_default();
+ 
+         let (glyph_texture, offset) = Self::get_outlined_glyph_texture(
+             font_system,
+@@ -143,8 +136,10 @@ impl FontAtlasSet {
+                 .size
+                 .height
+                 .max(glyph_texture.width());
+-            // Pick the higher of 512 or the smallest power of 2 greater than glyph_max_size
+-            let containing = (1u32 << (32 - glyph_max_size.leading_zeros())).max(512);
++            // Most size and smoothing combinations only need a few glyphs.
++            // Grow subsequent pages normally and leave room for glyph padding.
++            let minimum = if font_atlases.is_empty() { 256 } else { 512 };
++            let containing = (1u32 << (32 - glyph_max_size.leading_zeros())).max(minimum);
+             font_atlases.push(FontAtlas::new(
+                 textures,
+                 texture_atlases,

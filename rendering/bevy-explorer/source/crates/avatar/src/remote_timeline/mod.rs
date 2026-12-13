@@ -45,17 +45,6 @@ pub(crate) enum SampleKind {
     Replay,
 }
 
-impl SampleKind {
-    /// Whether the position is exact rather than quantized: a full state, a teleport and a join
-    /// carry the position itself, not a delta on a grid.
-    fn exact_position(self) -> bool {
-        matches!(
-            self,
-            SampleKind::Full | SampleKind::Teleport | SampleKind::Join
-        )
-    }
-}
-
 /// The body pose of one received avatar state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Pose {

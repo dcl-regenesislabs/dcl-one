@@ -9,8 +9,8 @@ use super::{
 
 /// Samples kept: three seconds at 10 Hz, enough for the far tier through a stall.
 pub(crate) const CAPACITY: usize = 32;
-/// Two samples closer than this in server time are the same state sent twice (an emote's full
-/// state carries the server time of the delta before it); the later replaces the earlier.
+/// Two samples closer than this in server time are of one server tick (an emote's full state
+/// carries the tick of the delta before it): the later to arrive replaces the earlier.
 const DUPLICATE_SECS: f64 = 0.0005;
 // Below this speed a sample is at rest, m/s: the sender's own bound, so a state it sends as a
 // stop is at rest here too.
@@ -219,15 +219,11 @@ impl SampleBuffer {
         let index = self
             .entries
             .partition_point(|e| e.sample.server_secs <= sample.server_secs - DUPLICATE_SECS);
-        let outcome = if let Some(kept) = self
+        let outcome = if self
             .entries
             .get(index)
-            .filter(|e| e.sample.server_secs < sample.server_secs + DUPLICATE_SECS)
+            .is_some_and(|e| e.sample.server_secs < sample.server_secs + DUPLICATE_SECS)
         {
-            // The same state on the grid says nothing an exact one does not.
-            if kept.sample.kind.exact_position() && !sample.kind.exact_position() {
-                return Inserted::Duplicate;
-            }
             self.entries[index] = entry;
             Inserted::Duplicate
         } else if index == 0 && self.entries.len() >= CAPACITY {
@@ -309,7 +305,8 @@ impl SampleBuffer {
     fn resolve(&self, k: usize) -> Vec3 {
         let Entry { sample, .. } = self.entries[k];
         let observed = sample.pose.position;
-        if k == 0 || sample.kind.exact_position() || sample.pose.half_step == Vec3::ZERO {
+        // A teleport's position owes nothing to the one before it.
+        if k == 0 || sample.kind == SampleKind::Teleport || sample.pose.half_step == Vec3::ZERO {
             return observed;
         }
         let previous = self.entries[k - 1];
@@ -318,6 +315,10 @@ impl SampleBuffer {
         };
         let gap = sample.server_secs - previous.sample.server_secs;
         let rested = v0.length() < REST_SPEED;
+        if !rested && v1.length() < REST_SPEED {
+            // A stop: the velocities do not say where between the two states the body stopped.
+            return observed;
+        }
         let predicted = if gap <= self.tier.interval_cap() || (rested && v1.length() < REST_SPEED) {
             previous.resolved + (v0 + v1) * (0.5 * gap as f32)
         } else if rested {
@@ -506,22 +507,23 @@ pub(super) mod tests {
         assert!((buffer.points()[1].yaw - 1.0).abs() < 1e-6);
     }
 
+    /// The later state of one tick replaces the earlier, whatever kind each is.
     #[test]
-    fn a_quantized_duplicate_does_not_replace_an_exact_state() {
+    fn a_state_of_the_same_tick_replaces_the_one_kept() {
         let mut buffer = SampleBuffer::new(Tier::Near);
-        let exact = Vec3::new(1.234, 0.0, 5.678);
-        buffer.insert(sample(0.2, SampleKind::Full, moving(exact, Vec3::X, true)));
-        let on_grid = Pose {
-            half_step: HALF_STEP,
-            ..moving(quantize(exact), Vec3::X, true)
-        };
-        let revision = buffer.revision();
+        let first = Vec3::new(1.234, 0.0, 5.678);
+        buffer.insert(sample(0.2, SampleKind::Full, moving(first, Vec3::X, true)));
+        let second = first + 0.5 * Vec3::X;
         assert_eq!(
-            buffer.insert(sample(0.2002, SampleKind::Delta, on_grid)),
+            buffer.insert(sample(
+                0.2002,
+                SampleKind::Delta,
+                moving(second, Vec3::X, true)
+            )),
             Inserted::Duplicate
         );
-        assert_eq!(buffer.points()[0].position, exact);
-        assert_eq!(buffer.revision(), revision);
+        assert_eq!(buffer.points().len(), 1);
+        assert_eq!(buffer.points()[0].position, second);
     }
 
     #[test]
@@ -627,7 +629,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_box_holds_a_standing_avatar_still_and_trusts_exact_states() {
+    fn the_box_holds_a_standing_avatar_still_and_takes_an_exact_position_as_sent() {
         let mut buffer = SampleBuffer::new(Tier::Near);
         let standing = |position: Vec3| Pose {
             half_step: HALF_STEP,
@@ -648,9 +650,18 @@ pub(super) mod tests {
         ));
         assert!(buffer.points().iter().all(|p| p.position == origin));
 
-        // An exact position is taken as sent, wherever the prediction is.
+        // A full state is on the grid as a delta is.
+        buffer.insert(sample(
+            6.1,
+            SampleKind::Full,
+            standing(origin + 0.02 * Vec3::X),
+        ));
+        assert_eq!(buffer.points().last().unwrap().position, origin);
+
+        // A position without a box is exact, and taken as sent wherever the prediction is.
         let moved = origin + 0.02 * Vec3::X;
-        buffer.insert(sample(6.1, SampleKind::Full, standing(moved)));
+        let exact = moving(moved, Vec3::ZERO, true);
+        buffer.insert(sample(6.2, SampleKind::Delta, exact));
         assert_eq!(buffer.points().last().unwrap().position, moved);
     }
 

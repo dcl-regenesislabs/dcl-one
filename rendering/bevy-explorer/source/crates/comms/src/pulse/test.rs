@@ -1676,7 +1676,7 @@ fn buffered_delta_is_discarded_when_a_full_state_has_passed_it() {
     decoder.handle(delta(SUBJECT, 7, 8, 1700, 5.0));
     let movement = only_movement(decoder.handle(player_state_full(9, 1800, 6.0)));
     approx(movement.position_x, 166.0);
-    assert!(movement.position_precision.is_none());
+    assert!(movement.position_precision.is_some());
     assert!(decoder.pending_resync.is_empty());
     assert!(decoder.handle(player_state_full(7, 1600, 3.0)).is_empty());
     approx(
@@ -1709,7 +1709,7 @@ fn buffered_delta_preserves_a_teleport_and_its_new_realm() {
     approx(movement.position_x, 165.0);
     let precision = movement
         .position_precision
-        .expect("replayed delta precision");
+        .expect("a Pulse position's precision");
     assert_eq!(precision.x, 16.0 / 255.0 * 0.5);
     assert_eq!(precision.y, 200.0 / 8191.0 * 0.5);
     assert_eq!(precision.z, 16.0 / 255.0 * 0.5);
@@ -1737,7 +1737,7 @@ fn buffered_delta_is_discarded_when_a_teleport_passes_its_destination() {
     );
     let movement = only_movement(events);
     approx(movement.position_x, 164.0);
-    assert!(movement.position_precision.is_none());
+    assert!(movement.position_precision.is_some());
     assert!(decoder.pending_resync.is_empty());
     approx(
         only_movement(decoder.handle(bare_delta(9, 10, 1900))).position_x,

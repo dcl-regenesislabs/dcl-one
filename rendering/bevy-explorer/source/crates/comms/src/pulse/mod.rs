@@ -430,9 +430,9 @@ impl EmoteTrack {
 }
 
 /// A subject's reconstructed full state, in floats. Both full [`pulse::PlayerState`] snapshots and
-/// field-masked deltas dequantize into this — each field via its own proto-derived accessor — so the
-/// baseline is independent of the wire quantization grid (a full state and a delta needn't share
-/// identical `{min,max,bits}` for a field). `to_movement` then reads it directly.
+/// field-masked deltas dequantize into this, each field via its own proto-derived accessor.
+/// `to_movement` then reads it directly, and gives every position the half step of a delta's: a
+/// full state's position is quantized as a delta's is.
 #[derive(Debug, Clone, Default)]
 struct SubjectState {
     parcel_index: i32,
@@ -856,7 +856,7 @@ impl PulseDecoder {
         if subject.last_seq > previous_seq {
             self.pending_resync.remove(&subject_id);
         }
-        let movement = self.to_movement_for(subject_id, replayed);
+        let movement = self.to_movement_for(subject_id);
         // A teleport stays one when a held delta lands on it: the discontinuity matters more
         // than the age of the delta's tick.
         let sample_kind = match (teleport, replayed) {
@@ -995,7 +995,7 @@ impl PulseDecoder {
         let seq = subject.last_seq;
         let address = subject.wallet;
         let realm = subject.realm.clone();
-        let movement = self.to_movement_for(delta.subject_id, true);
+        let movement = self.to_movement_for(delta.subject_id);
         let mut events = vec![PulseEvent::Movement {
             address,
             movement: Box::new(movement),
@@ -1245,17 +1245,8 @@ impl PulseDecoder {
     }
 
     /// Convenience: convert an already-stored subject baseline.
-    fn to_movement_for(&self, subject_id: u32, delta: bool) -> rfc4::Movement {
-        let mut movement = self.to_movement(&self.subjects[&subject_id].baseline);
-        // Deltas describe a quantization box; full states without a replay remain precise.
-        if delta {
-            movement.position_precision = Some(rfc4::PositionPrecision {
-                x: pulse::PlayerStateDeltaTier0::position_x_step() * 0.5,
-                y: pulse::PlayerStateDeltaTier0::position_y_step() * 0.5,
-                z: pulse::PlayerStateDeltaTier0::position_z_step() * 0.5,
-            });
-        }
-        movement
+    fn to_movement_for(&self, subject_id: u32) -> rfc4::Movement {
+        self.to_movement(&self.subjects[&subject_id].baseline)
     }
 
     /// A server tick (absolute milliseconds) as seconds, unwrapped across the `u32` rollover. `f64`
@@ -1334,9 +1325,13 @@ impl PulseDecoder {
             head_yaw: state.head_yaw.map(signed_angle).unwrap_or(0.0),
             head_pitch: state.head_pitch.map(signed_angle).unwrap_or(0.0),
             scene_driven_animation: None,
-            // `to_movement_for` sets this for delta-derived positions, including a full state or
-            // teleport that replays a buffered delta. Other full-state positions remain precise.
-            position_precision: None,
+            // Every Pulse position is on the grid: a full state, a join and a teleport carry
+            // the `PlayerState` a delta's fields are quantized as.
+            position_precision: Some(rfc4::PositionPrecision {
+                x: pulse::PlayerStateDeltaTier0::position_x_step() * 0.5,
+                y: pulse::PlayerStateDeltaTier0::position_y_step() * 0.5,
+                z: pulse::PlayerStateDeltaTier0::position_z_step() * 0.5,
+            }),
         }
     }
 }

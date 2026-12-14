@@ -676,14 +676,18 @@ State, in every build:
   in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
   were taken; the visual scenarios hold them still for their frames. The debug panel's
   "Landscape" section toggles it ("Tree wind").
-- `/landscape [ground|trees|grass] [true|false]`: the landscape layers as JSON:
+- `/landscape [ground|trees|grass|impostors] [true|false]`: the landscape layers as JSON:
   `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
-  reeds), `treeCount`, `grassParcels` (empty parcels carrying grass), `grassTufts` (grass tufts in
-  their meshes), `loadDistance` (the scene load distance), `landscapeDistance` (how far the
-  landscape reaches, in m), `treeWind` (whether the landscape sways, as `/tree_wind` sets it) and
-  `groundTextures` (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until
-  one loads, or if it fails, its part of the ground or cliffs is drawn in a flat colour). With a
-  layer and a value it shows or hides that layer, in preview mode only. The debug panel's
+  reeds), `treeCount` (the trees, bushes and stones drawing a model or an impostor), `treeLods`
+  (those in range by what they draw: model, impostor, nothing; one drawing both around its
+  switch counts as each), `grassParcels` (empty parcels
+  carrying grass), `grassTufts` (grass tufts in their meshes), `loadDistance` (the scene load
+  distance), `landscapeDistance` (how far the landscape reaches, in m), `treeWind` (whether the
+  landscape sways, as `/tree_wind` sets it), `impostors` (whether distant trees and bushes draw
+  their impostors; without, they are culled once past their model's range) and `groundTextures`
+  (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until one loads, or if it
+  fails, its part of the ground or cliffs is drawn in a flat colour). With a layer and a value it
+  shows or hides that layer, or switches the impostors, in preview mode only. The debug panel's
   "Landscape" section binds it.
 - `/scene_logs [count] [--since seq] [--severity trace|debug|info|warn|error] [--client]
   [--panel | --all-scenes]`: the active scene's log lines (the debug panel's parcel with `--panel`,
@@ -903,7 +907,15 @@ of the contract.
   first, tick "preserve log" on Console and Network and "show timestamps", then type the URL.
   Attached late, the console holds only the last ~1500 lines. The Chrome extension sees only
   the top frame, never the engine.
-- **The log level is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
+- **Change the log filter while the client runs.** `/log_filter <directives>` replaces the
+  whole filter, in `RUST_LOG` syntax (`/log_filter info,comms=debug,scene_runner=trace`): start
+  with a bare level, or targets no directive names log nothing. `/log_filter` alone replies with
+  the startup and current filter, and `/log_filter startup` restores the startup filter. An
+  invalid directive rejects the whole string. The debug panel's Log levels section shows both
+  filters, applies directives and resets. The filter applies to every layer, so a filter that
+  drops `bevy` or `webgpu_build` during a profiling session also drops Tracy's frame marks and
+  the profiler's spans, and one that drops `webgpu_build` drops benchmark log lines.
+- **The startup filter is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
   wasm-pack build ...`. Natively `RUST_LOG` replaces the whole filter, so prefix `info,` or
   the scene runner's info lines vanish.
 - **Regression hunts start with the dependency bumps.** Diff `package.json`, both lockfiles

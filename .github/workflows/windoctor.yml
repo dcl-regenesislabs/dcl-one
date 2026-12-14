@@ -1,0 +1,78 @@
+name: windoctor
+# windoctor and its wrapper run only on Windows, so they are tested and run there.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tooling/windoctor.rs'
+      - 'tooling/windoctor.ps1'
+      - 'tooling/versions.toml'
+      - 'Makefile'
+      - '.github/workflows/windoctor.yml'
+  pull_request:
+    paths:
+      - 'tooling/windoctor.rs'
+      - 'tooling/windoctor.ps1'
+      - 'tooling/versions.toml'
+      - 'Makefile'
+      - '.github/workflows/windoctor.yml'
+permissions:
+  contents: read
+concurrency:
+  group: windoctor-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  windoctor:
+    name: windoctor (windows)
+    runs-on: ${{ vars.RUNNER_WINDOWS || 'windows-2025' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the Rust toolchain and rust-script from tooling/versions.toml
+        id: versions
+        shell: bash
+        run: |
+          python - >> "$GITHUB_OUTPUT" <<'EOF'
+          import tomllib
+          tools = tomllib.load(open('tooling/versions.toml', 'rb'))['tools']
+          print('rust=' + tools['rust']['version'])
+          print('rust_components=' + ','.join(tools['rust']['components']))
+          print('rust_targets=' + ','.join(tools['rust']['targets']))
+          print('rust_script=' + tools['rust-script']['version'])
+          EOF
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        with:
+          toolchain: ${{ steps.versions.outputs.rust }}
+          components: ${{ steps.versions.outputs.rust_components }}
+          targets: ${{ steps.versions.outputs.rust_targets }}
+      - name: Parse the wrapper
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\tooling\windoctor.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
+      - name: Install rust-script
+        env:
+          RUST_VERSION: ${{ steps.versions.outputs.rust }}
+          RUST_SCRIPT_VERSION: ${{ steps.versions.outputs.rust_script }}
+        shell: bash
+        run: cargo +"$RUST_VERSION" install rust-script --version "$RUST_SCRIPT_VERSION" --locked
+      - name: Test windoctor
+        run: rust-script --test tooling/windoctor.rs
+      # The tools the runner image ships must read as installed, under Windows PowerShell 5.1.
+      - name: Check the runner's preinstalled tools
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tooling\windoctor.ps1 check git git-lfs git-bash python rustup rust rust-script msvc-build-tools windows-sdk cmake ninja chrome
+          exit $LASTEXITCODE
+      # The runner lacks some tools, so the whole table is the result, not the exit code.
+      - name: Check every tool through the wrapper
+        shell: pwsh
+        run: |
+          ./tooling/windoctor.ps1 help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tooling/windoctor.ps1 check
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          exit 0

@@ -1622,12 +1622,56 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **The baked trees, bushes and stones** keep unity-explorer's layouts (Genesis City's and the
   Worlds'), prototypes, scale ranges, footprints, first level of detail, the trees' and bushes'
   collider shapes, material values and occupancy rule, and differ in these ways.
-  - Each instance is an entity, spawned when it is within 150 m of the player (horizontally) and
-    checked again when the player changes parcel; bevy batches the shared meshes. Unity hands the
-    whole layout to a GPU instancing package that draws a prototype's full mesh only while it
-    covers enough of the screen (out to about 15 m for the bushes, 70 to 85 m for the stones and
-    90 to 140 m for the trees, at scale 1), then an impostor or nothing; 150 m covers its farthest
-    full mesh, and the Landscape Distance does not drive the trees.
+  - An instance is listed while it stands within the Landscape Distance of the player
+    (horizontally, checked again when the player changes parcel) and no further than its kind
+    can draw: with the impostors on, a bush out to about 480 m, a stone to about 415 m and a
+    tree to between 1.0 and 1.3 km. One that draws its model or its impostor is an entity with
+    that as its child; bevy batches the shared meshes. Unity hands the whole layout to a GPU
+    instancing package that culls by distance.
+  - The trees and bushes far off draw impostors baked with boimp, the explorer's own impostor
+    library, from the converted models, instead of Unity's impostors, which come from a bought
+    package and are not read. They switch at the screen heights of Unity's own level-of-detail
+    groups, measured as Unity measures them (under the player camera's default field of view,
+    since Unity scales its bias so that zooming does not move the switches). The quality bias
+    is fixed at 1, that of Unity's middle preset (its three set 0.75, 1 and 1.25).
+  - No impostor draws under a hundredth of the view's height (about 11 pixels of a view 1080
+    high), so a bush leaves 240 to 400 m out. Unity's groups keep a bush's impostor down to
+    under three pixels, one to three kilometres out. Here each impostor is an entity, and at
+    those heights most of the entities in range on open land would be bushes: about 49,000 at
+    parcel 100,100 with the Landscape Distance at 1000 m, against about 3,000 with the impostors
+    off. The trees' own heights are above the floor, so they switch where Unity's do.
+  - The impostors draw with boimp's own impostor material, the one the scene impostors use,
+    extended with the models' sky light, read four texels at a time and blended at their edges, so
+    they draw in the sorted transparent pass and write no depth: ambient occlusion sees what stands
+    behind them, and depth of field focuses on them at the depth of the surface they were baked
+    from, not of the box they are drawn on. They cast no shadows, and receive the sun's softened
+    shadows at the baked surface, as the models do. An impostor's size lives in its material, so
+    each prototype has 16 materials over its scale range and an instance draws the nearest, at most
+    a thirtieth of the range off its own scale.
+  - Over the last tenth of its model's range a model dithers out while its impostor dithers in,
+    pixel for pixel, with bevy's visibility ranges, both measured from the instance's origin rather
+    than the group's reference point, so the two fades agree wherever the camera is. A model's
+    range is taken at its impostor's scale step, so the renderer's table of ranges, which keeps
+    every range it has seen (bevy patch 0136), holds about two hundred. Each child is spawned a
+    little past its range, by the reference point's offset and how late its class may be worked
+    out. The model casts its full shadow until its range ends, and the impostor none.
+  - A model's sway fades out over the fifth of its range before its impostor starts to dither
+    in, so the impostor, baked at rest, takes over a model at rest. The fade is measured from each
+    view: the sun's shadow cascades, whose view is not the camera's, keep the full sway, so near
+    the switch a tree's shadow may sway while the tree stands still.
+  - The stones draw their one model down to the screen height of the last of Unity's three
+    meshes, and nothing below it; they have no impostor in Unity either.
+  - An instance that draws nothing has no entity and no colliders. Unity keeps the colliders
+    near the characters only; the nearest anything stops drawing is a stone about 71 m from the
+    camera, and the camera is taken to stay within 50 m of the player, so what the player
+    touches keeps its colliders.
+  - That 50 m is an assumption, not a limit: what an instance draws is measured from the
+    camera, the list from the player, and a scene's cinematic camera can stand anywhere. Past
+    50 m the farthest trees are missing on the side away from the player, and from about 70 m a
+    small stone beside the player draws nothing and so has no collider.
+  - The classes are worked out again only once the camera has moved a metre, and an instance's
+    only once the camera has moved as far as its nearest switch or a hundredth of its distance,
+    so a far instance may switch up to that late.
   - Bevy's lit material replaces the trees' and bushes' simple Blinn-Phong one. Colour, texture,
     cut-off, culling and normal maps carry over; the trunk takes a roughness of one minus its
     smoothness. The leaves are fully rough: their Unity smoothness of 1 is a pin-point

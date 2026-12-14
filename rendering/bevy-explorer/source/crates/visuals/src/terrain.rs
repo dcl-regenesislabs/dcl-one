@@ -785,7 +785,8 @@ pub(crate) fn update_collider(
 
 /// Floor the player twice a tick. Before movement, against the heights the collider was just
 /// rebuilt from: collision resolution would push the player out of a rise instead, and the
-/// movement scene reads that push as a launch velocity. After movement, so it ends on the ground.
+/// movement scene reads that push as a launch velocity. After movement and a bounded run's hold
+/// (`PlayerHold`), so it ends on the ground wherever those left it.
 pub(crate) fn add_player_floor(app: &mut App) {
     app.add_systems(
         PostUpdate,
@@ -794,7 +795,7 @@ pub(crate) fn add_player_floor(app: &mut App) {
                 .after(PostUpdateSets::ColliderUpdate)
                 .before(PostUpdateSets::PlayerUpdate),
             floor_player
-                .after(PostUpdateSets::PlayerUpdate)
+                .after(PostUpdateSets::PlayerHold)
                 .before(PostUpdateSets::CameraUpdate),
         ),
     );

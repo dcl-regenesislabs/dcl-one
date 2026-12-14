@@ -11,6 +11,15 @@ export const SPAN = GRID * PARCELS_PER_TILE // 320 parcels across
 export const ORIGIN_X = -153 // parcel x at the atlas left edge
 export const ORIGIN_Y = 152 // parcel y at the atlas top edge
 
+// The base chunks: one pre-baked jpg (512 px) per chunk of the 8×8 grid, the same source and geometry
+// unity-explorer's SatelliteChunkController uses. A map draws them under the detail pyramid at every zoom.
+export const TILE_BASE_URL = 'https://media.githubusercontent.com/media/genesis-city/parcels/new-client-images/maps/lod-0/3/'
+
+/** File {col}%2C{row}.jpg is the chunk at column `col` (left→right), row `row` (top→bottom). */
+export function tileUrl(col: number, row: number): string {
+  return `${TILE_BASE_URL}${col}%2C${row}.jpg`
+}
+
 // ---- satellite detail pyramid ----------------------------------------------
 
 // Over the base chunks the same 8×8 grid has a pyramid of satellite tiles: level L splits it into

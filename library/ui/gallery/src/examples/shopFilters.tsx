@@ -21,8 +21,6 @@ const TYPES = ['Wearables', 'Emotes'] as const
 // The hosted gallery builds from components/ alone, so the panel's own rows stand in as radios here: the Shop's
 // category rows live in apps/shop.
 const SECTIONS = ['Wearables', 'Emotes', 'NAMEs'] as const
-// A section's checkboxes and radios with their 20px mark on the titles' line, space/12 in: their 32px box holds it 6px in.
-const MARKS_INSET = { paddingInlineStart: 6 }
 
 function FiltersExample({
   allClosed = false,
@@ -44,7 +42,7 @@ function FiltersExample({
     <div style={{ width: fill ? '100%' : 291 }}>
       <ShopFilters>
         <FilterSection title="My Items" titleStyle="label" divider>
-          <div role="radiogroup" aria-label="My Items" className={styles.stack} style={MARKS_INSET}>
+          <div role="radiogroup" aria-label="My Items" className={styles.marks}>
             {SECTIONS.map((label) => (
               <RadioLabel
                 key={label}
@@ -64,7 +62,7 @@ function FiltersExample({
           summary={types.join(', ')}
           divider
         >
-          <div role="group" aria-label="Type" className={styles.stack} style={MARKS_INSET}>
+          <div role="group" aria-label="Type" className={styles.marks}>
             {TYPES.map((type) => (
               <CheckboxLabel
                 key={type}
@@ -84,7 +82,7 @@ function FiltersExample({
           summary={status === 'all' ? '' : statusLabel}
           divider
         >
-          <div role="radiogroup" aria-label="Status" className={styles.stack} style={MARKS_INSET}>
+          <div role="radiogroup" aria-label="Status" className={styles.marks}>
             {STATUSES.map(([value, label]) => (
               <RadioLabel
                 key={value}

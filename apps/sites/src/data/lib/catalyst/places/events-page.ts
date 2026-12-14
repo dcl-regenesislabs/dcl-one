@@ -14,7 +14,7 @@ export const LIVE_NOW_REFRESH_MS = 60_000;
 const LIVE_EVENTS_LIMIT = 20;
 const UPCOMING_LIMIT = 10;
 const UPCOMING_WINDOW_MS = 24 * 60 * 60_000;
-/** The source's All Events window: every active event, bucketed by day on the client. */
+/** The source's All Events window: one read of at most 200 active events, bucketed by day on the client; it pages no further. */
 export const CALENDAR_LIMIT = 200;
 /** A dated read pages one-time events at the list's own maximum. */
 export const DATED_PAGE_LIMIT = 500;

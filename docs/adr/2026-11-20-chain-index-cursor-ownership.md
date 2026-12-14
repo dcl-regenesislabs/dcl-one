@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-20
 
+For implementation examples, tests and troubleshooting, see [Building and maintaining Catalyst chain indexers](2026-12-12-catalyst-chain-indexers.md).
+
 ## Context
 
 Each market chain index projection (an index on one network) keeps its progress in one `shop.chain_cursor` row. Its job runs under an advisory-lock lease, but cancellation is cooperative, so a pass that lost its lease can still be committing while another process starts. A cursor advance compared only the height. A rewind, a backfill lane, a fold and the publish marks compared nothing, so a late writer could still change the projection.

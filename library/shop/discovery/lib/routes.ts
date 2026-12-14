@@ -41,7 +41,8 @@ export const MY_CREATIONS = `${SHOP_BASE}/my-items?section=creations`;
 /** NAMEs have their own Shop page (upstream's `/items?category=names`). */
 export const NAMES_ROUTE = `${SHOP_BASE}/names`;
 
-const OWNED_SECTIONS: Record<string, string | undefined> = { wearable: "wearables", emote: "emotes", ens: "names" };
+// A parcel or an Estate is on the LAND shelf (My Items `section=land`).
+const OWNED_SECTIONS: Record<string, string | undefined> = { wearable: "wearables", emote: "emotes", ens: "names", parcel: "land", estate: "land" };
 
 /** My Items on the shelf that holds what was bought; a mixed basket keeps the default shelf. */
 export function myItemsRouteFor(categories: Array<string | null | undefined>): string {

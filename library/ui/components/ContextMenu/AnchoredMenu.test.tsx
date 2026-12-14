@@ -18,6 +18,30 @@ describe('anchoredMenuPosition', () => {
     })
   })
 
+  it('keeps a scaled pointer menu on the other side of the pointer at both edges', () => {
+    expect(anchoredMenuPosition({ x: 1800, y: 1000 }, size, bounds, 2)).toEqual({
+      left: 1800 - 22 - 220,
+      top: 1000 + 36 - 207
+    })
+  })
+
+  it('fits a button menu exactly below and to the right before switching edges', () => {
+    const buttonRect = { left: 1700, right: 1748, top: 821, bottom: 869 }
+    expect(anchoredMenuPosition({ buttonRect, gap: 4 }, size, bounds)).toEqual({ left: 1700, top: 873 })
+    expect(anchoredMenuPosition({ buttonRect, gap: 4 }, size, { width: 1919, height: 1079 })).toEqual({
+      left: 1748 - 220,
+      top: 821 - 4 - 207
+    })
+  })
+
+  it('clamps to the viewport when neither button edge leaves enough room', () => {
+    const buttonRect = { left: 100, right: 148, top: 100, bottom: 148 }
+    expect(anchoredMenuPosition({ buttonRect, gap: 4 }, size, { width: 300, height: 300 })).toEqual({
+      left: 0,
+      top: 93
+    })
+  })
+
   it('stays at the origin when the menu is larger than the bounds', () => {
     expect(anchoredMenuPosition({ x: 100, y: 5 }, size, { width: 100, height: 100 })).toEqual({ left: 0, top: 0 })
   })
@@ -31,6 +55,13 @@ describe('AnchoredMenu', () => {
     const menu = screen.getByRole('menu', { name: 'Photo options' })
     expect(view.container).not.toContainElement(menu)
     expect(screen.getByRole('menuitem', { name: 'Share' })).toHaveFocus()
+  })
+
+  it('fits its rows unless given a width, which its surface takes in px', () => {
+    const view = render(<AnchoredMenu anchor={{ x: 10, y: 40 }} items={items} onClose={() => {}} aria-label="Photo options" />)
+    expect(screen.getByRole('menu').style.getPropertyValue('--menu-width')).toBe('')
+    view.rerender(<AnchoredMenu anchor={{ x: 10, y: 40 }} items={items} onClose={() => {}} width={186} aria-label="Photo options" />)
+    expect(screen.getByRole('menu').style.getPropertyValue('--menu-width')).toBe('186px')
   })
 
   it('opened with the pointer, takes no focus and gives none back as it closes, for a later key press to ring', () => {

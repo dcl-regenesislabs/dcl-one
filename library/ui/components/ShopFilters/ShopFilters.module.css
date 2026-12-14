@@ -3,7 +3,7 @@
      host's own font. */
   .panel {
     /* The sliders' handles and ends on the contents' space/12 line too, as the price fields over them. */
-    --price-range-slider-outset: 4px;
+    --price-range-slider-outset: var(--dcl-space-4);
 
     display: flex;
     flex-direction: column;

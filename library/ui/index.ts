@@ -89,6 +89,7 @@ export * from './components/BlogCard/BlogCard'
 export * from './components/PlaceCard/PlaceCard'
 export { Photo, type PhotoProps } from './components/Photo/Photo'
 export * from './components/SearchBar/SearchBar'
+export { isComposingKey } from './components/SearchBar/isComposingKey'
 export * from './components/ShopCard/ShopCard'
 export * from './components/Skeleton/Skeleton'
 export * from './components/Spinner/Spinner'
@@ -155,6 +156,12 @@ export type {
 
 export { ProfilePic } from './components/ProfilePic/ProfilePic'
 export type { ProfilePicProps, ProfilePicSize } from './components/ProfilePic/ProfilePic'
+export { VideoCard } from './components/VideoCard/VideoCard'
+export type {
+  VideoCardItem,
+  VideoCardLabels,
+  VideoCardProps
+} from './components/VideoCard/VideoCard'
 
 export {
   BrowseControl,
@@ -286,6 +293,16 @@ export * from './components/ModalCard/ModalCard'
 export { Toast } from './components/Toast/Toast'
 export type { ToastProps, ToastVariant } from './components/Toast/Toast'
 export { Tooltip } from './components/Tooltip/Tooltip'
+export { OverlayLayer, useOverlayLayer } from './components/Tooltip/ModalPortalContext'
+export type { OverlayLayerValue } from './components/Tooltip/ModalPortalContext'
+export {
+  CurrencyTip,
+  CurrencyTips,
+  useCurrencyName,
+  useCurrencyTip,
+  useCurrencyTipsOn
+} from './components/CurrencyTip/CurrencyTip'
+export type { CurrencyTipChains, TipCurrency } from './components/CurrencyTip/CurrencyTip'
 export type { TooltipAlign, TooltipProps, TooltipSide } from './components/Tooltip/Tooltip'
 export { VoiceBars } from './components/VoiceBars/VoiceBars'
 export type { VoiceBarsProps } from './components/VoiceBars/VoiceBars'
@@ -309,6 +326,8 @@ export type {
   PaymentOptionCurrency,
   PaymentOptionProps
 } from './components/PaymentOption/PaymentOption'
+export { CreditsPack } from './components/CreditsPack/CreditsPack'
+export type { CreditsPackProps } from './components/CreditsPack/CreditsPack'
 
 export { Dropdown } from './components/Dropdown/Dropdown'
 export { LanguageDropdown } from './components/LanguageDropdown/LanguageDropdown'
@@ -360,10 +379,13 @@ export {
   DateRangeDropdown,
   DateRangePicker,
   DateRangePickerMobile,
-  DateRangeTrigger
+  DateRangeTrigger,
+  formatDateRange
 } from './components/DateRangePicker/DateRangePicker'
 export type {
   DateRange,
   DateRangeLabels,
   DateRangePreset
 } from './components/DateRangePicker/DateRangePicker'
+export { ManaAmount } from './components/ManaAmount/ManaAmount'
+export type { ManaAmountProps, ManaNetwork } from './components/ManaAmount/ManaAmount'

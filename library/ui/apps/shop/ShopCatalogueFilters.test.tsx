@@ -101,6 +101,27 @@ describe('CategoryFilter as the Shop opens and closes its categories', () => {
     expect(onCategory).not.toHaveBeenCalled()
   })
 
+  it('opens the category closed by hand again when Back or a link picks another of its rows', () => {
+    const props = { category: 'wearable', onCategory: () => undefined, onSub: () => undefined }
+    const view = render(<CategoryFilter {...props} subCategory="Hat" />)
+    const wearables = screen.getByRole('button', { name: 'Wearables' })
+    fireEvent.click(wearables)
+    expect(wearables).toHaveAttribute('aria-expanded', 'false')
+    view.rerender(<CategoryFilter {...props} subCategory="Upper Body" />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Upper Body' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Upper Body' }).closest('[inert]')).toBeNull()
+    // A row inside Head or Accessories opens its group as well.
+    fireEvent.click(wearables)
+    view.rerender(<CategoryFilter {...props} subCategory="Hair" />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Head' })).toHaveAttribute('aria-expanded', 'true')
+    // Dropping the row leaves a category closed by hand closed.
+    fireEvent.click(wearables)
+    view.rerender(<CategoryFilter {...props} subCategory={null} />)
+    expect(wearables).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('picks and opens a closed category when pressed, closing the one that was open', () => {
     const onCategory = vi.fn()
     render(<CategoryFilter category="wearable" subCategory={null} onCategory={onCategory} onSub={() => undefined} />)

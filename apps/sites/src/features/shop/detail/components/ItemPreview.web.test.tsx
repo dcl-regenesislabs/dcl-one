@@ -650,4 +650,36 @@ describe("the Bevy avatar preview", () => {
     view.rerender(<ItemPreview item={item({ urn: "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1" } as Partial<CatalogItem>)} renderer="full" />);
     expect(frame()!.src.startsWith(`${window.location.origin}/avatar-preview/?`)).toBe(true);
   });
+
+  test("an item whose model fails after `started` falls back for this item only, as any Bevy error does; the next item draws with Bevy", () => {
+    bevy(true);
+    const view = render(<ItemPreview item={item()} renderer="full" />);
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    fromBevy({ type: "error", payload: { message: `the requested item's model could not be loaded: ${URN}` } });
+    expect(frame()!.src.startsWith(`${PREVIEW}/?`)).toBe(true);
+    expect(params().get("unity")).toBe("true");
+
+    const next = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1";
+    view.rerender(<ItemPreview item={item({ id: "item-1", urn: next })} renderer="full" />);
+    expect(frame()!.src.startsWith(`${window.location.origin}/avatar-preview/?`)).toBe(true);
+    expect(params().getAll("urn")).toEqual([next]);
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    fromBevy({ type: "load", payload: { renderer: "bevy" } });
+    expect(screen.queryByRole("img", { name: "Hoodie" })).toBeNull();
+  });
+
+  test("an error after Bevy drew gives way to Unity as before, `started` or not", () => {
+    bevy(true);
+    const view = render(<ItemPreview item={item()} renderer="full" />);
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    fromBevy({ type: "load", payload: { renderer: "bevy" } });
+    const next = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1";
+    view.rerender(<ItemPreview item={item({ id: "item-1", urn: next })} renderer="full" />);
+    fromBevy({ type: "error", payload: { message: "could not load body" } });
+    expect(frame()!.src.startsWith(`${PREVIEW}/?`)).toBe(true);
+    expect(params().get("unity")).toBe("true");
+  });
 });

@@ -6,6 +6,8 @@ import { registerGLTFExtension } from '@babylonjs/loaders/glTF/2.0';
 import type { PBGltfContainer } from '@dcl/ecs';
 import { ComponentType } from '@dcl/ecs';
 
+import { getDataLayerInterface } from '../../../../redux/data-layer';
+import { normalizeScenePath } from '../../../utils/path-utils';
 import { markAsCollider } from '../colliders-utils';
 import type { ComponentOperation } from '../component-operations';
 import { EcsEntity } from '../EcsEntity';
@@ -15,7 +17,13 @@ import { applyVideoPlayerMaterialToGltf } from './video-player';
 
 let sceneContext: WeakRef<SceneContext>;
 
-export const resourcesByPath = new Map<string, Set<string>>();
+const dependenciesByScene = new WeakMap<BABYLON.Scene, Set<string>>();
+
+export function collectDependencies(scene: BABYLON.Scene): Set<string> {
+  const dependencies = new Set<string>();
+  dependenciesByScene.set(scene, dependencies);
+  return dependencies;
+}
 
 /**
  * Tracks load versions per entity to invalidate stale async GLTF callbacks.
@@ -45,34 +53,32 @@ function getLoaderFile(loader: GLTFLoader): { gltfFilename: string; base: string
   return { gltfFilename, base: new URLSearchParams(strParams).get('base') || '' };
 }
 
-// Optimized GLBs point at the optimizer's shared texture folder, so their URIs climb out of the
-// model's directory (`../../../optimized-textures/x.png`). Collapse those segments — the data
-// layer keys files by their project-relative path and has no notion of `.`/`..`.
-function normalizeScenePath(path: string): string {
-  const segments: string[] = [];
-  for (const segment of path.split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') segments.pop();
-    else segments.push(segment);
+async function readSceneFile(path: string): Promise<Uint8Array | null> {
+  const ctx = sceneContext?.deref();
+  if (ctx) return ctx.getFile(path);
+  const dataLayer = getDataLayerInterface();
+  if (!dataLayer) return null;
+  const { data } = await dataLayer.getAssetData({ path });
+  return data;
+}
+
+function decodeUri(uri: string): string {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri;
   }
-  return segments.join('/');
 }
 
 async function resolveGltfDependency(
-  gltfFilename: string,
+  scene: BABYLON.Scene,
   base: string,
   uri: string,
 ): Promise<Uint8Array> {
-  const ctx = sceneContext?.deref();
-  const filePath = normalizeScenePath(`${base}/${uri}`);
-  const content = ctx ? await ctx.getFile(filePath) : null;
+  const filePath = normalizeScenePath(`${base}/${decodeUri(uri)}`);
+  const content = await readSceneFile(filePath);
   if (!content) throw new Error('Cannot resolve file ' + uri);
-
-  // This is a hack to get the resources loaded by the gltf file
-  if (!resourcesByPath.has(gltfFilename)) {
-    resourcesByPath.set(gltfFilename, new Set());
-  }
-  resourcesByPath.get(gltfFilename)!.add(filePath);
+  dependenciesByScene.get(scene)?.add(filePath);
   return content;
 }
 
@@ -90,7 +96,7 @@ registerGLTFExtension(DCL_FILE_RESOLVER, false, loader => ({
     if (uri.startsWith('data:')) return null;
     const file = getLoaderFile(loader);
     if (!file) return null;
-    return resolveGltfDependency(file.gltfFilename, file.base, uri);
+    return resolveGltfDependency(loader.babylonScene, file.base, uri);
   },
 }));
 
@@ -116,7 +122,7 @@ BABYLON.SceneLoader.OnPluginActivatedObservable.add(function (plugin) {
       const loader: GLTFLoader = (plugin as any)._loader;
       const file = getLoaderFile(loader);
       if (file) {
-        const content = await resolveGltfDependency(file.gltfFilename, file.base, url);
+        const content = await resolveGltfDependency(loader.babylonScene, file.base, url);
         // TODO: this works with File, but it doesn't match the types (it requires string)
         return new File([content as BlobPart], file.gltfFilename) as any;
       }

@@ -1,0 +1,191 @@
+{
+  "query": "profile=default1&type=avatar&disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__box = () => new Promise((done) => { const id = 'box' + Math.random().toString(36).slice(2); const listen = (e) => { if (e.data?.type !== 'controller_response' || e.data.payload?.id !== id) return; window.removeEventListener('message', listen); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const { data } = g.getImageData(0, 0, c.width, c.height); const w = c.width, h = c.height; const at = (x, y) => (y * w + x) * 4; const bg = at(5, 60); let top = h, bottom = -1, left = w, right = -1; for (let y = 40; y < h; y += 2) for (let x = 0; x < w - 70; x += 2) { const p = at(x, y); if (Math.max(Math.abs(data[p] - data[bg]), Math.abs(data[p + 1] - data[bg + 1]), Math.abs(data[p + 2] - data[bg + 2])) > 48) { top = Math.min(top, y); bottom = Math.max(bottom, y); left = Math.min(left, x); right = Math.max(right, x); } } done({ top, bottom, left, right, width: right - left, height: bottom - top }); }; img.src = e.data.payload.result; }; window.addEventListener('message', listen); window.postMessage({ type: 'controller_request', payload: { id, namespace: 'scene', method: 'getScreenshot', params: [] } }, '*'); }); window.__boxes = {}; return true; })()"
+    },
+    {
+      "waitMs": 3000
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"a0\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0.5
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"a1\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0.5
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"a2\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "x": 0.3
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"a3\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "z": 1
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"a4\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"a5\"] = b))"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {
+        "type": "wearable",
+        "zoom": 50,
+        "wheelZoom": 2
+      },
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 2000
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"i0\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0.5
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"i1\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0.5
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"i2\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0
+        }
+      ]
+    },
+    {
+      "waitMs": 1200
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"i3\"] = b))"
+    },
+    {
+      "probe": "(() => { const b = window.__boxes, near = (p, q) => Math.abs(p - q) <= 6; return { avatarMovesDown: b.a1.top - b.a0.top > 100, avatarSecondCallSame: near(b.a2.top, b.a1.top), avatarXReplacesY: near(b.a3.top, b.a0.top) && b.a0.left - b.a3.left > 60, avatarZPullsBack: b.a4.height < b.a3.height * 0.95, avatarZeroGoesBack: near(b.a5.top, b.a0.top) && near(b.a5.left, b.a0.left), itemMovesDown: b.i1.top - b.i0.top > 60, itemSecondCallSame: near(b.i2.top, b.i1.top), itemZeroGoesBack: near(b.i3.top, b.i0.top) }; })()"
+    },
+    {
+      "probe": "window.__boxes"
+    }
+  ],
+  "expect": [
+    {
+      "step": 20,
+      "equals": true
+    },
+    {
+      "step": 32,
+      "equals": {
+        "avatarMovesDown": true,
+        "avatarSecondCallSame": true,
+        "avatarXReplacesY": true,
+        "avatarZPullsBack": true,
+        "avatarZeroGoesBack": true,
+        "itemMovesDown": true,
+        "itemSecondCallSame": true,
+        "itemZeroGoesBack": true
+      }
+    }
+  ],
+  "results": {
+    "production": {
+      "renderer": "wearable-preview.decentraland.org with unity=true, subject box in a 512x768 canvas (top row)",
+      "avatar": "start 40; panCamera {y:0.5} 208; again 208; {x:0.3} top 40, left 142 -> 40; {z:1} height 680 -> 602; {y:0} back to 40",
+      "item": "start 254; {y:0.5} 382; again 382; {y:0} back to 254"
+    },
+    "before": {
+      "renderer": "this page at bd38288e62",
+      "avatar": "start 40; {y:0.5} 204; again 382 (added); {y:0} 384 (unchanged); {z:1} larger, not smaller",
+      "item": "no call moves it (268 px tall at the same place every time)"
+    }
+  }
+}

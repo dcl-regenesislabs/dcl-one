@@ -7,8 +7,8 @@ use common::{
     dynamics::{PLAYER_COLLIDER_HEIGHT, PLAYER_COLLIDER_RADIUS},
     sets::SceneSets,
     structs::{
-        ActiveAvatarArea, AttachPoints, AvatarControl, PermissionState, PlayerAddress,
-        PlayerModifiers, PrimaryPlayerRes, PrimaryUser,
+        ActiveAvatarArea, AttachPoints, AvatarControl, BeyondMaxAvatars, PermissionState,
+        PlayerAddress, PlayerModifiers, PrimaryPlayerRes, PrimaryUser,
     },
 };
 use comms::{global_crdt::ForeignPlayer, BlockedOrBanned, Transport};
@@ -81,7 +81,7 @@ impl Plugin for AvatarModifierAreaPlugin {
 #[derive(Component)]
 pub struct HiddenNametag;
 
-pub(crate) fn update_avatar_modifier_area(
+pub fn update_avatar_modifier_area(
     mut commands: Commands,
     mut players: Query<
         (
@@ -451,18 +451,21 @@ pub(crate) fn update_avatar_modifier_area(
 
 // The primary user's visibility is managed by user_input::manage_player_visibility.
 // Pulse supplies the avatar pose. Other transports can keep the player in their rosters
-// for voice and room messages while the avatar and its nametag are hidden.
-fn manage_foreign_player_visibility(
+// for voice and room messages while the avatar and its nametag are hidden. The Max Avatars cap
+// hides the player here too, so everything hung from the player goes with it.
+pub fn manage_foreign_player_visibility(
     mut players: Query<(
         &mut Visibility,
         &ForeignPlayer,
         &PlayerModifiers,
         Has<BlockedOrBanned>,
+        Has<BeyondMaxAvatars>,
     )>,
     transports: Query<&Transport>,
 ) {
-    for (mut visibility, player, modifiers, moderated) in &mut players {
-        let visible = !moderated && !modifiers.hide && player.has_pulse_transport(&transports);
+    for (mut visibility, player, modifiers, moderated, beyond_max) in &mut players {
+        let visible =
+            player.is_shown_apart_from_cap(moderated, modifiers, &transports) && !beyond_max;
         visibility.set_if_neq(if visible {
             Visibility::Inherited
         } else {
@@ -641,6 +644,17 @@ mod tests {
             .get_mut::<PlayerModifiers>(player)
             .unwrap()
             .hide = false;
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Inherited);
+
+        // the Max Avatars cap hides the player itself, so what hangs from it goes too, and
+        // shows it again with the other inputs saying show
+        app.world_mut().entity_mut(player).insert(BeyondMaxAvatars);
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Hidden);
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<BeyondMaxAvatars>();
         app.update();
         assert_eq!(visibility(&app), Visibility::Inherited);
     }

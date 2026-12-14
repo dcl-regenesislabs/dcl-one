@@ -5,7 +5,6 @@ import datetime
 import gzip
 import hashlib
 import io
-import itertools
 import json
 import os
 from pathlib import Path
@@ -27,9 +26,8 @@ from tooling.tests.migration_comms_cases import CommsMigrationCases
 from tooling.tests.migration_social_cases import SocialMigrationCases, ingest_id, ingest_namespace, NW_SOURCE
 from tooling.tests.migration_worlds_cases import WorldsMigrationCases
 from tooling.tests.migration_financial_cases import FinancialMigrationCases
-from tooling.tests.migration_content_cases import ContentMigrationCases
 
-from tooling.tests.migration_harness import blobs, migrate, pattern, private_postgres_cluster, validate_test_server
+from tooling.tests.migration_harness import PostgresCase, blobs, migrate, pattern
 CHUNK = blobs.CHUNK_SIZE
 
 
@@ -1795,78 +1793,9 @@ def free_port():
         return s.getsockname()[1]
 
 
-# A throwaway server to use instead of initdb (e.g. a disposable container). Tests create and drop
-# databases there, so a non-local one also needs DISPOSABLE_ENV=1.
-SERVER_ENV = 'MIGRATION_TEST_SERVER_URL'
-DISPOSABLE_ENV = 'MIGRATION_TEST_SERVER_DISPOSABLE'
-# CI must run these tests: there a missing binary or a schema that does not apply fails instead of skipping.
-IN_CI = bool(os.environ.get('CI'))
-
-
-@unittest.skipUnless(IN_CI or (shutil.which('psql') and (os.environ.get(SERVER_ENV) or
-                                                        (shutil.which('initdb') and shutil.which('pg_ctl')))),
-                     'PostgreSQL binaries are not on PATH')
 class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigrationCases, FinancialMigrationCases,
-                      ContentMigrationCases, unittest.TestCase):
-    """A throwaway cluster: the toy source end to end, and every real manifest's load against the schema."""
-
-    @classmethod
-    def setUpClass(cls):
-        if not shutil.which('psql'):
-            raise RuntimeError('psql is not on PATH')
-        cls.tmp = Path(tempfile.mkdtemp())
-        cls.addClassCleanup(shutil.rmtree, cls.tmp)
-        # Per-run database names, so concurrent runs on one server never touch each other's.
-        cls.suffix = f'_t{os.getpid()}_{os.urandom(3).hex()}'
-        server = os.environ.get(SERVER_ENV)
-        if server:
-            validate_test_server(server)
-            cls.base = server.rstrip('/').rsplit('/', 1)[0] if server.count('/') > 2 else server.rstrip('/')
-            cls.addClassCleanup(cls.drop_fixture_databases)
-        else:
-            cls.base = cls.enterClassContext(private_postgres_cluster())
-
-    @classmethod
-    def drop_fixture_databases(cls):
-        names = migrate.psql(f'{cls.base}/postgres', "SELECT datname FROM pg_database WHERE datname LIKE"
-                             f" {migrate.literal('%' + cls.suffix)};\n").split()
-        for name in names:
-            migrate.psql(f'{cls.base}/postgres', f'DROP DATABASE IF EXISTS {name} WITH (FORCE);\n')
-
-    @classmethod
-    def db_name(cls, db):
-        return db if db == 'postgres' else f'{db}{cls.suffix}'
-
-    def url(self, db):
-        return f'{self.base}/{self.db_name(db)}'
-
-    def mark_parents_completed(self, db, source):
-        """Records every source `source` runs after as completed on `db`, so it may run alone."""
-        self.seed_parents(self.url(db), [source])
-
-    @staticmethod
-    def seed_parents(target_url, names):
-        sources = migrate.discover(migrate.SOURCES)
-        values = ', '.join(f'({migrate.literal(dep)}, {migrate.literal(step.name)}, now(), now(), now())'
-                           for name in names if name in sources for dep in sources[name].after
-                           if dep not in names for step in sources[dep].steps)
-        if values:
-            migrate.ensure_checkpoint_table(target_url)
-            migrate.psql(target_url, 'INSERT INTO dcl_migration.checkpoint (source, step, walk_started_at,'
-                         f' completed_at, last_completed_walk_started_at) VALUES {values} ON CONFLICT DO NOTHING;\n')
-
-    def schema_unavailable(self, message):
-        if IN_CI:
-            self.fail(message)
-        self.skipTest(message)
-
-    def sql(self, db, script):
-        return migrate.psql(self.url(db), script)
-
-    def fresh_db(self, name):
-        real = self.db_name(name)
-        self.sql('postgres', f'DROP DATABASE IF EXISTS {real};\nCREATE DATABASE {real};\n')
-        return name
+                      PostgresCase):
+    """The toy source end to end and every real manifest's load against the schema."""
 
     def test_when_the_role_holds_no_privilege_on_an_existing_ledger_table_the_setup_should_not_alter_it(self):
         db = self.fresh_db('ddl_unprivileged')
@@ -1882,22 +1811,6 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         with self.assertRaisesRegex(migrate.MigrationError, 'permission denied'):
             migrate.psql(f'postgres://{role}:test@{host}/{self.db_name(db)}',
                          'SELECT count(*) FROM dcl_migration.builder_imported;\n')
-
-    def migrate(self, *args, sources_dir, seed_parents=True):
-        """Runs the CLI. A `run` of real sources first records the sources they run after as
-        completed (the order rule has its own tests), unless `seed_parents` is false."""
-        target = os.environ.get('TARGET_DATABASE_URL')
-        if args and args[0] == 'run' and seed_parents and target and sources_dir == migrate.SOURCES:
-            names = list(itertools.takewhile(lambda a: not a.startswith('-'), args[1:]))
-            self.seed_parents(target, names)
-        if args and args[0] == 'run' and '--worlds-blocked-names' not in args:
-            fixture = self.tmp / 'empty-world-blocklist.json'
-            fixture.write_text('[]')
-            args = (*args, '--worlds-blocked-names', str(fixture))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = migrate.main(['--sources-dir', str(sources_dir), *args])
-        return code, out.getvalue()
 
     def toy(self):
         sources = self.tmp / 'sources'
@@ -1918,9 +1831,6 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         patcher.start()
         self.addCleanup(patcher.stop)
         return sources, src, tgt
-
-    def count(self, db, table):
-        return int(self.sql(db, f'SELECT count(*) FROM {table};\n').strip())
 
     def test_when_dry_running_it_should_write_nothing(self):
         sources, _, tgt = self.toy()
@@ -2373,21 +2283,6 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
     LIMIT_OVERRIDES = ('CREATE TABLE IF NOT EXISTS worlds.world_limit_overrides (world_name text PRIMARY KEY, '
                        'max_parcels integer, max_size_bytes bigint, created_at timestamp NOT NULL DEFAULT now(), '
                        'updated_at timestamp NOT NULL DEFAULT now());\n')
-
-    def catalyst_db(self, name):
-        """A fresh database holding schemas/, cloned from a template built once per class."""
-        cls = type(self)
-        if not getattr(cls, 'template_ready', False):
-            self.fresh_db('catalyst_template')
-            schema = ''.join(p.read_text() + '\n' for p in sorted((ROOT / 'schemas').glob('*.sql')))
-            try:
-                self.sql('catalyst_template', schema)
-            except migrate.MigrationError as e:
-                self.schema_unavailable(f'schemas/ does not apply on this cluster: {str(e)[:200]}')
-            cls.template_ready = True
-        real, template = self.db_name(name), self.db_name('catalyst_template')
-        self.sql('postgres', f'DROP DATABASE IF EXISTS {real};\nCREATE DATABASE {real} TEMPLATE {template};\n')
-        return name
 
     def wcs(self):
         src, tgt = self.fresh_db('wcs_src'), self.catalyst_db('wcs_tgt')
@@ -2852,6 +2747,36 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         self.addCleanup(patcher.stop)
         return src, tgt
 
+    def test_event_notice_import_bounds_locks_in_batches_and_dry_runs(self):
+        src, tgt = self.notifications_dbs()
+        self.sql(src, "DELETE FROM notifications WHERE address IS NOT NULL; INSERT INTO notifications "
+                     "SELECT md5(g::text)::uuid, 'series', 'events_started', "
+                     "'0x' || lpad(to_hex(g),40,'0'), '{}', "
+                     "1767225600000, NULL, 1767225600000, 1767225600000 "
+                     "FROM generate_series(1,1024) g;")
+        self.sql(tgt, """
+            CREATE FUNCTION public.check_notice_lock_bound() RETURNS trigger LANGUAGE plpgsql AS $f$
+            BEGIN
+              IF (SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid()
+                  AND locktype='advisory' AND granted) > 257 THEN
+                RAISE EXCEPTION 'event import retained more than 256 wallet bucket locks';
+              END IF;
+              RETURN NULL;
+            END $f$;
+            CREATE TRIGGER check_notice_lock_bound BEFORE INSERT ON social.notifications
+            FOR EACH STATEMENT EXECUTE FUNCTION public.check_notice_lock_bound();
+        """)
+        args = ('run', 'notifications-workers', '--step', 'notification', '--batch-size', '4096')
+        for dry in (True, False):
+            with self.subTest(dry_run=dry):
+                code, out = self.migrate(*args, *(('--dry-run',) if dry else ()),
+                                         sources_dir=migrate.SOURCES)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.count(tgt, 'social.notifications'), 0 if dry else 1024)
+                if dry:
+                    self.assertEqual(self.sql(tgt, "SELECT to_regnamespace('dcl_migration') IS NULL;").strip(), 't')
+                self.assertEqual(self.count(tgt, 'social.notification_deliveries'), 0)
+
     def test_when_importing_a_broadcast_it_should_remain_global_and_keep_reads(self):
         _, tgt = self.notifications_dbs()
         code, out = self.migrate('run', 'notifications-workers', sources_dir=migrate.SOURCES)
@@ -3074,6 +2999,27 @@ class AgainstPostgres(CommsMigrationCases, SocialMigrationCases, WorldsMigration
         patcher.start()
         self.addCleanup(patcher.stop)
         return src, tgt
+
+    def test_when_a_badge_was_edited_on_the_node_it_should_keep_it_on_reimport(self):
+        src, tgt = self.badges_dbs()
+        run = ('run', 'badges', '--step', 'catalog')
+        self.assertEqual(self.migrate(*run, sources_dir=migrate.SOURCES)[0], 0)
+        self.sql(tgt, "UPDATE social.badge_definitions SET name = 'Node name' WHERE id = 'dclcitizen';\n"
+                      "UPDATE social.badge_tiers SET tier_name = 'Node tier' WHERE tier_id = 'emotionista-bronze';\n")
+        self.sql(src, "UPDATE badge_definitions SET description = 'Upstream edit' "
+                      "WHERE id IN ('dclcitizen', 'emotionista', 'open_for_business');\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, out = self.migrate(*run, sources_dir=migrate.SOURCES)
+        self.assertEqual(code, 0, out)
+        self.assertIn('kept badge(s) dclcitizen, emotionista as edited on the node', err.getvalue())
+        self.assertEqual(self.sql(tgt, "SELECT id, name, description FROM social.badge_definitions WHERE id IN "
+                                       "('dclcitizen', 'emotionista', 'open_for_business') ORDER BY id;\n")
+                         .splitlines(),
+                         ['dclcitizen\tNode name\tLanded', 'emotionista\tEmotionista\tEmotes purchased',
+                          'open_for_business\tOpen for Business\tUpstream edit'])
+        self.assertEqual(self.sql(tgt, "SELECT tier_name FROM social.badge_tiers "
+                                       "WHERE tier_id = 'emotionista-bronze';\n").strip(), 'Node tier')
 
     def progress(self, src, address, badge, document, tiers=None, completed=None, updated=0):
         tiers_sql = 'NULL' if tiers is None else "'" + json.dumps(

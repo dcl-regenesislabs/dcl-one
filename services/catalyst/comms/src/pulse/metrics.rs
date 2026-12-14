@@ -106,10 +106,57 @@ pub fn statistics_observation_rejected() {
     counter!("pulse_statistics_observations_rejected_total").increment(1);
 }
 
-/// Expose both statistics capacity series before any handover or refusal.
+/// Expose the statistics capacity and member series before any handover, refusal or member.
 pub fn register_statistics_capacity_series() {
     statistics_retained_connector_generations(0);
     let _ = counter!("pulse_statistics_registration_capacity_refused_total");
+    statistics_members(0);
+    for reason in [RECOVERY_BACKLOG, RECOVERY_TRANSFER] {
+        let _ = counter!(STATISTICS_FORCED_RECOVERIES, "reason" => reason);
+    }
+}
+
+const STATISTICS_MEMBERS: &str = "pulse_statistics_members";
+const STATISTICS_MEMBERS_CHANGE_BYTES: &str = "pulse_statistics_members_change_bytes";
+const STATISTICS_CHECKPOINT_BYTES: &str = "pulse_statistics_checkpoint_bytes";
+const STATISTICS_FORCED_RECOVERIES: &str = "pulse_statistics_forced_recoveries_total";
+/// The change backlog passed its bounds, so queued changes were dropped for a snapshot.
+pub(crate) const RECOVERY_BACKLOG: &str = "backlog";
+/// A transfer was interrupted, oversized or sent while the broker link was down, so the next
+/// update is a snapshot.
+pub(crate) const RECOVERY_TRANSFER: &str = "transfer";
+/// Sizes of one encoded statistics update, 256 B to 64 MiB (the transfer cap).
+pub(crate) const STATISTICS_BYTES_BUCKETS: [f64; 10] = [
+    256.0,
+    1024.0,
+    4096.0,
+    16_384.0,
+    65_536.0,
+    262_144.0,
+    1_048_576.0,
+    4_194_304.0,
+    16_777_216.0,
+    67_108_864.0,
+];
+
+/// Native members listed by the latest member pass: wallets online, whatever their realm.
+pub fn statistics_members(members: usize) {
+    gauge!(STATISTICS_MEMBERS).set(crate::casts::usize_f64(members));
+}
+
+/// Encoded size of one `Members` change, per change published.
+pub fn statistics_members_change_bytes(bytes: usize) {
+    histogram!(STATISTICS_MEMBERS_CHANGE_BYTES).record(crate::casts::usize_f64(bytes));
+}
+
+/// Encoded size of one snapshot (the 5 s checkpoint or a recovery), per snapshot published.
+pub fn statistics_checkpoint_bytes(bytes: usize) {
+    histogram!(STATISTICS_CHECKPOINT_BYTES).record(crate::casts::usize_f64(bytes));
+}
+
+/// A complete snapshot was forced out of turn, by `reason` (`backlog` or `transfer`).
+pub fn statistics_forced_recovery(reason: &'static str) {
+    counter!(STATISTICS_FORCED_RECOVERIES, "reason" => reason).increment(1);
 }
 
 /// Retained outgoing connector generations, independent of the peer population.

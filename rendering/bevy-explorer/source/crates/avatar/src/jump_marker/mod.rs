@@ -122,12 +122,13 @@ impl Plugin for JumpMarkerPlugin {
         app.insert_resource(JumpMarkerEnabled(true));
         app.add_plugins(diagnostics::JumpMarkerDiagnosticsPlugin);
         app.add_systems(Startup, spawn_jump_marker.in_set(SetupSets::Main));
-        // after the movement writes this frame's position and ground distance, before the
-        // transforms propagate, so the box sits over the ground the player is over this frame
+        // after the movement (and a bounded run's hold) writes this frame's position and ground
+        // distance, before the transforms propagate, so the box sits over the ground the player is
+        // over this frame
         app.add_systems(
             PostUpdate,
             update_jump_marker
-                .after(PostUpdateSets::PlayerUpdate)
+                .after(PostUpdateSets::PlayerHold)
                 .before(PostUpdateSets::CameraUpdate),
         );
     }

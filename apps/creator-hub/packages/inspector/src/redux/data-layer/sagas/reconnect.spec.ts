@@ -27,6 +27,7 @@ describe('WebSocket Reconnection Saga', () => {
           ...initialState,
           reconnectAttempts: MAX_RETRY_TIMES,
           error: ErrorType.Disconnected,
+          errorCount: 1,
         },
       })
       .run();

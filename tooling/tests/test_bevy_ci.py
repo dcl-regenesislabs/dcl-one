@@ -580,11 +580,17 @@ class WorkflowTest(unittest.TestCase):
         development = (ci.ROOT / '.github/workflows/development.yml').read_text(encoding='utf-8')
         self.assertIn('    types: [opened, synchronize, reopened, ready_for_review]\n', development)
 
-    def test_the_headless_smoke_runs_for_thirty_seconds(self):
+    def test_the_headless_smoke_waits_for_the_ticks_to_climb_up_to_120_seconds(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
         job = workflow.split('\n  headless-smoke:\n', 1)[1].split('\n  fmt:\n', 1)[0]
-        # Scenes tick within 11 s of the start; the assert step needs a first tick and a later, higher one.
-        self.assertIn(' --location 52,-52 --server-mode --preview --timeout 30 ', job)
+        self.assertIn(' --location 52,-52 --server-mode --preview --timeout 120 ', job)
+        self.assertIn("""[ "$(grep -cE 'max_tick=([6-9]|[1-9][0-9]+),' smoke.log)" -lt 4 ]""", job)
+        self.assertIn('[ "$last" -le 5 ]', job)
+        self.assertIn('exit "$status"', job)
+        self.assertIn('      - name: Smoke test\n        timeout-minutes: 4\n', job)
+        self.assertIn('kill -TERM "$engine"', job)
+        headless = (ci.ROOT / 'rendering/bevy-explorer/source/src/bin/headless.rs').read_text(encoding='utf-8')
+        self.assertIn('max_tick={max_tick}, t=', headless)
 
     def test_a_same_repository_pull_request_publishes_a_preview(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')

@@ -131,7 +131,7 @@ pub async fn build_state(
                 .max_pending_handshakes
                 .clamp(1, settings.server.max_sockets) as usize,
         ),
-        restart: tokio_util::sync::CancellationToken::new(),
+        restart: state::Restart::new(),
         pending_handshakes_per_ip: state::IpSlots::new(
             settings.server.max_pending_handshakes_per_ip,
         ),
@@ -459,6 +459,46 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    /// A term's sockets hear its end, the next term waits for them, and the listener stays
+    /// ready throughout: only a shutdown ends it.
+    #[tokio::test]
+    async fn a_term_ends_its_sockets_and_the_next_waits_for_them() {
+        let bus = Arc::new(InProcessBus::new());
+        let jobs = crate::jobs::Jobs::new();
+        let state = super::test_support::state_on(Settings::for_tests(), bus, &jobs).await;
+        state
+            .started
+            .store(true, std::sync::atomic::Ordering::Release);
+        let socket = state.sockets.clone().acquire_owned().await.unwrap();
+        let first_term = state.restart.cancelled();
+        assert!(!state.restart.is_cancelled());
+
+        let ending = state.clone();
+        let ended = tokio::spawn(async move { super::end_term(&ending).await });
+        first_term.await;
+        assert!(state.restart.is_cancelled());
+        assert!(state.listener_ready());
+        let beginning = state.clone();
+        let begun = tokio::spawn(async move { super::begin_term(&beginning).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !ended.is_finished() && !begun.is_finished() && state.restart.is_cancelled(),
+            "no term opens while a socket of the last one is left"
+        );
+
+        drop(socket);
+        ended.await.unwrap();
+        begun.await.unwrap();
+        assert!(!state.restart.is_cancelled());
+        let second_term = state.restart.cancelled();
+
+        super::shutdown(&state).await;
+        second_term.await;
+        assert!(!state.listener_ready());
+        super::begin_term(&state).await;
+        assert!(state.restart.is_cancelled(), "no term opens after shutdown");
     }
 
     #[tokio::test]
@@ -868,13 +908,62 @@ mod tests {
     }
 }
 
+/// The lease of the connector role (`CONNECTOR_ROLE_LEASED`): its holder admits the connector
+/// sockets and runs the island subscriber.
+pub const CONNECTOR_ROLE_JOB: &str = "comms-connector-primary";
+
+/// How long a closing term or a shutdown waits for its sockets.
+const SOCKET_DRAIN: std::time::Duration = std::time::Duration::from_secs(18);
+
+/// Resolves once no socket handler or writer of an ended term is left.
+async fn sockets_gone(state: &AppState) {
+    let cap = state.settings.server.max_sockets;
+    let _handlers = state.handlers.clone().acquire_many_owned(cap).await;
+    let _writers = state.sockets.clone().acquire_many_owned(cap).await;
+}
+
+/// Starts a connector term: once the previous term's sockets are gone, upgrades are admitted.
+/// Dropped before it resolves, it opens nothing.
+pub async fn begin_term(state: &AppState) {
+    sockets_gone(state).await;
+    state.restart.open_term();
+}
+
+/// Ends the connector term: refuses upgrades, closes every socket with 1012 and waits for them,
+/// up to the shutdown budget. Observations keep running: the process may hold the role again.
+pub async fn end_term(state: &AppState) {
+    state.restart.close_term();
+    if tokio::time::timeout(SOCKET_DRAIN, sockets_gone(state))
+        .await
+        .is_err()
+    {
+        let remaining =
+            state.settings.server.max_sockets as usize - state.handlers.available_permits();
+        tracing::warn!(
+            remaining,
+            "sockets outlasted the end of the connector term; the next term waits for them"
+        );
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::gatekeeper::admission::cluster::ConnectorTerm for AppStateInner {
+    async fn open(self: Arc<Self>) {
+        begin_term(&self).await;
+    }
+
+    async fn close(self: Arc<Self>) {
+        end_term(&self).await;
+    }
+}
+
 /// Stop admission and drain handlers, writers and observations concurrently.
 /// Jobs and the shared broker must stay alive until this completes.
 pub async fn shutdown(state: &AppState) {
     state.restart.cancel();
     let cap = state.settings.server.max_sockets;
     let handlers_done = tokio_util::sync::CancellationToken::new();
-    let drain = tokio::time::timeout(std::time::Duration::from_secs(18), async {
+    let drain = tokio::time::timeout(SOCKET_DRAIN, async {
         let _handlers = state.handlers.clone().acquire_many_owned(cap).await;
         handlers_done.cancel();
         let _writers = state.sockets.clone().acquire_many_owned(cap).await;

@@ -95,6 +95,36 @@
   margin-top: var(--dcl-space-16);
 }
 
+@media (min-width: 768px) {
+  .rail[data-fade-left] {
+    --fade-left: var(--dcl-space-64);
+  }
+
+  .rail[data-fade-right] {
+    --fade-right: var(--dcl-space-64);
+  }
+
+  .rail:is([data-fade-left], [data-fade-right]) {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--fade-left, 0px),
+      black calc(100% - var(--fade-right, 0px)),
+      transparent
+    );
+    user-select: none;
+    cursor: grab;
+  }
+
+  .rail:has(:focus-visible) {
+    mask-image: none;
+  }
+
+  .rail:has(:active):is([data-fade-left], [data-fade-right]) {
+    cursor: grabbing;
+  }
+}
+
 /* Phones: one card per swipe, snapping, with dots instead of arrows. */
 @media (max-width: 767px) {
   .root {

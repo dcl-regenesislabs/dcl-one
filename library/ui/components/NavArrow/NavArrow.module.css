@@ -51,7 +51,9 @@
     background: var(--dcl-transparencies-white-10);
   }
 
+  /* Figma's `disabled` state: the chevron in text/disabled, the same disabled glyph as CloseButton. */
   .root:disabled {
+    color: var(--dcl-text-disabled);
     cursor: default;
   }
 

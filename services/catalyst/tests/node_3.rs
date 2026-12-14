@@ -12,6 +12,8 @@
 mod auth;
 #[path = "support/db.rs"]
 mod db;
+#[path = "support/serve.rs"]
+mod serve;
 
 #[path = "failed_deployments_retry_backoff.rs"]
 mod failed_deployments_retry_backoff;

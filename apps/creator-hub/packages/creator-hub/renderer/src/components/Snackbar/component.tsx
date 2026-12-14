@@ -12,6 +12,7 @@ import { SdkSkills } from './SdkSkills';
 import { Deploy } from './Deploy';
 import { ExternalAgentAccess } from './ExternalAgentAccess';
 import { RealmServerStopped } from './RealmServerStopped';
+import { BevyUnsupportedSdk } from './BevyUnsupportedSdk';
 
 import styles from './component.module.css';
 
@@ -54,6 +55,13 @@ export function SnackbarComponent() {
         );
       case 'external-agent-access':
         return <ExternalAgentAccess onClose={close(notification.id)} />;
+      case 'bevy-unsupported-sdk':
+        return (
+          <BevyUnsupportedSdk
+            onClose={close(notification.id)}
+            path={notification.path}
+          />
+        );
       case 'realm-server-stopped':
         return (
           <RealmServerStopped

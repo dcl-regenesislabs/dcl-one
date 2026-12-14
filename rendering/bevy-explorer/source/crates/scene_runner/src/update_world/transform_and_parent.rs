@@ -41,6 +41,7 @@ impl Plugin for TransformAndParentPlugin {
                 PostUpdateSets::EarlyBillboard,
                 PostUpdateSets::ColliderUpdate,
                 PostUpdateSets::PlayerUpdate,
+                PostUpdateSets::PlayerHold,
                 PostUpdateSets::CameraUpdate,
                 PostUpdateSets::InverseKinematics,
                 PostUpdateSets::SpringBones,

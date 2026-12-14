@@ -11,6 +11,7 @@ import {
   DateCalendarDay,
   DatePresetItem,
   DateRangeDropdown,
+  formatDateRange,
   DateRangePicker,
   DateRangePickerMobile,
   DateRangeTrigger,
@@ -20,6 +21,7 @@ import {
   QuantityStepper,
   PaymentOption,
   type PaymentOptionProps,
+  CreditsPack,
   Radio,
   RadioLabel,
   ResultsBlogEntry,
@@ -330,6 +332,30 @@ function DateRangeDemo() {
   )
 }
 
+function StartingDayDemo() {
+  const [value, setValue] = useState('2026-10-26')
+  // As Sites' All Events names it: the trigger is an icon on phones, so its name carries the chosen day.
+  return (
+    <DateRangeDropdown
+      selection="day"
+      value={value}
+      today="2026-10-26"
+      todayLabel="Today"
+      min="2026-10-26"
+      max="2027-10-26"
+      locale="en-US"
+      triggerLabel={`Starting day, ${formatDateRange({ start: value, end: value }, 'en-US')}`}
+      labels={{
+        previousMonth: 'Previous month',
+        nextMonth: 'Next month',
+        keyboardHint:
+          'Arrow keys move between days, Home and End to the start and end of the week, Page Up and Page Down between months.'
+      }}
+      onSelect={setValue}
+    />
+  )
+}
+
 type SegmentedSize = 'lg' | 'md' | 'sm' | 'xs' | 'xxs'
 const segmentedSizes: SegmentedSize[] = ['lg', 'md', 'sm', 'xs', 'xxs']
 
@@ -446,7 +472,48 @@ function PaymentChoice() {
   )
 }
 
+const galleryPacks = [
+  { value: 'pack_5', credits: '40', usd: '$5.99' },
+  { value: 'pack_10', credits: '100', usd: '$11.99' },
+  { value: 'pack_25', credits: '260', usd: '$29.99' },
+  { value: 'pack_50', credits: '540', usd: '$59.99' }
+]
+
+// The packs are one choice: the arrow keys move it.
+function PackChoice() {
+  const [picked, setPicked] = useState('pack_10')
+  return (
+    <div className={layout.purchaseSurface}>
+      <fieldset aria-label="Choose a Credits pack" className={layout.packGrid}>
+        {galleryPacks.map((pack) => (
+          <CreditsPack
+            key={pack.value}
+            {...pack}
+            name="packs-gallery"
+            checked={picked === pack.value}
+            onSelect={setPicked}
+          />
+        ))}
+      </fieldset>
+    </div>
+  )
+}
+
 export const formEntries: GalleryEntry[] = [
+  {
+    name: 'CreditsPack',
+    group: 'Forms',
+    summary:
+      'A Credits pack to pick in a purchase dialog, as a radio; the packs are one choice. Desktop, and the mobile size below 600px.',
+    components: ['CreditsPack'],
+    examples: [
+      {
+        id: 'choice',
+        title: 'Four packs, 100 Credits picked',
+        render: () => <PackChoice />
+      }
+    ]
+  },
   {
     name: 'PaymentOption',
     group: 'Forms',
@@ -714,6 +781,7 @@ export const formEntries: GalleryEntry[] = [
     minHeight: 600,
     examples: [
       { id: 'choose', title: 'Pick an interval', render: () => <DateRangeDemo /> },
+      { id: 'starting-day', title: 'Pick a starting day', render: () => <StartingDayDemo /> },
       {
         id: 'parts',
         title: 'Trigger, preset, day and the open pickers',

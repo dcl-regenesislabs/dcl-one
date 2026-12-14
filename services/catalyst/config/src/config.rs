@@ -117,6 +117,41 @@ pub struct Config {
 }
 
 impl Config {
+    fn artwork_base(&self, configured: &str, suffix: &str) -> String {
+        let base = configured.trim().trim_end_matches('/');
+        let mount = format!(
+            "{}{suffix}",
+            catalyst_shared::notifications::DEFAULT_CDN_URL
+        );
+        if base.is_empty() || base == mount {
+            format!("{}{mount}", self.node.own_url())
+        } else {
+            base.to_string()
+        }
+    }
+
+    /// Keep the node's own icons relative in stored notices. Resolve the public origin
+    /// when the inbox is read or mail is rendered, even if the node has moved.
+    pub fn stored_notification_icon_base(&self) -> &str {
+        match self
+            .social
+            .notifications_cdn_url
+            .trim()
+            .trim_end_matches('/')
+        {
+            "" => catalyst_shared::notifications::DEFAULT_CDN_URL,
+            base => base,
+        }
+    }
+
+    pub fn notifications_cdn_url(&self) -> String {
+        self.artwork_base(&self.social.notifications_cdn_url, "")
+    }
+
+    pub fn shop_email_assets_url(&self) -> String {
+        self.artwork_base(&self.shop.shop_email_assets_url, "/email")
+    }
+
     /// Every secret may arrive as `<NAME>_FILE` instead of `<NAME>`: the file's
     /// trimmed contents replace the value (systemd `LoadCredential`,
     /// agenix). A `_FILE` that cannot be read fails startup naming the
@@ -675,6 +710,15 @@ impl Config {
         }
     }
 
+    /// The gateway forwards `/social-api` to Catalyst. The community route
+    /// appends `/social/communities/<id>/raw-thumbnail.png`.
+    pub fn community_thumbnail_base_url(&self) -> String {
+        match Self::non_empty(&self.social.communities_cdn_url) {
+            Some(base) => base.trim_end_matches('/').to_string(),
+            None => format!("{}/social-api", self.node.own_url()),
+        }
+    }
+
     /// Upstream's production `CDN_HOST`: the badge asset base of a node that
     /// holds no badge art of its own.
     pub const BADGES_UPSTREAM_ASSET_BASE_URL: &str = "https://assets-cdn.decentraland.org";
@@ -736,6 +780,32 @@ impl Config {
 
     /// A single Serve process may use local messaging if its configured roles allow it.
     pub fn validate_serve_messaging(&self) -> anyhow::Result<()> {
+        if self.node.connector_role_leased {
+            anyhow::ensure!(
+                self.node.fleet_jobs_enabled,
+                "CONNECTOR_ROLE_LEASED is for the primary: it requires FLEET_JOBS_ENABLED=true"
+            );
+            anyhow::ensure!(
+                self.node.job_leases_enabled,
+                "CONNECTOR_ROLE_LEASED requires JOB_LEASES_ENABLED=true"
+            );
+            anyhow::ensure!(
+                Self::non_empty(&self.worlds.nats_url).is_some(),
+                "CONNECTOR_ROLE_LEASED requires NATS_URL"
+            );
+        }
+        if self.node.fleet_jobs_standby {
+            anyhow::ensure!(
+                !self.node.fleet_jobs_enabled,
+                "FLEET_JOBS_STANDBY is for an API replica: set FLEET_JOBS_ENABLED=false, or unset it on the primary"
+            );
+            // Without leases an eligible job runs unconditionally: every job
+            // would run here and on the primary at once.
+            anyhow::ensure!(
+                self.node.job_leases_enabled,
+                "FLEET_JOBS_STANDBY requires JOB_LEASES_ENABLED=true"
+            );
+        }
         if Self::non_empty(&self.worlds.nats_url).is_none() {
             anyhow::ensure!(
                 Self::non_empty(&self.worlds.archipelago_control_v4_audience).is_none(),
@@ -744,6 +814,10 @@ impl Config {
             anyhow::ensure!(
                 !self.node.comms_cleanup_standby,
                 "COMMS_CLEANUP_STANDBY requires NATS_URL"
+            );
+            anyhow::ensure!(
+                !self.node.fleet_jobs_standby,
+                "FLEET_JOBS_STANDBY requires NATS_URL"
             );
             anyhow::ensure!(
                 self.worlds.serve_standalone,
@@ -1417,6 +1491,60 @@ mod tests {
         ])
         .unwrap();
         assert!(c.ops.ops_writes_enabled && c.shop.credits_mock_card && !c.ab_cdn.ab_cdn_enabled);
+    }
+
+    #[test]
+    fn notification_artwork_uses_independent_public_bases() {
+        let mut c = parse(&[
+            "x",
+            "--database-url",
+            "postgres:///catalyst",
+            "--public-url",
+            "https://node.example.org/",
+        ])
+        .unwrap();
+        c.shop.shop_base_url = "https://shop.example.org".into();
+        c.social.notifications_cdn_url = " ".into();
+        c.shop.shop_email_assets_url.clear();
+        assert_eq!(c.stored_notification_icon_base(), "/notifications/assets");
+        assert_eq!(
+            c.notifications_cdn_url(),
+            "https://node.example.org/notifications/assets"
+        );
+        assert_eq!(
+            c.shop_email_assets_url(),
+            "https://node.example.org/notifications/assets/email"
+        );
+        c.social.notifications_cdn_url = "/notifications/assets/".into();
+        assert_eq!(c.stored_notification_icon_base(), "/notifications/assets");
+        assert_eq!(
+            c.notifications_cdn_url(),
+            "https://node.example.org/notifications/assets"
+        );
+        c.social.notifications_cdn_url = " https://cdn.example.org/icons/ ".into();
+        assert_eq!(
+            c.stored_notification_icon_base(),
+            "https://cdn.example.org/icons"
+        );
+        assert_eq!(c.notifications_cdn_url(), "https://cdn.example.org/icons");
+        assert_eq!(
+            c.shop_email_assets_url(),
+            "https://node.example.org/notifications/assets/email"
+        );
+        c.shop.shop_email_assets_url = "/notifications/assets/email/".into();
+        assert_eq!(
+            c.shop_email_assets_url(),
+            "https://node.example.org/notifications/assets/email"
+        );
+        c.shop.shop_email_assets_url = " https://cdn.example.org/mail/ ".into();
+        assert_eq!(c.shop_email_assets_url(), "https://cdn.example.org/mail");
+        c.node.public_url = None;
+        c.social.notifications_cdn_url.clear();
+        assert_eq!(c.stored_notification_icon_base(), "/notifications/assets");
+        assert_eq!(
+            c.notifications_cdn_url(),
+            format!("http://{}/notifications/assets", c.node.bind_addr())
+        );
     }
 
     /// The map URLs advertise this node's own routes unless one is

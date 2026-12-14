@@ -106,6 +106,3 @@ export const COLLECTION_ABI: Abi = parseAbi([
   "function transferFrom(address from, address to, uint256 tokenId)",
   "function transferOwnership(address newOwner)",
 ]);
-
-/** What the request page asks a collection factory: whether it deployed an address. */
-export const COLLECTION_FACTORY_ABI: Abi = parseAbi(["function isCollectionFromFactory(address) view returns (bool)"]);

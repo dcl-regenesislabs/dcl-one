@@ -39,12 +39,16 @@ import { sessionChangePending, useSessionChangeRevalidation } from "@/data/lib/a
 import NotFoundPage from "@/features/not-found/NotFoundPage";
 import { EMBED_BOOT_SCRIPT } from "@/core/lib/embed";
 import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
+import { CurrencyTips } from "@dcl/one-ui";
+import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
+import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import { isShopPath } from "./shop/native-contract";
 import { readDappsFlags } from "@/data/lib/feature-flags.browser";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { isPublicResponsePath, pageSid, parseCookies, publicResponseContext, readVerifiedWallet, sessionMiddleware } from "@/core/lib/telemetry/session";
 import { useNotFoundPageView, useRoutePageView } from "@/core/lib/telemetry/page-view";
 import { sitesSegmentPublicConfig } from "@/core/lib/telemetry/public-config.server";
+import { installSigningIntentReporter } from "@/data/lib/auth/signing-intent-report";
 import { readWallet } from "@/data/lib/auth/wallet-cookie";
 import { browserCatalystBase } from "@/data/lib/catalyst/bases";
 import { isCommitteeMember } from "@/data/lib/catalyst/creator-hub/committee-membership.server";
@@ -54,6 +58,7 @@ import { intercomAppId } from "@/data/lib/help/config.server";
 import { serverShopApiMode } from "@/data/lib/shop/mode";
 import { homeMeta, notFoundMeta } from "./lib/social-meta";
 import type { Route } from "./+types/root";
+import { HolidayDecorationsServerContext, holidayDecorationsOffIn } from "./shop/frames/holidayDecorations";
 
 /** Reads or mints the session id once per request, before every loader, and sets its cookie once. */
 export const middleware = [sessionMiddleware];
@@ -110,6 +115,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     shopApiMode,
     wallet,
     locale: shared ? undefined : sitesLanguage(parseCookies(request.headers.get("cookie")).lang).code,
+    /** The Shop's holiday decorations, which a visitor may turn off; on for a response a shared cache may store. */
+    holidayDecorationsOff: shared ? false : holidayDecorationsOffIn(request.headers.get("cookie")),
     /** The curation committee seat; read only for a Creator Hub path, false on every other path. */
     committee,
     /**
@@ -211,7 +218,7 @@ export function RouteHeadScripts() {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const data = useRouteLoaderData("root") as
-    | { thirdwebClientId?: string; walletConnectProjectId?: string; magicApiKey?: string; segmentWriteKey?: string; segmentApiHost?: string; shopSegmentWriteKey?: string; authSegmentWriteKey?: string; docsBase?: string; commitHash?: string; pulseServer?: string; nodeNetworkId?: number; nodeLambdasUrl?: string; catalystBase?: string; publicPageBase?: string; shopApiMode?: string; locale?: SitesLocale }
+    | { thirdwebClientId?: string; walletConnectProjectId?: string; magicApiKey?: string; segmentWriteKey?: string; segmentApiHost?: string; shopSegmentWriteKey?: string; authSegmentWriteKey?: string; docsBase?: string; commitHash?: string; pulseServer?: string; nodeNetworkId?: number; nodeLambdasUrl?: string; catalystBase?: string; publicPageBase?: string; shopApiMode?: string; locale?: SitesLocale; holidayDecorationsOff?: boolean }
     | undefined;
   const [selectedLocale, setLocale] = useState<SitesLocale>();
   const homeData = useRouteLoaderData("routes/_index") as { locale?: SitesLocale } | undefined;
@@ -268,7 +275,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <body>
         <SitesLocaleContext.Provider value={{ locale, onSelect: setLocale }}>
           <ThumbnailPublicBase.Provider value={data?.publicPageBase ?? ""}>
-            {children}
+            <HolidayDecorationsServerContext.Provider value={!data?.holidayDecorationsOff}>{children}</HolidayDecorationsServerContext.Provider>
           </ThumbnailPublicBase.Provider>
         </SitesLocaleContext.Provider>
         <ScrollRestoration />
@@ -396,6 +403,12 @@ export default function App() {
   // The Shop and /play components read profiles and the like through react-query hooks; one client per
   // request on the server, one per page in the browser, so SSR never shares a cache between visitors.
   const [queryClient] = useState(() => new QueryClient(QUERY_CLIENT_CONFIG));
+  // Every currency mark on these pages names its currency on hover ("MANA on Polygon", "Credits"), on this build's chains
+  // (Sepolia and Polygon Amoy on a test build); item cards turn it off. /play's HUD is another document and draws none.
+  const [tipChains] = useState(() => {
+    const chains = shopChainEnvironment();
+    return { ethereum: selectEthereumChain(chains), polygon: selectSettlementChain(chains) };
+  });
   useRoutePageView();
   useSessionChangeRevalidation();
   const rootSid = (useRouteLoaderData("root") as { sid?: string | null } | undefined)?.sid;
@@ -406,18 +419,25 @@ export default function App() {
     if (import.meta.env.DEV) {
       import("@/features/lib/dev/dev-kit").then((m) => m.installDevKit());
     }
-    return installClientErrorReporter();
+    const stopIntentReports = installSigningIntentReporter();
+    const stopErrorReports = installClientErrorReporter();
+    return () => {
+      stopErrorReports();
+      stopIntentReports();
+    };
   }, []);
   return (
     <QueryClientProvider client={queryClient}>
       <RemoteFlagsProvider reader={readDappsFlags}>
-        <ChromeAuthBridge>
-          <ChromeNavBridge>
-            <RoutePending />
-            <Outlet />
-            <EmbedBridge />
-          </ChromeNavBridge>
-        </ChromeAuthBridge>
+        <CurrencyTips chains={tipChains}>
+          <ChromeAuthBridge>
+            <ChromeNavBridge>
+              <RoutePending />
+              <Outlet />
+              <EmbedBridge />
+            </ChromeNavBridge>
+          </ChromeAuthBridge>
+        </CurrencyTips>
       </RemoteFlagsProvider>
     </QueryClientProvider>
   );

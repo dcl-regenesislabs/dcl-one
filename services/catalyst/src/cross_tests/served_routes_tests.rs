@@ -590,6 +590,20 @@ async fn every_blob_route_refuses_a_withheld_hash_and_a_withheld_entity() {
         );
     }
 
+    // Check stored portraits here. The Social image tests check the placeholder
+    // on a miss, while the later phases here check that no stored bytes leak.
+    for mount in ["", "/profile-images"] {
+        for part in ["face", "body"] {
+            let path = format!("{mount}/event-avatars/{}/{part}.png", corpus.entity);
+            let (status, body) = rig.get("profile_images", mount, &path).await;
+            assert_eq!(
+                (status, &body[..]),
+                (StatusCode::OK, &blob[..]),
+                "open: {path}"
+            );
+        }
+    }
+
     // Phase 2: the hash on the operator's half; no route hands the bytes out.
     denylist.operator_insert(&corpus.hash);
     for (module, mount, path) in &routes {

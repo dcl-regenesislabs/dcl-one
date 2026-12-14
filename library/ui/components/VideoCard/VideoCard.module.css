@@ -1,0 +1,210 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+/* Figma's video-card (DCL ONE Design System): Transparencies/Black 60 under radius/xl, a 16:9 media area and a
+   footer. viewport=desktop is 680 wide with a 16px footer, viewport=mobile 358 wide with a 12px footer; the card
+   fills its column up to 680px. */
+@layer dcl.components {
+  .root {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 680px;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--dcl-radius-xl);
+    background: var(--dcl-transparencies-black-60);
+    color: var(--dcl-text-primary);
+  }
+
+  .media {
+    position: relative;
+    aspect-ratio: 680 / 383;
+    overflow: hidden;
+  }
+
+  .poster,
+  .video,
+  .surface {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .poster,
+  .video {
+    object-fit: cover;
+  }
+  .poster {
+    z-index: 1;
+    pointer-events: none;
+  }
+  .root:is([data-state='playing'], [data-state='paused']) .poster {
+    visibility: hidden;
+  }
+
+  /* The clip's play and pause button covers the media; the play-button mark sits in its centre. */
+  .surface {
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--dcl-text-primary);
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+  .surface:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-white);
+    outline-offset: -4px;
+    border-radius: var(--dcl-radius-xl) var(--dcl-radius-xl) 0 0;
+  }
+
+  /* play-button: 64px on Transparencies/Black 60 with a 32px editor/play. */
+  .playButton {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-transparencies-black-60);
+    transition: background-color 150ms ease;
+  }
+
+  /* state=hover (desktop only): Transparencies/Black 20 over the poster and the play button in action/primary. */
+  @media (hover: hover) and (pointer: fine) {
+    .root[data-state='default'] .surface:hover {
+      background: var(--dcl-transparencies-black-20);
+    }
+    .root[data-state='default'] .surface:hover .playButton {
+      background: var(--dcl-action-primary);
+    }
+  }
+
+  .spinner {
+    width: 34px;
+    height: 34px;
+  }
+
+  /* duration-badge: 12px from the bottom-left corner, Transparencies/Black 60 under radius/sm, 4 by 8 padding. */
+  .duration {
+    position: absolute;
+    left: var(--dcl-space-12);
+    bottom: var(--dcl-space-12);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    padding: var(--dcl-space-4) var(--dcl-space-8);
+    border-radius: var(--dcl-radius-sm);
+    background: var(--dcl-transparencies-black-60);
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    pointer-events: none;
+  }
+
+  /* controls (playing, paused): a bar along the bottom on Transparencies/Black 40, 8 by 12 padding, 12px apart. */
+  .controls {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-12);
+    padding: var(--dcl-space-8) var(--dcl-space-12);
+    background: var(--dcl-transparencies-black-40);
+  }
+  .icon {
+    display: inline-flex;
+    flex: none;
+    pointer-events: none;
+  }
+  .scrubber {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    min-width: 0;
+  }
+  .time {
+    flex: none;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .iconButton {
+    display: inline-flex;
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dcl-text-primary);
+    cursor: pointer;
+  }
+  .iconButton:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-white);
+    outline-offset: 2px;
+    border-radius: var(--dcl-radius-xs);
+  }
+
+  /* footer: profile-pic 32 and creator-name (body/sm-strong), creator-info (body/sm, text/secondary) at the end. */
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dcl-space-8);
+    padding: var(--dcl-space-16);
+    overflow: hidden;
+  }
+  .creator {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    min-width: 0;
+  }
+  .name {
+    overflow: hidden;
+    color: var(--dcl-text-primary);
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  a.name {
+    text-decoration: none;
+  }
+  a.name:hover {
+    text-decoration: underline;
+  }
+  a.name:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-white);
+    outline-offset: 2px;
+    border-radius: var(--dcl-radius-xs);
+  }
+  .info {
+    flex: none;
+    color: var(--dcl-text-secondary);
+    font-size: var(--dcl-font-size-body-sm);
+    line-height: 20px;
+    white-space: nowrap;
+  }
+
+  /* viewport=mobile: the 12px footer. */
+  @media (max-width: 767px) {
+    .footer {
+      padding: var(--dcl-space-12);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .surface,
+    .playButton {
+      transition: none;
+    }
+  }
+}

@@ -183,16 +183,6 @@
   font-weight: 600;
 }
 
-.shop-pay__mixed {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 13px;
-  color: #cfcdd4;
-}
-.shop-pay__mixed input {
-  accent-color: #ff2d55;
-}
 .shop-pay__state {
   margin: 0;
   font-size: 13px;

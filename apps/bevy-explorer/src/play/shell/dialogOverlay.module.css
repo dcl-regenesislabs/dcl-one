@@ -8,6 +8,12 @@
   outline: none;
 }
 
+/* The scrim and the stage, which a window through the dialog is cut out of; the overlay stays whole to catch the input. */
+.layers {
+  position: absolute;
+  inset: 0;
+}
+
 .scrim {
   position: absolute;
   inset: 0;

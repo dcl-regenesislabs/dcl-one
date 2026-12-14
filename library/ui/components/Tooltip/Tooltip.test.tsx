@@ -35,6 +35,50 @@ afterEach(() => {
 })
 
 describe('Tooltip', () => {
+  it('leaves Escape to the parent only after dismissing the inline tip', async () => {
+    const user = userEvent.setup()
+    const dismiss = vi.fn()
+    render(
+      <div
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) dismiss()
+        }}
+      >
+        <Tooltip label="On the left" side="left" arrow>
+          <button>Left</button>
+        </Tooltip>
+      </div>
+    )
+    await user.tab()
+    await user.keyboard('{Escape}')
+    expect(dismiss).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(dismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it('dismisses an inline tip with Escape until the next focus or pointer entry', async () => {
+    const user = userEvent.setup()
+    render(
+      <Tooltip label="On the left" side="left" arrow>
+        <button>Left</button>
+      </Tooltip>
+    )
+    const trigger = screen.getByRole('button')
+    await user.tab()
+    const tip = screen.getByRole('tooltip')
+    await user.keyboard('{ArrowLeft}')
+    expect(tip).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+    expect(tip).not.toBeVisible()
+    await user.tab()
+    await user.tab()
+    expect(tip).toBeVisible()
+    await user.keyboard('{Escape}')
+    await user.hover(trigger)
+    expect(tip).toBeVisible()
+  })
+
   it('a label and a shortcut render inside the wrapper with no portal', () => {
     const { container } = render(
       <Tooltip label="Rare" shortcut="R" side="top" className="tip">

@@ -65,7 +65,8 @@ export function ShopCategoryFilter({
   const [expandedSubKey, setExpandedSubKey] = useState<string | null>(() => groupOf(subCategory))
   // The filter changing (a pick here, a search, Back, another of My Items' sections) opens the groups that hold its
   // row: another category starts over as on first load, so only the browsed category is open; another sub-category
-  // opens its group. Only a change does: a group closed by hand stays closed while the filter stays.
+  // opens the browsed category again and its own group, so a row picked from outside never sits in a category closed
+  // by hand. Only a change does: a group closed by hand stays closed while the filter stays, or as it is dropped.
   const [seen, setSeen] = useState({ category, subCategory })
   if (seen.category !== category || seen.subCategory !== subCategory) {
     setSeen({ category, subCategory })
@@ -73,7 +74,10 @@ export function ShopCategoryFilter({
     if (seen.category !== category) {
       setExpandedKey(openTop(category))
       setExpandedSubKey(group)
-    } else if (group) setExpandedSubKey(group)
+    } else if (subCategory) {
+      setExpandedKey(openTop(category))
+      if (group) setExpandedSubKey(group)
+    }
   }
 
   const clickTop = (key: string) => {

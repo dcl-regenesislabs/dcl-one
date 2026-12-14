@@ -319,3 +319,18 @@ fn an_untimed_move_turns_to_its_target_at_once() {
     assert!(!physics_suppressed(&app));
     assert_eq!(answer.try_recv(), Ok(true));
 }
+
+#[test]
+fn an_untimed_move_with_no_facing_still_holds_the_controller_ticks_sent_before_it() {
+    let (mut app, player) = moves();
+    let mut answer = request(&mut app, TARGET, None, None);
+
+    assert_eq!(position(&app, player), TARGET);
+    assert_eq!(answer.try_recv(), Ok(true));
+    // their velocity was for where the player was: until a tick sent after the move, the
+    // movement step applies none of it and reports no requested velocity
+    let now = app.world().resource::<Time>().elapsed_secs_f64();
+    assert!(now > 0.0);
+    let control = app.world().resource::<EngineMovementControl>();
+    assert_eq!(control.accept_movement_after, now);
+}

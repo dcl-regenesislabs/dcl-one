@@ -238,6 +238,57 @@ describe('when the HUD light SearchBar takes focus', () => {
   })
 })
 
+describe('when the keyboard presses Clear search on the HUD light SearchBar', () => {
+  it('should leave the focus on the field box, ringed, out of any text field, and Tab should go back into the field', async () => {
+    const press = async (key: string, code: string, keyCode: number, text?: string) => {
+      for (const type of ['rawKeyDown', 'char', 'keyUp'] as const) {
+        if (type === 'char' && text == null) continue
+        await session.send('Input.dispatchKeyEvent', {
+          type,
+          key,
+          code,
+          windowsVirtualKeyCode: keyCode,
+          text
+        })
+      }
+    }
+    await evaluate(`document.querySelector('[aria-label="Search hud clear"]').focus()`)
+    await press('Tab', 'Tab', 9)
+    expect(await evaluate<string | null>(`document.activeElement.getAttribute('aria-label')`)).toBe(
+      'Clear search'
+    )
+    await press('Enter', 'Enter', 13, '\r')
+    const state = await evaluate<{
+      value: string
+      onBox: boolean
+      editable: boolean
+      outline: string
+    }>(`(() => {
+      const field = document.querySelector('[aria-label="Search hud clear"]')
+      const box = field.closest('[data-variant="light"]')
+      const at = document.activeElement
+      const style = getComputedStyle(box)
+      return {
+        value: field.value,
+        onBox: at === box,
+        editable: at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at.isContentEditable,
+        outline: [style.outlineStyle, style.outlineWidth, style.outlineOffset].join(' ')
+      }
+    })()`)
+    expect(state).toEqual({ value: '', onBox: true, editable: false, outline: 'solid 2px 2px' })
+    // the box is just before the field in the Tab order, so the next Tab is ready to type again
+    await press('Tab', 'Tab', 9)
+    expect(await evaluate<string | null>(`document.activeElement.getAttribute('aria-label')`)).toBe(
+      'Search hud clear'
+    )
+    expect(
+      await evaluate<boolean>(
+        `document.querySelector('[data-variant="light"]:has([aria-label="Search hud clear"])').hasAttribute('tabindex')`
+      )
+    ).toBe(false)
+  })
+})
+
 describe('when a responsive semi-transparent SearchBar is drawn at a desktop and at a phone width', () => {
   it.each([
     [1440, { height: 42, icon: 24 }],
@@ -259,4 +310,25 @@ describe('when a responsive semi-transparent SearchBar is drawn at a desktop and
       expect({ height: box.height, icon: box.icon }).toEqual(expected)
     }
   )
+
+  it('at 1440px with a coarse pointer should draw md/mobile (40px), as a tablet does', async () => {
+    await session.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    // Touch emulation is how DevTools makes the primary pointer coarse; the media emulation has no pointer feature.
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    try {
+      await evaluate(
+        `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`
+      )
+      expect(await evaluate<boolean>(`matchMedia('(pointer: coarse)').matches`)).toBe(true)
+      const box = await measure('responsive')
+      expect({ height: box.height, icon: box.icon }).toEqual({ height: 40, icon: 22 })
+    } finally {
+      await session.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    }
+  })
 })

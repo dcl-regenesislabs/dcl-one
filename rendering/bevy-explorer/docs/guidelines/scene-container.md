@@ -80,7 +80,9 @@ hands its components, stores and user interface to. A deployed scene carries its
 an older SDK's engine, which the guest would interpret. Where the rewrite
 (`../scene-runtime/scene_rewrite`) has a table for that SDK build, the scene's engine is
 replaced as it starts by a library that works with the core; any other scene runs as it is.
-Each scene logs which it was.
+Each scene logs which it was. The rewrite parses what a scene ships, so both hosts run it as a
+wasm module of its own (`scene_rewrite.wasm`), a fresh instance per scene held to 512 MiB and
+5 s natively: a bundle that makes it fail runs as it is.
 
 ### A library a scene carries
 
@@ -127,7 +129,8 @@ function back to the interpreter at the instruction it had reached.
   functions stay interpreted. The module is given the guest's memory, the guest's function
   table and the guest's own exports named `jit_*`, and nothing else: compiled code reaches
   what the guest reaches. A host answers with a negative number for a module over 4 MiB, for
-  one that brings a memory of its own, and once it has taken 1,024 from the guest. Native:
+  one that brings a memory of its own, once it has taken 1,024 from the guest, and once the
+  guest has handed it 256 MiB in all, compiled or not. Native:
   `jit_compile` in `crates/dcl_wasmtime/src/wasm_guest.rs`.
   Web: `jit_compile` in `deploy/web/engine/scene_guest.js`.
 - **When.** Functions that become hot wait to be compiled together: one, four or fifteen
@@ -148,18 +151,21 @@ function back to the interpreter at the instruction it had reached.
 - **Settings.** The guest exports `dcl_set_jit_threshold(n)` (0: compile nothing; 1 to 23:
   at a function's nth call, for tests; 24 and over: the count above) and
   `dcl_set_stack_budget(bytes)`. The web host hands the first on as `setJitThreshold`.
-  Nothing calls either, so every scene runs with the defaults.
+  Nothing calls either, so every scene runs with the defaults. At a threshold of 1, a scene
+  hands over hundreds of megabytes while it starts, so it reaches the 256 MiB a host compiles
+  and runs mostly interpreted from then on.
 - **Tests.** The container's tests play their scenes with the default threshold, so they
   compile only what a few updates make hot. No test yet plays a scene with every function
   compiled.
 
 ## What a client needs built
 
-`just scene-runtime` builds the interpreter guest, the rewrite's packed tables and its library
-into `assets/scene-runtime` (`js_guest.wasm`, `tables.txt`, `library.js`); `just native-debug`
-does that where it has not been done, and `just wasm` copies them to
-`deploy/web/engine/pkg-guest` and `pkg-rewrite`, where the page fetches them, with the rewrite
-built as a module of its own. Without them no JavaScript scene starts.
+`just scene-runtime` builds the interpreter guest, the rewrite as a module of its own, and its
+packed tables and library into `assets/scene-runtime` (`js_guest.wasm`, `scene_rewrite.wasm`,
+`tables.txt`, `library.js`); `just native-debug` does that where it has not been done, and
+`just wasm` copies them to `deploy/web/engine/pkg-guest` and `pkg-rewrite`, where the page
+fetches them. Without the guest no JavaScript scene starts; without the rest scenes run as
+they are built.
 
 A distributable build takes them from `apps/bevy-explorer/build-scene-runtime.py`, which builds
 the same four files and places them for a native client, for the web, or both. `build-web.py`

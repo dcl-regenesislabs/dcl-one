@@ -1,11 +1,32 @@
 /* In canvas px. Rows are absolutely placed on a canvas as tall as the whole reel; only the ones near
    the viewport exist. */
+.grid {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
 .scroll {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+}
+/* The photos fade out towards the scroller's top and bottom edges. */
+.fade {
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--edge-fade), #000 calc(100% - var(--edge-fade)), transparent);
+}
+/* The handle replaces the browser's scrollbar. */
+.bare {
+  scrollbar-width: none;
+}
+.bare::-webkit-scrollbar {
+  display: none;
+}
+.grid .thumb {
+  right: 8px;
 }
 .canvas {
   position: relative;
@@ -19,6 +40,10 @@
   padding-bottom: 30px;
   color: var(--ink-7);
   font-size: var(--type-14);
+}
+/* The row stays clear of the fade at the scroller's end. */
+.fade .retry {
+  padding-bottom: max(30px, var(--edge-fade));
 }
 
 .month {
@@ -49,8 +74,7 @@
 .pickTile::after {
   position: absolute;
   inset: 0;
-  border: var(--dcl-space-4) solid transparent;
-  border-image: var(--dcl-gradient-cerise) 1;
+  border: var(--dcl-space-4) solid var(--dcl-brand-orange);
   opacity: 0;
   pointer-events: none;
   content: '';
@@ -60,8 +84,8 @@
 }
 .pick {
   position: absolute;
-  top: calc(var(--dcl-space-8) + 10px);
-  left: calc(var(--dcl-space-8) + 10px);
+  top: 12px;
+  left: 12px;
   box-sizing: content-box;
   padding: 4px;
   border-radius: var(--r-xs);

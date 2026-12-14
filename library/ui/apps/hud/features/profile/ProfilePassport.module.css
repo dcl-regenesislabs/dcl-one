@@ -486,6 +486,7 @@
   font-size: var(--type-14);
 }
 .badgeLocked img,
+.badgeLocked canvas,
 .badgeLocked .badgePlaceholder {
   filter: grayscale(1) brightness(0.35);
   opacity: 0.5;
@@ -615,6 +616,15 @@
 }
 .badgeHero img {
   object-fit: contain;
+}
+/* The lit 3D badge (BadgeModel): square, filling the hero. */
+.badgeHero canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.badgeHero canvas[hidden] {
+  display: none;
 }
 
 /* minmax(0, 1fr): a plain 1fr track's min size is the item's min-content, and the card's

@@ -35,8 +35,9 @@ import { nativeProfileImage } from '@hud-host'
 import { useRetriedPicture } from '../../design/Avatar'
 import { CategoryIcon } from '../backpack/categoryIcons'
 import { catalystThumbUrl, shortWallet, splitName, userColor } from '@explorer-core/lib/identity'
-import type { Badge, Emote, PassportBackground, Profile, ProfileEdit, Wearable } from '@explorer-core/engine/protocol'
+import type { Badge, BadgeTextures3d, Emote, PassportBackground, Profile, ProfileEdit, Wearable } from '@explorer-core/engine/protocol'
 import { PROFILE_FIELDS, fieldText } from '@explorer-core/features/profile/profileFields'
+import { BadgeModel } from './BadgeModel'
 import { ProfileInfoEditor, ProfileLinksEditor } from './ProfileEditForm'
 import { FIELD_ICONS } from './profileFieldIcons'
 import type { Relationship } from '../chat/ProfileCardPresentation'
@@ -151,11 +152,19 @@ function groupBadges(badges: Badge[]): BadgeGroup[] {
   return [...groups.values(), other].filter((g) => g.badges.length > 0)
 }
 
-// The badge picture in a circle: the 56px tile by default, `className` for the other sizes.
-function BadgeIcon({ image, alt, className = '' }: { image?: string; alt: string; className?: string }): React.JSX.Element {
+// The badge picture in a circle: the 56px tile by default, `className` for the other sizes. With
+// `model` (the detail's hero) it draws the lit, floating 3D badge, the picture standing in until then.
+function BadgeIcon({ image, alt, className = '', model }: { image?: string; alt: string; className?: string; model?: { textures: BadgeTextures3d; still: boolean } }): React.JSX.Element {
+  const picture = image ? <img src={image} alt={alt} /> : <span className={styles.badgePlaceholder} />
   return (
     <div className={`${styles.badge} ${className}`}>
-      {image ? <img src={image} alt={alt} /> : <span className={styles.badgePlaceholder} />}
+      {model != null ? (
+        <BadgeModel textures={model.textures} still={model.still} alt={alt}>
+          {picture}
+        </BadgeModel>
+      ) : (
+        picture
+      )}
     </div>
   )
 }
@@ -235,13 +244,19 @@ function BadgeDetail({ badge, tierId, isSelf, onSelectTier }: { badge: Badge; ti
   const tier = tiers?.find((t) => t.id === tierId)
   const name = tier != null ? `${badge.name} ${tier.name}` : badge.name
   const image = tier?.image ?? badge.image
+  const textures = tier != null ? tier.textures3d : badge.textures3d
   const unlockedAt = tier != null ? tier.unlockedAt : badge.unlockedAt
   const locked = tier != null ? tier.unlockedAt == null : badge.locked === true
   const description = tier?.description ?? badge.description
   const nextTier = badge.tiers?.find((t) => t.unlockedAt == null)
   return (
     <div className={styles.badgeDetail}>
-      <BadgeIcon image={image} alt={name} className={`${styles.badgeHero} ${locked ? styles.badgeLocked : ''}`} />
+      <BadgeIcon
+        image={image}
+        alt={name}
+        className={`${styles.badgeHero} ${locked ? styles.badgeLocked : ''}`}
+        model={textures != null ? { textures, still: locked } : undefined}
+      />
       <h2 className={styles.badgeDetailName}>{name}</h2>
       <div className={styles.badgeDetailDate}>{unlockedAt != null ? `Unlocked: ${monthYear(unlockedAt)}` : 'Locked'}</div>
       {description && <p className={styles.badgeDetailDesc}>{description}</p>}

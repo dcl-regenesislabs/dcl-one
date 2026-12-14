@@ -114,6 +114,25 @@ describe('bridge profile reads', () => {
     expect(sent.slice(3).map((b) => b.category)).toEqual([undefined, undefined, undefined])
   })
 
+  it("passes the badge's 3D textures, for an untiered badge only when all three are there", async () => {
+    const three = (name: string) => ({ basecolor: `https://cdn/${name}/basecolor.png`, normal: `https://cdn/${name}/normal.png`, hrm: `https://cdn/${name}/hrm.png` })
+    api.getJson
+      .mockResolvedValueOnce({ data: { achieved: [
+        { id: 'whole', name: 'Whole', assets: { '3d': three('whole') } },
+        { id: 'partial', name: 'Partial', assets: { '3d': { normal: 'https://cdn/partial/normal.png' } } },
+        { id: 'tiered', name: 'Tiered', isTier: true, assets: { '3d': three('tiered') } }
+      ] } })
+      .mockResolvedValueOnce({ data: { tiers: [{ tierId: 'gold', tierName: 'Gold', assets: { '3d': three('gold') } }] } })
+    const [first, second] = await read({ kind: 'getUserProfile', address: '0xabc', requestId: 3, extras: true })
+    const badges = (first as { profile: { badges: Array<{ textures3d?: unknown }> } }).profile.badges
+    expect(badges.map((b) => b.textures3d)).toEqual([
+      { baseColor: 'https://cdn/whole/basecolor.png', normal: 'https://cdn/whole/normal.png', hrm: 'https://cdn/whole/hrm.png' },
+      undefined,
+      undefined
+    ])
+    expect(second).toMatchObject({ profile: { badges: [{}, {}, { tiers: [{ textures3d: { baseColor: 'https://cdn/gold/basecolor.png' } }] }] } })
+  })
+
   it("marks an official wallet on the passport's profile, and none on an engine without the read", async () => {
     const passport = async (): Promise<unknown> =>
       (await read({ kind: 'getUserProfile', address: '0xABC', requestId: 5, extras: true }))[0]

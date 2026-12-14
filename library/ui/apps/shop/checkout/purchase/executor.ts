@@ -26,6 +26,7 @@ import type { GroupFailure, GroupProgress, PurchaseState } from "@shop/model/pur
 import { authorizeUsdCreditGroup, cancelUsdIntents, fetchUserPurchases, type NamedAuthorization, type SignedSession } from "@shop/credits/credits";
 import { gaslessEnabled } from "../chain/config";
 import { isGaslessUnavailable, isSignatureDeclined } from "../chain/metatx";
+import { assertSender, isNoSender, relayRuns } from "../chain/sender";
 import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, RefusedBeforeWallet } from "../chain/wallet";
 import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, type ShopAuthorization } from "../lib/authorizations";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
@@ -202,6 +203,8 @@ function failureFor(e: unknown, kind?: GroupFailure["kind"]): GroupFailure {
   if (kind) return { kind, message: friendlyError(e, FALLBACK, { sale: true }) };
   // The purchase stopped being its caller's (`RailContext.review` ended) before anything of it was sent.
   if (e instanceof ReviewEndedError) return { kind: "refused", message: e.message };
+  // No one here may send it on its chain (chain/sender): refused before anything was signed or sent.
+  if (isNoSender(e)) return { kind: "refused", message: e.message };
   if (isRejection(e) || isSignatureDeclined(e)) return { kind: "rejected", message: friendlyError(e, FALLBACK) };
   if (isShopApiError(e)) return { kind: "refused", message: friendlyError(e, FALLBACK, { sale: true }) };
   return { kind: "error", message: friendlyError(e, FALLBACK, { sale: true }) };
@@ -374,11 +377,19 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
   const split = deps.split;
   // A split is one unit, at a fixed MANA price, through the relay: anything else stops before a credit is asked for.
   const splitPrice = split && units.length === 1 ? splitPriceOf(units[0]!) : null;
-  if (split && (units.length !== 1 || splitPrice === null || !(ctx.gasless ?? gaslessEnabled()))) {
+  if (split && (units.length !== 1 || splitPrice === null || !relayRuns(group.key.chainId, ctx.gasless ?? gaslessEnabled()))) {
     const failure: GroupFailure = {
       kind: "refused",
       message: units.length !== 1 ? "Credits and MANA together pay for one item at a time." : splitPrice === null ? "This item can't be paid with Credits and MANA together." : "Credits and MANA together need the fee-free relay, which isn't available right now.",
     };
+    dispatchSafe(store, keyId, { type: "failed", failure });
+    return { status: "failed", failure, released: [] };
+  }
+  // Off the relay's chain, no credit is asked for a group that no wallet here may send (chain/sender).
+  try {
+    assertSender({ chainId: group.key.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
+  } catch (e) {
+    const failure = failureFor(e);
     dispatchSafe(store, keyId, { type: "failed", failure });
     return { status: "failed", failure, released: [] };
   }
@@ -493,7 +504,7 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
   let feeFreeNote: string | null = null;
   try {
     let settled = false;
-    if (ctx.gasless ?? gaslessEnabled()) {
+    if (relayRuns(chainId, ctx.gasless ?? gaslessEnabled())) {
       try {
         await buyManyGasless(ctx, {
           purchases,
@@ -625,6 +636,8 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
   const keyId = group.keyId;
   const spenders = spendersOf(lines);
   try {
+    // A group the relay can't run, that no wallet here may send, asks for no approval either.
+    for (const { chainId } of spenders) assertSender({ chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
     const pending: { auth: ShopAuthorization; requiredWei: bigint }[] = [];
     for (const { spender, chainId, requiredWei } of spenders) {
       const auth: ShopAuthorization = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };

@@ -26,8 +26,34 @@ pub(super) const FULL_REPLAYS: dcl_metrics::CounterFamily<2> = dcl_metrics::Coun
     Some(dcl_metrics::Unit::Count),
     &["network", "reason"],
 );
-pub const FAMILIES: &[dcl_metrics::Descriptor] =
-    &[REPAIR_FAILURES.descriptor, FULL_REPLAYS.descriptor];
+pub(super) const FOLD_TRANSACTION_SECONDS: dcl_metrics::HistogramFamily<2> =
+    dcl_metrics::HistogramFamily::new(
+        "catalyst_index_sales_transaction_seconds",
+        "Client time from sales BEGIN until commit or abandon by network and outcome.",
+        Some(dcl_metrics::Unit::Seconds),
+        &["network", "outcome"],
+        &[
+            0.01, 0.05, 0.1, 0.25, 0.5, 1., 2.5, 5., 10., 30., 60., 120., 300., 600.,
+        ],
+    );
+pub(super) const DEFERRED_RECEIPTS: dcl_metrics::CounterFamily<1> = dcl_metrics::CounterFamily::new(
+    "catalyst_index_sales_deferred_receipts_total",
+    "Individual receipt retries deferred past the sales transaction work deadline.",
+    Some(dcl_metrics::Unit::Count),
+    &["network"],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
+    REPAIR_FAILURES.descriptor,
+    FULL_REPLAYS.descriptor,
+    FOLD_TRANSACTION_SECONDS.descriptor,
+    DEFERRED_RECEIPTS.descriptor,
+];
+
+/// Expose the initial sample before competing for the accounting lease so
+/// a standby worker's first deferrals can contribute to the alert rate.
+pub(super) fn register_receipt_counter(net: ChainNet) {
+    DEFERRED_RECEIPTS.handle([net.db_name()]).increment(0);
+}
 
 /// The caller still holds the cursor in the transaction that changed its
 /// version. Compose only consecutive changes to the unacknowledged history.
@@ -505,21 +531,13 @@ async fn repair_window(
     } else {
         None
     };
-    let after = source.header(anchor).await?;
-    used.read(after.requests);
-    ensure!(
-        before.value == after.value,
-        "chain changed during sales history repair"
-    );
-    if after.value.hash != hash {
-        return Err(chain_walk::Diverged {
-            block: anchor,
-            stored: hash.into(),
-            chain: after.value.hash,
-            requests: used.requests,
-        }
-        .into());
-    }
+    used.close_bracket(
+        source,
+        (anchor, hash),
+        before.value,
+        "during sales history repair",
+    )
+    .await?;
     validate_window(ix, &window.logs, &times.value)?;
     let mut tx = pool.begin().await?;
     // Book repair and folding share the cursor-first order. Trade-events

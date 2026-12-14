@@ -16,9 +16,10 @@ Before an image is published, this script requires, for a commit whose gallery b
 
 The commits tried are the head, then, newest first, the head's ancestors that last changed a gallery input (GALLERY
 INPUTS): the gallery bytes only change with them, so the newest such commit built the bytes the head ships. The first
-commit tried with a completed trusted scan decides, whatever its outcome. An ancestor whose library run failed has no
-scanned gallery and is passed over; a failed library run of the head fails. A missing, stale, foreign or failed scan, a
-missing artifact, a digest mismatch or any GitHub answer that fails, is empty or is not JSON fails: nothing is
+commit tried with a completed trusted scan decides, whatever its outcome. An ancestor whose library run failed, or that
+no trusted scan read an hour after its run ended, is passed over. The head fails when its library run failed, or when
+no trusted scan read its gallery 15 minutes after its run ended (a stale or foreign scan reads nothing). A failed scan,
+a missing artifact, a digest mismatch or any GitHub answer that fails, is empty or is not JSON fails: nothing is
 published unscanned. So does a receipt that takes more than MAX_REQUESTS requests, whose rate limit every workflow of
 the repository shares.
 """
@@ -58,6 +59,7 @@ SERVER_ERRORS = (500, 502, 503, 504)
 RATE_HEADERS = ('x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after')
 # A scan run is created when its Shared UI library run ends; a rerun moves the window with the run's latest attempt.
 SCAN_MARGIN = timedelta(hours=1)
+SCAN_GRACE = timedelta(minutes=15)
 RECONCILE = ('The hosted gallery the Shared UI library run scanned and the one Nix built for the image differ. Both '
              'must build with the same Node major and pnpm lockfile: compare setup-node in the library job of '
              '.github/workflows/ui-library.yml with nodejs-slim in infra/packages/ui-gallery.nix, and the fileset '
@@ -327,10 +329,11 @@ def scanned_digest(gh, sha, artifact_id, run):
     return artifact_digest(gh.download(artifact_id))
 
 
-def receipt_for(gh, sha, digest, default_branch, now, kept):
-    """'ok' when a trusted scan of `sha` read `digest`; 'none' when `sha` built no gallery; 'unscanned' when no trusted
-    scan read the gallery it built; 'wait' while its run or scan is unfinished; raises when its library run or scan
-    failed or the scan read other bytes."""
+def receipt_for(gh, sha, digest, default_branch, now, kept, head=False):
+    """'ok' when a trusted scan of `sha` read `digest`; 'none' when `sha` built no gallery; 'wait' while its run or a
+    scan run in its window is unfinished, or while no trusted scan of it is found, up to SCAN_GRACE after its run ended
+    for the head and SCAN_MARGIN for an ancestor; then 'unscanned' for an ancestor. Raises when its library run or scan
+    failed, the scan read other bytes, or the head has no scan."""
     run = library_run(gh, sha)
     if run is None:
         return 'none'
@@ -341,7 +344,14 @@ def receipt_for(gh, sha, digest, default_branch, now, kept):
         return 'none'
     scan = trusted_scan(gh, sha, run, default_branch, kept)
     if scan is None:
-        return 'wait' if now() <= _time(run['updated_at']) + SCAN_MARGIN else 'unscanned'
+        if now() <= _time(run['updated_at']) + (SCAN_GRACE if head else SCAN_MARGIN):
+            return 'wait'
+        if head:
+            raise ReceiptError(f'no trusted key scan read the gallery the Shared UI library run {run["id"]} of {sha} '
+                               f'built, {SCAN_GRACE.seconds // 60} minutes after the run ended: rerun that run '
+                               f'within 30 days of it, which starts a scan, or land a main commit that changes a '
+                               f'gallery input')
+        return 'unscanned'
     if scan[0] == 'in_progress':
         return 'wait'
     conclusion, artifact_id = scan
@@ -374,10 +384,10 @@ def require_receipt(gh, head, digest, wait=2700, poll=60, sleep=time.sleep,
     deadline = time.monotonic() + wait
     kept = {}
     while True:
-        failed, unscanned = [], []
+        failed, unscanned, rescan = [], [], None
         for sha in tried:
             try:
-                state = receipt_for(gh, sha, digest, default_branch, now, kept)
+                state = receipt_for(gh, sha, digest, default_branch, now, kept, head=sha == head)
             except LibraryRunFailed as error:
                 if sha == head:
                     raise
@@ -395,12 +405,18 @@ def require_receipt(gh, head, digest, wait=2700, poll=60, sleep=time.sleep,
                 return sha
             if state == 'wait':
                 break
-            if state == 'unscanned' or sha != head:
+            if state == 'unscanned' and not (failed or unscanned):
+                rescan = sha
+            if sha != head:
                 unscanned.append(sha)
         else:
+            remedy = 'a main commit that changes one of them makes one'
+            if rescan:
+                remedy = (f'{rescan} built one that no scan read: rerun its Shared UI library run '
+                          f'within 30 days of it, which starts a scan, or {remedy}')
             raise ReceiptError('; '.join([
                 f'neither {head} nor the {len(tried) - 1} ancestors that last changed {", ".join(GALLERY_INPUTS)} '
-                f'have a trusted key scan of their gallery: a main commit that changes one of them makes one',
+                f'have a trusted key scan of their gallery: {remedy}',
                 *failed]))
         if time.monotonic() >= deadline:
             raise ReceiptError(f'the trusted key scan of {sha} did not finish within {wait}s')

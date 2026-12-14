@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "portInputHash": "fd2a6a718e7260c77597e1139ed5eb2bfa93c8ad4514d37e5a51fb6686162626",
+  "portInputHash": "6703b65cb67828f997fdf2bc46b211cdbcf8ed25d5dc8763c80d9dcffd24abc3",
   "fdsRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
   "snapshotRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
   "checks": {
@@ -10,7 +10,7 @@
     },
     "deviations": {
       "result": "pass",
-      "detail": "473 tooling pins, 40 foundation origins and 2 component outputs pass the common guard"
+      "detail": "474 tooling pins, 40 foundation origins and 2 component outputs pass the common guard"
     },
     "diff": {
       "result": "pass",
@@ -18,7 +18,7 @@
     },
     "check-mappings": {
       "result": "pass",
-      "detail": "Fresh check passes with 75 public mappings and no errors"
+      "detail": "Fresh check passes with 77 public mappings and no errors"
     },
     "review-manifest": {
       "result": "pass",

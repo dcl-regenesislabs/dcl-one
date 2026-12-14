@@ -38,8 +38,6 @@ multihash-codetable = { workspace = true }
 wasmtime = { workspace = true }
 # a scene's `Intl` in the interpreter guest, which carries no locale data
 intl_host = { workspace = true }
-# a deployed scene's bundle rewritten onto the interpreter guest's native core
-scene_rewrite = { workspace = true }
 
 [dev-dependencies]
 # the host tests write their guests as text

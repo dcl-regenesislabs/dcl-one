@@ -105,7 +105,7 @@ describe('passport creations', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'CREATIONS' }))
     const boots = (await screen.findByText('Neon Boots')).closest('article') as HTMLElement
     await userEvent.click(within(boots).getByRole('button', { name: 'Buy' }))
-    expect(onShopItem).toHaveBeenCalledWith(BOOTS.urn)
+    expect(onShopItem).toHaveBeenCalledWith(BOOTS.urn, 'wearable')
     // the page stays one link away
     expect(within(boots).getByRole('link', { name: 'Open Neon Boots on the web' }).getAttribute('href')).toBe(marketplaceUrl(BOOTS as unknown as ShopItem))
     // an urn the in-world Shop cannot list keeps its page

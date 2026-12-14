@@ -85,7 +85,11 @@ in-app purchases cannot be clawed back by a later Apple refund
   when the upstream badge processor stops, and seed the processor's cursors at
   that boundary before enabling it (`sources/badges/cutover_positions.sql`,
   `sources/badges/cutover.sql`; [Processor cutover](sources/badges/MAPPING.md#processor-cutover)).
-- **Badge art.** The node embeds the art of its seed badges only. After
+- **Badge art.** The node serves `/badges/assets` from `BADGES_ASSETS_DIR`.
+  No art is embedded. Without that setting, catalog links keep using the upstream CDN.
+  An explicit `BADGES_PUBLIC_ASSET_BASE_URL` overrides both. Populate and verify the
+  directory on every replica before switching the server and processor together.
+  Badge grants persist the image URL in notification metadata. After
   `run badges`, `migrate.py blobs badges --to "$BADGES_ASSETS_DIR"` copies
   every texture the imported catalog's `assets` name from upstream's CDN (or
   `--from-dir`, a local copy laid out by path) into the node's badge art
@@ -364,8 +368,11 @@ the extract's output columns with the manifest, and with `TARGET_DATABASE_URL`
 set it runs each load against an empty `stage` and rolls back.
 `tooling/tests/test_migration.py` does the latter against a fresh rendering of
 `schemas/`, so a schema change that breaks a mapping fails the tooling tests.
-Its database tests start a throwaway cluster with `initdb`, or use the server
-at `MIGRATION_TEST_SERVER_URL`. They create and drop databases there, under
+The content cases run separately in `tooling/tests/test_migration_content.py`.
+Run both suites from the repository root with
+`python3 tooling/run-unittest-parallel.py -s tooling/tests -p test_migration.py -p test_migration_content.py`.
+Each suite starts a throwaway cluster with `initdb` or uses the server at
+`MIGRATION_TEST_SERVER_URL`. The suites create and drop databases there, under
 per-run names they drop again afterwards; a server that is not local also
 needs `MIGRATION_TEST_SERVER_DISPOSABLE=1`. Under `CI` a missing `psql` or a
 `schemas/` that does not apply fails these tests instead of skipping them.

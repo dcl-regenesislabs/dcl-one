@@ -29,3 +29,7 @@ their working reports belong in root `.agent-work/`.
 For a service or fleet reliability review, give the coordinating session the
 [service-reliability-reviewer](.claude/agents/service-reliability-reviewer.md)
 role, the tracking issue and the application revision.
+
+For [upstream-removal-specialist](.claude/agents/upstream-removal-specialist.md),
+specify removal or independent review, the dependency, the target revision and
+the deployment profile in scope.

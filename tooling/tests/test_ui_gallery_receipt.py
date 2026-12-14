@@ -41,6 +41,8 @@ def scan_log(sha, artifact_id, ran=True):
 
 
 NOW = datetime(2026, 11, 21, 0, 30, tzinfo=timezone.utc)
+WITHIN_GRACE = NOW.replace(minute=10)
+UNSCANNED_HEAD = 'no trusted key scan read the gallery the Shared UI library run 3'
 
 
 class FakeGitHub:
@@ -171,9 +173,41 @@ class ReceiptTest(unittest.TestCase):
         with self.assertRaisesRegex(receipt.ReceiptError, 'without reading the artifact'):
             self.require()
 
-    def test_a_missing_head_scan_is_waited_for_within_the_window(self):
+    def test_a_missing_head_scan_is_waited_for_within_the_grace(self):
         self.built(HEAD)
         with self.assertRaisesRegex(receipt.ReceiptError, 'did not finish'):
+            self.require(now=WITHIN_GRACE)
+
+    def test_a_missing_head_scan_fails_after_the_grace_even_when_an_older_scan_matches(self):
+        self.built(HEAD)
+        self.built(PARENT)
+        self.gh.scan(PARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, f'scan of {HEAD} did not finish'):
+            self.require(now=NOW.replace(minute=19))
+        with self.assertRaisesRegex(receipt.ReceiptError, f'{UNSCANNED_HEAD} of {HEAD} built, 15 minutes after the '
+                                                          f'run ended: rerun that run within 30 days of it, which '
+                                                          f'starts a scan'):
+            self.require(now=NOW.replace(minute=19, second=1))
+
+    def test_a_head_scan_whose_prepare_failed_fails_after_the_grace(self):
+        self.built(HEAD)
+        self.gh.scan(HEAD, 'skipped')
+        self.built(PARENT)
+        self.gh.scan(PARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, UNSCANNED_HEAD):
+            self.require()
+
+    def test_a_head_scan_created_after_the_grace_still_decides(self):
+        self.built(HEAD)
+        self.gh.scan(HEAD, created='2026-11-21T00:40:00Z')
+        self.assertEqual(self.require(now=NOW.replace(minute=45)), HEAD)
+
+    def test_a_running_head_scan_is_waited_for_after_the_grace(self):
+        self.built(HEAD)
+        self.gh.scan(HEAD, status='in_progress')
+        self.built(PARENT)
+        self.gh.scan(PARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, f'scan of {HEAD} did not finish'):
             self.require()
 
     def test_a_running_library_run_is_waited_for(self):
@@ -190,7 +224,7 @@ class ReceiptTest(unittest.TestCase):
             with self.subTest(**fields):
                 self.gh.scans = []
                 self.gh.scan(HEAD, **fields)
-                with self.assertRaisesRegex(receipt.ReceiptError, 'did not finish|have a trusted key scan'):
+                with self.assertRaisesRegex(receipt.ReceiptError, UNSCANNED_HEAD):
                     self.require()
 
     def test_a_finished_run_or_log_is_read_once_across_polls(self):
@@ -215,7 +249,7 @@ class ReceiptTest(unittest.TestCase):
     def test_a_stale_scan_of_an_earlier_attempt_fails_closed(self):
         self.built(HEAD)
         self.gh.scan(HEAD, created='2026-11-20T23:00:00Z')
-        with self.assertRaisesRegex(receipt.ReceiptError, 'did not finish'):
+        with self.assertRaisesRegex(receipt.ReceiptError, UNSCANNED_HEAD):
             self.require()
 
     def test_the_newest_trusted_scan_decides(self):
@@ -284,9 +318,9 @@ class ReceiptTest(unittest.TestCase):
                 self.gh.scan(GRANDPARENT)
                 self.assertEqual(self.require(), GRANDPARENT)
                 self.assertEqual(self.printed.getvalue().splitlines(), [
-                    f'{HEAD}: none (11 of 300 requests)',
-                    f'{PARENT}: library run failed, passed over (12 of 300 requests)',
-                    f'{GRANDPARENT}: ok (20 of 300 requests)'])
+                    f'{HEAD}: none (11 of {receipt.MAX_REQUESTS} requests)',
+                    f'{PARENT}: library run failed, passed over (12 of {receipt.MAX_REQUESTS} requests)',
+                    f'{GRANDPARENT}: ok (20 of {receipt.MAX_REQUESTS} requests)'])
 
     def test_a_failed_library_run_is_named_when_an_older_scan_read_other_bytes(self):
         self.gh.library[HEAD] = 'skipped'
@@ -307,11 +341,11 @@ class ReceiptTest(unittest.TestCase):
         with self.assertRaisesRegex(receipt.ReceiptError, f'Passed over before it: {PARENT} has no scanned gallery'):
             self.require(now=NOW.replace(month=12))
 
-    def test_an_unscanned_head_build_is_named_when_an_older_scan_read_other_bytes(self):
+    def test_an_unscanned_head_build_fails_before_an_older_scan_is_read(self):
         self.built(HEAD)
         self.built(PARENT, {**FILES, 'hud.html': b'older'})
         self.gh.scan(PARENT)
-        with self.assertRaisesRegex(receipt.ReceiptError, f'Passed over before it: {HEAD} has no scanned gallery'):
+        with self.assertRaisesRegex(receipt.ReceiptError, UNSCANNED_HEAD):
             self.require(now=NOW.replace(month=12))
 
     def test_a_head_without_a_library_run_is_not_named_when_an_older_scan_read_other_bytes(self):
@@ -359,8 +393,18 @@ class ReceiptTest(unittest.TestCase):
         self.built(PARENT)
         self.built(GRANDPARENT)
         self.gh.scan(GRANDPARENT)
+        self.gh.scan(PARENT, status='in_progress')
         with self.assertRaisesRegex(receipt.ReceiptError, f'scan of {PARENT} did not finish'):
-            self.require()
+            self.require(now=NOW.replace(month=12))
+
+    def test_a_missing_scan_of_the_newest_input_commit_is_waited_for_within_the_margin(self):
+        self.gh.library[HEAD] = 'skipped'
+        self.built(PARENT)
+        self.built(GRANDPARENT)
+        self.gh.scan(GRANDPARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, f'scan of {PARENT} did not finish'):
+            self.require(now=NOW.replace(hour=1, minute=4))
+        self.assertEqual(self.require(now=NOW.replace(hour=1, minute=5)), GRANDPARENT)
 
     def test_a_failed_scan_of_an_input_commit_decides_even_when_an_older_scan_matches(self):
         self.gh.library[HEAD] = 'skipped'
@@ -382,6 +426,30 @@ class ReceiptTest(unittest.TestCase):
         self.gh.library[HEAD] = 'skipped'
         with self.assertRaisesRegex(receipt.ReceiptError, 'have a trusted key scan.*makes one'):
             self.require()
+
+    def test_no_receipt_names_the_newest_build_no_scan_read(self):
+        self.gh.library[HEAD] = 'skipped'
+        self.built(PARENT)
+        self.built(GRANDPARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, f'gallery: {PARENT} built one that no scan read: rerun its '
+                                                          f'Shared UI library run within 30 days of it, which starts a '
+                                                          f'scan, or a main commit'):
+            self.require(now=NOW.replace(month=12))
+
+    def test_no_receipt_names_no_older_build_behind_a_newer_failed_library_run(self):
+        self.gh.library[HEAD] = 'skipped'
+        self.built(PARENT)
+        self.gh.run_conclusion[PARENT] = 'failure'
+        self.built(GRANDPARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, f'gallery: a main commit that changes one of them makes one; '
+                                                          f'the Shared UI library run 2 of {PARENT} concluded failure'):
+            self.require(now=NOW.replace(month=12))
+
+    def test_no_receipt_names_no_older_build_behind_a_newer_input_commit_that_built_none(self):
+        self.gh.library[HEAD] = 'skipped'
+        self.built(GRANDPARENT)
+        with self.assertRaisesRegex(receipt.ReceiptError, 'gallery: a main commit that changes one of them makes one$'):
+            self.require(now=NOW.replace(month=12))
 
 
 class _Response(io.BytesIO):

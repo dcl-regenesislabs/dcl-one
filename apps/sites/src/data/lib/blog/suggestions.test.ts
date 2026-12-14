@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { installFakeCms, requestedUrls } from "./cms.test-utils";
+import { CMS_POSTS, installFakeCms, post, requestedUrls } from "./cms.test-utils";
 import { BLOG_LOADER_TIMEOUT_MS, loadBlogSearch, loadBlogSearchSuggestions } from "./pages";
 
 const req = (path: string, init?: RequestInit) => new Request(`https://sites.test${path}`, init);
@@ -15,6 +15,33 @@ describe("loadBlogSearchSuggestions", () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it.each(["(((", "???", "%5C%5C%5C"])("does not list unrelated articles for %s", async (q) => {
+    const fetchMock = installFakeCms();
+    expect(await loadBlogSearchSuggestions(req(`/api/blog/search?q=${q}`))).toMatchObject({ status: 200, payload: { total: 0, posts: [] } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await loadBlogSearch(req(`/blog/search?q=${q}`))).toMatchObject({ status: 200, payload: { total: 0, posts: [] } });
+    expect(searches(fetchMock)).toHaveLength(0);
+  });
+
+  it("keeps the typed backslash in the response and searches both words", async () => {
+    const fetchMock = installFakeCms();
+    const result = await loadBlogSearchSuggestions(req("/api/blog/search?q=News%5C1"));
+    expect(result).toMatchObject({ status: 200, payload: { query: "News\\1", posts: [{ slug: "news-1" }] } });
+    expect(new URL(searches(fetchMock)[0]).searchParams.get("q")).toBe("news 1");
+  });
+
+  it("fills the preview with distinct titles and preserves the full results", async () => {
+    const extra = post({ id: "extra", slug: "alternate", title: "NEWS 1", category: "cat-news", date: "2026-07-01T12:00:00Z" });
+    installFakeCms(undefined, { posts: () => [extra, ...CMS_POSTS] });
+    const result = await loadBlogSearchSuggestions(req("/api/blog/search?q=news"));
+    expect(result).toMatchObject({ status: 200, payload: { total: 10, posts: [
+      { slug: "alternate" }, { slug: "news-2" }, { slug: "news-3" }, { slug: "news-4" },
+    ] } });
+    expect(await loadBlogSearch(req("/blog/search?q=news"))).toMatchObject({
+      payload: { posts: expect.arrayContaining([expect.objectContaining({ slug: "news-1" }), expect.objectContaining({ slug: "alternate" })]) },
+    });
   });
 
   describe("when the query matches posts", () => {

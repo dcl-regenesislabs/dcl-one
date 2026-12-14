@@ -1,0 +1,104 @@
+{
+  "query": "profile=default1&disableDefaultWearables=true&disableFace=true&skin=000000&disableBackground=true&disableAutoRotate=true&debug=1",
+  "steps": [
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { if (window.__messages.some((m) => m.type === 'load' || m.type === 'error') || Date.now() - start > 60000) done(true); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        256,
+        256
+      ]
+    },
+    {
+      "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/emote.glb",
+      "emote": true,
+      "id": "draft-emote"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).find((m) => m.type === 'load' || m.type === 'error'); if (got) done({ type: got.type, within6s: performance.now() - window.__sentAt < 6000 }); else if (Date.now() - start > 30000) done({ type: null, within6s: false }); else setTimeout(tick, 50); }; tick(); })"
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        256,
+        256
+      ]
+    },
+    {
+      "call": [
+        "emote",
+        "getLength"
+      ]
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "(() => { window.__mark = window.__messages.length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/emote.glb",
+      "emote": true,
+      "id": "draft-emote"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const got = window.__messages.slice(window.__mark).find((m) => m.type === 'load' || m.type === 'error'); if (got) done({ type: got.type, within6s: performance.now() - window.__sentAt < 6000 }); else if (Date.now() - start > 30000) done({ type: null, within6s: false }); else setTimeout(tick, 50); }; tick(); })"
+    },
+    {
+      "call": [
+        "emote",
+        "getLength"
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "step": 5,
+      "equals": {
+        "type": "load",
+        "within6s": true
+      }
+    },
+    {
+      "step": 6,
+      "differsFrom": 2
+    },
+    {
+      "step": 7,
+      "equals": 1.4
+    },
+    {
+      "step": 11,
+      "equals": {
+        "type": "load",
+        "within6s": true
+      }
+    },
+    {
+      "step": 12,
+      "equals": 1.4
+    }
+  ],
+  "results": {
+    "production": {
+      "renderer": "wearable-preview.decentraland.org with unity=true, profile=default and the creators' emote options",
+      "emote draft": "load about 0.19 s after the update; the same update again, about 0.18 s"
+    },
+    "before": {
+      "renderer": "this page at c12fa643cc",
+      "emote draft": "load about 11 s after the update (the framing's 10 s give-up: an outfit left as it was brings no build report); the same update again, 11 s"
+    }
+  }
+}

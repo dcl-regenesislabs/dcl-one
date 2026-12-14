@@ -115,7 +115,7 @@ impl BuyerNames for Names {
 fn links() -> Links {
     Links::new(
         "https://shop.example.org/shop/",
-        None,
+        "https://node.example.org/notifications/assets/email",
         "https://account.example.org",
     )
 }
@@ -324,7 +324,7 @@ async fn a_grant_enqueues_one_receipt_and_one_pass_sends_it() {
     assert!(
         sent[0]
             .html
-            .contains("https://shop.example.org/shop/email/logo.png")
+            .contains("https://node.example.org/notifications/assets/email/logo.png")
     );
     assert_eq!(
         sent[0].args,
@@ -668,7 +668,7 @@ async fn a_stale_claim_records_nothing() {
 fn the_receipt_renders_the_buyer_and_escapes_every_value() {
     let links = Links::new(
         "https://shop.example.org/shop?a=1&b=2",
-        Some("https://cdn.example.org/email/"),
+        "https://cdn.example.org/email/",
         "https://account.example.org/?x=\"y\"",
     );
     let named = receipts::render_purchase_receipt(Some("<b>Ana</b>"), "100000", &links);
@@ -734,14 +734,36 @@ fn the_receipt_renders_the_buyer_and_escapes_every_value() {
     ] {
         assert_eq!(receipts::format_credits(raw), shown, "{raw}");
     }
+}
+
+#[test]
+fn notification_artwork_covers_the_entire_receipt() {
+    let receipt = receipts::render_purchase_receipt(None, "50", &links());
+    for file in [
+        "top-bar",
+        "logo",
+        "credit-glyph",
+        "social-discord",
+        "social-github",
+        "social-x",
+        "social-instagram",
+        "social-youtube",
+        "social-tiktok",
+        "social-linkedin",
+    ] {
+        assert!(
+            receipt.html.contains(&format!(
+                "https://node.example.org/notifications/assets/email/{file}.png"
+            )),
+            "{file}"
+        );
+    }
     assert_eq!(
-        Links::new(
-            "https://shop.example.org/shop/",
-            Some(" "),
-            "https://a.example.org"
-        )
-        .assets_url,
-        "https://shop.example.org/shop/email"
+        receipt
+            .html
+            .matches("https://node.example.org/notifications/assets/email/hero-credits.png")
+            .count(),
+        3
     );
 }
 

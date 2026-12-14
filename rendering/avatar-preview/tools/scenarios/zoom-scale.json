@@ -1,0 +1,77 @@
+{
+  "query": "mode=builder&bodyShape=urn:decentraland:off-chain:base-avatars:BaseMale&emote=idle&disableAutoRotate=true&zoom=41.666666666666664&wheelZoom=5&wheelStart=50&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__box = () => new Promise((done) => { const id = 'box' + Math.random().toString(36).slice(2); const listen = (e) => { if (e.data?.type !== 'controller_response' || e.data.payload?.id !== id) return; window.removeEventListener('message', listen); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const { data } = g.getImageData(0, 0, c.width, c.height); const w = c.width, h = c.height; const at = (x, y) => (y * w + x) * 4; const bg = at(5, 60); let top = h, bottom = -1, left = w, right = -1; for (let y = 40; y < h; y += 2) for (let x = 0; x < w - 70; x += 2) { const p = at(x, y); if (Math.max(Math.abs(data[p] - data[bg]), Math.abs(data[p + 1] - data[bg + 1]), Math.abs(data[p + 2] - data[bg + 2])) > 48) { top = Math.min(top, y); bottom = Math.max(bottom, y); left = Math.min(left, x); right = Math.max(right, x); } } done({ top, bottom, left, right, width: right - left, height: bottom - top }); }; img.src = e.data.payload.result; }; window.addEventListener('message', listen); window.postMessage({ type: 'controller_request', payload: { id, namespace: 'scene', method: 'getScreenshot', params: [] } }, '*'); }); window.__boxes = {}; return true; })()"
+    },
+    {
+      "waitMs": 3000
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"plain\"] = b))"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {
+        "zoomScale": 3
+      }
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 2500
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"scaled\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "changeZoom",
+        0.075
+      ]
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"in\"] = b))"
+    },
+    {
+      "call": [
+        "scene",
+        "changeZoom",
+        -0.075
+      ]
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "probe": "window.__box().then((b) => (window.__boxes[\"back\"] = b))"
+    },
+    {
+      "probe": "(() => { const b = window.__boxes; const ratio = b.scaled.height / b.plain.height; return { scaledAboutThreeTimes: ratio > 2.5 && ratio < 3.6, zoomInCloser: b.in.height > b.scaled.height || b.in.width > b.scaled.width, zoomOutBack: Math.abs(b.back.height - b.scaled.height) <= 6 }; })()"
+    },
+    {
+      "probe": "window.__boxes"
+    }
+  ],
+  "expect": [
+    {
+      "step": 5,
+      "equals": true
+    },
+    {
+      "step": 14,
+      "equals": {
+        "scaledAboutThreeTimes": true,
+        "zoomInCloser": true,
+        "zoomOutBack": true
+      }
+    }
+  ]
+}

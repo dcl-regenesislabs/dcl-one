@@ -53,7 +53,8 @@ export type FilterSectionProps = {
  * closed summary and every section's content start space/12 in, on the line of the category rows' icons, so the whole
  * column reads from one left edge. The header names the content it controls (`aria-expanded`, `aria-controls`);
  * closed content is inert, so Tab skips it. With no `onToggle` the section is always open and its header has no
- * chevron: a plain title, or with `onPick` a button that picks what the title names.
+ * chevron: a title that assistive technology reads as a level-2 heading over its rows, or with `onPick` a button that
+ * picks what the title names. The section itself stays unnamed, so it adds no region landmark per filter.
  */
 export function FilterSection({
   title,
@@ -97,7 +98,7 @@ export function FilterSection({
                 {name}
               </button>
             ) : (
-              <div className={styles.head} data-fixed data-testid={testId}>
+              <div className={styles.head} role="heading" aria-level={2} data-fixed data-testid={testId}>
                 {name}
               </div>
             )}

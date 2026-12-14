@@ -58,6 +58,8 @@ import { URL } from 'node:url';
 import { session, type Session } from 'electron';
 import { app, shell } from 'electron';
 
+import { isInspectorOrigin } from './modules/inspector-origin';
+
 const IS_DEV = import.meta.env.DEV;
 
 /**
@@ -78,11 +80,6 @@ const ALLOWED_ORIGINS_AND_PERMISSIONS = new Map<string, Set<Permission>>(
     : [],
 );
 
-/**
- * The session recorder's microphone: audio only, and only for the app's own top-level page —
- * never the inspector iframe, an embedded page or a camera. The recorder asks for it only after
- * the creator presses Record (and macOS asks the user once more on top of this).
- */
 function isAppMicrophoneRequest(
   permission: Permission,
   details: Electron.PermissionRequest | Electron.MediaAccessPermissionRequest,
@@ -90,9 +87,31 @@ function isAppMicrophoneRequest(
   if (permission !== 'media' || !details.isMainFrame) return false;
   const mediaTypes = 'mediaTypes' in details ? (details.mediaTypes ?? []) : [];
   if (mediaTypes.length === 0 || mediaTypes.some(type => type !== 'audio')) return false;
+  return isAppPage(details.requestingUrl);
+}
+
+function isAppPointerLockRequest(
+  permission: Permission,
+  details: Electron.PermissionRequest | Electron.MediaAccessPermissionRequest,
+): boolean {
+  return (
+    permission === 'pointerLock' &&
+    (isAppPage(details.requestingUrl) || isInspectorPage(details.requestingUrl))
+  );
+}
+
+function isInspectorPage(requestingUrl: string): boolean {
+  try {
+    return isInspectorOrigin(new URL(requestingUrl).origin);
+  } catch {
+    return false;
+  }
+}
+
+function isAppPage(requestingUrl: string): boolean {
   let url: URL;
   try {
-    url = new URL(details.requestingUrl);
+    url = new URL(requestingUrl);
   } catch {
     return false;
   }
@@ -248,7 +267,8 @@ app.on('web-contents-created', (_, contents) => {
 
     const permissionGranted =
       !!ALLOWED_ORIGINS_AND_PERMISSIONS.get(origin)?.has(permission) ||
-      isAppMicrophoneRequest(permission, details);
+      isAppMicrophoneRequest(permission, details) ||
+      isAppPointerLockRequest(permission, details);
     callback(permissionGranted);
 
     if (!permissionGranted && IS_DEV) {

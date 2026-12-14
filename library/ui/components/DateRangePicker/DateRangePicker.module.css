@@ -39,6 +39,28 @@
     margin-inline-start: auto;
   }
 
+  @media (max-width: 767px) {
+    .trigger[data-icon-on-mobile] {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding-inline: var(--dcl-space-8);
+    }
+
+    .trigger[data-icon-on-mobile] .triggerChevron {
+      display: none;
+    }
+
+    .trigger[data-icon-on-mobile] > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
   .trigger:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 3px;

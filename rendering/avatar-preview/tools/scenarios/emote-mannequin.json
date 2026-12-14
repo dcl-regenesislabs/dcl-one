@@ -1,0 +1,50 @@
+{
+  "query": "profile=default1&disableDefaultWearables=true&disableFace=true&skin=000000&disableBackground=true&disableAutoRotate=true&projection=orthographic&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__lit = () => new Promise((done) => { const id = 'lit' + Math.random().toString(36).slice(2); const listen = (e) => { if (e.data?.type !== 'controller_response' || e.data.payload?.id !== id) return; window.removeEventListener('message', listen); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const { data } = g.getImageData(0, 0, c.width, c.height); let subject = 0, lit = 0; for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 128) continue; subject += 1; if (Math.max(data[i], data[i + 1], data[i + 2]) > 70) lit += 1; } done({ subject, litShare: subject ? Math.round((lit / subject) * 1000) / 1000 : null }); }; img.src = e.data.payload.result; }; window.addEventListener('message', listen); window.postMessage({ type: 'controller_request', payload: { id, namespace: 'scene', method: 'getScreenshot', params: [512, 768] } }, '*'); }); window.__lits = {}; return true; })()"
+    },
+    {
+      "waitMs": 3000
+    },
+    {
+      "probe": "window.__lit().then((r) => (window.__lits.bare = r))"
+    },
+    {
+      "probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {
+        "disableDefaultWearables": false
+      }
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 3000
+    },
+    {
+      "probe": "window.__lit().then((r) => (window.__lits.dressed = r))"
+    },
+    {
+      "probe": "(() => { const l = window.__lits; return { bareMannequin: l.bare.subject > 2000 && l.bare.litShare < 0.1, profileDressesWithoutTheOption: l.dressed.litShare > 0.3 }; })()"
+    },
+    {
+      "probe": "window.__lits"
+    }
+  ],
+  "expect": [
+    {
+      "step": 5,
+      "equals": true
+    },
+    {
+      "step": 8,
+      "equals": {
+        "bareMannequin": true,
+        "profileDressesWithoutTheOption": true
+      }
+    }
+  ]
+}

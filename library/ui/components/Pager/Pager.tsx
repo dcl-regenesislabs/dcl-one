@@ -51,6 +51,12 @@ export type PagerProps = PagerCommonProps &
          * the counter (the item page's activity). By default the pager fits its numbers to its width.
          */
         layout?: 'counter'
+        /**
+         * `footer` sets the pager in a table footer's row, beside its "Showing 1-5 of 9" (the item page's activity): it
+         * takes the row's free width, so it lays its numbers out wherever they fit, flush right, with no room above or
+         * below and the last arrow on the row's edge. By default it is centred under the list it pages.
+         */
+        placement?: 'footer'
       }
   )
 
@@ -168,6 +174,7 @@ function CataloguePager({
   nextLabel = 'Next page',
   counterLabel = pageOf,
   layout: forced,
+  placement,
   className
 }: Extract<PagerProps, { variant: 'catalogue' }>) {
   const nav = useRef<HTMLElement>(null)
@@ -234,9 +241,10 @@ function CataloguePager({
   return (
     <nav
       ref={nav}
-      className={[styles.catalogue, className].filter(Boolean).join(' ')}
+      className={[styles.catalogue, placement === 'footer' && styles.footer, className].filter(Boolean).join(' ')}
       data-variant="catalogue"
       data-layout={counter ? 'counter' : 'numbers'}
+      data-placement={placement}
       aria-label={label}
     >
       <NavArrow

@@ -8,6 +8,7 @@
 // forward SystemApi results verbatim.
 
 import type {
+  AutoGraphicsNotice,
   Color3,
   CommunityVoiceStatus,
   ConnectivitySnapshot,
@@ -248,6 +249,7 @@ export type PageToScene =
   | PreviewPanRequest
   | PassportPreviewRequest
   | PassportPreviewDragRequest
+  | PassportPreviewZoomRequest
   | PassportPreviewEmoteRequest
   | GetOutfitsRequest
   | SaveOutfitRequest
@@ -288,6 +290,7 @@ export type PageToScene =
   | GetInvitableCommunitiesRequest
   | InviteToCommunityRequest
   | GetCommunityDetailRequest
+  | GetCommunityPhotosRequest
   | GetCommunityNotificationsRequest
   | SetCommunityNotificationsRequest
   | GetCommunityChannelsRequest
@@ -1284,6 +1287,13 @@ export interface PlatformBanMessage {
   ban: PlatformBanNotice
 }
 
+/** What Auto Graphics lowered for the session, when it starts lowering graphics and when it stops
+ *  (scene → page). Not repeated on `hello`. */
+export interface AutoGraphicsMessage {
+  kind: 'autoGraphics'
+  notice: AutoGraphicsNotice
+}
+
 /** Check the platform ban now (a click on a ban notification). Answered by a
  *  PlatformBanCheckedMessage once the engine's check ends. */
 export interface CheckPlatformBanRequest {
@@ -2010,11 +2020,25 @@ export interface CommunityEvent {
   startsAt: number
 }
 
-/** A camera-reel photo shared in the community (Photos tab). */
-export interface CommunityPhoto {
+/** A page of the public photos taken at a community's places, newest first (page → scene → signed
+ *  POST camera-reel /api/places/images with the community's place ids). */
+export interface GetCommunityPhotosRequest {
+  kind: 'getCommunityPhotos'
   id: string
-  url: string
-  thumbnail?: string
+  offset: number
+  limit: number
+}
+
+/** The answer to GetCommunityPhotosRequest, naming the offset it is for (scene → page). */
+export interface CommunityPhotosMessage {
+  kind: 'communityPhotos'
+  id: string
+  offset: number
+  photos: GalleryPhoto[]
+  /** How many photos the community's places have in all. */
+  total: number
+  /** The read failed; `photos` is empty. */
+  failed?: boolean
 }
 
 /** Request the per-community detail when the modal opens. */
@@ -2027,7 +2051,6 @@ export interface CommunityDetailMessage {
   id: string
   places: CommunityPlace[]
   events: CommunityEvent[]
-  photos: CommunityPhoto[]
 }
 
 /** The failures of the card's Notifications toggle, each with its own text: the read of whether the
@@ -2636,7 +2659,9 @@ export interface ScreenRect {
   height: number
 }
 
-export type PassportBackground = 'overview' | 'photos' | 'creations'
+/** The passport tab's background under its avatar, or `purchase`: the in-world purchase dialog's preview panel, the
+ *  Shop's dialog colour (Brand/Purple Dark) under the panel's 20% black. */
+export type PassportBackground = 'overview' | 'photos' | 'creations' | 'purchase'
 
 /** The passport's avatar: the scene draws `look` in `rect` (the passport's avatar column, which the page
  *  leaves see-through), over the part of the panel's `background` that lies there. It is a stage of its
@@ -2664,14 +2689,26 @@ export interface PassportPreviewDragRequest {
   seconds: number
 }
 
-/** Play an emote on the passport's avatar once; asked again, it plays again. */
+/** Zoom the passport's camera to `zoom` × its whole-body view (PREVIEW_MIN_ZOOM to PREVIEW_MAX_ZOOM; the purchase
+ *  dialog's wheel, as the Shop's TRY ON zooms). Zoomed in, the height at `anchor` (a height in the rect: 0 its top, 1 its
+ *  bottom) stays where it is, and the view stays inside the whole-body one; zoomed out, it widens about the feet, which
+ *  stay where they were. A new `id` starts at the whole body again. */
+export interface PassportPreviewZoomRequest {
+  kind: 'passportPreviewZoom'
+  id: number
+  zoom: number
+  anchor: number
+}
+
+/** Play an emote on the passport's avatar once; asked again, it plays again. `null` stops it (the purchase dialog's
+ *  STOP). */
 export interface PassportPreviewEmoteRequest {
   kind: 'passportPreviewEmote'
   id: number
-  urn: string
+  urn: string | null
 }
 
-export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewEmoteRequest
+export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewZoomRequest | PassportPreviewEmoteRequest
 
 /** The passport's avatar has loaded and been drawn (`ready`), or cannot be (`failed`: its load ended in an
  *  error or never ended), so the page shows the picture it has instead. */
@@ -3074,6 +3111,7 @@ export type SceneToPage =
   | OutfitEquippedMessage
   | RequestFailedMessage
   | CommunityDetailMessage
+  | CommunityPhotosMessage
   | CommunityNotificationsMessage
   | CommunityInvitesMessage
   | CommunityInvitesCountMessage
@@ -3125,6 +3163,7 @@ export type SceneToPage =
   | ItemPurchaseRequestMessage
   | ShopRequestMessage
   | PlatformBanMessage
+  | AutoGraphicsMessage
   | PlatformBanCheckedMessage
   | SceneBanMessage
   | EditorSceneResultMessage

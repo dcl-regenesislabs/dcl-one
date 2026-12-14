@@ -50,7 +50,13 @@ export function reportInWorld(loginType: LoginType | undefined, dclSessionId?: s
   if (reported) return
   // the stream is the production page's: previews and local runs must not count as conversions
   if (location.hostname !== 'decentraland.org') return
-  if (new URLSearchParams(location.search).get('preview') === 'true') return
+  const params = new URLSearchParams(location.search)
+  if (params.get('preview') === 'true') return
+  // nor does a HUD-less /play in a frame (the LAND page's Scene View, which a visitor can try without ever
+  // entering the world): on the same origin it shares this tab's session, so it must not use up the
+  // once-per-session report that a real visit to /play makes. A framed /play with its HUD (the Places
+  // page's scene watcher, where visitors sign in and play) is a visit, and counts
+  if (window.parent !== window && params.get('hud') === '0') return
   reported = true
   try {
     if (sessionStorage.getItem(REPORTED_KEY)) return

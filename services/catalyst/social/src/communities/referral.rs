@@ -1356,6 +1356,8 @@ mod tests {
         let settings = Settings {
             profile_url: "https://profile.example.org".into(),
             reward_server_url: Some(base),
+            // The captured rows use this deployment's explicit icon base.
+            cdn_url: "https://assets-cdn.decentraland.org".into(),
             ..Settings::for_tests()
         };
         let referral = Referral::new(pool.clone(), Outbound::for_tests(), settings);

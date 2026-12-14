@@ -784,8 +784,7 @@ pub struct ShopConfig {
     #[arg(long, env = "SHOP_NOTIFY_SKIP_DELIVERY", default_value_t = false, action = clap::ArgAction::Set)]
     pub shop_notify_skip_delivery: bool,
 
-    /// Where the purchase receipt's images are served from; empty uses `SHOP_BASE_URL/email`, the
-    /// Shop app's `public/email`.
+    /// Credits grant and purchase receipt images. Empty uses PUBLIC_URL/notifications/assets/email.
     #[arg(long, env = "SHOP_EMAIL_ASSETS_URL", default_value = "")]
     pub shop_email_assets_url: String,
 

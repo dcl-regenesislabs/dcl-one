@@ -150,6 +150,7 @@ export default function NamesBrowse({ client }: { client?: ShopClient }) {
               <SearchBar
                 label="Search NAMEs"
                 placeholder="Search NAMEs"
+                role="searchbox"
                 value={draft}
                 onValueChange={setDraft}
                 onClear={() => {

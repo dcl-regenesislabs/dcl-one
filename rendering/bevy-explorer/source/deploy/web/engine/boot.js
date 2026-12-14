@@ -250,8 +250,8 @@ publish()
   }
 
   // Engine LOG lines — including every error!() — come through console.LOG, not console.error:
-  // bevy_log's wasm path (LogPlugin with no custom_layer) is tracing-wasm, whose only console
-  // binding is `log`. Each event is a 4-arg styled call whose first argument starts with the level
+  // the engine's wasm logging (src/logging) is tracing-wasm, whose only console binding is
+  // `log`. Each event is a 4-arg styled call whose first argument starts with the level
   // ("%cERROR%c src/lib.rs:505 …"). So the flood detector has to listen here, or the wgpu storm this
   // watchdog exists for never reaches it. FATAL_SIGNALS keeps the benign ERROR spam out.
   const origConsoleLog = console.log.bind(console)

@@ -30,8 +30,6 @@ export type MyItemsSection = (typeof MY_ITEMS_SECTIONS)[number];
 const MARKETPLACE_SECTIONS: ReadonlySet<MyItemsSection | "creations"> = new Set(["land", "bids"]);
 
 const SECTION_LABEL: Record<MyItemsSection, string> = { wearables: "Wearables", emotes: "Emotes", names: "Names", land: "LAND", bids: "Bids" };
-/** The sections as the sidebar names them. */
-const SIDEBAR_LABEL: Record<MyItemsSection | "creations", string> = { ...SECTION_LABEL, names: "NAMEs", land: "Lands", creations: "My Creations" };
 const CATEGORY: Record<Exclude<MyItemsSection, "bids" | "land">, MyAssetsCategory> = { wearables: "wearable", emotes: "emote", names: "ens" };
 const SORTS = [
   { key: "newest", label: "filterBar.sortNewest", server: "newest" },
@@ -333,7 +331,7 @@ export function MyItemsView({
               <ShopCategoryButton icon={<GeneralMarketplace size={20} aria-hidden="true" />} selected={shown === "creations"} label="My Creations" onClick={() => pick("creations")} />
             )}
             {landAccess === "on" ? (
-              <ShopCategoryButton icon={<ShopCategoryLandsIcon />} selected={shown === "land"} label={SIDEBAR_LABEL.land} onClick={() => pick("land")} />
+              <ShopCategoryButton icon={<ShopCategoryLandsIcon />} selected={shown === "land"} label="Lands" onClick={() => pick("land")} />
             ) : null}
             {bidsAccess === "on" ? (
               <ShopCategoryButton icon={<ShopOffer size={20} aria-hidden="true" />} selected={shown === "bids"} label={SECTION_LABEL.bids} onClick={() => pick("bids")} />

@@ -72,6 +72,22 @@ describe('EngineViewport', () => {
     expect(report.mock.lastCall).toEqual(['avatarPreview', { x: 10, y: 20, width: 300, height: 400 }, window.devicePixelRatio])
   })
 
+  it('reports the rect again when a taller window moves it down without resizing it', () => {
+    // anchored to the window's foot: the same size, lower down; the observer sees no change
+    observed()
+    let rect = VIEWPORT
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => rect)
+    const report = vi.fn()
+    const view = render(<EngineViewport region="avatarPreview" report={report} />)
+    rect = new DOMRect(10, 240, 300, 400)
+    window.dispatchEvent(new Event('resize'))
+    expect(report.mock.lastCall).toEqual(['avatarPreview', { x: 10, y: 240, width: 300, height: 400 }, window.devicePixelRatio])
+    view.unmount()
+    report.mockClear()
+    window.dispatchEvent(new Event('resize'))
+    expect(report).not.toHaveBeenCalled()
+  })
+
   it('clears the region when it unmounts', () => {
     const report = vi.fn()
     const view = render(<EngineViewport region="map" report={report} />)

@@ -19,7 +19,7 @@ use bevy::{
     prelude::*,
     render::render_asset::RenderAssetBytesPerFrame,
 };
-use common::structs::{AppConfig, EditorMode, IVec2Arg, PreviewMode, WorldHold};
+use common::structs::{AppConfig, EditorMode, IVec2Arg, PlayerBounds, PreviewMode, WorldHold};
 use system_api_types::{
     launch_options::{ClientOptions, LaunchOptions},
     services::{HeadlessServiceOverrides, Service},
@@ -110,6 +110,7 @@ pub fn apply_client(
         deep_link: _,
         editor,
         hold_world,
+        bounds,
         // seed the analytics common fields (lib.rs SegmentConfig)
         session_id: _,
         campaign_anon_user_id: _,
@@ -138,9 +139,24 @@ pub fn apply_client(
         referrer.as_deref(),
     ));
 
-    // preview mode refuses realm changes, so nothing could ever release the hold
-    if *hold_world && !launch.preview {
+    // walls around the parcels the player is kept on (visuals::bounds), parsed once; a value that
+    // is not a parcel list leaves the player free rather than stopping the run
+    let parcels = bounds.as_deref().and_then(|value| {
+        system_api_types::launch_options::parse_bounds(value)
+            .map_err(|e| warn!("bounds ignored: {e}"))
+            .ok()
+    });
+
+    // preview mode and a run held to its parcels refuse realm changes, so nothing could ever
+    // release the hold (`ClientOptions::holds_world`, as the desktop host decides it)
+    if *hold_world && !launch.preview && parcels.is_none() {
         app.insert_resource(WorldHold);
+    }
+
+    if let Some(parcels) = parcels {
+        app.insert_resource(PlayerBounds::new(
+            parcels.into_iter().map(|[x, y]| IVec2::new(x, y)).collect(),
+        ));
     }
 
     if let Some(source) = imposter_source {

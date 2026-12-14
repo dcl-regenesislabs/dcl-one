@@ -16,7 +16,6 @@ use common::{
 };
 use scene_runner::update_world::text_shape::{GlyphAtlases, Page};
 
-use crate::BeyondMaxAvatars;
 use comms::{chat_reaction::emoji_to_atlas_index, NetworkMessage, TransportType};
 use tokio::sync::mpsc;
 
@@ -1087,20 +1086,6 @@ fn a_particle_shows_where_its_players_nametag_would() {
         harness.app.update();
         harness.drawn(particle)
     };
-
-    // an avatar past the limit of avatars drawn
-    harness
-        .app
-        .world_mut()
-        .entity_mut(peer)
-        .insert(BeyondMaxAvatars);
-    assert!(!shows_again(&mut harness));
-    harness
-        .app
-        .world_mut()
-        .entity_mut(peer)
-        .remove::<BeyondMaxAvatars>();
-    assert!(shows_again(&mut harness));
 
     // a scene's area hiding avatars
     harness

@@ -32,7 +32,7 @@ impl AppSetting for MaxAvatarsSetting {
     }
 
     fn description(&self) -> String {
-        "Max Avatars\n\nHow many avatars to render. Limiting this can help reduce frame rate drops in busy environments. If there are more avatars nearby, only the closest will be shown. It has no effect while Unlimited Avatars is on. This applies to other users and to scene-created avatars.".to_string()
+        "Max Avatars\n\nHow many avatars to render. Limiting this can help reduce frame rate drops in busy environments. If there are more avatars nearby, only the closest will be shown. It has no effect while Unlimited Avatars is on. This applies to other users, not to avatars a scene creates.".to_string()
     }
 
     fn save(&self, config: &mut AppConfig) {

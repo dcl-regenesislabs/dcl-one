@@ -24,6 +24,7 @@ import type {
   CommunityChannel,
   CommunityEvent,
   CommunityFriendship,
+  CommunityInvitesCountMessage,
   CommunityInvitesMessage,
   CommunityMember,
   CommunityMemberSection,
@@ -501,21 +502,28 @@ async function invitesAndRequests(): Promise<CommunityInvitesMessage> {
 
 // The sidebar's counter alone, read when the Communities page opens: how many invites the user has
 // and how many join requests their owned or moderated communities received, from each read's total
-// (one row asked for). A read that fails counts nothing.
-async function invitesCount(): Promise<number> {
+// (one row asked for). A read that fails counts nothing. Each community's own total is sent too, for
+// its My Communities row; a failed one is left out.
+async function invitesCount(): Promise<Omit<CommunityInvitesCountMessage, 'kind'>> {
   const owner = signedInAddress()
-  if (owner === '') return 0
-  const total = async (url: string): Promise<number> => {
+  if (owner === '') return { count: 0, received: {} }
+  const total = async (url: string): Promise<number | undefined> => {
     const res = await signed<{ total?: number }>(url).catch((e: unknown) => {
       console.error('[communities] count read failed', e)
       return undefined
     })
-    return typeof res?.total === 'number' ? res.total : 0
+    return typeof res?.total === 'number' ? res.total : undefined
   }
   const invites = total(`${await serviceBase('socialApi')}/v2/members/${encodeURIComponent(owner)}/requests?type=invite&limit=1`)
   const managed = (await memberOfRaw().catch(() => [])).filter(answersRequests)
-  const received = managed.map(async (c) => await total(await sectionUrl(c.id, 'requests', 1)))
-  return (await Promise.all([invites, ...received])).reduce((n, t) => n + t, 0)
+  const totals = await Promise.all(managed.map(async (c) => await total(await sectionUrl(c.id, 'requests', 1))))
+  const received: Record<string, number> = {}
+  managed.forEach((c, i) => {
+    const t = totals[i]
+    if (t != null) received[c.id] = t
+  })
+  const count = [await invites, ...totals].reduce<number>((n, t) => n + (t ?? 0), 0)
+  return { count, received }
 }
 
 // The form's places picker, as unity-explorer's CommunityCreationEditionController: the places
@@ -868,14 +876,14 @@ export function registerCommunities(ctx: Ctx): void {
   let sectionRead = false
   const sendInvitesOrCount = async (): Promise<void> => {
     if (sectionRead) await sendInvites()
-    else ctx.send({ kind: 'communityInvitesCount', count: await invitesCount() })
+    else ctx.send({ kind: 'communityInvitesCount', ...(await invitesCount()) })
   }
   ctx.on('getCommunityInvites', async () => {
     sectionRead = true
     await sendInvites()
   })
   ctx.on('getCommunityInvitesCount', async () => {
-    ctx.send({ kind: 'communityInvitesCount', count: await invitesCount() })
+    ctx.send({ kind: 'communityInvitesCount', ...(await invitesCount()) })
   })
   // The page of each of the card's lists the page asked for last, by community: a list read again
   // after a change is read through that page, so the rows on screen stay.

@@ -9,7 +9,7 @@
 import { GeneralCollapseExpandHorizontally, GeneralDebug, MaskIcon, MenuList, MenuPanel, MenuRow } from '@dcl/one-ui'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ContextMenu, ControlButton, IconButton } from '../../design'
-import { openSettingsTab } from '../settings/SettingsPanel'
+import { setSettingsTab } from '../settings/settingsTab'
 import { toggleDebugPanel, useDebugPanelState } from '../debug/useDebugPanel'
 import { debugPanelLauncherEnabled } from '@explorer-core/lib/debugPanelLauncher'
 import { keyHintFor, useBindingsSnapshot } from '../../lib/bindingLabels'
@@ -456,7 +456,7 @@ export function Sidebar({
               settingsKey={keyHintFor(snap, 'Settings')}
               onSettings={session.settings.toggle}
               onControls={() => {
-                openSettingsTab('Controls')
+                setSettingsTab('Controls')
                 if (!session.settings.open) session.settings.toggle()
               }}
               onClose={closePanel}

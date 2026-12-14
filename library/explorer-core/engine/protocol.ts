@@ -8,6 +8,7 @@
 // forward SystemApi results verbatim.
 
 import type {
+  AutoGraphicsNotice,
   Color3,
   CommunityVoiceStatus,
   ConnectivitySnapshot,
@@ -248,6 +249,7 @@ export type PageToScene =
   | PreviewPanRequest
   | PassportPreviewRequest
   | PassportPreviewDragRequest
+  | PassportPreviewZoomRequest
   | PassportPreviewEmoteRequest
   | GetOutfitsRequest
   | SaveOutfitRequest
@@ -1284,6 +1286,13 @@ export interface PlatformBanMessage {
   ban: PlatformBanNotice
 }
 
+/** What Auto Graphics lowered for the session, when it starts lowering graphics and when it stops
+ *  (scene → page). Not repeated on `hello`. */
+export interface AutoGraphicsMessage {
+  kind: 'autoGraphics'
+  notice: AutoGraphicsNotice
+}
+
 /** Check the platform ban now (a click on a ban notification). Answered by a
  *  PlatformBanCheckedMessage once the engine's check ends. */
 export interface CheckPlatformBanRequest {
@@ -1777,6 +1786,9 @@ export interface GetCommunityInvitesCountRequest {
 export interface CommunityInvitesCountMessage {
   kind: 'communityInvitesCount'
   count: number
+  /** The join requests each private community the user owns or moderates received, by community
+   *  id, for its My Communities row; a community whose read failed is left out. */
+  received?: Record<string, number>
 }
 /** The answer to GetCommunityInvitesRequest (scene → page). `failed` names the lists that could not
  *  be read; those are empty. */
@@ -2633,7 +2645,9 @@ export interface ScreenRect {
   height: number
 }
 
-export type PassportBackground = 'overview' | 'photos' | 'creations'
+/** The passport tab's background under its avatar, or `purchase`: the in-world purchase dialog's preview panel, the
+ *  Shop's dialog colour (Brand/Purple Dark) under the panel's 20% black. */
+export type PassportBackground = 'overview' | 'photos' | 'creations' | 'purchase'
 
 /** The passport's avatar: the scene draws `look` in `rect` (the passport's avatar column, which the page
  *  leaves see-through), over the part of the panel's `background` that lies there. It is a stage of its
@@ -2661,14 +2675,26 @@ export interface PassportPreviewDragRequest {
   seconds: number
 }
 
-/** Play an emote on the passport's avatar once; asked again, it plays again. */
+/** Zoom the passport's camera to `zoom` × its whole-body view (PREVIEW_MIN_ZOOM to PREVIEW_MAX_ZOOM; the purchase
+ *  dialog's wheel, as the Shop's TRY ON zooms). Zoomed in, the height at `anchor` (a height in the rect: 0 its top, 1 its
+ *  bottom) stays where it is, and the view stays inside the whole-body one; zoomed out, it widens about the feet, which
+ *  stay where they were. A new `id` starts at the whole body again. */
+export interface PassportPreviewZoomRequest {
+  kind: 'passportPreviewZoom'
+  id: number
+  zoom: number
+  anchor: number
+}
+
+/** Play an emote on the passport's avatar once; asked again, it plays again. `null` stops it (the purchase dialog's
+ *  STOP). */
 export interface PassportPreviewEmoteRequest {
   kind: 'passportPreviewEmote'
   id: number
-  urn: string
+  urn: string | null
 }
 
-export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewEmoteRequest
+export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewZoomRequest | PassportPreviewEmoteRequest
 
 /** The passport's avatar has loaded and been drawn (`ready`), or cannot be (`failed`: its load ended in an
  *  error or never ended), so the page shows the picture it has instead. */
@@ -3122,6 +3148,7 @@ export type SceneToPage =
   | ItemPurchaseRequestMessage
   | ShopRequestMessage
   | PlatformBanMessage
+  | AutoGraphicsMessage
   | PlatformBanCheckedMessage
   | SceneBanMessage
   | EditorSceneResultMessage

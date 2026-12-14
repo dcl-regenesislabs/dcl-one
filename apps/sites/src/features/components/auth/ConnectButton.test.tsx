@@ -37,6 +37,7 @@ describe("ConnectButton", () => {
     const button = screen.getByRole("button", { name: "Sign in" });
     expect(button.getAttribute("type")).toBe("button");
     expect(button.getAttribute("data-variant")).toBe("primary");
+    expect(button.getAttribute("data-viewport")).toBe("responsive");
     expect(button.className).toContain("extra");
     fireEvent.click(button);
     expect(signIn.open).toHaveBeenCalledTimes(1);
@@ -63,6 +64,7 @@ describe("ConnectButton", () => {
     render(<ConnectButton />);
     const button = screen.getByRole("button", { name: "0x4e9c\u{2026}f295" });
     expect(button.getAttribute("data-variant")).toBe("secondary");
+    expect(button.getAttribute("data-viewport")).toBe("responsive");
     expect(button.getAttribute("title")).toBe(`${ADDRESS} \u{2014} click to disconnect`);
     fireEvent.click(button);
     expect(auth.disconnect).toHaveBeenCalledTimes(1);

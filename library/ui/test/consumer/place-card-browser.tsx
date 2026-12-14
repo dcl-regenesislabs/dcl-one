@@ -13,6 +13,7 @@ const place = {
   jumpHref: '#jump',
   coords: '100,91',
   live: true,
+  liveEventName: 'Live event',
   featured: true,
   rating: 87,
   players: 24,

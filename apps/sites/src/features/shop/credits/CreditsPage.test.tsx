@@ -21,6 +21,12 @@ function ItemState() {
   return <p data-testid="item-state">{JSON.stringify(state)}</p>;
 }
 
+/** The NAMEs page, showing the state it was handed: `creditsAdded` is what opens Credits added for the NAME it saved. */
+function NamesState() {
+  const { state } = useLocation();
+  return <p data-testid="names-state">{JSON.stringify(state)}</p>;
+}
+
 /** The cart, showing the state it was handed: `resumeCheckout` is what makes it pay on its own. */
 function CartState() {
   const { state } = useLocation();
@@ -39,7 +45,7 @@ function renderCredits(s: Partial<DemoScenario> & { path?: string; handlers?: Fa
   demo.services.openExternal = openExternal;
   demo.host.onSignIn = onSignIn;
   const view = render(
-    <DemoShell demo={demo} path={s.path ?? "/shop/credits"} routes={{ "/shop/cart": <CartState />, "/shop/items": <p>ITEMS PAGE</p>, "/shop/item/:contract/:item": <ItemState /> }}>
+    <DemoShell demo={demo} path={s.path ?? "/shop/credits"} routes={{ "/shop/cart": <CartState />, "/shop/names": <NamesState />, "/shop/items": <p>ITEMS PAGE</p>, "/shop/item/:contract/:item": <ItemState /> }}>
       <CreditsPage />
     </DemoShell>,
   );
@@ -163,6 +169,24 @@ describe("the credits page", () => {
     await screen.findByText("CART PAGE");
     expect(screen.getByTestId("cart-state")).not.toHaveTextContent("resumeCheckout");
     expect(screen.getByTestId("cart-state")).toHaveTextContent('"topUpOrder":"o-1"');
+  });
+
+  it("Stripe return, credited, for a NAME's top-up: back to the NAMEs page, with the Credits the order added", async () => {
+    stashTopUpReturn("/shop/names");
+    bindTopUpReturn("order-1");
+    renderCredits({ path: "/shop/credits?order=order-1", handlers: { packOrder: () => ({ status: "credited", creditsGranted: 100 }) } });
+    const state = JSON.parse((await screen.findByTestId("names-state")).textContent ?? "null");
+    // The account the Credits were added to: the NAMEs page shows Credits added only while it is signed in.
+    expect(state).toMatchObject({ topUpOrder: "order-1", creditsAdded: 100, creditsFor: BOOK.buyer.toLowerCase() });
+  });
+
+  it("Stripe return, credited, for another order: a NAME's way back is not taken, and the grant is shown here", async () => {
+    stashTopUpReturn("/shop/names");
+    bindTopUpReturn("order-1");
+    renderCredits({ path: "/shop/credits?order=order-2", handlers: { packOrder: () => ({ status: "credited", creditsGranted: 100 }) } });
+    expect(await screen.findByTestId("credits-success")).toBeTruthy();
+    expect(screen.queryByTestId("names-state")).toBeNull();
+    expect(takeTopUpReturn(Date.now(), "order-1")).toBeNull();
   });
 
   it("Stripe return, credited, for Buy now's top-up: back to the item, with the order it credited", async () => {

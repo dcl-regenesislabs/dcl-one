@@ -439,3 +439,52 @@ tests:
           - exp_labels: {cluster: a, job: catalyst-index, severity: warning, team: operators}
             exp_annotations:
               summary: 'No worker has finished an item offer refresh for 20m 0s'
+
+  - name: repeated deferred receipts across a handover, a single burst and recovery
+    interval: 1m
+    input_series:
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="matic",instance="first"}'
+        values: '0 48x4 96x4 144x21'
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="matic",instance="second"}'
+        # The standby exports zero until its first deferral at minute 17,
+        # six minutes after the old worker last deferred a receipt.
+        values: '0x16 48x4 96x10'
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="ethereum",instance="first"}'
+        values: '0 48x31'
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="b",job="catalyst-index",network="matic",instance="first"}'
+        values: '0 48x31'
+    alert_rule_test:
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 16m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, network: matic, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'Sales receipt retries on matic keep exceeding the transaction budget'
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 26m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, network: matic, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'Sales receipt retries on matic keep exceeding the transaction budget'
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 32m
+        exp_alerts: []
+
+  - name: deferral before the first scrape still needs a second increase
+    interval: 1m
+    input_series:
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="matic",instance="first"}'
+        values: '_ 48x4 96x4 144x4 192x5'
+    alert_rule_test:
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 21m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, network: matic, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'Sales receipt retries on matic keep exceeding the transaction budget'

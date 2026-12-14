@@ -27,21 +27,11 @@ import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { packBonus, recommendedPackId, type CreditPack } from "@shop/credits/packs";
 import { createPackCheckout, pollCreditGrant } from "@dcl/one-ui/apps/shop/credits/payments";
 import { clearTopUpHandoffs, keepHandoffsOf, takeTopUpReturn } from "./returns";
-import packStack1 from "./assets/pack-stack1-512.webp?url";
-import packStack2 from "./assets/pack-stack2-512.webp?url";
-import packStack3 from "./assets/pack-stack3-512.webp?url";
-import packChest from "./assets/pack-chest-512.webp?url";
+import { bundledArtFor } from "./packArt";
 import creditCoin from "./assets/credit-coin.webp?url";
 import checkCircle from "./assets/check-circle.svg?url";
 import loaderLogo from "./assets/loader-logo.svg?url";
 import "./creditspage.css";
-
-const PACK_ART_ORDER = [packStack1, packStack2, packStack3, packChest];
-const PACK_ART: Record<string, string> = { pack_5: packStack1, pack_10: packStack2, pack_25: packStack3, pack_50: packChest };
-
-function bundledArtFor(pack: CreditPack, index: number): string {
-  return PACK_ART[pack.id] ?? PACK_ART_ORDER[index % PACK_ART_ORDER.length]!;
-}
 
 type Phase = "select" | "redirecting" | "processing" | "success" | "pending" | "unconfirmed" | "error";
 
@@ -334,7 +324,7 @@ function CreditsScreen() {
           const back = takeTopUpReturn(Date.now(), orderId);
           if (back) {
             // A continued order comes back without paying: the buyer confirms again what is there now.
-            navigate(back.path, { state: { ...(back.confirmAgain ? {} : { resumeCheckout: true }), topUpOrder: orderId, ...(credits > 0 ? { creditsAdded: credits } : {}) } });
+            navigate(back.path, { state: { ...(back.confirmAgain ? {} : { resumeCheckout: true }), topUpOrder: orderId, ...(credits > 0 ? { creditsAdded: credits, ...(account ? { creditsFor: account.toLowerCase() } : {}) } : {}) } });
             return;
           }
           setPhase("success");
@@ -362,7 +352,7 @@ function CreditsScreen() {
         setPhase("error");
       }
     },
-    [packs, services.client, qc, navigate],
+    [packs, services.client, qc, navigate, account],
   );
 
   useEffect(() => {

@@ -1611,7 +1611,7 @@ fn load_active_entities(
                     0.0,
                     (parcel.y as f32 + 0.5) * -16.0,
                 )),
-                OutOfWorld { spawn_point },
+                OutOfWorld::at_spawn_point(spawn_point),
             )
         };
 

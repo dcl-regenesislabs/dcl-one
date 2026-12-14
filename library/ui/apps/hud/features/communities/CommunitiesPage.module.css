@@ -131,11 +131,6 @@
   font-weight: var(--fw-semibold);
   color: var(--white);
 }
-.sideEmpty {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--ink-45);
-}
 /* My Communities' rows, 340px wide and 10px apart, which scroll under a 14px bar 8px from the
    column's edge: a 40% black thumb with a snow outline and round ends, on no track. The 4px inset
    keeps a row's focus ring inside the scroller. */
@@ -182,6 +177,14 @@
 .sideRow:active {
   background: var(--wash-3);
 }
+/* The name over the role and requests line, 2px apart, 10px clear of the row's right edge. */
+.sideTexts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 10px;
+}
 .sideRow:last-child {
   margin-bottom: 0;
 }
@@ -189,8 +192,158 @@
   overflow: hidden;
   font-size: var(--type-16);
   font-weight: var(--fw-semibold);
+  line-height: 20px;
   color: var(--text);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An owner's or moderator's line: the role on a faint 6px-round plate, then the requests received. */
+.sideMeta {
+  display: flex;
+  align-items: center;
+  gap: 6.5px;
+  height: 20px;
+  font-size: var(--type-12);
+  font-weight: var(--fw-regular);
+  white-space: nowrap;
+}
+.role {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  background: var(--wash-2);
+  color: var(--text);
+}
+/* "N Requests Received" in half white, a 6px ruby dot after it. */
+.requests {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--white-50);
+}
+.requestsDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+}
+/* The picture, with the stream's mark 7px in from its top left corner. */
+.sideThumbBox {
+  position: relative;
+  flex: none;
+}
+/* The stream's mark as text, for the row's description. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* In the stream: its listening mark on a dark 8px-round plate. */
+.listening {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 3px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+/* Live: the green stream mark, the players mark and the listeners, half white, on the same plate. */
+.listeners {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px 0 3px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.listenersStream {
+  color: var(--voice-live);
+}
+.listenersPlayers {
+  color: var(--white-50);
+}
+.listenersCount {
+  margin-left: 2px;
+  color: var(--white-50);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  line-height: 12px;
+}
+/* No communities: the "Discover Communities" panel in place of the section, its title 182px under
+   the Invites & Requests band, the artwork over a violet glow, and three tips below. */
+.discover {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 182px;
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+  text-align: center;
+}
+/* The glow: a 267 x 310 ellipse of 80% violet, blurred, from 16px under the title's top. */
+.discover::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 198px;
+  left: 50%;
+  width: 267px;
+  height: 310px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dcl-brand-violet) 80%, transparent);
+  filter: blur(100px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.discoverTitle {
+  font-size: var(--type-24);
+  line-height: 29px;
+}
+.discoverSubtitle {
+  font-size: var(--type-16);
+  line-height: 19px;
+}
+.discoverArt {
+  width: 314px;
+  height: 218px;
+  margin-top: 44px;
+}
+.discoverTips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 56px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* A 330 x 39 plate, square on the left under a 4px cerise bar, 6px-round on the right. */
+.discoverTip {
+  display: flex;
+  align-items: center;
+  width: 330px;
+  height: 39px;
+  padding-left: 16px;
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+  background: var(--communities-tip-rim) left / 4px 100% no-repeat, var(--wash-3);
+  font-size: var(--type-16);
+  font-weight: var(--fw-regular);
+  text-align: left;
   white-space: nowrap;
 }
 /* A community's picture, or its initial on its colour, in a 12px-round square. */

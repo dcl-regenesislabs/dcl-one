@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { usdCents } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
+import type { Session } from "@shop/model/settlement";
 import { parcelResale, SIGNED_OUT, storeMint, web2, web3 } from "@shop/payment/fixtures";
 import { diffLine, SEEN_RECENT_MS, seenRecently, type OfferFetcher } from "@shop/cart/revalidate";
 import { useCartRevalidation } from "./revalidate";
@@ -79,6 +80,31 @@ describe("useCartRevalidation", () => {
     expect(result.current.canConfirm).toBe(true);
     rerender({ revision: "1" });
     await waitFor(() => expect(fetchOffers).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-quotes a line added signed out under the account that signs in, and blocks confirmation until that answer is in", async () => {
+    // Quoted signed out, a mint carries Credits alone: a signed-out session is offered nothing else.
+    const out = storeMint(SIGNED_OUT);
+    expect(out.quotes.map((q) => q.method)).toEqual(["credits"]);
+    let answer: (offers: Record<string, PurchaseOffer | null>) => void = () => {};
+    const asked: Session[] = [];
+    const quotedFor = (session: Session): OfferFetcher => async () => {
+      asked.push(session);
+      return session.kind === "signedOut" ? { l0: out } : new Promise((resolve) => (answer = resolve));
+    };
+    const lines = [lineFor(out)];
+    const { result, rerender } = renderHook(({ session }) => useCartRevalidation(lines, session, quotedFor(session)), { initialProps: { session: SIGNED_OUT as Session } });
+    await waitFor(() => expect(result.current.status).toBe("current"));
+    // The account signs in: every line is priced again under it, and nothing can be confirmed until it answers.
+    const account = web2();
+    rerender({ session: account });
+    await waitFor(() => expect(asked.at(-1)).toEqual(account));
+    expect(result.current.status).toBe("checking");
+    expect(result.current.canConfirm).toBe(false);
+    await act(async () => answer({ l0: storeMint(account) }));
+    await waitFor(() => expect(result.current.status).not.toBe("checking"));
+    // The offer a confirmation then builds on is the account's, with its MANA quote.
+    expect(result.current.offers.l0?.quotes.map((q) => q.method)).toEqual(["credits", "mana"]);
   });
 
   it("a failed review blocks confirmation", async () => {

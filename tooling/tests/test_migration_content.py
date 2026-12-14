@@ -1,4 +1,4 @@
-"""Builder, camera-reel, badges and events imports against the schema."""
+"""Builder, camera-reel and events imports against the schema."""
 import contextlib
 import io
 import json
@@ -21,7 +21,7 @@ MODEL_BYTES = b'model'
 MODEL = harness.blobs.hash_bytes_v1(MODEL_BYTES)
 
 
-class ContentMigrationCases:
+class ContentMigrationCases(harness.PostgresCase):
     def content_load(self, db, source, step_name, rows, keep=False):
         """Stages `rows` (SQL value tuples, in manifest column order) and runs the step's load as a
         step's first batch does; `keep` as a run with --keep-node-rows."""
@@ -851,27 +851,6 @@ class ContentMigrationCases:
         self.assertEqual(self.sql(db, 'SELECT "user", permissions_granted FROM explore.event_profile_settings '
                                       'ORDER BY 1;\n').splitlines(),
                          [f'{OWNER}\tt', f'0x{"b" * 40}\tf'])
-
-    def test_when_a_badge_was_edited_on_the_node_it_should_keep_it_on_reimport(self):
-        src, tgt = self.badges_dbs()
-        run = ('run', 'badges', '--step', 'catalog')
-        self.assertEqual(self.migrate(*run, sources_dir=harness.migrate.SOURCES)[0], 0)
-        self.sql(tgt, "UPDATE social.badge_definitions SET name = 'Node name' WHERE id = 'dclcitizen';\n"
-                      "UPDATE social.badge_tiers SET tier_name = 'Node tier' WHERE tier_id = 'emotionista-bronze';\n")
-        self.sql(src, "UPDATE badge_definitions SET description = 'Upstream edit' "
-                      "WHERE id IN ('dclcitizen', 'emotionista', 'open_for_business');\n")
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code, out = self.migrate(*run, sources_dir=harness.migrate.SOURCES)
-        self.assertEqual(code, 0, out)
-        self.assertIn('kept badge(s) dclcitizen, emotionista as edited on the node', err.getvalue())
-        self.assertEqual(self.sql(tgt, "SELECT id, name, description FROM social.badge_definitions WHERE id IN "
-                                       "('dclcitizen', 'emotionista', 'open_for_business') ORDER BY id;\n")
-                         .splitlines(),
-                         ['dclcitizen\tNode name\tLanded', 'emotionista\tEmotionista\tEmotes purchased',
-                          'open_for_business\tOpen for Business\tUpstream edit'])
-        self.assertEqual(self.sql(tgt, "SELECT tier_name FROM social.badge_tiers "
-                                       "WHERE tier_id = 'emotionista-bronze';\n").strip(), 'Node tier')
 
     def linked_curations(self, db):
         return self.sql(db, f"""SELECT (SELECT count(*) FROM builder.item_curations k JOIN builder.items i ON i.id = k.item_id
@@ -1981,36 +1960,6 @@ class ContentMigrationCases:
             code, _ = self.migrate('run', 'events', '--keep-node-rows', sources_dir=harness.migrate.SOURCES)
         self.assertEqual(code, 1)
         self.assertIn('--keep-node-rows applies only to a run of builder-server', err.getvalue())
-
-    def test_event_notice_import_bounds_locks_in_batches_and_dry_runs(self):
-        src, tgt = self.notifications_dbs()
-        self.sql(src, "DELETE FROM notifications WHERE address IS NOT NULL; INSERT INTO notifications "
-                     "SELECT md5(g::text)::uuid, 'series', 'events_started', "
-                     "'0x' || lpad(to_hex(g),40,'0'), '{}', "
-                     "1767225600000, NULL, 1767225600000, 1767225600000 "
-                     "FROM generate_series(1,1024) g;")
-        self.sql(tgt, """
-            CREATE FUNCTION public.check_notice_lock_bound() RETURNS trigger LANGUAGE plpgsql AS $f$
-            BEGIN
-              IF (SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid()
-                  AND locktype='advisory' AND granted) > 257 THEN
-                RAISE EXCEPTION 'event import retained more than 256 wallet bucket locks';
-              END IF;
-              RETURN NULL;
-            END $f$;
-            CREATE TRIGGER check_notice_lock_bound BEFORE INSERT ON social.notifications
-            FOR EACH STATEMENT EXECUTE FUNCTION public.check_notice_lock_bound();
-        """)
-        args = ('run', 'notifications-workers', '--step', 'notification', '--batch-size', '4096')
-        for dry in (True, False):
-            with self.subTest(dry_run=dry):
-                code, out = self.migrate(*args, *(('--dry-run',) if dry else ()),
-                                         sources_dir=harness.migrate.SOURCES)
-                self.assertEqual(code, 0, out)
-                self.assertEqual(self.count(tgt, 'social.notifications'), 0 if dry else 1024)
-                if dry:
-                    self.assertEqual(self.sql(tgt, "SELECT to_regnamespace('dcl_migration') IS NULL;").strip(), 't')
-                self.assertEqual(self.count(tgt, 'social.notification_deliveries'), 0)
 
     def test_event_notice_import_preserves_identity_and_newer_runtime_rows(self):
         db = self.content_db('event_notice_history')

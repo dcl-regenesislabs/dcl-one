@@ -147,8 +147,11 @@ describe("My items", () => {
   it("Wearables open to their sub-categories, as upstream's My Assets: one narrows the owned list and shows as a chip", async () => {
     const m = mountShop({ path: "/shop/my-items", who: "web3", routes: [nfts(), importable(0)] });
     await screen.findAllByTestId("shop-asset-tile");
-    // The design's shop-filters: an open Items section holds the categories. My Store's way in is the Shop's tab.
-    expect(within(screen.getByTestId("my-items-sidebar")).getByRole("button", { name: "Items" })).toHaveAttribute("aria-expanded", "true");
+    // The design's shop-filters: a section titled My Items, always open, holds the categories. My Store's way in is the
+    // Shop's tab.
+    const sidebar = within(screen.getByTestId("my-items-sidebar"));
+    expect(sidebar.getByText("My Items")).toBeInTheDocument();
+    expect(sidebar.queryByRole("button", { name: /^(My )?Items$/ })).toBeNull();
     expect(within(screen.getByTestId("my-items-sidebar")).queryByRole("link", { name: /my store/i })).toBeNull();
     const last = () => m.shop.requests.filter((r) => r.url.pathname.endsWith("/v1/nfts")).at(-1)!.url.searchParams;
     // A group is its flag, as the catalog's: never a list of categories the server would narrow to the first.
@@ -168,12 +171,18 @@ describe("My items", () => {
     await waitFor(() => expect(last().get("isWearableHead")).toBe("true"));
     fireEvent.click(within(screen.getByTestId("filter-chips").parentElement!).getByRole("button", { name: /Clear all/i }));
     await waitFor(() => expect(last().get("isWearableHead")).toBeNull());
-    // Wearables pressed again while one of its sub-categories narrows the list: every wearable again.
+    // Wearables pressed closes its group, as the Shop's on decentraland.org: the list stays narrowed, and pressed again
+    // it opens with the same row picked.
     fireEvent.click(await screen.findByRole("button", { name: "Upper Body" }));
     await waitFor(() => expect(last().getAll("wearableCategory")).toEqual(["upper_body"]));
-    fireEvent.click(screen.getByRole("button", { name: "Wearables" }));
-    await waitFor(() => expect(last().getAll("wearableCategory")).toEqual([]));
-    expect(last().get("category")).toBe("wearable");
+    const wearables = screen.getByRole("button", { name: "Wearables" });
+    const asked = m.shop.requests.length;
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Upper Body" })).toHaveAttribute("aria-pressed", "true");
+    expect(m.shop.requests.length).toBe(asked);
   });
 
   it("a sub-category stays with its section: a section change from outside the sidebar drops it, and Back does not bring it back", async () => {

@@ -125,6 +125,11 @@
 .reasonTip {
   display: flex;
 }
+.reasonTip > [role='tooltip'] {
+  box-sizing: border-box;
+  max-width: min(100%, 360px);
+  overflow-wrap: anywhere;
+}
 .reasonTip > .item {
   flex: 1;
 }

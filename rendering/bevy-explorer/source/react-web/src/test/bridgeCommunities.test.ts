@@ -573,7 +573,8 @@ describe('bridge community invites and requests', () => {
     })
     const h = fakeCtx()
     await h.req({ kind: 'getCommunityInvitesCount' })
-    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 7 }])
+    // each managed community's own total too, for its My Communities row
+    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 7, received: { c8: 5 } }])
     // neither a plain member's community nor a public one (which takes no join requests) is read
     expect(signed.mock.calls.some((c) => /\/(c1|c9)\/requests/.test(String(c[0])))).toBe(false)
   })
@@ -818,7 +819,20 @@ describe('bridge community invites and requests', () => {
     })
     const h = fakeCtx()
     await h.req({ kind: 'getCommunityInvitesCount' })
-    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 3 }])
+    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 3, received: { c8: 3 } }])
+    expect(logged()).toEqual(['[communities] count read failed'])
+  })
+
+  it("leaves a community whose requests read fails out of the rows' counts", async () => {
+    serve({
+      [`${invitesRead}&limit=1`]: { results: [], total: 0 },
+      [memberOf]: { results: [raw('c8', { role: 'owner', privacy: 'private' }), raw('c9', { role: 'moderator', privacy: 'private' })], total: 2 },
+      [`GET ${v2}/c8/requests?type=request_to_join&limit=1&offset=0`]: new Error('HTTP 500'),
+      [`GET ${v2}/c9/requests?type=request_to_join&limit=1&offset=0`]: { results: [], total: 1 }
+    })
+    const h = fakeCtx()
+    await h.req({ kind: 'getCommunityInvitesCount' })
+    expect(h.sent).toEqual([{ kind: 'communityInvitesCount', count: 1, received: { c9: 1 } }])
     expect(logged()).toEqual(['[communities] count read failed'])
   })
 

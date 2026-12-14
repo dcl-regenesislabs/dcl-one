@@ -600,13 +600,16 @@ mod tests {
         server.abort();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn slack_effect_budget_cancels_stalled_headers_and_bodies_and_releases_permits() {
         let fixture: Value = serde_json::from_str(include_str!(concat!(env!("DCL_ONE_ROOT"),
             "/services/catalyst/tests/fixtures/conformance/social/provider-boundary-source-cases.json"))).unwrap();
         // This source capture remains unchanged: our finite budget is deliberate.
         assert_eq!(fixture["slack"]["axios_timeout_ms"], 0);
         for stalled_body in [false, true] {
+            // Keep the same clock for the entire request. Real socket I/O
+            // must reach the stall before virtual time can advance.
+            let hold = crate::shared::test_wait::hold_paused_clock();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let endpoint = format!("http://{}/chat.postMessage", listener.local_addr().unwrap());
             let (entered, received) = tokio::sync::oneshot::channel();
@@ -643,7 +646,8 @@ mod tests {
                 (started.elapsed(), result)
             });
             received.await.unwrap();
-            tokio::time::pause();
+            hold.send(())
+                .expect("the paused clock guard expired before Slack stalled");
             // Awaiting the task lets the runtime drive its timer and advance
             // only to the next deadline. advance()+yield_now() does not promise
             // that expired timers have run. The driver rounds both the deadline
@@ -652,12 +656,11 @@ mod tests {
             let error = result.unwrap_err();
             assert!(error.to_string().contains("time budget"), "{error}");
             assert!(
-                elapsed <= EFFECT_TIMEOUT + Duration::from_millis(2),
+                (EFFECT_TIMEOUT..=EFFECT_TIMEOUT + Duration::from_millis(2)).contains(&elapsed),
                 "Slack effect took {elapsed:?} with stalled_body={stalled_body}"
             );
             eprintln!("Slack stalled_body={stalled_body}: budget error after {elapsed:?}");
             assert_eq!(adapter.slots.available_permits(), 100);
-            tokio::time::resume();
             release.send(()).unwrap();
             server.await.unwrap();
         }

@@ -1,4 +1,4 @@
-SCENE_COMPILED_JS_SIZE_PROD=358.9k bytes
+SCENE_COMPILED_JS_SIZE_PROD=359.2k bytes
 (start empty vm 0.21.0-3680274614.commit-1808aa1)
   OPCODES ~= 0k
   MALLOC_COUNT = 1005
@@ -10,7 +10,7 @@ EVAL test/snapshots/production-bundles/cubes.js
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
   OPCODES ~= 140k
-  MALLOC_COUNT = 25875
+  MALLOC_COUNT = 25876
   ALIVE_OBJS_DELTA ~= 6.21k
 CALL onStart()
   OPCODES ~= 1k
@@ -1654,4 +1654,4 @@ CALL onUpdate(0.1)
   OPCODES ~= 755k
   MALLOC_COUNT = 0
   ALIVE_OBJS_DELTA ~= 0.00k
-  MEMORY_USAGE_COUNT ~= 1761.94k bytes
+  MEMORY_USAGE_COUNT ~= 1762.57k bytes

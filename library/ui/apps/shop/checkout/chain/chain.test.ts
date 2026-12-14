@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { reviewAttempt } from "@shop/model/review";
+import { ReviewEndedError, reviewAttempt } from "@shop/model/review";
 import { join } from "node:path";
 import {
   decodeAbiParameters,
@@ -313,6 +313,19 @@ describe("relaying a meta-transaction", () => {
     await expect(
       relayMetaTransaction({ review: reviewAttempt(), provider, reader: fakeReader({ code: async () => "0x6080" }), target, from, functionData: "0x12" }),
     ).rejects.toBeInstanceOf(GaslessUnavailableError);
+  });
+
+  it("a review that ended while the wallet signed is that, not a signing failure, and sends nothing", async () => {
+    const posts: unknown[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      posts.push(init?.body);
+      return new Response(JSON.stringify({ ok: true, txHash: `0x${"ab".repeat(32)}` }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const ended = { request: async () => Promise.reject(new ReviewEndedError()) };
+    await expect(
+      relayMetaTransaction({ review: reviewAttempt(), provider: ended, reader: fakeReader(), target, from, functionData: "0x12", fetchImpl }),
+    ).rejects.toBeInstanceOf(ReviewEndedError);
+    expect(posts).toEqual([]);
   });
 
   it("with an exact nonce, a nonce that reads as any other (behind or ahead) asks the wallet nothing and sends nothing", async () => {

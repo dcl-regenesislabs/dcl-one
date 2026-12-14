@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { browserPage } from "../test-utils/browser/harness";
 
 const page = browserPage("/src/features/places/shareMenu.browser.tsx", { aliases: true, dedupe: ["viem", "zod"], prebundle: ["react/jsx-runtime", "@tanstack/react-query", "viem", "zod"] });
@@ -7,20 +7,28 @@ beforeAll(page.open, 120_000);
 afterAll(page.close);
 
 type Rect = { left: number; right: number; top: number; bottom: number };
-const SHARE = '[aria-label="Share Place 3"]';
+const SHARE = '[aria-label="Share Place 4"]';
 const rect = (selector: string) =>
   page.evaluate<Rect | null>(
     `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const r=e.getBoundingClientRect();return{left:r.left,right:r.right,top:r.top,bottom:r.bottom}})()`,
   );
 
-describe("a place card's Share at 1440 px", () => {
-  beforeAll(async () => {
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+describe.each([1440, 390])("a place card's Share at %i px", (width) => {
+  let errorStart: number;
+  beforeEach(async () => {
+    errorStart = page.runtimeErrors.length;
+    await page.send("Page.bringToFront");
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await page.load();
     await page.until(`document.querySelector(${JSON.stringify(SHARE)})`);
   }, 30_000);
 
-  it("opens the Share menu on a click, drawn whole over the page and clickable, without leaving the grid", async () => {
+  afterEach(async () => {
+    await page.send("Emulation.clearDeviceMetricsOverride");
+    expect(page.runtimeErrors.slice(errorStart)).toEqual([]);
+  });
+
+  it("aligns the menu with the last button's right edge and keeps it clickable over the grid", async () => {
     await page.evaluate(`document.querySelector(${JSON.stringify(SHARE)}).scrollIntoView({block:"center"})`);
     await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await page.center(SHARE)) });
     // A hovered card slides its actions in (250 ms) and the scroll's event fires a frame later: a press before both
@@ -31,9 +39,11 @@ describe("a place card's Share at 1440 px", () => {
     expect(await page.evaluate<string>(`document.querySelector(${JSON.stringify(SHARE)}).getAttribute("aria-expanded")`)).toBe("true");
     const menu = (await rect('[role="menu"]'))!;
     const button = (await rect(SHARE))!;
-    expect(menu.top).toBeGreaterThanOrEqual(button.bottom);
+    expect(Math.round(menu.top)).toBe(Math.round(button.bottom + 4));
+    expect(button.left + (menu.right - menu.left)).toBeGreaterThan(width);
+    expect(Math.round(menu.right)).toBe(Math.round(button.right));
     expect(menu.left).toBeGreaterThanOrEqual(0);
-    expect(menu.right).toBeLessThanOrEqual(1440);
+    expect(menu.right).toBeLessThanOrEqual(width);
     // drawn whole over the card, which clips its own overflow: its corners are the menu's
     const corners = await page.evaluate<boolean[]>(`(()=>{const m=document.querySelector('[role="menu"]'),r=m.getBoundingClientRect();return [[r.left+12,r.top+12],[r.right-12,r.top+12],[r.left+12,r.bottom-12],[r.right-12,r.bottom-12]].map(([x,y])=>{const e=document.elementFromPoint(x,y);return e===m||m.contains(e)})})()`);
     expect(corners).toEqual([true, true, true, true]);

@@ -1,9 +1,9 @@
-import { useId, type ComponentType, type ReactNode } from 'react'
+import { useId, useState, type ComponentType, type ReactNode } from 'react'
 import { t } from '../../../shop/discovery/intl'
 import { CATEGORIES, type Sub } from '../../../shop/discovery/lib/categories'
 import { RARITIES, rarityColor, rarityLabel } from '../../../shop/discovery/lib/rarity'
 import { MaskIcon } from '../../components/MaskIcon/MaskIcon'
-import { FilterSection, ShopFilters } from '../../components/ShopFilters/ShopFilters'
+import { FilterSection, ShopFilters, type FilterSectionProps } from '../../components/ShopFilters/ShopFilters'
 import type { ShopCardLinkProps } from '../../components/ShopCard/ShopCard'
 import { ShopCategoryGlyph as Icon } from './ShopCategoryGlyph'
 import wearablesIcon from './assets/names/web/filter-wearables.svg'
@@ -12,11 +12,24 @@ import namesIcon from './assets/names/web/filter-names-at.svg'
 import landsIcon from './assets/names/web/filter-lands.svg'
 import styles from './ShopCatalogueFilters.module.css'
 
+/** The level-two group (Head, Accessories) a sub-category opens: the group itself, or the one holding the row. */
+function groupOf(key: string | null): string | null {
+  for (const top of CATEGORIES)
+    for (const sub of top.subs ?? []) if (sub.subs && (sub.key === key || sub.subs.some((leaf) => leaf.key === key))) return sub.key
+  return null
+}
+
+/** The category's key when it has rows of its own to open (Wearables, Emotes), else null. */
+function openTop(category: string): string | null {
+  return CATEGORIES.some((top) => top.key === category && top.subs) ? category : null
+}
+
 /**
  * The design system's shop-filters categories, for the content of a ShopFilterSection: filter-wearables and
  * filter-emotes (Head and Accessories inside Wearables are filter-sections of their own), then the NAMEs and Lands
- * menu items. The browsed category pressed again drops its sub-category (`onSub(null)`) if one is picked, and
- * otherwise goes back to every category (`onCategory('all')`).
+ * menu items. Wearables and Emotes open and close as the Shop's on decentraland.org do: a closed one pressed opens and
+ * picks it, an open one pressed closes and keeps the filter. Head and Accessories open as they are picked and close
+ * as they are dropped. A row without children pressed again goes back to every category.
  */
 export function ShopCategoryFilter({
   category,
@@ -45,11 +58,46 @@ export function ShopCategoryFilter({
   /** Rows after the categories, as ShopCategoryButton (My Items' My Creations, Lands and Bids). */
   children?: ReactNode
 }) {
-  // The browsed category with sub-categories is open; any other (another page's section, none) is closed.
-  const expandedKey = CATEGORIES.some((top) => top.key === category && top.subs) ? category : null
+  // Which groups are open is its own state, apart from the filter, so an open group can be closed. It starts with the
+  // browsed category open, and Head or Accessories open when the filter is one of them or of their rows (a shared
+  // link, Back).
+  const [expandedKey, setExpandedKey] = useState<string | null>(() => openTop(category))
+  const [expandedSubKey, setExpandedSubKey] = useState<string | null>(() => groupOf(subCategory))
+  // The filter changing (a pick here, a search, Back, another of My Items' sections) opens the groups that hold its
+  // row: another category starts over as on first load, so only the browsed category is open; another sub-category
+  // opens the browsed category again and its own group, so a row picked from outside never sits in a category closed
+  // by hand. Only a change does: a group closed by hand stays closed while the filter stays, or as it is dropped.
+  const [seen, setSeen] = useState({ category, subCategory })
+  if (seen.category !== category || seen.subCategory !== subCategory) {
+    setSeen({ category, subCategory })
+    const group = groupOf(subCategory)
+    if (seen.category !== category) {
+      setExpandedKey(openTop(category))
+      setExpandedSubKey(group)
+    } else if (subCategory) {
+      setExpandedKey(openTop(category))
+      if (group) setExpandedSubKey(group)
+    }
+  }
 
-  // Head and Accessories stay open with Wearables, as the design draws them: a header picks or drops its group.
-  const clickSub = (sub: Sub) => onSub(subCategory === sub.key ? null : sub.key)
+  const clickTop = (key: string) => {
+    // With Collections shown (the Creator page), a category pressed goes back to it, open.
+    if (collections) {
+      onCategory(key)
+      setExpandedKey(key)
+      return
+    }
+    const willOpen = expandedKey !== key
+    if (willOpen && key !== category) onCategory(key)
+    setExpandedKey(willOpen ? key : null)
+  }
+  // A sub-category pressed is picked, or dropped if it was; Head and Accessories open as they are picked and close as
+  // they are dropped.
+  const clickSub = (sub: Sub) => {
+    const drop = subCategory === sub.key
+    onSub(drop ? null : sub.key)
+    if (sub.subs) setExpandedSubKey(drop ? null : sub.key)
+  }
 
   const Anchor = linkComponent ?? 'a'
   const topIcon: Record<string, string> = { wearable: wearablesIcon, emote: emotesIcon }
@@ -72,16 +120,14 @@ export function ShopCategoryFilter({
             </button>
           )
         }
-        const open = expandedKey === top.key
         return (
           <FilterSectionGroup
             key={top.key}
             icon={topIcon[top.key] ? <MaskIcon src={topIcon[top.key]!} size={16} /> : null}
             label={t(top.labelKey)}
-            open={open}
+            open={expandedKey === top.key}
             selected={browsing && !subCategory}
-            // The browsed category with a sub-category picked: all of it again, keeping the category.
-            onClick={() => (browsing && subCategory ? onSub(null) : onCategory(browsing ? 'all' : top.key))}
+            onClick={() => clickTop(top.key)}
           >
             {top.subs.map((sub) =>
               sub.subs ? (
@@ -89,7 +135,7 @@ export function ShopCategoryFilter({
                   key={sub.key}
                   icon={<Icon name={sub.icon} size={16} />}
                   label={t(sub.labelKey)}
-                  open
+                  open={expandedSubKey === sub.key}
                   selected={subCategory === sub.key}
                   onClick={() => clickSub(sub)}
                 >
@@ -198,50 +244,27 @@ function FilterSectionGroup({
   )
 }
 
-export function ShopFilterSection({
-  title,
-  open,
-  onToggle,
-  summary,
-  testId,
-  variant = 'default',
-  divider = false,
-  children
-}: {
-  title: string
-  open: boolean
-  onToggle: () => void
-  summary?: string
-  testId?: string
-  children: ReactNode
-} & (
-  | {
-      /** `default` is the catalogue's own section, with no divider. */
-      variant?: 'default'
-      divider?: never
-    }
-  | {
-      /** The design system's filter-section, the shared FilterSection. */
-      variant: 'filterSection'
-      /** Ends the section with the filter-section's divider (Transparencies/White 20), as shop-filters draws each one. */
-      divider?: boolean
-    }
-)) {
+export function ShopFilterSection(
+  props:
+    | {
+        /** `default` is the catalogue's own section, with no divider. */
+        variant?: 'default'
+        title: string
+        open: boolean
+        onToggle: () => void
+        summary?: string
+        testId?: string
+        children: ReactNode
+      }
+    | ({
+        /** The design system's filter-section, the shared FilterSection (`divider` ends it with its line). */
+        variant: 'filterSection'
+      } & FilterSectionProps)
+) {
   const id = useId()
-  if (variant === 'filterSection') {
-    return (
-      <FilterSection
-        title={title}
-        open={open}
-        onToggle={onToggle}
-        summary={summary}
-        divider={divider}
-        testId={testId}
-      >
-        {children}
-      </FilterSection>
-    )
-  }
+  // FilterSection takes the props as they are, leaving `variant` aside.
+  if (props.variant === 'filterSection') return <FilterSection {...props} />
+  const { title, open, onToggle, summary, testId, children } = props
   return (
     <section className={styles.filter_section}>
       <button

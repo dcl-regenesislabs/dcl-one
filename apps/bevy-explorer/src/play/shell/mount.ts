@@ -19,6 +19,8 @@ import { reloadPage } from '@explorer-core/lib/reloadPage'
 import { dropDestination } from '@explorer-core/lib/startScreenUrl'
 import { shellResponse } from '@explorer-core/lib/shellReply'
 import type { ShellShop, ShellShopWallet } from './shop/purchase'
+import type { ShopPreviewLink } from './shop/purchaseAvatar'
+import { parsePreviewState, SHOP_PREVIEW_STATE, type ShopPreviewState } from '@dcl/one-ui/apps/shop/purchasePreview'
 import type { ShellDonate } from './donate/donation'
 import type { ShellGift } from './gift/gifting'
 import type { ShellTopUp } from './credits/topUp'
@@ -194,12 +196,21 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
     if (!login || login.guest) return null
     return (await balanceRead()).readShellBalance(currentLogin)
   }
+  // The purchase dialog's line to the app for its avatar (shop/purchaseAvatar): its event out, the app's answers in.
+  const previewAnswers = new Set<(state: ShopPreviewState) => void>()
+  const previewLink: ShopPreviewLink = {
+    post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+    listen: (listener) => {
+      previewAnswers.add(listener)
+      return () => previewAnswers.delete(listener)
+    }
+  }
   const shellShop: () => Promise<ShellShop> = loadOnce(() =>
     Promise.all([import('./shop/purchase'), import('./shop/overlay'), shopWallet(), shellCredits()]).then(([purchase, overlay, wallet]) => {
       loadedShop = purchase.createShellShop({
         login: currentLogin,
         wallet,
-        ui: overlay.createShopOverlay(() => frame?.focus()),
+        ui: overlay.createShopOverlay(() => frame?.focus(), previewLink),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
         analytics: commerceAnalytics,
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
@@ -280,6 +291,12 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
                   : request(m.method, m.params)
         )
         f.contentWindow?.postMessage(response, location.origin)
+        break
+      }
+      // the purchase dialog's avatar is drawn, or can't be
+      case SHOP_PREVIEW_STATE: {
+        const answer = parsePreviewState(m)
+        if (answer) previewAnswers.forEach((listener) => listener(answer))
         break
       }
       // the engine's URL sync (engine/boot.js set_url_params), mirrored into the address bar

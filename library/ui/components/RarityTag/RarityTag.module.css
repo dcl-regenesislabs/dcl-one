@@ -20,11 +20,6 @@
     color: var(--rarity-light);
   }
 
-  /* Figma draws the counted semi-transparent Base tag on an opaque fill. */
-  .root[data-appearance='semi-transparent'][data-rarity='base'][data-count] {
-    background: var(--rarity-fill);
-  }
-
   .root[data-viewport='mobile'] {
     gap: var(--dcl-space-4);
     min-height: 24px;

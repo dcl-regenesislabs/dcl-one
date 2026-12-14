@@ -22,7 +22,7 @@ import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } 
 import { landChainId } from "@/data/lib/shop/land-chain";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { isEstateListingAffectedByUpgrade } from "@shop/land/estate";
-import { dateText, epochMs, manaText } from "../../land/format";
+import { dateText, epochMs, ManaName, manaText } from "../../land/format";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "@shop/land/proximity";
 import {
   canBeClaimed,
@@ -72,6 +72,7 @@ import roadIcon from "./landbranch-assets/road.svg";
 import districtIcon from "./landbranch-assets/district.svg";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
+import { nodeMapImage } from "@web-core/thumbnail";
 import "./landbranch.css";
 import "./landpdp.css";
 
@@ -609,6 +610,9 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
   const web3 = useLandActions();
   const { nft, order, rental } = result;
   const asset = { chainId: nft.chainId, contractAddress: nft.contractAddress, tokenId: nft.tokenId, owner: nft.owner };
+  // The LAND as its buy dialog shows it: its name, its map picture (from the node, as its card draws it) and whether it
+  // is a parcel or an Estate.
+  const landDisplay = { name: nft.name ?? "", thumbnail: nodeMapImage(nft.image), category: nft.category ?? undefined };
   const rentalOpen = isRentalOpen(rental);
   const isOwner = isOwnedBy(asset, account, rental);
   // Offers are locked while the Rentals contract holds the LAND (rented, or waiting to be claimed back): the activity's
@@ -664,6 +668,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
               <div className="shop-landtoken__price-value">
                 <ShopManaMark size={18} network="ethereum" />
                 <span className="shop-landtoken__price-mana">{manaText(maxPrice)}</span>
+                <ManaName network="ethereum" />
                 <span className="shop-landtoken__per-day">/day</span>
                 <FiatPrice wei={maxPrice} suffix="/day" />
               </div>
@@ -690,6 +695,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
                 <div className="shop-landtoken__price-value" data-testid="land-price">
                   <ShopManaMark size={18} network={order.network === "MATIC" ? "polygon" : "ethereum"} />
                   <span className="shop-landtoken__price-mana">{manaText(order.price)}</span>
+                  <ManaName network={order.network === "MATIC" ? "polygon" : "ethereum"} />
                   <FiatPrice wei={order.price} />
                 </div>
               </div>
@@ -765,6 +771,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
       {buying && order && priceWei && order.tradeId ? (
         <LandTradeBuy
           name={nft.name}
+          display={landDisplay}
           tradeId={order.tradeId}
           quoted={priceWei as ManaWei}
           land={{ contractAddress: nft.contractAddress.toLowerCase(), tokenId: nft.tokenId }}
@@ -777,6 +784,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
       {buying && order && priceWei && !order.tradeId ? (
         <LegacyOrderBuy
           name={nft.name}
+          display={landDisplay}
           contractAddress={nft.contractAddress}
           tokenId={nft.tokenId}
           order={{ id: order.id, marketplaceAddress: order.marketplaceAddress, price: order.price, chainId: order.chainId }}
@@ -917,10 +925,12 @@ function LinkedProfile({ address }: { address: string }) {
 }
 
 function InlineMana({ wei, network }: { wei: string; network?: string }) {
+  const chain = network === "MATIC" || network === "polygon" ? "polygon" : "ethereum";
   return (
     <span className="shop-landtoken__inline-mana">
-      <ShopManaMark size={14} network={network === "MATIC" || network === "polygon" ? "polygon" : "ethereum"} />
+      <ShopManaMark size={14} network={chain} />
       {manaText(wei)}
+      <ManaName network={chain} />
     </span>
   );
 }
@@ -1044,7 +1054,7 @@ function TransactionHistory({ contractAddress, tokenId }: { contractAddress: str
           {sales.error ? (
             <ActivityFailed what="sales" onRetry={sales.refetch} />
           ) : (
-            <ActivityEmpty icon={<ShopManaMark size={32} network="ethereum" />} title="No sales yet" subtitle="This LAND's sales will show here." action={null} />
+            <ActivityEmpty icon={<ShopManaMark size={32} network="ethereum" tip={false} />} title="No sales yet" subtitle="This LAND's sales will show here." action={null} />
           )}
         </div>
       </div>

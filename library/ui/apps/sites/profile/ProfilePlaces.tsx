@@ -46,6 +46,7 @@ export function PlacesOwnerEmpty({
       iconWash
       icon={<GeneralMapPin size={48} />}
       title={OWNER_EMPTY_TITLE}
+      titleAnnouncedSeparately
       subtitle="My Places shows the spaces you own or manage in Decentraland. You already have a NAME: publish a World on it and it will appear here."
       actions={
         <Button href={manageWorldHref} size="lg" leadingIcon={<GeneralPublic size={20} />}>
@@ -59,6 +60,7 @@ export function PlacesOwnerEmpty({
       iconWash
       icon={<GeneralMapPin size={48} />}
       title={OWNER_EMPTY_TITLE}
+      titleAnnouncedSeparately
       subtitle="My Places shows the spaces you own or manage in Decentraland. The easiest way to start is with a NAME, which unlocks your own World."
       actions={
         <Button href={getNameHref} size="lg" leadingIcon={<GeneralVerifiedOutline size={20} />}>

@@ -4,7 +4,7 @@
 import { useEffect, useId, useState } from "react";
 import { useHref, useLinkClickHandler } from "react-router";
 
-import { Button, ShopBuyGuideDialog, ShopOfferStock, ShopSaleTimer, Tooltip } from "@dcl/one-ui";
+import { Button, CurrencyTips, ShopBuyGuideDialog, ShopOfferStock, ShopSaleTimer, Tooltip } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
 import { pdpText } from "@shop/detail/lib/copy";
 import { chainLabel } from "@shop/model/chain";
@@ -251,10 +251,13 @@ export default function PaymentPanel(props: PaymentPanelProps) {
             <span className="shop-pay__caption">{resale ? pdpText("itemDetail.resalePrice") : t("itemDetail.price")}</span>
             <div className="shop-pay__price" data-testid="item-price">
               {current.method === "mana" ? (
-                // Which MANA, on hover and on focus, as the site's top bar names its balances.
+                // Which MANA, on hover and on focus, as the site's top bar names its balances. That tip is the price's own,
+                // so its mark draws none of its own.
                 <Tooltip label={`MANA on ${chainLabel(chainId)}`} side="right" keepInViewport>
                   <span className="shop-pay__manaprice" tabIndex={0} data-testid="price-network" data-network={network}>
-                    <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+                    <CurrencyTips on={false}>
+                      <OptionPrice row={current} listing={listing} network={network} testId={rows.length > 1 ? "price-current" : undefined} size="lg" />
+                    </CurrencyTips>
                   </span>
                 </Tooltip>
               ) : (

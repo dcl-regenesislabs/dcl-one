@@ -7,6 +7,7 @@ mod commands;
 mod debug_panel;
 mod deep_link;
 mod gpu_memory;
+pub mod logging;
 mod memory;
 #[cfg(test)]
 mod memory_tests;
@@ -466,12 +467,11 @@ impl DecentralandArguments {
 }
 
 impl DecentralandApp {
-    /// Creates an [`App`] with [`LogPlugin`] so that logs
-    /// work from the start
-    pub fn new(log_plugin: LogPlugin) -> Self {
+    /// Creates an [`App`] that logs from the start
+    pub fn new(logging: logging::Logging) -> Self {
         let mut app = App::new();
 
-        app.add_plugins(log_plugin);
+        logging.install(&mut app);
 
         Self(app)
     }
@@ -940,6 +940,7 @@ impl DecentralandApp {
             inputs: &[],
         });
         app.add_plugins(debug_panel::MemoryDebugPanelPlugin);
+        app.add_plugins(logging::LogLevelsDebugPanelPlugin);
 
         run_schedules_in_order(&mut app, InOrderSchedules::Small);
 

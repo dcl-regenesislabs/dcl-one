@@ -47,13 +47,7 @@ pub struct PausedAnimation {
 fn pause_hidden_avatar_animation(
     mut commands: Commands,
     builds: Query<
-        (
-            Entity,
-            &InheritedVisibility,
-            Option<&Visibility>,
-            Ref<AvatarProcessed>,
-            &ChildOf,
-        ),
+        (Entity, &InheritedVisibility, Ref<AvatarProcessed>, &ChildOf),
         (
             With<AvatarProcessed>,
             Or<(Changed<InheritedVisibility>, Added<AvatarProcessed>)>,
@@ -65,19 +59,18 @@ fn pause_hidden_avatar_animation(
     children: Query<&Children>,
     targets: Query<&AnimationTarget>,
 ) {
-    for (build, inherited, visibility, processed, parent) in &builds {
+    for (build, inherited, processed, parent) in &builds {
         let avatar = parent.parent();
         // A build loads hidden and is shown by the same commands that mark it processed, so in
         // the frame it is processed its `InheritedVisibility` may not have been propagated yet.
-        // Work it out from its own `Visibility` (Max Avatars hides the build) and the root's,
-        // which are both current, so a visible avatar's new build is never paused.
-        let visible = match (processed.is_added(), visibility) {
-            (true, Some(Visibility::Hidden)) => false,
-            (true, Some(Visibility::Visible)) => true,
-            (true, Some(Visibility::Inherited)) => {
-                roots.get(avatar).map_or(inherited.get(), |root| root.get())
-            }
-            _ => inherited.get(),
+        // Take the root's `InheritedVisibility` instead, as of the last propagation (a block, the
+        // Max Avatars cap or a scene hide the root, and one decided this frame is not in it yet:
+        // that build stays unpaused until its visibility changes), so a visible avatar's new build
+        // is never paused.
+        let visible = if processed.is_added() {
+            roots.get(avatar).map_or(inherited.get(), |root| root.get())
+        } else {
+            inherited.get()
         };
         let paused = paused.get(avatar).ok();
         match (visible, paused) {
@@ -243,13 +236,6 @@ mod tests {
         app.update();
         assert!(app.world().get::<AnimationTarget>(bone).is_some());
         assert!(app.world().get::<PausedAnimation>(avatar.root).is_none());
-
-        // a new build Max Avatars hides pauses at once
-        app.world_mut().entity_mut(build).despawn();
-        let (build, bone) = spawn_build(&mut app, avatar.root, InheritedVisibility::HIDDEN);
-        app.world_mut().entity_mut(build).insert(Visibility::Hidden);
-        app.update();
-        assert!(app.world().get::<AnimationTarget>(bone).is_none());
     }
 
     #[test]

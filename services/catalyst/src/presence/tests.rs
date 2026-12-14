@@ -1467,6 +1467,7 @@ mod module_sources {
                 ..Default::default()
             }
             .encode_to_vec(),
+            ..Default::default()
         }
     }
 

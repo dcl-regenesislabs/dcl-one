@@ -3018,7 +3018,7 @@ impl AudioEmitter {
 /// How a positioned sound's gain falls with its distance (metres) to the listener.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rolloff {
-    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds, voices and streams.
+    /// `(1 - d / 75)²`, silent from 75 m: scene sounds, emote sounds and streams.
     #[default]
     Quadratic,
     /// An avatar's movement sounds: full volume within 1 m, `1 / d` beyond it to 32 m, then a
@@ -3457,6 +3457,13 @@ pub struct Clips {
 /// treat remote and local emotes differently read this instead of the comms type.
 #[derive(Component, Default, Debug, Clone, Copy)]
 pub struct ForeignAvatar;
+
+/// On a remote player hidden for being farther than the Max Avatars nearest. The avatar crate keeps
+/// it current; the player's visibility reads it as one more reason to hide, and the player's
+/// whole avatar (body, props, nametag, reactions) goes with it. Scene avatars never carry it: the
+/// setting limits the crowd of other players, not a scene's own content.
+#[derive(Component, Default, Debug, Clone, Copy)]
+pub struct BeyondMaxAvatars;
 
 // used for responses to scenes which require strict monotonic timestamps
 // by convention we use T = the protobuf struct containing the timestamp (e.g. PbPointerEventsResult, PbTriggerAreaResult)

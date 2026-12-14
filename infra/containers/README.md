@@ -800,6 +800,23 @@ already delivered or fence statistics publication through SQL on every message.
 
 ### Notification email settings
 
+Set `PUBLIC_URL` to the externally reachable gateway origin before issuing notifications
+or sending mail. Without it, the node uses its bind address. Each API replica serves
+the [bundled PNGs](../../services/catalyst/social/src/notifications/assets/) even when social writes are disabled.
+
+| Images | Default base | Override |
+| --- | --- | --- |
+| Credits, referral and streaming icons | `PUBLIC_URL/notifications/assets` | `NOTIFICATIONS_CDN_URL` |
+| Credits grants and purchase receipts | `PUBLIC_URL/notifications/assets/email` | `SHOP_EMAIL_ASSETS_URL` |
+
+A blank override uses the default. A custom base must serve the corresponding files
+at the same relative paths, including `seasonal-banner.png` and `seasonal-icon.png`
+for seasonal grants. Keep previous bases reachable for already delivered mail.
+By default, notices store relative icon paths. Inbox reads and pending delivery
+resolve those paths and the three known legacy CDN icons against the current
+base without changing stored metadata. Explicit custom icon URLs and navigation
+links stay intact.
+
 - `NOTIFICATIONS_BROADCAST_HORIZON_DAYS` now defaults to 0: producer broadcasts are kept and listed forever, as upstream. Set it to 90 to keep the previous hide-and-prune behaviour.
 - Without `SENDGRID_API_KEY`, a sender, a template or `SENDGRID_API_URL`, notification emails stay pending (expiring after `NOTIFICATION_DELIVERY_MAX_AGE_SECS`) instead of ending skipped. `SENDGRID_EMAIL_FROM` and `SENDGRID_EMAIL_TEMPLATE_ID` are accepted as fallbacks.
 - confirm-email runs Turnstile only while `TURNSTILE_SECRET_KEY` is set and the `dapps-turnstile-verification` flag is on (`FF_URL` or a local flag override); the node warns at start when the secret is set and the flag is off.

@@ -23,6 +23,9 @@ import {
   OFFCHAIN_META_TX_ABI,
 } from "@shop/checkout/chain/abi";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
+import { CurrencyTips } from "@dcl/one-ui";
+import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
+import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { HostShopFlags } from "@dcl/one-ui/apps/shop/flags";
@@ -342,21 +345,25 @@ export function buyWorld(scenario: BuyScenario) {
   };
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
+  // The currency marks' hover names, as the Sites root mounts them for every page.
+  const chains = shopChainEnvironment();
   const tree: ReactNode = (
     <QueryClientProvider client={queries}>
-      <MemoryRouter initialEntries={[scenario.entry]}>
-        <ShopProviders host={host} services={services as never}>
-          <ShopChromeHost topbar={<ShopTopBar />}>
-            <Routes>
-              <Route path="/shop/item/:contractAddress/:itemId" element={<ItemDetailRoute />} />
-              <Route path="/shop/token/:contractAddress/:tokenId" element={<ItemDetailRoute />} />
-              {/* Where Buy goes for a line the page does not buy over itself: the cart's checkout. */}
-              <Route path="/shop/cart" element={<CartPage />} />
-              <Route path="*" element={<Elsewhere />} />
-            </Routes>
-          </ShopChromeHost>
-        </ShopProviders>
-      </MemoryRouter>
+      <CurrencyTips chains={{ ethereum: selectEthereumChain(chains), polygon: selectSettlementChain(chains) }}>
+        <MemoryRouter initialEntries={[scenario.entry]}>
+          <ShopProviders host={host} services={services as never}>
+            <ShopChromeHost topbar={<ShopTopBar />}>
+              <Routes>
+                <Route path="/shop/item/:contractAddress/:itemId" element={<ItemDetailRoute />} />
+                <Route path="/shop/token/:contractAddress/:tokenId" element={<ItemDetailRoute />} />
+                {/* Where Buy goes for a line the page does not buy over itself: the cart's checkout. */}
+                <Route path="/shop/cart" element={<CartPage />} />
+                <Route path="*" element={<Elsewhere />} />
+              </Routes>
+            </ShopChromeHost>
+          </ShopProviders>
+        </MemoryRouter>
+      </CurrencyTips>
     </QueryClientProvider>
   );
 

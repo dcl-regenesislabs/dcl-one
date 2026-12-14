@@ -461,6 +461,8 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             "EVENTS_MIRROR_ADOPT adopts the mirrored events once the mirror is off: unset EVENTS_MIRROR_UPSTREAM first"
         );
     }
+    let configured_public_base =
+        explore::Settings::configured_public_base_for(config.node.public_url.as_deref());
     if config
         .node
         .public_url
@@ -469,7 +471,11 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     {
         tracing::warn!(
             own_url = %config.node.own_url(),
-            "PUBLIC_URL is unset: place report upload URLs and asset links use the bind address"
+            "PUBLIC_URL is unset. Place report uploads and default links for profiles, maps, LAND, notification icons and Credits email images use the bind address, which remote clients may not reach"
+        );
+    } else if configured_public_base.is_none() {
+        tracing::warn!(
+            "PUBLIC_URL is invalid. Events avatar redirects will use the request host without a path prefix"
         );
     }
     // An `Err` is the mirror refusal `serve_preflight` already returned, as with `worlds_names_reader`.
@@ -484,9 +490,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         asset_rewrite_base: explore::Settings::asset_rewrite_base_for(
             config.node.public_url.as_deref(),
         ),
-        configured_public_base: explore::Settings::configured_public_base_for(
-            config.node.public_url.as_deref(),
-        ),
+        configured_public_base,
         events_admin_token: config.explore.catalyrst_events_admin_token.clone(),
         events_slack_webhook: config.explore.events_slack_webhook.clone(),
         events_upcoming_summaries_enabled: config.explore.events_upcoming_summaries_enabled,
@@ -1407,7 +1411,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             names: Some(market.clone()),
             links: shop::credits::receipts::Links::new(
                 &config.shop.shop_base_url,
-                Some(&config.shop.shop_email_assets_url),
+                &config.shop_email_assets_url(),
                 &config.social.account_base_url,
             ),
         },

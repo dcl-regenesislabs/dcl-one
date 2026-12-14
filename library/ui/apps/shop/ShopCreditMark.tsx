@@ -2,11 +2,16 @@
 // The credit mark (the octagon and C), filled with the brand ramp; `useId` keeps each gradient unique.
 
 import { useId } from 'react'
+import { useCurrencyTip } from '../../components/CurrencyTip/CurrencyTip'
 
+/** The Credits mark. Under CurrencyTips it says "Credits" on hover. */
 export function ShopCreditMark({ size = 16, className }: { size?: number; className?: string }) {
   const id = `shop-credit-mark-${useId()}`
+  const { ref, tip } = useCurrencyTip('credits')
   return (
+    <>
     <svg
+      ref={ref}
       className={className}
       viewBox="0 0 16.9985 16.9985"
       width={size}
@@ -39,5 +44,7 @@ export function ShopCreditMark({ size = 16, className }: { size?: number; classN
         fill="var(--dcl-neutrals-white, #fff)"
       />
     </svg>
+    {tip}
+    </>
   )
 }

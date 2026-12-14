@@ -118,7 +118,7 @@ export function ShopEthereumChecks({ subject, funds, onContinue, onBuyMana, onBu
         </p>
         <ul className={dialog.box}>
           <CheckRow
-            icon={<ShopManaMark network="ethereum" size={24} />}
+            icon={<ShopManaMark network="ethereum" size={24} tip={false} />}
             label="MANA on Ethereum"
             check={checks?.mana ?? null}
             buy={onBuyMana ? { label: 'Buy MANA', onClick: onBuyMana } : undefined}

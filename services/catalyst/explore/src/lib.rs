@@ -144,7 +144,7 @@ pub struct Settings {
     /// The deployment's public base used for node-local asset paths in API records.
     /// When unset, records retain their upstream asset URLs.
     pub asset_rewrite_base: Option<String>,
-    /// The configured public base for local posters. An unset value stays relative.
+    /// The validated public base for local posters and Events avatars. Without it links stay relative.
     pub configured_public_base: Option<String>,
     /// Bearer for the events moderation routes; unset refuses them.
     pub events_admin_token: Option<String>,

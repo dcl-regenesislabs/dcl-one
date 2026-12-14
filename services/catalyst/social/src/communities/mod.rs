@@ -104,7 +104,7 @@ pub struct Settings {
     /// create/rename, compared through `validate::fold_name_for_comparison`
     /// (stored here already folded).
     pub restricted_names: Vec<String>,
-    /// `COMMUNITIES_CDN_URL` (the old `CDN_URL`), default `PUBLIC_URL`: the
+    /// `COMMUNITIES_CDN_URL` defaults to `<PUBLIC_URL>/social-api`, the
     /// base of `thumbnailUrl`; this node serves the thumbnail at
     /// `/social/communities/{id}/raw-thumbnail.png` under it. Emitted URLs
     /// carry `?v=<hash>`, so a caching CDN must key on `v` only and strip

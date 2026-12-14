@@ -32,8 +32,8 @@ use anyhow::Context;
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use sqlx::{PgConnection, PgPool};
 
-pub use crate::chain_index::runtime::Budget;
-pub(super) use crate::chain_index::runtime::ScanRange;
+pub use crate::chain_index::runtime::scan::Budget;
+pub(super) use crate::chain_index::runtime::scan::ScanRange;
 
 use super::casts;
 use crate::chain_index::rpc::{BlockHeader, RpcLog};
@@ -1549,7 +1549,7 @@ pub async fn ready_cursor(
 pub use crate::chain_index::logs::{
     LogGroup, LogSource, Read, RpcSource, Window, log_position, requests_for,
 };
-pub(super) use crate::chain_index::runtime::walker::{VerifiedWindow, read_window, window_times};
+use crate::chain_index::runtime::walker::{VerifiedWindow, read_window};
 
 /// The newest block whose time is surely at or before `t`, from an exact
 /// anchor at or after it: `anchor.number - (anchor.timestamp - t) /

@@ -402,8 +402,9 @@ Request counts alone cannot establish which reads were interchangeable.
 
 ### What could move into the shared runtime
 
-A shared window reader can serve a domain with its own persistence
-model. Shop still supplies the supervisor, pass lifecycle, `ChainIndex`
+Shop uses one window reader for solo and grouped passes. Before another
+domain adopts it, replay that domain’s history through both readers and
+compare checkpoints, persisted rows and consumer answers. Shop supplies the supervisor, pass lifecycle, `ChainIndex`
 and event adapters. LAND shares range and budget rules and runs its own
 job. A supervisor extraction would need to separate timing and task
 coordination from Shop's lease names, gates and cursor transactions.

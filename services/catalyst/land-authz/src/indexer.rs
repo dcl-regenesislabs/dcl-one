@@ -33,7 +33,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::chain_index::runtime::{Budget, ScanRange};
+use crate::chain_index::runtime::scan::{Budget, ScanRange};
 use anyhow::{Context, bail};
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDateTime, Utc};
 use serde_json::{Value, json};

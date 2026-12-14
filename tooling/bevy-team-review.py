@@ -7,15 +7,15 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+from random import Random
 import re
-import secrets
 import subprocess
 import time
 
 REPOSITORY = "decentraland/dcl-one"
 REVIEWERS = ("alejandro-jimenez-dcl", "mikhail-dcl", "dalkia")
 STATUS_CONTEXT = "Bevy Rust team review"
-TEAM_REVIEW_OR_LATER = {"47fc9ee4", "98236657", "981ded6b"}
+TEAM_REVIEW_OR_LATER = {"Ready for Team Review", "Ready for Final Signoff", "Ready to Merge"}
 ASSIGNMENT = re.compile(r"<!-- bevy-team-review: ([a-zA-Z0-9-]+) -->")
 APPROVAL_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 PROJECT_QUERY = """
@@ -27,7 +27,7 @@ query($endCursor: String) {
         nodes {
           isArchived
           fieldValueByName(name: "Status") {
-            ... on ProjectV2ItemFieldSingleSelectValue { optionId }
+            ... on ProjectV2ItemFieldSingleSelectValue { name }
           }
           content {
             ... on PullRequest { number repository { nameWithOwner } }
@@ -44,14 +44,14 @@ query($endCursor: String, $context: String!) {
     pullRequests(states: OPEN, baseRefName: "main", first: 100, after: $endCursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number headRefOid isDraft changedFiles
+        id number headRefOid isDraft changedFiles
         author { login }
         commits(last: 1) {
           nodes {
             commit {
               oid
               status {
-                context(name: $context) { state description creator { login } }
+                context(name: $context) { state description creator { __typename login } }
               }
             }
           }
@@ -98,7 +98,7 @@ def project_statuses():
         for item in project["items"]["nodes"]:
             pr = item["content"] or {}
             if not item["isArchived"] and pr.get("repository", {}).get("nameWithOwner") == REPOSITORY:
-                statuses[pr["number"]] = (item["fieldValueByName"] or {}).get("optionId")
+                statuses[pr["number"]] = (item["fieldValueByName"] or {}).get("name")
     return statuses
 
 
@@ -132,7 +132,12 @@ def assigned_reviewer(comments, app_slug):
         if (comment.get("performed_via_github_app") or {}).get("slug") != app_slug:
             continue
         if match := ASSIGNMENT.search(comment["body"]):
-            reviewers.add(match[1])
+            if not comment.get("created_at") or comment["created_at"] != comment.get("updated_at"):
+                raise ValueError("The App's reviewer selection was edited.")
+            login = match[1].lower()
+            if login not in REVIEWERS:
+                raise ValueError(f"Recorded reviewer {login} is outside the rotation.")
+            reviewers.add(login)
     if len(reviewers) > 1:
         raise ValueError("The App recorded conflicting reviewer selections.")
     return next(iter(reviewers), None)
@@ -167,13 +172,15 @@ def evaluate(pr, project, paths, app_slug, dry_run):
 
     reviewer = assigned_reviewer(pages(f"issues/{number}/comments"), app_slug)
     author = ((pr["author"] or {}).get("login") or "").lower()
-    if reviewer is not None and reviewer.lower() == author:
-        raise ValueError("The recorded reviewer is the pull request author.")
+    eligible = [name for name in REVIEWERS if name != author]
+    # Seed the draw with the immutable PR ID so an edited or deleted comment cannot change it.
+    selected = Random(pr["id"]).choice(eligible)
+    if reviewer is not None and reviewer != selected:
+        raise ValueError("The recorded reviewer does not match the pull request's selection.")
     if reviewer is None:
         if project[number] not in TEAM_REVIEW_OR_LATER:
             return Status("pending", "Waiting for Ready for Team Review")
-        eligible = [name for name in REVIEWERS if name != author]
-        reviewer = secrets.choice(eligible)
+        reviewer = selected
         if not dry_run:
             body = (f"<!-- bevy-team-review: {reviewer} -->\n"
                     f"The Bevy Rust team review for this pull request is assigned to `{reviewer}`.")
@@ -195,7 +202,10 @@ def current_status(pr, app_slug):
     if not commits or commits[0]["commit"]["oid"] != pr["headRefOid"]:
         return None
     context = (commits[0]["commit"]["status"] or {}).get("context")
-    if context and (context["creator"] or {}).get("login") == f"{app_slug}[bot]":
+    if not context:
+        return None
+    creator = context["creator"] or {}
+    if creator.get("__typename") == "Bot" and creator["login"].removesuffix("[bot]") == app_slug:
         return Status(context["state"].lower(), context["description"])
     return None
 

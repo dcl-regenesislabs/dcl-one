@@ -8,6 +8,7 @@ in these pages are relative to `source/`, the engine workspace.
 - [The scene container](scene-container.md): how a scene runs as a wasm guest on native and web, what it can call, and how to debug one.
 - [Contributing](contributing.md): scope, diffs, tests, PR descriptions, dependencies (never `cargo update`), review.
 - [Reviewing engine changes](review.md): the review bar for engine code, rule by rule, with severities.
+- [Bevy Rust team review](team-review.md) covers the reviewer rotation and its merge check.
 - [Scheduling](scheduling.md): the frame, the scene loop, PostUpdate, and where a new system goes.
 - [Code style](code-style.md): lean into the ECS; state, cleanup, async, errors, logging.
 - [Platforms](platforms.md): what differs between native, web and headless, and what bites.

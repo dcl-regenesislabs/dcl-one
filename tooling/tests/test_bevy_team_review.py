@@ -16,12 +16,13 @@ class TeamReviewTests(unittest.TestCase):
     def setUp(self):
         self.pr = {
             "number": 42,
+            "id": "PR_test_review",
             "headRefOid": "current",
             "changedFiles": 1,
             "isDraft": False,
             "author": {"login": "mikhail-dcl"},
         }
-        self.project = {42: "47fc9ee4"}
+        self.project = {42: "Ready for Team Review"}
         self.app = "bevy-review"
         self.files = [{"filename": "rendering/bevy-explorer/source/crates/example/src/lib.rs"}]
         self.comments = []
@@ -34,10 +35,12 @@ class TeamReviewTests(unittest.TestCase):
             "pulls/42/reviews": self.reviews,
         }
 
-    def record(self, login, app=None):
+    def record(self, login, app=None, edited=False):
         self.comments.append({
             "body": f"<!-- bevy-team-review: {login} -->",
             "performed_via_github_app": {"slug": app or self.app},
+            "created_at": "2026-12-14T00:00:00Z",
+            "updated_at": "2026-12-14T00:01:00Z" if edited else "2026-12-14T00:00:00Z",
         })
 
     def decision(self, login, state="APPROVED", sha="current"):
@@ -54,22 +57,29 @@ class TeamReviewTests(unittest.TestCase):
 
     def test_selects_from_pool_once_excluding_author(self):
         self.record("mikhail-dcl", app="untrusted-app")
-        with patch.object(review.secrets, "choice", return_value="dalkia") as choose:
-            status, writes = self.evaluate()
-        choose.assert_called_once_with(["alejandro-jimenez-dcl", "dalkia"])
+        status, writes = self.evaluate()
         self.assertEqual(status.state, "pending")
         self.assertEqual(writes[0][0], "issues/42/comments")
-        self.assertIn("<!-- bevy-team-review: dalkia -->", writes[0][2])
-        self.assertEqual(writes[1], ("pulls/42/requested_reviewers", "-f", "reviewers[]=dalkia"))
+        chosen = review.ASSIGNMENT.search(writes[0][2])[1]
+        self.assertIn(chosen, {"alejandro-jimenez-dcl", "dalkia"})
+        self.assertEqual(writes[1], ("pulls/42/requested_reviewers", "-f", f"reviewers[]={chosen}"))
+        self.assertEqual(self.evaluate(), (status, writes))
 
-        self.record("dalkia")
-        self.requested.append({"login": "dalkia"})
-        self.project[42] = "98236657"
-        with patch.object(review.secrets, "choice") as choose:
-            status, writes = self.evaluate()
-        choose.assert_not_called()
-        self.assertIn("dalkia", status.description)
+        self.record(chosen)
+        self.requested.append({"login": chosen.upper()})
+        self.project[42] = "Ready for Final Signoff"
+        status, writes = self.evaluate()
+        self.assertIn(chosen, status.description)
         self.assertEqual(writes, [])
+
+    def test_edited_or_mismatched_app_assignment_blocks_approval(self):
+        for name, edited in (("dalkia", True), ("unrelated-developer", False), ("alejandro-jimenez-dcl", False)):
+            with self.subTest(name=name, edited=edited):
+                self.comments.clear()
+                self.record(name, edited=edited)
+                self.decision(name)
+                with self.assertRaises(ValueError):
+                    self.evaluate()
 
     def test_requires_selected_person_on_current_revision(self):
         self.record("dalkia")
@@ -77,16 +87,18 @@ class TeamReviewTests(unittest.TestCase):
         self.decision("alejandro-jimenez-dcl")
         self.decision("dalkia", sha="previous")
         self.assertEqual(self.evaluate()[0].state, "pending")
-        self.decision("dalkia")
+        self.decision("Dalkia")
         self.decision("dalkia", state="COMMENTED")
         self.assertEqual(self.evaluate(), (review.Status("success", "Approved by dalkia"), []))
+        self.decision("dalkia", state="CHANGES_REQUESTED")
+        self.assertEqual(self.evaluate()[0].state, "pending")
         self.decision("dalkia", state="DISMISSED")
         status, writes = self.evaluate()
         self.assertEqual(status.state, "pending")
         self.assertEqual(writes, [("pulls/42/requested_reviewers", "-f", "reviewers[]=dalkia")])
 
     def test_waits_until_project_stage_and_retains_existing_assignment(self):
-        self.project[42] = "f75ad846"
+        self.project[42] = "Work In Progress"
         self.assertEqual(self.evaluate(), (review.Status("pending", "Waiting for Ready for Team Review"), []))
         self.record("dalkia")
         self.decision("dalkia")
@@ -95,7 +107,7 @@ class TeamReviewTests(unittest.TestCase):
     def test_outside_project_or_paths_passes_without_assigning(self):
         self.project.clear()
         self.assertEqual(self.evaluate(), (review.OUTSIDE, []))
-        self.project[42] = "47fc9ee4"
+        self.project[42] = "Ready for Team Review"
         self.files[:] = [{"filename": "rendering/bevy-explorer/source/Cargo.toml.bak"}]
         self.assertEqual(self.evaluate(), (review.OUTSIDE, []))
         self.files[0]["previous_filename"] = "rendering/bevy-explorer/source/Cargo.toml"
@@ -110,6 +122,45 @@ class TeamReviewTests(unittest.TestCase):
     def test_shared_commit_stays_blocked_if_either_pr_needs_approval(self):
         status = review.combined_status([review.OUTSIDE, review.Status("pending", "Waiting")])
         self.assertEqual(status.state, "pending")
+
+    def test_reconcile_deduplicates_status_from_graphql_bot(self):
+        self.project.clear()
+        creator = {"__typename": "Bot", "login": self.app}
+        self.pr["commits"] = {"nodes": [{"commit": {
+            "oid": self.pr["headRefOid"],
+            "status": {"context": {
+                "state": "SUCCESS", "description": review.OUTSIDE.description, "creator": creator,
+            }},
+        }}]}
+        with (
+            patch.object(review, "open_pulls", return_value=[self.pr]),
+            patch.object(review, "project_statuses", return_value=self.project),
+            patch.object(review, "post") as writes,
+        ):
+            review.reconcile(self.app, dry_run=False)
+            writes.assert_not_called()
+            creator["__typename"] = "User"
+            review.reconcile(self.app, dry_run=False)
+        self.assertEqual(writes.call_count, 1)
+
+    def test_truncated_file_list_does_not_clear_required_review(self):
+        self.pr["changedFiles"] = 3001
+        self.files[:] = [{"filename": "outside-the-rust-area"}]
+        self.assertEqual(self.evaluate()[0].state, "error")
+
+    def test_project_parser_keeps_only_active_items_in_this_repository(self):
+        def item(number, repo, archived=False):
+            return {
+                "isArchived": archived,
+                "fieldValueByName": {"name": "Ready for Team Review"},
+                "content": {"number": number, "repository": {"nameWithOwner": repo}},
+            }
+
+        items = [item(42, review.REPOSITORY), item(43, review.REPOSITORY, archived=True),
+                 item(44, "decentraland/other")]
+        response = {"data": {"organization": {"projectV2": {"items": {"nodes": items}}}}}
+        with patch.object(review, "api", return_value=[response]):
+            self.assertEqual(review.project_statuses(), self.project)
 
 
 if __name__ == "__main__":

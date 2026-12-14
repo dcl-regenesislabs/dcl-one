@@ -218,6 +218,69 @@ describe('WearablePreview', () => {
     expect(onRendererFailed).not.toHaveBeenCalled()
   })
 
+  it('reports a Bevy renderer that failed to start once for a fatal error before the first load, also after it started', () => {
+    vi.useFakeTimers()
+    const onError = vi.fn()
+    const onRendererFailed = vi.fn()
+    render(<WearablePreview id="preview" renderer="bevy" onError={onError} onRendererFailed={onRendererFailed} />)
+
+    fromFrame(PreviewMessageType.READY)
+    fromFrame('module_loaded')
+    fromFrame('started')
+    fromFrame(PreviewMessageType.ERROR, { message: 'panicked at bevy_render: device lost', fatal: true })
+    fromFrame(PreviewMessageType.ERROR, { message: 'panicked at bevy_render: device lost', fatal: true })
+    act(() => vi.advanceTimersByTime(DOWNLOAD_TIMEOUT_MS + START_TIMEOUT_MS))
+
+    expect(onRendererFailed).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledWith(new Error('panicked at bevy_render: device lost'))
+  })
+
+  it('reports the failed start before the error itself, so a host can tell the error is the renderer’s', () => {
+    const calls: string[] = []
+    render(
+      <WearablePreview
+        id="preview"
+        renderer="bevy"
+        onError={() => calls.push('error')}
+        onRendererFailed={() => calls.push('renderer failed')}
+      />
+    )
+
+    fromFrame('started')
+    fromFrame(PreviewMessageType.ERROR, { message: 'panicked', fatal: true })
+
+    expect(calls).toEqual(['renderer failed', 'error'])
+  })
+
+  it('keeps the after-a-draw handling for a fatal error after the first load: the mount fails, the renderer stays', () => {
+    const onError = vi.fn()
+    const onRendererFailed = vi.fn()
+    render(<WearablePreview id="preview" renderer="bevy" onError={onError} onRendererFailed={onRendererFailed} />)
+
+    fromFrame('started')
+    fromFrame(PreviewMessageType.LOAD, { renderer: 'bevy' })
+    fromFrame(PreviewMessageType.ERROR, { message: 'panicked', fatal: true })
+
+    expect(onError).toHaveBeenCalledWith(new Error('panicked'))
+    expect(onRendererFailed).not.toHaveBeenCalled()
+  })
+
+  it('reads `fatal` only when it is true, and only from the Bevy page', () => {
+    const onRendererFailed = vi.fn()
+    const { unmount } = render(<WearablePreview id="preview" renderer="bevy" onRendererFailed={onRendererFailed} />)
+    fromFrame('started')
+    fromFrame(PreviewMessageType.ERROR, { message: 'the model could not be read', fatal: false })
+    fromFrame(PreviewMessageType.ERROR, { message: 'the model could not be read', fatal: 'true' })
+    expect(onRendererFailed).not.toHaveBeenCalled()
+    unmount()
+
+    // Unity's first error already fails its start; one after its first load does not, fatal or not.
+    render(<WearablePreview id="preview" renderer="unity" onRendererFailed={onRendererFailed} />)
+    fromFrame(PreviewMessageType.LOAD, {}, frame().contentWindow, UNITY_ORIGIN)
+    fromFrame(PreviewMessageType.ERROR, { message: 'boom', fatal: true }, frame().contentWindow, UNITY_ORIGIN)
+    expect(onRendererFailed).not.toHaveBeenCalled()
+  })
+
   it('reports a Bevy renderer that has not started 45 seconds of visible time after its module came in, once', () => {
     vi.useFakeTimers()
     const onRendererFailed = vi.fn()

@@ -99,14 +99,20 @@ export function WearablePreview({
   const ready = useRef(false)
   // What the iframe already has. The mount URL carries everything but a blob and `blobs`.
   const delivered = useRef(options.blob || 'blobs' in options ? null : serialized)
-  // Whether the renderer has come up (Bevy: `started` or its first `load`; Unity: its first `load` or `error`), and
-  // whether its start was reported as failed. An `error` before that is a start failure; after, an error of this mount.
-  const start = useRef({ answered: false, failed: false })
+  // Whether the renderer has come up (Bevy: `started` or its first `load`; Unity: its first `load` or `error`), whether
+  // it has drawn (its first `load`), and whether its start was reported as failed. An `error` before it came up is a
+  // start failure; after, an error of this mount, except a Bevy one marked `fatal` before the first `load`.
+  const start = useRef({ answered: false, loaded: false, failed: false })
+  const failRenderer = useRef(() => undefined as void)
+  failRenderer.current = () => {
+    if (start.current.failed) return
+    start.current.failed = true
+    stopClock.current()
+    callbacks.current.onRendererFailed?.()
+  }
   const failStart = useRef(() => undefined as void)
   failStart.current = () => {
-    if (start.current.answered || start.current.failed) return
-    start.current.failed = true
-    callbacks.current.onRendererFailed?.()
+    if (!start.current.answered) failRenderer.current()
   }
 
   const push = useRef(() => undefined as void)
@@ -123,7 +129,10 @@ export function WearablePreview({
     const onMessage = (event: MessageEvent) => {
       // Another preview on the page posts the same messages: only this iframe's count.
       if (event.source !== frame.current?.contentWindow || event.origin !== origin) return
-      const { type, payload } = (event.data ?? {}) as { type?: string; payload?: { renderer?: string; message?: string } }
+      const { type, payload } = (event.data ?? {}) as {
+        type?: string
+        payload?: { renderer?: string; message?: string; fatal?: unknown }
+      }
       if (type === PreviewMessageType.READY) {
         ready.current = true
         push.current()
@@ -136,11 +145,15 @@ export function WearablePreview({
       } else if (type === PreviewMessageType.LOAD) {
         // A preview that drew has come up, whether or not its page says `started`.
         start.current.answered = true
+        start.current.loaded = true
         stopClock.current()
         callbacks.current.onLoad?.(payload?.renderer)
       } else if (type === PreviewMessageType.ERROR) {
-        // Before the renderer came up, it could not start; after, the error is about this mount's content.
-        failStart.current()
+        // Before the renderer came up, it could not start; after, the error is about this mount's content. The Bevy
+        // page marks the errors of its fatal path (a panic, a script error) `fatal`: one before the first `load` is a
+        // failed start even after `started`, since the renderer is gone; after a `load` it fails this mount only.
+        if (renderer === 'bevy' && payload?.fatal === true && !start.current.loaded) failRenderer.current()
+        else failStart.current()
         if (renderer === 'unity') start.current.answered = true
         callbacks.current.onError?.(new Error(payload?.message))
       }

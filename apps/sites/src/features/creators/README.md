@@ -136,8 +136,10 @@ suite drives these pages with every service faked; see its README.
   draft processor fails each file as unable to run the preview here (`preview_unavailable`). The link is measured, only
   then, by timing the second half of an incompressible 512KiB download. An `error` from a Bevy frame after it came up,
   before or after its first `load` (a model that fails, a profile lookup that fails), is not a failed start: that
-  preview shows its load-failed state and the page stays on Bevy. The same holds for a Unity frame's `error` after its
-  first `load`. In the draft processor, a Bevy `error` that names the draft's own model fails that file at once as an
+  preview shows its load-failed state and the page stays on Bevy, unless the page marks it `fatal: true` (a panic in
+  the engine or a script error nothing caught: the renderer is gone): such an error before the frame's first `load` is
+  a failed start even after `started`; after a `load` it fails only that preview. The same holds for a Unity frame's
+  `error` after its first `load`. In the draft processor, a Bevy `error` that names the draft's own model fails that file at once as an
   invalid model, and the batch goes on; one naming an earlier draft is ignored; any other (a failed profile lookup)
   mounts a fresh frame and runs the draft again, once, before the file fails as timed out. Each pick is reported as
   `bd_preview_renderer_picked`.

@@ -54,6 +54,22 @@
   border-left: 1px dashed var(--palette-whiteTransparent-backdrop);
 }
 
+/* The format guidance and the current image's size under the frame, in Silver body/xs. */
+.ThumbnailPreview .ThumbnailPreviewCaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 8px;
+  color: var(--palette-neutral-gray3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ThumbnailPreview .ThumbnailPreviewDimensions {
+  font-variant-numeric: tabular-nums;
+}
+
 .ThumbnailPreview .Message span {
   text-wrap: wrap;
 }

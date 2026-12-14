@@ -259,6 +259,7 @@ export default withSdk<Props>(({ sdk }) => {
           className={cx('SpawnAreaContainer', { selected: isSelected })}
           key={`spawn-area-${index}${isSelected ? '-selected' : ''}`}
           label={input.name}
+          keepCase
           initialOpen={isSelected}
           rightContent={
             <div

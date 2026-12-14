@@ -7,6 +7,7 @@ import {
   MdOutlineDriveFileRenameOutline as RenameIcon,
   MdContentCopy as DuplicateIcon,
 } from 'react-icons/md';
+import { EditorHide, EditorShow } from '@dcl/one-ui';
 import { cx } from '../../lib/utils/cx';
 import type { Entity } from '@dcl/ecs';
 
@@ -29,7 +30,7 @@ import { ContextMenu as Menu } from '../ContexMenu';
 import { useContextMenu as useContextMenuAction } from '../../hooks/sdk/useContextMenu';
 import { Edit } from '../Tree/Edit';
 import { InfoTooltip } from '../ui';
-import { HiddenIcon, VisibleIcon } from '../Icons/Design';
+import { EYE_GLYPH_VIEWBOX } from '../Icons/Design';
 
 import './PlayerTree.css';
 
@@ -427,12 +428,15 @@ function VisibilityIcon({
   isHidden: boolean;
   onClick: (e: React.MouseEvent) => void;
 }) {
-  const Icon = isHidden ? HiddenIcon : VisibleIcon;
+  // The library names each eye by the action it offers: show on a hidden entity, hide on a visible one.
+  const Icon = isHidden ? EditorShow : EditorHide;
   const className = isHidden ? 'invisible-icon' : 'visible-icon';
   return (
     <Icon
       className={className}
       size={12}
+      viewBox={EYE_GLYPH_VIEWBOX}
+      aria-hidden
       onClick={onClick}
     />
   );

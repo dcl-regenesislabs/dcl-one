@@ -509,6 +509,7 @@ export default withSdk<Props>(({ sdk, entity: entityId, initialOpen = true }) =>
             <Container
               key={index}
               label={getScriptName(script.path)}
+              keepCase
               initialOpen
               border
               gap

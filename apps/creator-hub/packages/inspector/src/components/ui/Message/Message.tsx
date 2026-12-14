@@ -1,9 +1,9 @@
 import React, { useCallback } from 'react';
 import { VscQuestion as QuestionIcon } from 'react-icons/vsc';
 import { AiOutlineInfoCircle as InfoIcon } from 'react-icons/ai';
+import { GeneralWarning } from '@dcl/one-ui';
 import { cx } from '../../../lib/utils/cx';
 import WarningErrorIcon from '../../Icons/Feedback';
-import { AlertIcon } from '../../Icons/Design';
 
 import { type Props, MessageType } from './types';
 
@@ -31,9 +31,10 @@ const Message: React.FC<Props> = ({
         );
       case MessageType.WARNING:
         return (
-          <AlertIcon
+          <GeneralWarning
             className="Icon"
             size={14}
+            aria-hidden
           />
         );
       case MessageType.QUESTION:

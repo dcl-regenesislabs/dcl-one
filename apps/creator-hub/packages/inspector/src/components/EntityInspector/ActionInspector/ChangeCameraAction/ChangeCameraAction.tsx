@@ -73,7 +73,10 @@ const ChangeCameraAction: React.FC<Props & { sdk: any }> = ({ value, onUpdate, s
     <div className="ChangeCameraActionContainer">
       {hasVirtualCamera && !value.virtualCameraEntity && (
         <div className="row">
-          <Label text={`Will use this entity's camera (${entityName})`} />
+          <Label
+            text={`Will use this entity's camera (${entityName})`}
+            keepCase
+          />
         </div>
       )}
       <div className="row">

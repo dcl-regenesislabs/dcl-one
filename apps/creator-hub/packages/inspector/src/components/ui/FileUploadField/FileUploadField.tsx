@@ -28,7 +28,6 @@ const FileUploadField: React.FC<Props> = ({
 }) => {
   const normalizedValue = Array.isArray(value) ? value[0] : value;
   const normalizedError = typeof error === 'boolean' ? (error ? 'Invalid' : undefined) : error;
-  const normalizedLabel = typeof label === 'string' ? label : undefined;
 
   return (
     <ImportAsset
@@ -38,7 +37,7 @@ const FileUploadField: React.FC<Props> = ({
       value={normalizedValue}
       showFileExplorer={isEnabledFileExplorer}
       error={normalizedError}
-      label={normalizedLabel}
+      label={label}
       onDrop={onDrop}
       onChange={onChange}
       isValidFile={isValidFile}

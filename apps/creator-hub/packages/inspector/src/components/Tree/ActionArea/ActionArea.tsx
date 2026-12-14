@@ -1,12 +1,13 @@
 import React, { useCallback } from 'react';
 import type { Entity } from '@dcl/ecs';
+import { EditorHide, EditorShow } from '@dcl/one-ui';
 
 import type { WithSdkProps } from '../../../hoc/withSdk';
 import { withSdk } from '../../../hoc/withSdk';
 import { useHasComponent } from '../../../hooks/sdk/useHasComponent';
 import { CAMERA, PLAYER, ROOT } from '../../../lib/sdk/tree';
 import { InfoTooltip } from '../../ui';
-import { HiddenIcon, LockedIcon, UnlockIcon, VisibleIcon } from '../../Icons/Design';
+import { EYE_GLYPH_VIEWBOX, LockedIcon, UnlockIcon } from '../../Icons/Design';
 
 import './ActionArea.css';
 import { Event, analytics } from '../../../lib/logic/analytics';
@@ -100,15 +101,20 @@ const ActionArea: React.FC<WithSdkProps & Props> = ({ sdk, ...props }) => {
         aria-label={isEntityHidden ? 'Show item' : 'Hide item'}
         onClick={handleToggleHideComponent}
       >
+        {/* Each eye is named by the action it offers. */}
         {isEntityHidden ? (
-          <HiddenIcon
+          <EditorShow
             className="invisible-icon"
             size={12}
+            viewBox={EYE_GLYPH_VIEWBOX}
+            aria-hidden
           />
         ) : (
-          <VisibleIcon
+          <EditorHide
             className="visible-icon"
             size={12}
+            viewBox={EYE_GLYPH_VIEWBOX}
+            aria-hidden
           />
         )}
       </div>

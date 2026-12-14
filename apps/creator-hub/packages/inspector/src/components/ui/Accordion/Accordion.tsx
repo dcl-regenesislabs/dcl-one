@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { cx } from '../../../lib/utils/cx';
 import { toTitleCase } from '../../../lib/utils/title-case';
 import { CheckboxField } from '../CheckboxField';
-import { ArrowDownIcon } from '../Dropdown/ArrowDownIcon';
+import { ArrowDownIcon } from '../../Icons/Design';
 
 import './Accordion.css';
 

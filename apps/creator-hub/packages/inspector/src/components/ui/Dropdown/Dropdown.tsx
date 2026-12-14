@@ -6,7 +6,7 @@ import { usePopoverPosition } from '../usePopoverPosition';
 import { useContainerSize } from '../../../hooks/useContainerSize';
 import { Label } from '../Label';
 import { Message, MessageType } from '../Message';
-import { ArrowDownIcon } from './ArrowDownIcon';
+import { ArrowDownIcon } from '../../Icons/Design';
 import { Option } from './Option';
 import { OptionList } from './OptionList';
 import { SelectedOption } from './SelectedOption';

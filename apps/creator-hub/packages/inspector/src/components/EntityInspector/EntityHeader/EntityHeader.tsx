@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type Entity } from '@dcl/ecs';
-import { EditorHexagon, GeneralAdd } from '@dcl/one-ui';
+import { EditorHexagon, GeneralAdd, GeneralDelete, GeneralEdit } from '@dcl/one-ui';
 
 import { type WithSdkProps, withSdk } from '../../../hoc/withSdk';
 import { useChange } from '../../../hooks/sdk/useChange';
@@ -15,7 +15,6 @@ import { selectCustomAssets } from '../../../redux/app';
 
 import { Edit as EditInput } from '../../Tree/Edit';
 import CustomAssetIcon from '../../Icons/CustomAsset';
-import { DeleteIcon, EditIcon } from '../../Icons/Design';
 import { Dropdown } from '../../ui';
 
 import MoreOptionsMenu from '../MoreOptionsMenu';
@@ -433,12 +432,22 @@ export default React.memo(
                 options={[
                   {
                     label: 'Rename Entity',
-                    leftIcon: <EditIcon size="1em" />,
+                    leftIcon: (
+                      <GeneralEdit
+                        size="1em"
+                        aria-hidden
+                      />
+                    ),
                     onClick: () => enterEditMode(),
                   },
                   {
                     label: 'Delete Entity',
-                    leftIcon: <DeleteIcon size="1em" />,
+                    leftIcon: (
+                      <GeneralDelete
+                        size="1em"
+                        aria-hidden
+                      />
+                    ),
                     onClick: () => void handleRemoveEntity(),
                   },
                 ]}

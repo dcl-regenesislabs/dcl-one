@@ -24,6 +24,8 @@ const GUIDANCE =
   `(${THUMBNAIL_RECOMMENDED_HEIGHT}×${THUMBNAIL_RECOMMENDED_HEIGHT} of a ${THUMBNAIL_RECOMMENDED_WIDTH}×${THUMBNAIL_RECOMMENDED_HEIGHT} image): ` +
   'the shaded sides are cut off there, so keep text and logos out of them.';
 
+const RECOMMENDED = `16:9, ideally ${THUMBNAIL_RECOMMENDED_WIDTH}×${THUMBNAIL_RECOMMENDED_HEIGHT}px`;
+
 const LOAD_ERROR = 'The thumbnail image could not be loaded.';
 
 type InfoProps = {
@@ -110,6 +112,14 @@ const ThumbnailPreviewComponent: React.FC<Props> = ({ path, onDimensionsChange }
               aria-hidden
             />
           </>
+        ) : null}
+      </div>
+      <div className="ThumbnailPreviewCaption">
+        <span>{RECOMMENDED}</span>
+        {showCrop && dimensions ? (
+          <span className="ThumbnailPreviewDimensions">
+            Current: {dimensions.width} × {dimensions.height}px
+          </span>
         ) : null}
       </div>
       {warnings.map(warning => (

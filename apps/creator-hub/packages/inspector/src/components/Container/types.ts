@@ -3,6 +3,8 @@ import type { Component } from '../../lib/sdk/components';
 
 export type Props = {
   label?: string;
+  /** Show the label as written, for a name the user chose (a script file, a spawn area). */
+  keepCase?: boolean;
   className?: string;
   rightContent?: JSX.Element;
   initialOpen?: boolean;

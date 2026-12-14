@@ -54,6 +54,13 @@ describe('ThumbnailPreview', () => {
       expect(screen.queryByRole('img')).toBeNull();
       expect(onDimensionsChange).toHaveBeenLastCalledWith(null);
     });
+
+    it('should show the recommended format under the frame and no current size', () => {
+      const { container } = render(<ThumbnailPreview path="" />);
+
+      const caption = container.querySelector('.ThumbnailPreviewCaption');
+      expect(caption?.textContent).toBe('16:9, ideally 1920×1080px');
+    });
   });
 
   describe('when a thumbnail is set', () => {
@@ -82,6 +89,16 @@ describe('ThumbnailPreview', () => {
         expect(container.querySelectorAll('.ThumbnailCrop')).toHaveLength(2);
         expect(container.querySelector('.Message.warning')).toBeNull();
       });
+
+      it('should show its size beside the recommended format', () => {
+        const { container } = render(<ThumbnailPreview path="assets/scene/thumbnail.png" />);
+        loadImage(1920, 1080);
+
+        expect(container.querySelector('.ThumbnailPreviewCaption')?.textContent).toContain(
+          '16:9, ideally 1920×1080px',
+        );
+        expect(screen.getByText('Current: 1920 × 1080px')).toBeTruthy();
+      });
     });
 
     describe('and it is not 16:9', () => {
@@ -108,6 +125,7 @@ describe('ThumbnailPreview', () => {
 
         expect(container.querySelector('.Message.warning')?.textContent).toContain('could not');
         expect(container.querySelectorAll('.ThumbnailCrop')).toHaveLength(0);
+        expect(container.querySelector('.ThumbnailPreviewDimensions')).toBeNull();
       });
     });
   });

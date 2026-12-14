@@ -1,6 +1,6 @@
 # Website previews
 
-A pull request that changes the website or the services gets a link to its own copy of the website, connected to dcl.dev ([decision](adr/2026-12-12-website-previews-on-dcl-dev.md)). The link is the pull request's **View deployment** button and the summary of the **Website preview** run.
+A pull request that changes the website or the services gets a link to its own copy of the website, connected to dcl.dev ([decision](adr/2026-12-12-website-previews-on-dcl-dev.md)). The link is in a comment the workflow keeps up to date on the pull request, and in its **View deployment** button.
 
 Sign in only with a throwaway wallet. The preview runs the pull request's code, and dcl.dev's data and payments are real.
 

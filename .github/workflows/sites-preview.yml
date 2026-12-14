@@ -25,6 +25,8 @@ env:
   VERCEL_CLI: vercel@68.0.0
   # Every preview deployment of every pull request, so one pull request's link never hides another's.
   DEPLOYMENT_ENVIRONMENT: website-preview
+  # The first line of the one comment the workflow keeps up to date on each pull request.
+  COMMENT_MARKER: '<!-- sites-preview -->'
 
 jobs:
   build:
@@ -81,6 +83,7 @@ jobs:
     permissions:
       contents: read
       deployments: write
+      pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -123,6 +126,25 @@ jobs:
           jq -n --arg state "$STATE" --arg url "$URL" --arg log "$LOG" \
             '{state: $state, log_url: $log, auto_inactive: false} + (if $url == "" then {} else {environment_url: $url} end)' \
             | gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" --input - > /dev/null
+      - name: Show the preview in the pull request's comment
+        if: always() && steps.open.outputs.id != ''
+        env:
+          URL: ${{ steps.vercel.outputs.url }}
+          LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$URL" ]; then
+            line="**$URL**, connected to dcl.dev, built from \`${SHA:0:7}\`."
+          else
+            line="The preview of \`${SHA:0:7}\` failed: [log]($LOG)."
+          fi
+          body=$(printf '%s\n### 🌐 Website preview\n\n%s\n' "$COMMENT_MARKER" "$line")
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$COMMENT_MARKER\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
 
   cleanup:
     if: >-
@@ -133,6 +155,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       deployments: write
+      pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -153,4 +176,12 @@ jobs:
               corepack pnpm@12.21.0 dlx "$VERCEL_CLI" remove "$url" --yes --token "$VERCEL_TOKEN" || echo "::warning::Could not remove $url"
             fi
             gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=inactive > /dev/null
+          done
+      - name: Mark the pull request's comment as removed
+        run: |
+          body=$(printf '%s\n### 🌐 Website preview\n\nRemoved when the pull request closed.\n' "$COMMENT_MARKER")
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$COMMENT_MARKER\"))) | .id" |
+          while read -r id; do
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
           done

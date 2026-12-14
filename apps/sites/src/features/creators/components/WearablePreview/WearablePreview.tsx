@@ -149,9 +149,10 @@ export function WearablePreview({
         stopClock.current()
         callbacks.current.onLoad?.(payload?.renderer)
       } else if (type === PreviewMessageType.ERROR) {
-        // Before the renderer came up, it could not start; after, the error is about this mount's content. The Bevy
-        // page marks the errors of its fatal path (a panic, a script error) `fatal`: one before the first `load` is a
-        // failed start even after `started`, since the renderer is gone; after a `load` it fails this mount only.
+        // Before the renderer came up, it could not start; after, the error is about this mount's content.
+        // The Bevy page marks the errors of its fatal path (a panic, an error from the engine module)
+        // `fatal`: one before the first `load` is a failed start even after `started`, since the renderer is
+        // gone; after a `load` it fails this mount only.
         if (renderer === 'bevy' && payload?.fatal === true && !start.current.loaded)
           failRenderer.current(new Error(payload.message))
         else failStart.current()

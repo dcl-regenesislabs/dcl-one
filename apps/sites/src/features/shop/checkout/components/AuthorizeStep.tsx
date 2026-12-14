@@ -10,7 +10,7 @@ import { shortAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { contractAt } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
-import { TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+import { RefusedBeforeWallet, TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
 import {
   ExactGrantUnavailableError,
   GrantCancelledError,
@@ -56,10 +56,11 @@ export type AuthorizeStepProps = {
 /**
  * What the step knows of an earlier allowance the wallet clears before the cap (off the relay's chain): `needed` while it
  * stands, read before the step or found once the grant runs; `cleared` once its clearing mined; `unknown` while a clearing's
- * outcome isn't known; `none` with nothing to clear. `stated` is the earlier allowance it can still name (0n once it no
+ * outcome isn't known; `held` while a cap's outcome isn't known, and nothing new goes out (`held-cleared` after a clearing
+ * this step saw mine); `none` with nothing to clear. `stated` is the earlier allowance it can still name (0n once it no
  * longer can), and `for` the `direct` it was learned for: another one starts again from its own.
  */
-type Clearing = { for?: DirectApproval; state: "needed" | "cleared" | "unknown" | "none"; stated: bigint };
+type Clearing = { for?: DirectApproval; state: "needed" | "cleared" | "unknown" | "held" | "held-cleared" | "none"; stated: bigint };
 
 function readClearing(direct?: DirectApproval): Clearing {
   const stated = direct?.replaces ?? 0n;
@@ -116,17 +117,22 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
           setProgress(2);
         } else {
           // The cap alone, its attempt's only prompt: after a clearing this step saw mine, still that one.
-          learn({ state: known.current.state === "cleared" ? "cleared" : "none", stated: 0n });
+          learn({ state: known.current.state === "cleared" || known.current.state === "held-cleared" ? "cleared" : "none", stated: 0n });
         }
       });
       if (shown.current) authorized.current();
     } catch (e) {
       if (!shown.current) return;
-      if ((e instanceof DirectGrantInFlightError || e instanceof DirectGrantUnsettledError) && e.leg === "reset") {
-        learn({ state: "unknown", stated: 0n });
+      if (e instanceof DirectGrantInFlightError || e instanceof DirectGrantUnsettledError) {
+        // An approval whose outcome isn't known holds the next: no count of prompts, nor the allowance read before, stands.
+        const cleared = known.current.state === "cleared" || known.current.state === "held-cleared";
+        learn({ state: e.leg === "reset" ? "unknown" : cleared ? "held-cleared" : "held", stated: 0n });
       }
       setError(
-        isRejection(e) && known.current.state === "cleared"
+        // The page's own guard refused it before the wallet got it: its words, not the buyer's turn-down.
+        e instanceof RefusedBeforeWallet
+          ? e.message
+          : isRejection(e) && known.current.state === "cleared"
           ? `You declined the new approval in your wallet. The earlier one was already cleared, so ${spenderName} can't move your MANA now. Nothing was bought.`
           : isRejection(e)
           ? "You declined the approval in your wallet."
@@ -182,7 +188,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
               ? " Your wallet asks you to confirm twice."
               : clearing.state === "unknown"
                 ? " Your wallet may ask you to confirm twice."
-                : " Your wallet asks you to confirm it once."}
+                : clearing.state === "held" || clearing.state === "held-cleared"
+                  ? null
+                  : " Your wallet asks you to confirm it once."}
           </p>
         ) : (
           <p>
@@ -214,6 +222,15 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
             {busy && progress === 2
               ? "Your earlier approval is cleared. Your wallet now asks to approve the new amount, the second of the two transactions, with its own network fee."
               : "Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee."}
+          </p>
+        ) : direct && clearing.state === "held" ? (
+          <p className={styles.note} data-testid="authorize-step-reset">
+            This browser can&apos;t tell yet how an earlier MANA approval ended, so it won&apos;t send a new one until it knows.
+          </p>
+        ) : direct && clearing.state === "held-cleared" ? (
+          <p className={styles.note} data-testid="authorize-step-reset">
+            Your earlier approval is cleared, but this browser can&apos;t tell yet how the new approval ended, so it won&apos;t
+            send another one until it knows.
           </p>
         ) : direct && clearing.state === "unknown" ? (
           <p className={styles.note} data-testid="authorize-step-reset">

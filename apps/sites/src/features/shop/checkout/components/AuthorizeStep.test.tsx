@@ -15,7 +15,7 @@ import {
   DirectGrantUnsettledError,
   type DirectGrantLeg,
 } from "@dcl/one-ui/apps/shop/checkout/lib/directGrant";
-import { TxRevertedError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
+import { RefusedBeforeWallet, TxRevertedError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
 
 // The step's percentage is the cap's own (`USD_PEGGED_ALLOWANCE_BUFFER_PCT`), whatever it is set to.
 vi.mock("@shop/checkout/lib/allowance", async (original) => ({ ...(await original<object>()), USD_PEGGED_ALLOWANCE_BUFFER_PCT: 3n }));
@@ -293,6 +293,69 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       expect(note()).toContain("It already lets 0x0000…0b22 move 0.5 MANA");
       expect(copy()).toContain("Your wallet asks you to confirm twice.");
     });
+  });
+
+  describe("an approval whose outcome isn't known, holding the next", () => {
+    const heldNote = "This browser can't tell yet how an earlier MANA approval ended, so it won't send a new one until it knows.";
+    const heldClearedNote =
+      "Your earlier approval is cleared, but this browser can't tell yet how the new approval ended, so it won't send another one until it knows.";
+
+    it("held before any prompt, names no earlier allowance and counts no prompts; a later try that clears explains two again", async () => {
+      const { grant: walked } = walkedGrant([{ legs: ["reset", "cap"] }]);
+      const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
+        grant.mock.calls.length > 1 ? walked(onLeg) : Promise.reject(new DirectGrantInFlightError("unknown", "cap")),
+      );
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+      await click();
+      expect(screen.getByRole("alert").textContent).toContain("This browser can't tell whether your earlier MANA approval left your wallet, so it won't send another one.");
+      expect(note()).toBe(heldNote);
+      expect(copy()).not.toContain("0.24 MANA");
+      expect(copy()).not.toContain("twice");
+      expect(copy()).not.toContain("two transactions");
+      expect(copy()).not.toContain("confirm it once");
+      // Settled meanwhile, with an allowance short of the cap again: the next try clears it first.
+      await click();
+      expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
+      expect(copy()).toContain("Your wallet asks you to confirm twice.");
+      expect(note()).toBe(
+        "Ethereum's MANA can't change one approval amount into another. So your wallet first asks to clear the earlier approval, then to approve the new amount: two transactions, each with its own network fee.",
+      );
+    });
+
+    it("after a clearing that mined, a cap of unknown outcome keeps the clearing and says nothing is left to approve; a retry for the cap alone asks once", async () => {
+      const { grant: walked, next, fail } = walkedGrant([{ legs: ["reset", "cap"] }, { legs: ["cap"] }]);
+      const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
+        grant.mock.calls.length === 2 ? Promise.reject(new DirectGrantInFlightError("sent", "cap")) : walked(onLeg),
+      );
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+      await click();
+      await next();
+      await fail(new DirectGrantUnsettledError(true, "cap"));
+      expect(screen.getByRole("alert").textContent).toContain("Your MANA approval was sent but hasn't confirmed yet");
+      expect(note()).toBe(heldClearedNote);
+      expect(copy()).not.toContain("only the new amount is left");
+      expect(copy()).not.toContain("0.24 MANA");
+      expect(copy()).not.toContain("twice");
+      expect(copy()).not.toContain("confirm it once");
+      // Refused next, still unsettled: the clearing still stands.
+      await click();
+      expect(screen.getByRole("alert").textContent).toContain("Your earlier MANA approval was sent, and this browser can't tell yet how it ended");
+      expect(note()).toBe(heldClearedNote);
+      // Settled with no allowance left: the cap alone.
+      await click();
+      expect(progress()).toBe(null);
+      expect(note()).toBe("Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee.");
+      expect(copy()).toContain("Your wallet asks you to confirm it once.");
+    });
+  });
+
+  it("tells a refusal by the page's own guard in its own words, not as the buyer's turn-down", async () => {
+    const { grant, next, fail } = walkedGrant();
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+    await click();
+    await next();
+    await fail(new RefusedBeforeWallet("The request was cancelled: your sign-in changed."));
+    expect(screen.getByRole("alert").textContent).toBe("The request was cancelled: your sign-in changed.");
   });
 
   it("keeps a clearing whose outcome isn't known apart from one that mined", async () => {

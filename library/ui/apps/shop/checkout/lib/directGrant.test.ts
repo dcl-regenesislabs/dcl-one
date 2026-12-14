@@ -15,7 +15,7 @@ import type { WalletKind } from "../../session";
 import { requireContracts } from "../chain/contracts";
 import { createRpcReader, type ChainReader } from "../chain/rpc";
 import { isNoSender } from "../chain/sender";
-import { TxRevertedError } from "../chain/wallet";
+import { RefusedBeforeWallet, TxRevertedError } from "../chain/wallet";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet } from "../fakes";
 import { AuthorizationKind, ExactGrantUnavailableError, GrantCancelledError, GrantInProgressElsewhereError, GrantNotRecordedError, type ShopAuthorization } from "./authorizations";
 import {
@@ -903,5 +903,59 @@ describe("a wallet answer that isn't a transaction hash", () => {
     expect(held).not.toHaveProperty("hash");
     await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "prompt" });
     expect(s.wallet.sent).toHaveLength(1);
+  });
+});
+
+describe("a send the page's own guard refuses before the wallet gets it", () => {
+  const SHORT = 5n * MANA;
+  const amounts = (s: ReturnType<typeof setup>) => s.approvals().map((a) => a.amount);
+
+  /** The next transaction is answered by `error` in the wallet's place, once its record is kept: the wallet never sees it. */
+  function guardNextSend(s: ReturnType<typeof setup>, error: unknown) {
+    const request = s.wallet.request;
+    s.wallet.request = async (args) => {
+      if (args.method !== "eth_sendTransaction") return request(args);
+      s.wallet.request = request;
+      s.wallet.requests.push(args);
+      expect(record()).not.toBe(null);
+      throw error;
+    };
+  }
+
+  it("holds nothing when it is the guard's own refusal, which goes on as it is: the next try sends", async () => {
+    const s = setup();
+    const refusal = new RefusedBeforeWallet("Your sign-in changed meanwhile.");
+    guardNextSend(s, refusal);
+    await expect(s.grant()).rejects.toBe(refusal);
+    expect(record()).toBe(null);
+    expect(s.wallet.sent).toHaveLength(0);
+    await s.grant();
+    expect(amounts(s)).toEqual([CAP]);
+  });
+
+  it.each([
+    ["an error that only shares its name", () => Object.assign(new Error("Your sign-in changed meanwhile."), { name: "RefusedBeforeWallet" })],
+    ["a 4100 alone", () => Object.assign(new Error("Unauthorized"), { code: 4100 })],
+    ["one nested as another error's cause", () => new Error("The wallet failed.", { cause: new RefusedBeforeWallet("Your sign-in changed meanwhile.") })],
+  ])("stays held for %s, which proves nothing", async (_name, error) => {
+    const s = setup();
+    guardNextSend(s, error());
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: false });
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "cap" });
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "prompt" });
+    expect(s.wallet.sent).toHaveLength(0);
+  });
+
+  it("sends no cap after a clearing it refused, and holds nothing: the next try clears, then approves the cap", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    const refusal = new RefusedBeforeWallet("Your sign-in changed meanwhile.");
+    guardNextSend(s, refusal);
+    await expect(s.grant()).rejects.toBe(refusal);
+    expect(s.legs).toEqual(["reset"]);
+    expect(amounts(s)).toEqual([]);
+    expect(record()).toBe(null);
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
   });
 });

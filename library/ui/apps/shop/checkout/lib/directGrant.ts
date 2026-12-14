@@ -9,7 +9,7 @@ import { pageLocalStorage } from "../../../../../web-core/pageStorage";
 import { newAttemptId } from "../../../../../web-core/web-lock";
 import { defaultSleep, type ChainReader } from "../chain/rpc";
 import { assertSender } from "../chain/sender";
-import { isWalletRefusal, sendAndConfirm, TxRevertedError, type SendOptions } from "../chain/wallet";
+import { isWalletRefusal, RefusedBeforeWallet, sendAndConfirm, TxRevertedError, type SendOptions } from "../chain/wallet";
 import {
   asGrantCancelled,
   AuthorizationKind,
@@ -385,8 +385,9 @@ async function sendLeg(opts: DirectGrantOptions, reader: ChainReader, key: strin
   } catch (e) {
     stopLookup();
     if (!handedOver) throw e;
-    // Turned down in the wallet: nothing went out.
-    if (hash === null && isWalletRefusal(e)) {
+    // Turned down in the wallet, or refused by the page's own guard before the wallet got it (that class alone says so):
+    // nothing went out. The guard's error goes on as it is, not as the buyer's.
+    if (hash === null && (isWalletRefusal(e) || e instanceof RefusedBeforeWallet)) {
       clearDirectGrant(key, attempt);
       throw e;
     }

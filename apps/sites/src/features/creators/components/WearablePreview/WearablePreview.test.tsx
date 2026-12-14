@@ -297,6 +297,14 @@ describe('WearablePreview', () => {
     expect(onRendererFailed).toHaveBeenCalledWith(undefined)
   })
 
+  it('does not fail a Unity renderer for a fatal error after its first load', () => {
+    const onRendererFailed = vi.fn()
+    render(<WearablePreview id="preview" renderer="unity" onRendererFailed={onRendererFailed} />)
+    fromFrame(PreviewMessageType.LOAD, {}, frame().contentWindow, UNITY_ORIGIN)
+    fromFrame(PreviewMessageType.ERROR, { message: 'boom', fatal: true }, frame().contentWindow, UNITY_ORIGIN)
+    expect(onRendererFailed).not.toHaveBeenCalled()
+  })
+
   it('reports a Bevy renderer that has not started 45 seconds of visible time after its module came in, once', () => {
     vi.useFakeTimers()
     const onRendererFailed = vi.fn()

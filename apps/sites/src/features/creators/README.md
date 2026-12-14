@@ -142,7 +142,7 @@ suite drives these pages with every service faked; see its README.
   `error` after its first `load`. In the draft processor, a Bevy `error` that names the draft's own model fails that file at once as an
   invalid model, and the batch goes on; one naming an earlier draft is ignored; any other (a failed profile lookup)
   mounts a fresh frame and runs the draft again, once, before the file fails as timed out. A `fatal` error from that
-  fresh frame before its first `load` fails the file as an error (`error`) instead of failing the start: a second frame
+  fresh frame after the file went out to it and before its first `load` fails the file as an error (`error`) instead of failing the start: a second frame
   dying on the same model points at the model, so the page stays on Bevy and a fresh frame takes the next file. A
   fatal error on the first frame a file is shown in is still a failed start: content that panics the engine on a
   fresh frame cannot be told from a renderer that dies once its device exists. Each pick is reported as

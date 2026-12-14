@@ -552,6 +552,20 @@ describe('DraftProcessor', () => {
     expect(mounts).toEqual(['bevy', 'bevy', 'bevy'])
   })
 
+  it('reports a failed start for a fatal error from the remounted frame before the draft was sent to it', async () => {
+    getMetrics.mockResolvedValue(REAL_METRICS)
+    const onError = vi.fn()
+    render(<DraftProcessor draft={wearableDraft('draft-1')} flow="add_items" onResult={vi.fn()} onError={onError} />)
+    await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
+    await act(async () => previewProps[previewProps.length - 1].onError?.(new Error('Uncaught RuntimeError: unreachable')))
+    expect(mounts).toEqual(['bevy', 'bevy'])
+
+    // The fresh frame dies while it starts, before the draft went out to it: that cannot be the model.
+    await bevyPanicsBeforeLoad()
+    expect(reportBevyFailed).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
   it('still reports a failed start for a fatal error on the first frame of a draft', async () => {
     const onError = vi.fn()
     render(<DraftProcessor draft={wearableDraft('draft-1')} flow="add_items" onResult={vi.fn()} onError={onError} />)

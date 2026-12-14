@@ -28,6 +28,29 @@ function TestDayCard() {
   )
 }
 
+function TestUpcoming() {
+  const [active, setActive] = useState(false)
+  return (
+    <Upcoming
+      cards={[
+        {
+          ...base,
+          image: cover,
+          remind: { active, pending: false, onToggle: () => setActive(!active) }
+        },
+        {
+          ...base,
+          id: 'another',
+          remind: { ...base.remind, active: true },
+          creator: undefined,
+          title:
+            'A deliberately very long event title which must end in an ellipsis on its one line beside the cover'
+        }
+      ]}
+    />
+  )
+}
+
 const day = {
   key: 'today',
   label: 'Today',
@@ -36,6 +59,8 @@ const day = {
   cards: [
     {
       ...base,
+      id: 'calendar-live',
+      href: '/events?id=calendar-live',
       title: 'Live in the day column',
       image: cover,
       live: true,
@@ -57,22 +82,11 @@ createRoot(document.getElementById('root')!).render(
   <main>
     <LiveNow
       cards={[
-        { ...base, live: true, jumpIn: { href: '/play' } },
-        { ...base, id: 'other', live: false, jumpIn: { href: '/play' } }
+        { ...base, image: cover, users: 8, jumpIn: { href: '/play' } },
+        { ...base, id: 'other', image: cover, users: 0, jumpIn: { href: '/play' } }
       ]}
     />
-    <Upcoming
-      cards={[
-        base,
-        {
-          ...base,
-          id: 'another',
-          creator: undefined,
-          title:
-            'A deliberately very long event title which must end in an ellipsis on its one line beside the cover'
-        }
-      ]}
-    />
+    <TestUpcoming />
     <section data-day>
       <TestDayCard />
     </section>
@@ -104,6 +118,19 @@ createRoot(document.getElementById('root')!).render(
         canGoBack={false}
         onPrevious={() => {}}
         onNext={() => {}}
+      />
+    </div>
+    <div data-live-fallback>
+      <LiveNow
+        cards={[]}
+        fallback={{
+          id: 'genesis-plaza',
+          title: 'Genesis Plaza',
+          image: cover,
+          href: '/events?position=0%2C0',
+          creator: { name: 'Decentraland Foundation', foundation: true },
+          jumpIn: { href: '/play?position=0%2C0' }
+        }}
       />
     </div>
   </main>

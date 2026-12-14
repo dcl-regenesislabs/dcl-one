@@ -1036,4 +1036,39 @@ mod tests {
             "https://eth.example.org/KEY"
         );
     }
+
+    #[tokio::test]
+    async fn local_estate_reads_description_from_the_grid_and_maps_empty_to_null() {
+        let state = crate::api::tests_support::state_without_db().await;
+        let tile: crate::api::map::tiles::Tile = serde_json::from_value(json!({
+            "id": "1,1", "x": 1, "y": 1, "type": "owned", "top": false, "left": false,
+            "topLeft": false, "updatedAt": 0, "estateId": "500", "name": "Kept"
+        }))
+        .unwrap();
+        let tiles: std::collections::HashMap<String, crate::api::map::tiles::Tile> =
+            [("1,1".to_string(), tile)].into();
+        let descriptions: std::collections::HashMap<String, String> =
+            [("500".to_string(), "Estate description".to_string())].into();
+        state
+            .map
+            .set(crate::api::map::Grid::from_tiles_with_estates(
+                tiles.clone(),
+                descriptions,
+                1,
+                chrono::Utc::now().naive_utc(),
+            ));
+        let req =
+            NftRequest::parse("ethereum", &state.settings.estate_contract_address, "500").unwrap();
+        let found = local(&state, &req).await.unwrap().unwrap();
+        assert_eq!(found.name, json!("Kept"));
+        assert_eq!(found.description, json!("Estate description"));
+
+        state.map.set(crate::api::map::Grid::from_tiles(
+            tiles,
+            2,
+            chrono::Utc::now().naive_utc(),
+        ));
+        let found = local(&state, &req).await.unwrap().unwrap();
+        assert_eq!(found.description, Value::Null);
+    }
 }

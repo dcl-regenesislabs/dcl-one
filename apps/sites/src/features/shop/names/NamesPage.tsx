@@ -1,15 +1,15 @@
-// from: shop@2d3bf62:app/src/pages/NamesPage.tsx (+ NamesPage.styles.ts -> namespage.css, hooks/useTypedPlaceholder.ts,
-// assets/names/*-icon.svg -> ./icons, en.json names.*), app/src/hooks/useNamesEnabled.ts (replaced: the server's
-// credit route is the gate), marketplace@f3956826:webapp/src/components/NamesPage/ClaimNamePage/ClaimNamePage.tsx
+// from: shop@2d3bf62:app/src/pages/NamesPage.tsx (en.json names.*), app/src/hooks/useNamesEnabled.ts (replaced: the
+// server's credit route is the gate), marketplace@f3956826:webapp/src/components/NamesPage/ClaimNamePage/ClaimNamePage.tsx
 // (the banned-names check, the taken-NAME link to the resale browse),
 // catalyrst-v2 ui3/src/marketplace/pages/MkNamesPage.tsx and MkClaimNamePage.tsx (superseded)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace sources). Licensed under the Apache License, Version 2.0.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+// UNIQUE NAME: the design's names-hero (the visitor's avatar under the nametag the typed NAME fills, the NAME field and
+// CLAIM NAME) over "Why buy a NAME?". This page checks the NAME and opens the purchase; the library draws it.
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
-import { Button, useMediaQuery, ShopGlyph as Icon } from "@dcl/one-ui";
-import { SHOP_BASE } from "@shop/route-aliases";
+import { ShopNamesHero, ShopNamesWhy } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
 import { creditsCeil } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
@@ -18,18 +18,21 @@ import { useLandWallet } from "../land/useLandWallet";
 import { quoteNameCredits } from "@shop/names/api";
 import { readBannedNames } from "./reads";
 import NameBuyModal, { type NameBuyModalProps } from "./NameBuyModal";
-import { NAME_CHECK_DEBOUNCE_MS, NAME_INVALID_TEXT, NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput, validateName } from "./names";
+import NamesLiveAvatar from "./NamesLiveAvatar";
+import { NAME_CHECK_DEBOUNCE_MS, NAME_INVALID_TEXT, NAME_MAX_LENGTH, sanitizeNameInput, validateName } from "./names";
+import { NAME_TAKEN_TEXT, nameClaimLine } from "./claimLine";
 import { useOfferSource } from "../detail/offers";
 import { interimNameOffer, NameAlreadyRegisteredError, nameLabel, seamNameOffer, type NameOfferSource } from "./offer";
 import { takeNameResume } from "./resume";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "./names.css";
-import "./namespage.css";
-import identityIcon from "./icons/identity-icon.svg?url";
-import worldIcon from "./icons/world-icon.svg?url";
-import inviteIcon from "./icons/invite-icon.svg?url";
 
-export type NamesNavState = { resumeName?: string };
+/**
+ * `resumeName`: a NAME to open the dialog on. `creditsAdded`: the credits page is back from a pack checkout the dialog
+ * started (its order, credited), with the Credits it added; the dialog reopens on Credits added for the NAME it saved.
+ * `creditsFor`: the account those Credits were added to; Credits added shows only while it is the one signed in.
+ */
+export type NamesNavState = { resumeName?: string; creditsAdded?: number; creditsFor?: string };
 
 type Status =
   | { kind: "idle" }
@@ -47,57 +50,36 @@ export type NamesPageProps = {
   debounceMs?: number;
   modal?: Omit<NameBuyModalProps, "name" | "offer" | "onClose">;
   resaleHref?: (name: string) => string;
+  /** The visitor's full-body render, drawn under the nametag. */
+  avatar?: string;
+  /**
+   * The signed-in visitor's address: with `avatar`, the hero draws their live avatar over it once the page is idle.
+   * Without either, the hero keeps the picture alone, so no preview loads for a visitor who isn't signed in.
+   */
+  account?: string;
 };
 
-const WORLDS_DOCS_URL = "https://docs.decentraland.org/creator/worlds/about/";
-
-const EXAMPLES = ["nayeli", "kenji", "rowan", "mira"];
-const TYPE_MS = 60;
-const HOLD_MS = 700;
-const ERASE_MS = 25;
-
-function useTypedPlaceholder(words: readonly string[], enabled: boolean): string {
-  const frames = useMemo(
-    () =>
-      words.flatMap((w) => {
-        const f: { text: string; delay: number }[] = [];
-        for (let i = 1; i <= w.length; i++) f.push({ text: w.slice(0, i), delay: TYPE_MS });
-        if (f.length) f[f.length - 1] = { text: w, delay: HOLD_MS };
-        for (let i = w.length - 1; i >= 1; i--) f.push({ text: w.slice(0, i), delay: ERASE_MS });
-        return f;
-      }),
-    [words],
-  );
-  const [i, setI] = useState(0);
-  useEffect(() => {
-    if (!enabled || frames.length === 0) return;
-    const id = setTimeout(() => setI((n) => (n + 1) % frames.length), frames[i % frames.length]!.delay);
-    return () => clearTimeout(id);
-  }, [i, enabled, frames]);
-  return enabled && frames.length ? frames[i % frames.length]!.text : "";
-}
-
-export default function NamesPage({ client, offerSource, loadBanned, debounceMs = NAME_CHECK_DEBOUNCE_MS, modal, resaleHref = (n) => `/shop/names?section=resale&search=${encodeURIComponent(n)}` }: NamesPageProps) {
+export default function NamesPage({ client, offerSource, loadBanned, debounceMs = NAME_CHECK_DEBOUNCE_MS, modal, resaleHref = (n) => `/shop/names?section=resale&search=${encodeURIComponent(n)}`, avatar, account }: NamesPageProps) {
   const wallet = useLandWallet();
   const location = useLocation();
   const navigate = useNavigate();
-  const marketplace = useMarketplace();
+  // The resale link only for a visitor who can buy one: NAME resales settle on Ethereum, web3 only.
+  const marketplace = useMarketplace("web3");
   const navResume = (location.state as NamesNavState | null)?.resumeName;
+  const navAdded = (location.state as NamesNavState | null)?.creditsAdded;
+  const navAddedFor = (location.state as NamesNavState | null)?.creditsFor;
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [modalOpen, setModalOpen] = useState(false);
   const [pendingResume, setPendingResume] = useState("");
+  // The Credits a pack checkout for the resumed NAME added, and the account they were added to: the dialog that resume
+  // opens starts on Credits added, and one the buyer opens (Claim) on Confirm. Shown once: DONE or closing the dialog
+  // clears them, so a remount (a session change re-runs the check) opens on Confirm; never for another account.
+  const [addedCredits, setAddedCredits] = useState<{ credits: number; account: string } | null>(null);
   const [banned, setBanned] = useState<Set<string> | null>(null);
   const [retry, setRetry] = useState(0);
   const seam = useOfferSource();
   const source = useMemo(() => offerSource ?? seamNameOffer(seam) ?? interimNameOffer({ client }), [offerSource, seam, client]);
-  const sizer = useRef<HTMLSpanElement | null>(null);
-  const [width, setWidth] = useState<number | undefined>(undefined);
-
-  const [touched, setTouched] = useState(false);
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)", true);
-  const typed = useTypedPlaceholder(EXAMPLES, !touched && !value && !reducedMotion);
-  const placeholder = typed || "yourname";
   const [basePrice, setBasePrice] = useState<number | null>(null);
   useEffect(() => {
     const ctrl = new AbortController();
@@ -110,10 +92,6 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
     return () => ctrl.abort();
   }, [client]);
 
-  useLayoutEffect(() => {
-    if (sizer.current) setWidth(sizer.current.getBoundingClientRect().width || undefined);
-  }, [value, placeholder]);
-
   useEffect(() => {
     // A link may name the NAME to register (`?name=`, the in-world Shop's CLAIM NAME): taken out of the URL
     // once read, as a navigation's resume is.
@@ -123,12 +101,19 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
     const rest = params.toString();
     // A stashed top-up NAME is taken either way: one the link or the navigation supersedes must not reopen later.
     const stashed = takeNameResume();
-    const resume = typeof navResume === "string" && nameLabel(navResume) ? navResume : linked !== null && nameLabel(linked) ? linked : stashed;
-    if (navResume || linked !== null) navigate(`${location.pathname}${rest ? `?${rest}` : ""}`, { replace: true, state: null });
+    const named = typeof navResume === "string" && nameLabel(navResume) ? navResume : linked !== null && nameLabel(linked) ? linked : null;
+    const resume = named ?? stashed;
+    // Credits added only with the NAME their checkout saved: without it (a reload or a Back to this entry, once taken),
+    // nothing opens.
+    const added =
+      !named && stashed && typeof navAdded === "number" && navAdded > 0 && typeof navAddedFor === "string" && navAddedFor
+        ? { credits: navAdded, account: navAddedFor.toLowerCase() }
+        : null;
+    if (navResume || linked !== null || navAdded !== undefined) navigate(`${location.pathname}${rest ? `?${rest}` : ""}`, { replace: true, state: null });
     if (!resume) return;
     setValue(resume);
     setPendingResume(resume);
-    setTouched(true);
+    setAddedCredits(added);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -194,167 +179,66 @@ export default function NamesPage({ client, offerSource, loadBanned, debounceMs 
     setModalOpen(true);
   }, [pendingResume, value, status, canClaim, wallet.session.kind]);
 
+  // Credits added for one account is dropped once another signs in, even if the first comes back.
+  const addedForAccount = addedCredits !== null && wallet.account?.toLowerCase() === addedCredits.account ? addedCredits.credits : null;
+  useEffect(() => {
+    if (addedCredits !== null && wallet.account && wallet.account.toLowerCase() !== addedCredits.account) setAddedCredits(null);
+  }, [addedCredits, wallet.account]);
+
   const claim = () => {
     if (!canClaim) return;
     if (wallet.session.kind === "signedOut") {
       wallet.host?.onSignIn?.();
       return;
     }
+    setAddedCredits(null);
     setModalOpen(true);
   };
 
-  const takenish = status.kind === "taken" || status.kind === "banned";
-  const shownPrice = takenish ? null : (priceCredits ?? basePrice);
-  const claimLabel = priceCredits !== null ? `Claim name for ${priceCredits} Credits` : "Claim name";
-  const shortIdle = status.kind === "idle" && value.length > 0 && value.length < NAME_MIN_LENGTH;
+  // A NAME that can't be claimed keeps the registration price on its disabled CLAIM NAME, as the design draws it.
+  const shownPrice = priceCredits ?? basePrice;
+  const claimLabel = shownPrice !== null ? `Claim name for ${shownPrice} Credits` : "Claim name";
+  const line = nameClaimLine(status, value, { marketplace, resaleHref: resaleHref(value), retry: () => setRetry((r) => r + 1) });
 
   return (
-    <div className="shop-names-claim" data-testid="names-page">
-      <nav className="shop-names-claim__crumbs" aria-label="Breadcrumb">
-        <Link to={`${SHOP_BASE}/items`}>Collectibles</Link>
-        <span aria-hidden="true">{">"}</span>
-        <span aria-current="page">NAMEs</span>
-      </nav>
-
-      <div className="shop-names-claim__panel">
-        <section className="shop-names-claim__hero" aria-labelledby="shop-names-title">
-          <div className="shop-names-claim__copy">
-            <h1 id="shop-names-title">Get your unique NAME!</h1>
-            <p>When you claim a NAME, you are not just choosing an alias. You are making your presence official.</p>
-          </div>
-          <form
-            className="shop-names-claim__search"
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault();
-              claim();
-            }}
-          >
-            <div className="shop-names-claim__wrap">
-              <div className="shop-names-claim__row" data-invalid={takenish || undefined}>
-                <div className="shop-names-claim__box">
-                  <label className="shop-names-claim__field">
-                    <span className="shop-names-claim__at" aria-hidden="true">
-                      @
-                    </span>
-                    <input
-                      value={value}
-                      onChange={(e) => setValue(sanitizeNameInput(e.target.value))}
-                      onFocus={() => setTouched(true)}
-                      placeholder={placeholder}
-                      aria-label="Search for a NAME"
-                      autoComplete="off"
-                      spellCheck={false}
-                      maxLength={NAME_MAX_LENGTH}
-                      style={{ width: width ? `${Math.ceil(width) + 1}px` : undefined }}
-                    />
-                    <span ref={sizer} className="shop-names-claim__sizer" aria-hidden="true" data-placeholder={!value || undefined}>
-                      {value || placeholder}
-                    </span>
-                    <span className="shop-names-claim__suffix" aria-hidden="true">
-                      .dcl.eth
-                    </span>
-                  </label>
-                  {value ? (
-                    <span className="shop-names-claim__counter" aria-hidden="true">
-                      {value.length}/{NAME_MAX_LENGTH}
-                    </span>
-                  ) : null}
-                </div>
-                <button type="submit" className="shop-names-claim__btn" disabled={!canClaim} aria-label={claimLabel}>
-                  Claim name
-                  {shownPrice !== null ? (
-                    <span className="shop-names-claim__price">
-                      <Icon name="credits" />
-                      {shownPrice.toLocaleString("en-US")}
-                    </span>
-                  ) : null}
-                </button>
-              </div>
-              {takenish ? (
-                <div className="shop-names-claim__taken" role="status">
-                  <Icon name="info" size={16} />
-                  {status.kind === "banned" ? (
-                    <span>This NAME is not available.</span>
-                  ) : (
-                    // An offer to the owner is a Marketplace bid (market/access.tsx); without it, only another NAME.
-                    marketplace ? (
-                      <>
-                        <span>This NAME is taken. Choose another NAME or make an offer to the owner.</span>
-                        <Link className="shop-names-claim__action" to={resaleHref(value)}>
-                          Make offer
-                        </Link>
-                      </>
-                    ) : (
-                      <span>This NAME is taken. Choose another NAME.</span>
-                    )
-                  )}
-                </div>
-              ) : status.kind === "checking" || status.kind === "invalid" || status.kind === "error" || shortIdle ? (
-                <div className="shop-names-claim__status" role="status">
-                  {status.kind === "checking" ? "Checking availability…" : null}
-                  {status.kind === "invalid" ? status.text : null}
-                  {shortIdle ? `Names must be at least ${NAME_MIN_LENGTH} characters.` : null}
-                  {status.kind === "error" ? (
-                    <>
-                      <span>We couldn’t check that NAME right now.</span>
-                      <Button size="sm" variant="outline" onClick={() => setRetry((r) => r + 1)}>
-                        Try again
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            <span className="shop-names-claim__sr" role="status" aria-live="polite">
-              {status.kind === "available" ? `${value} is available!` : ""}
-            </span>
-            <span className="shop-names-claim__sr">
-              {status.kind === "available" && bothMethods ? "Pay with Credits, or with MANA from your wallet." : ""}
-            </span>
-          </form>
-        </section>
-
-        <section className="shop-names-claim__why" aria-labelledby="shop-names-why">
-          <div className="shop-names-claim__whyhead">
-            <h2 id="shop-names-why">Why buy a NAME?</h2>
-            <p>
-              Your NAME is your unique identity in Decentraland. It appears above your avatar, in chat, and in photos, helping people recognize and remember you wherever you go.
-            </p>
-          </div>
-          <div className="shop-names-claim__cards">
-            <article>
-              <img src={identityIcon} alt="" />
-              <div>
-                <h3>Own your identity</h3>
-                <p>Stand out with a unique NAME that is unmistakably yours.</p>
-              </div>
-            </article>
-            <article>
-              <img src={worldIcon} alt="" />
-              <div>
-                <h3>Unlock your own World</h3>
-                <p>
-                  Create and customize a personal 3D space with an address like <b>yourname.dcl.eth.</b>
-                </p>
-                <a href={WORLDS_DOCS_URL} target="_blank" rel="noopener noreferrer">
-                  Learn More
-                  <Icon name="external-link" size={13} />
-                </a>
-              </div>
-            </article>
-            <article>
-              <img src={inviteIcon} alt="" />
-              <div>
-                <h3>Invite friends and earn</h3>
-                <p>Share your referral link and earn rewards when your friends join.</p>
-              </div>
-            </article>
-          </div>
-        </section>
-      </div>
-
-      {modalOpen && status.kind === "available" ? <NameBuyModal {...modal} client={modal?.client ?? client} name={value} offer={status.offer} onClose={() => setModalOpen(false)} /> : null}
+    <div className="shop-names__claim" data-testid="names-page">
+      <ShopNamesHero
+        avatar={avatar}
+        live={avatar && account ? (snapshot) => <NamesLiveAvatar account={account} snapshot={snapshot} /> : undefined}
+        value={value}
+        onChange={setValue}
+        clean={sanitizeNameInput}
+        maxLength={NAME_MAX_LENGTH}
+        price={shownPrice}
+        canClaim={canClaim}
+        onClaim={claim}
+        claimLabel={claimLabel}
+        {...line}
+        reserve={NAME_TAKEN_TEXT}
+        announcement={
+          status.kind === "available" ? (
+            <>
+              <span>{value} is available!</span>
+              {bothMethods ? <span> Pay with Credits, or with MANA from your wallet.</span> : null}
+            </>
+          ) : null
+        }
+      />
+      <ShopNamesWhy />
+      {modalOpen && status.kind === "available" ? (
+        <NameBuyModal
+          {...modal}
+          client={modal?.client ?? client}
+          name={value}
+          offer={status.offer}
+          creditsAdded={addedForAccount ?? undefined}
+          onAddedSeen={() => setAddedCredits(null)}
+          onClose={() => {
+            setAddedCredits(null);
+            setModalOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

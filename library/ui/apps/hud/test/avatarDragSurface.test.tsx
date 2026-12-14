@@ -5,7 +5,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { useLayoutEffect } from 'react'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { AvatarDragSurface } from '../features/engine/AvatarDragSurface'
-import { PREVIEW_MAX_ZOOM, PREVIEW_SCROLL_PER_NOTCH } from '@explorer-core/engine/protocol'
+import { PREVIEW_MAX_ZOOM, PREVIEW_MIN_ZOOM, PREVIEW_SCROLL_PER_NOTCH } from '@explorer-core/engine/protocol'
 
 function surface() {
   const onRotate = vi.fn()
@@ -78,12 +78,24 @@ describe('AvatarDragSurface', () => {
     expect(onRotate).not.toHaveBeenCalled()
   })
 
-  it('zooms in with the wheel up to its bound, out to the framing as it is, and gives the zoom back on unmount', async () => {
+  it('zooms in with the wheel up to its bound, out past the framing to its own, and gives the zoom back on unmount', async () => {
     const { el, onZoom, view } = surface()
+    // Out from the framing as it is (an emote's props reach past it), down to the furthest bound and no further.
     fireEvent.wheel(el, { deltaY: 100 })
+    await waitFor(() => expect(onZoom).toHaveBeenCalled())
+    expect(onZoom.mock.calls.at(-1)![0]).toBeLessThan(1)
+    expect(onZoom.mock.calls.at(-1)![0]).toBeGreaterThan(PREVIEW_MIN_ZOOM)
+    for (let i = 0; i < 20; i++) fireEvent.wheel(el, { deltaY: 500 })
+    await waitFor(() => expect(onZoom.mock.calls.at(-1)![0]).toBe(PREVIEW_MIN_ZOOM))
+    const calls = onZoom.mock.calls.length
+    fireEvent.wheel(el, { deltaY: 500 })
     await frame()
-    // Already at the framing as it is: nothing further out.
-    expect(onZoom).not.toHaveBeenCalled()
+    expect(onZoom).toHaveBeenCalledTimes(calls)
+    onZoom.mockClear()
+    // Back in: past the framing as it is, to the bound.
+    for (let i = 0; i < 2; i++) fireEvent.wheel(el, { deltaY: -500 })
+    await waitFor(() => expect(onZoom.mock.calls.at(-1)![0]).toBeGreaterThan(1))
+    onZoom.mockClear()
     fireEvent.wheel(el, { deltaY: -200 })
     await waitFor(() => expect(onZoom).toHaveBeenCalled())
     const zoomed = onZoom.mock.calls.at(-1)![0] as number

@@ -279,8 +279,10 @@ pub fn marketplace_contracts(chain_id: ChainId) -> Vec<Contract> {
 /// (`COLLATE "C"`, the old sort), read in `read`'s snapshot and memoized
 /// 15 min under what it read: the old route cached the whole list for an
 /// hour and the mirror moves every 15 min anyway. The memo holds the read
-/// only in the request that computes it; `Ok(None)`: the computation this
-/// request waited on failed, and it opens a new read and asks again.
+/// only in the request that computes it; a failed computation reaches the
+/// requests that waited on it. `Ok(None)`: the computation this request
+/// waited on ended with no outcome (its request went away), and it opens a
+/// new read and asks again.
 async fn all_collection_contracts(
     state: &MarketplaceState,
     held: &mut Option<CatalogueRead>,

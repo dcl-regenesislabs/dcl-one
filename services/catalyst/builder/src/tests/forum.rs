@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::support::{FakeCommittee, address, committee_index, on_chain, own_pool, scratch_pool};
+use super::support::{FakeCommittee, address, index_without_subgraphs, on_chain, own_pool};
 use crate::curation::forum::fake::{API_USERNAME, FakeForum};
 
 const OWNER_KEY: &str = super::support::OWNER_KEY;
@@ -37,12 +37,13 @@ struct Env {
 
 async fn env_with(pool: PgPool, forum_on: bool) -> Env {
     let committee = FakeCommittee::with(&[&address(COMMITTEE_KEY)]);
+    committee.publish(&pool).await;
     let forum = FakeForum::default();
     let origin = forum.start().await;
     let super::support::Node { pool, app, state } = super::support::node_over(
         pool,
         super::support::temp_storage().await,
-        Some(committee_index(&committee).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             writes_enabled: true,
             forum: forum_on.then(|| FakeForum::forum(&origin)),
@@ -70,7 +71,7 @@ async fn env_with(pool: PgPool, forum_on: bool) -> Env {
 }
 
 async fn env() -> Option<Env> {
-    Some(env_with(scratch_pool(4).await?, true).await)
+    Some(env_with(own_pool(4).await?, true).await)
 }
 
 async fn send(app: &Router, key: Option<&str>, path: &str, body: Value) -> (StatusCode, Value) {
@@ -432,7 +433,7 @@ async fn a_third_party_collection_gets_its_topic_only_once_its_items_are_publish
 
 #[tokio::test]
 async fn without_a_forum_an_admitted_post_or_reply_is_unavailable_and_nothing_is_claimed() {
-    let Some(pool) = scratch_pool(4).await else {
+    let Some(pool) = own_pool(4).await else {
         return;
     };
     let e = env_with(pool, false).await;

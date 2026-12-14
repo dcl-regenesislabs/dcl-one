@@ -65,9 +65,13 @@ pub fn start_grant_credits(
 pub async fn finish_grant_credits(
     rx: RpcResultReceiver<GrantCreditsAnswer>,
 ) -> SceneGrantCreditsAnswer {
+    engine_answer(rx).await.into()
+}
+
+/// The engine's answer as it gives it, for a host that hands a scene the protocol's own message.
+pub async fn engine_answer(rx: RpcResultReceiver<GrantCreditsAnswer>) -> GrantCreditsAnswer {
     rx.await
         .unwrap_or_else(|_| GrantCreditsAnswer::refused(GrantCreditsError::Unavailable))
-        .into()
 }
 
 #[cfg(test)]

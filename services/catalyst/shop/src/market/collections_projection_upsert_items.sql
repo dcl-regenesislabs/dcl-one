@@ -3,13 +3,15 @@ INSERT INTO shop.items
      total_supply, max_supply, available, price, image, name, description, category, body_shapes,
      is_smart, emote_loop, emote_has_sound, emote_has_geometry, emote_outcome_type,
      search_is_store_minter, search_is_collection_approved, created_at, updated_at, reviewed_at,
-     sold_at, first_listed_at, mirrored_at, search_text, minters, minter_allowances, content_hash)
+     sold_at, first_listed_at, mirrored_at, search_text, minters, minter_allowances, content_hash,
+     testnet_verified)
 SELECT $1, r.contract_address, r.item_id::numeric, $2, r.item_type, r.urn, r.creator, r.beneficiary,
        r.rarity, r.total_supply::numeric, r.max_supply::numeric, r.available::numeric, r.price::numeric,
        r.image, r.name, r.description, r.category, r.body_shapes, r.is_smart, r.emote_loop,
        r.emote_has_sound, r.emote_has_geometry, r.emote_outcome_type, r.search_is_store_minter,
        r.search_is_collection_approved, r.created_at, r.updated_at, r.reviewed_at, r.sold_at,
-       r.first_listed_at, $3, r.search_text, r.minters, r.minter_allowances::numeric[], r.content_hash
+       r.first_listed_at, $3, r.search_text, r.minters, r.minter_allowances::numeric[], r.content_hash,
+       $5
 FROM jsonb_to_recordset($4) AS r(contract_address text, item_id text, item_type text, urn text,
      creator text, beneficiary text, rarity text, total_supply text, max_supply text, available text,
      price text, image text, name text, description text, category text, body_shapes text[],

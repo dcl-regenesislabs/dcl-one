@@ -83,4 +83,14 @@ describe("itemsGrid", () => {
     expect(on.listingType).toBe("secondary");
     expect(on.key?.[1]).toMatchObject({ listingType: "secondary" });
   });
+
+  it("asks the listings feed for a page's single items beside its contracts, and for them alone when it has no contracts", () => {
+    const onSale = { ...itemsFilterDefaults("", false), status: "on_sale" };
+    const both = itemsGrid(onSale, "", false, { contracts: ["0xc1"], itemIds: ["0xc2-7"], lockStatus: "on_sale" });
+    expect(both.key).toEqual(["shop-items", expect.objectContaining({ contractAddresses: ["0xc1"], itemIds: ["0xc2-7"] })]);
+    const single = itemsGrid(onSale, "", false, { contracts: [], itemIds: ["0xc2-7"], lockStatus: "on_sale" });
+    expect(single.key).toEqual(["shop-items", expect.objectContaining({ contractAddresses: undefined, itemIds: ["0xc2-7"] })]);
+    expect(itemsGrid(onSale, "", false, { contracts: [], itemIds: [], lockStatus: "on_sale" }).key).toBeNull();
+    expect(itemsGrid(onSale, "", false).key?.[1]).toMatchObject({ itemIds: undefined });
+  });
 });

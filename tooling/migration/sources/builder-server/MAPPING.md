@@ -48,16 +48,27 @@ Pinned at `98897af692f26063a088aebb2ea5bb3f683168a2` (migrations through
   because the Amoy copy holds none of their contracts, while their items
   keep answering `matic` URNs.
 - `items.content_hash`: the newest item curation's content hash.
+- `items.video`: the hash of the item's video, as upstream stores it. Some drafts
+  hold the file name `video.mp4` instead, meaning the `video.mp4` entry of their
+  `contents`; the import takes that entry's hash, and no video when the entry is
+  absent (184 drafts in the production data, all saved in August and September
+  2023, none published). A NULL `video` is an item without a video.
 - `items.data` and `items.metrics` are copied as the JSON text upstream
   stores, keys in the order a save wrote them: the content hash of a
   published or third-party item serializes them in that order. `item`
   refuses a database whose `builder.items.data` is still `jsonb`: run
   `schemas/releases/builder-item-documents-and-uploaders.sql` first.
-- Names are trimmed (node CHECK); empty `price`/`beneficiary`/`rarity` become
+- Names are trimmed (node CHECK). A collection or item whose name is blank
+  is not imported and is reported (one an earlier run imported stays as the
+  node holds it); the new items of such a collection load as loose drafts. The dump holds 3 such collections and 9 such items, all drafts from
+  2021–2024. A price that is not a whole number of wei a uint256 holds
+  (negative, above 2^256 − 1, or text) is dropped and reported; the item
+  loads without one. The dump holds 8, all drafts in unpublished
+  collections. Empty `price`/`beneficiary`/`rarity` become
   NULL; addresses are lowercased. An item whose collection is missing
   upstream, or not on the node yet, becomes a loose draft (`collection_id`
-  NULL); a later run attaches it once the node holds the collection (see
-  "Re-runs").
+  NULL); a later run that reads the item attaches it once the node holds the
+  collection (see "Re-runs").
 - Timestamps: upstream `timestamp without time zone`, read as UTC.
 - URNs follow the node's rules. A third-party collection's URN is taken
   when another third-party collection holds exactly that URN. A third-party
@@ -72,14 +83,16 @@ Pinned at `98897af692f26063a088aebb2ea5bb3f683168a2` (migrations through
 
 ## Before the first run
 
-The import writes only into a node whose builder rows are exactly what the
-import left there. Run it while the node keeps creator writes closed
-(`CREATE_WRITES_ENABLED=false`): every builder write answers 503 then, and
-no builder job, operator console route or validator route writes either.
-Repeat it as often as you need while writes stay closed, for rehearsals and
-a final sync: each run refreshes the node from upstream. Then open writes.
-From that point upstream is frozen for the node: the import refuses to run,
-and edits made upstream later are not carried over.
+By default the import writes only into a node whose builder rows are
+exactly what the import left there. Run it while the node keeps creator
+writes closed (`CREATE_WRITES_ENABLED=false`): every builder write answers
+503 then, and no builder job, operator console route or validator route
+writes either. Repeat it as often as you need while writes stay closed, for
+rehearsals and a final sync: each run refreshes the node with what upstream
+changed since the last one (see "Re-runs"). Then
+open writes. From that point upstream is frozen for the node: the import
+refuses to run, and edits made upstream later are not carried over, unless
+it runs with `--keep-node-rows` (see "Keeping the node's rows").
 
 Each step checks the node first, in the transaction of its first batch (and
 before each step of a dry run). Every row of `builder.collections`,
@@ -91,8 +104,11 @@ before each step of a dry run). Every row of `builder.collections`,
 with the fingerprint the import recorded. Otherwise the step writes nothing
 and stops with a message that names each table, its count of rows created,
 changed or deleted on the node, and the first ids: the node has taken
-builder writes and the import no longer applies to it. There is no
-override. A node with no builder rows passes, as on a first run.
+builder writes and the import no longer applies to it. The message names
+the one override, `run builder-server --keep-node-rows`. A node with no
+builder rows passes, as on a first run. A node holding rows that a run with
+`--keep-node-rows` kept as its own is refused too: once a node keeps its
+rows, every later run passes the switch.
 
 Run a release script or a schema step that rewrites builder rows before the
 first import, not between runs: rows it changes stop matching their
@@ -109,9 +125,93 @@ Each step reports in its log what it left out, by count and first ids:
 - An item whose `contents` names a file the node refuses: fix the name
   upstream (or accept that the item stays out), then run again (see
   "Blobs").
+- An item naming a file upstream lost (see "Blobs"): restore the file
+  upstream and copy it, or accept that the item stays out.
+- Before cutover, compare the upstream item ids with `builder.items` (a
+  left-out item has no file for `--verify` to check), and run
+  `blobs builder-server --verify`, which hashes every imported file.
 - A new item whose URN doesn't start with its collection's URN, or a changed
   one left as the node holds it: upstream holds an inconsistent item; fix it
   upstream or accept it.
+
+## Keeping the node's rows
+
+`migrate.py run builder-server --keep-node-rows` imports into a node that
+took builder writes. The node keeps its own rows; where an upstream row and
+a node row share an id or a key, upstream wins. Without the switch nothing
+in this section applies. The switch is refused on a run that does not
+include `builder-server`.
+
+Instead of refusing, the first batch of each step records the node's rows as
+its own in `dcl_migration.builder_imported`, with `adopted = true` and the
+fingerprint they have now: every row the ledger does not record, and every
+recorded row whose fingerprint changed. It forgets the ledger rows of rows
+deleted on the node, and reports per table how many rows it recorded and
+forgot. A row the import writes later is the import's again (`adopted =
+false`); a row it doesn't write stays the node's. The URNs of a node item
+that `collection` moves with its third-party collection stay the node's.
+
+- **Same id.** A node row whose id upstream holds takes upstream's values
+  when they differ, as an imported row does on a re-run: collections,
+  items, virtual third parties and curations. Only the import's columns
+  change: a collection keeps the node's `publication_pending`, an item its
+  `in_catalyst` and `catalyst_content_hash`, a curation its collection or
+  item and its creation time. A collection keeps a contract the node linked
+  while upstream links none (the node never unlinks one), and upstream's
+  forum link replaces a forum post the node has in flight
+  (`forum_claimed_at`). `item_content` writes upstream's names and upload
+  records of an item over the node's, by key; a file the node added to an
+  item that upstream also holds stays, as a file upstream removed does.
+  Events and cheques are only inserted, never updated, so a node event or
+  cheque under an upstream id stays as the node holds it. A row deleted on
+  the node whose id upstream holds is inserted again.
+- **Same key, another id.** A row of the node's own that holds a key needed
+  by an upstream row the step writes gives way: the step deletes it, imports
+  the upstream row, and reports each deleted row (table, id, the key and the
+  upstream id). This applies to a holder the ledger records as the node's own
+  (`adopted`) and that is not itself in the step's batch; a holder that is the
+  import's, or that the batch also holds, is handled as without the switch.
+  Deleting a collection deletes its items, their contents and curations, and
+  its curations and events (the foreign keys cascade). The ledger rows of everything deleted are forgotten.
+  The step refuses, naming the collection, to delete a collection that has a
+  `builder.collection_publications` or `builder.validation_requests` row, an
+  item with `is_published`, `in_catalyst` or `blockchain_item_id` set, or a
+  collection or item curation of any status, or a slot cheque; and, naming the item, an item a
+  validation request names, an item with one of those columns set, or an item
+  with a curation: resolve those on the node, then run again. A third-party
+  publication writes neither of those two tables: its submission writes a
+  slot cheque with pending curations, which stop the step while they wait in
+  the curators' queue as once approved.
+
+How each unique key of the builder tables (`schemas/50_create.sql`) meets an
+upstream row in this mode:
+
+| Key | Held by a node row of its own | Held by an imported row |
+| --- | --- | --- |
+| Primary keys | Upstream's values (above); events and cheques keep the node's | Upstream's values, as without the switch |
+| Third-party collection URN (the import's rule, no database key) | Deleted; upstream's imported | Upstream's left out and reported |
+| Third-party item part per provider (the import's rule, no database key) | Deleted; upstream's imported | Upstream's left out and reported |
+| `collections_contract_address_key` | Deleted; upstream's imported | The batch stops on the key |
+| `collections_linked_contract_key` | Deleted; upstream's imported | The batch stops on the key |
+| `collection_curations_collection_created_key`, `item_curations_item_created_key` | Upstream's skipped, as without the switch | Upstream's skipped |
+| `slot_usage_cheques_third_party_salt_key` | Upstream's skipped, as without the switch | Upstream's skipped |
+| `uploaded_contents_pkey`, `item_contents_pkey` | Upstream's written over the node's | Upstream's written |
+
+The other builder tables (`collection_publications`, `validation_requests`,
+`terms_acceptances`, `newsletter_subscriptions`,
+`validator_seen_signatures`) are the node's alone; the import reads the first
+two only to refuse a deletion.
+
+A displaced collection (with its items) or item that upstream also holds
+comes back only when a later batch of the same walk reads it. A catch-up
+reads it again only once upstream changes it, so bring it back with `run
+builder-server --keep-node-rows --restart`; the displacement notice says so
+(see "Re-runs"). The node's own rows can't be told from rows an earlier import
+wrote and the node then changed: both are its own.
+
+A node that keeps its own rows cannot start over (see "Start over"). Its full
+pass is `run builder-server --keep-node-rows --restart`, which carries neither
+upstream deletions nor URN swaps.
 
 ## Virtual third parties
 
@@ -182,14 +282,43 @@ checked against the blob inventory until then. An item's `video` is a name too: 
 of each staged item's video as well, and stops the batch when the video's
 hash is not in the
 blob inventory either. What an imported name and record let a wallet read is the file
-routes' decision, the same as for a save and an upload on the node. The blob copy (out of
-scope) copies the bytes into the blob store's item-files tree
-(`<STORAGE_ROOT_FOLDER>/item-files`, where the node keeps item files apart from
-the content tree) and must record each hash in `dcl_migration.blob_inventory (source,
-object_key, hash, size)` with `source = 'builder-server'` and
-`object_key = hash`; `item_content` stops the batch on any missing hash, and on any
-hash whose inventory size is over 250,000,000 bytes, the largest file the node keeps
+routes' decision, the same as for a save and an upload on the node. `item_content` stops
+the batch on any hash missing from `dcl_migration.blob_inventory (source, object_key, hash,
+size)` (`source = 'builder-server'`, `object_key = hash`), and on any hash whose inventory
+size is over 250,000,000 bytes, the largest file the node keeps
 (`builder.uploaded_contents.size`; an item's video up to that size, any other file too).
+
+`migrate.py blobs builder-server` fills that inventory. Upstream stored every item file
+and video in its bucket under `contents/<hash>`, and serves each one publicly, unsigned,
+at `<BASE>/<hash>`. The copy reads each hash the source's `items.contents` and
+`items.video` name from exactly one of: the bucket (`--from-s3 BUCKET`, keys under
+`contents/`), a local copy of that prefix (`--from-dir`, `aws s3 sync
+s3://<bucket>/contents DIR`), or that public URL (`--from-url BASE`, such as the bucket's
+website endpoint ending in `/contents`), which needs no credentials. Over HTTP a 404 is a
+file absent upstream, as a missing key is; a 403 is one too once a file has read (a public
+bucket that doesn't list answers 403 for a missing key), and before that it stops the copy
+as wrong credentials do; a 429, a 5xx, a timeout or a body ending before its length is a
+read failure, retried. A file over 250,000,000 bytes is not read on and counts as a read
+failure. The copy checks the bytes hash to the name, and stores them in the
+item-files tree, `<STORAGE_ITEM_FILES_DIR>/<shard>/<hash>` (`--item-files-dir`, else that
+variable; `<STORAGE_ROOT_FOLDER>/item-files/<shard>/<hash>` on a node that does not set it),
+where the node keeps item files apart from the content tree. Every item's files are copied, published ones
+too: the builder reads item files from that tree only, and a published item's
+deployment brings its own copy into the content tree. `blobs builder-server --verify` lists the imported items
+whose files the tree lacks or holds with bytes that don't hash to their name, hashing
+each file once; `run builder-server` ends with the same check for presence only. On a
+node that keeps its own rows (see "Keeping the node's rows"), both check only the names
+and videos the ledger records as the import's: the node's own rows name files uploaded
+on the node, which neither checks.
+`blobs builder-server --repair` also hashes the files already copied and copies again
+those whose bytes don't match. A damaged file upstream no longer holds intact is named
+and the copy fails; it stays recorded as copied, never as missing, so `--verify` keeps
+listing it until it is replaced by hand.
+
+An upstream object whose bytes don't hash to its name fails the copy: it names each such
+hash with the items naming it and records none of them missing. Repair the source and run
+again, or pass `--accept-corrupt HASH` (repeatable) to record a reviewed one as lost, which
+leaves its items out as below.
 
 Upstream accepts any file name in `contents`; the node refuses an empty
 name, one over 256 characters and one with a backslash. An item whose
@@ -198,6 +327,28 @@ item whose files don't make up its content hash: `item` doesn't take that
 save (the node keeps the item's earlier save, or doesn't hold the item),
 and `item_content` writes none of its files and reports it by count and
 first ids. Once the name is fixed upstream, the next run takes the item.
+
+A draft (no `blockchain_item_id` and no curated content hash) loses the
+entries a Builder save drops (`sanitizeItemContents`): directory entries (a
+name ending in `/`) and files naming the empty-file hash `bafkreihdwdcef…`,
+and each representation's `contents` keeps only names its `contents` still
+holds, the rest of `data` kept as upstream wrote it. In the production data this changes 159
+drafts: 24 with such entries, and 135 from 2021–2022 whose representations
+name files their `contents` doesn't hold. Published and curated items keep
+their entries, which their content hash covers. Both extracts drop them, so
+the video a `video.mp4` entry names, the file-name checks and the lost-file
+checks all see a draft without them.
+
+An item whose `contents` or `video` names a hash the copy recorded in
+`dcl_migration.blob_missing` (absent upstream, not a content id at all,
+such as `Qm1` or a URL, or accepted with `--accept-corrupt`) is left out the same way: `item` doesn't take that
+save and `item_content` writes none of its files, both reported by count and
+first ids. In the production data these are 11 drafts naming made-up hashes
+and 2 whose only file is the empty file under its CIDv0 name, which upstream
+never stored; none is published.
+Once the file is copied, `blobs builder-server --retry-missing` records it and
+the next `run builder-server --restart` takes the item (a catch-up run reads it
+only once upstream changes it; see "Re-runs").
 
 ## Not migrated
 
@@ -214,7 +365,55 @@ first ids. Once the name is fixed upstream, the next run takes the item.
 
 ## Re-runs
 
-Every run re-scans upstream, with no watermark.
+`collection`, `item`, `item_content`, `virtual_third_party` and
+`collection_event` walk by a watermark; `collection_curation`,
+`item_curation` and `slot_usage_cheque` read their whole set on every run.
+
+| Step | Watermark |
+| --- | --- |
+| `collection` | `updated_at` |
+| `item` | `changed_at`: the latest of the item's `created_at` and `updated_at`, its collection's `updated_at` and its newest item curation's `created_at` and `updated_at`, the rows its URN, `is_published` and `content_hash` derive from |
+| `item_content` | `changed_at`, as `item`'s, so it reads an item whenever `item` does (its draft entries follow the newest curation) |
+| `virtual_third_party` | `updated_at` |
+| `collection_event` | `changed_at`: the later of the event's `created_at` and its collection's `updated_at`, so a collection imported late brings its older events |
+
+Every one of those upstream columns is `NOT NULL`, so no watermark is null
+(the engine stops a batch on a null one rather than skip the row).
+
+After a step's first complete walk, a plain run catches up, as `--since
+last` does: it reads the rows stamped since the last run, minus `--overlap`.
+`--restart` walks every row again. The source shares its window
+(`shared_window`): every step re-reads from the earliest last walk start of
+the five, so a row stamped while a run was going reaches every step on the
+next run, also when `item` read it and `item_content` didn't. Make the final
+sync a full pass: a start-over followed by a run (see "Start over"), or, on a
+node that keeps its own rows, `run builder-server --keep-node-rows --restart`.
+
+A catch-up run reads only what upstream stamped, so it misses (at the pinned
+revision):
+
+- Writes that keep `updated_at`: approving a collection's curation sets the
+  `video` of its smart wearables from their `video.mp4` entry and saves each
+  item with the `updated_at` it had (`ItemService.updateDCLItemsContent`); a
+  schema migration or SQL by hand.
+- `collections.is_published`, from which a published standard collection's
+  URN and its items' URNs and `is_published` derive: no code path at the
+  pinned revision writes it, so a value set otherwise changes unseen.
+- Deletions, as on any run: a collection (with its items), an item, a
+  virtual third party, and an item's newest curation (a third-party
+  publication that fails deletes the curations it created), after which the
+  item derives its content hash from an older curation whose timestamps
+  don't move.
+- Rows left out for a reason on the node, which a later run would take: an
+  item naming a file `--retry-missing` copied since, an item or event whose
+  collection wasn't on the node, a row whose URN the node held and has since
+  freed. A catch-up retries them only once upstream changes them (an item or
+  event also when its collection does); `--restart` retries them all.
+
+Everything else a save, a lock, a forum post, an ownership sync, a
+publication or a curation changes bumps the row's or the item curation's
+`updated_at`, which the watermarks include.
+
 `dcl_migration.builder_imported (step, id, fingerprint)` records each row the
 import wrote to the tables the check reads (see "Before the first run"),
 with an md5 of the node row as the import left it: collections, items,
@@ -230,7 +429,7 @@ upstream's values, and the next run refuses the node. `item_content` upserts
 names and upload records by key, so it relies on the check at the start of
 its step.
 
-On a later run, still with creator writes closed:
+On a later run, still with creator writes closed, for each row it reads:
 
 - An upstream row the node doesn't hold is inserted, as on the first run.
 - A row the node holds takes upstream's current values when they differ,
@@ -240,7 +439,8 @@ On a later run, still with creator writes closed:
   item whose upstream row moved before `item_content` ran reaches upstream's
   `updated_at`, so `item_content` then writes its contents, and an item
   imported loose because its collection wasn't on the node yet joins the
-  collection.
+  collection once a run reads it: a catch-up does when the collection's
+  `updated_at` moved since (its watermark includes it), `--restart` always.
 
 Each step takes the node's locks (collections, then items, by id, and the
 URN locks of a save) before it decides, so it waits for any transaction
@@ -252,7 +452,7 @@ two third-party collections hold one URN.
 
 A run stopped and resumed inside `item_content` resumes its walk after the
 last item it finished, so an item that `item` inserted on the resumed run
-with an id before that point gets its contents on the next run: run the
+and that sorts before that point gets its contents on the next run: run the
 import once more after a resumed run.
 
 Each fingerprint (`fingerprint.sql`) lists every column of its table, so a
@@ -280,13 +480,19 @@ because another row holds its URN:
   The new collection's items are imported loose.
 
 Make the final sync a start-over followed by a run, so the node equals
-upstream whatever changed between rehearsals; start over earlier too
+upstream whatever changed between rehearsals (the start-over deletes the
+checkpoints, so that run walks every row, as `--restart` would); start over earlier too
 whenever a run leaves rows out with no duplicate upstream. Start over only
 while creator writes have stayed closed since the first run, and don't run
 the node's storage GC until the run that follows has finished: the copied
-blobs are unreferenced in between. The run doesn't check the item-files tree
-for them, so after a GC in that gap, delete the `builder-server` rows of
-`dcl_migration.blob_inventory` and copy the blobs again before the run.
+blobs are unreferenced in between. Each `item_content` batch takes the GC's
+shared lock and stops on a file it would reference that is gone or of another
+size, and the run's final check lists any file a GC removed from the item-files
+tree; after a GC in that gap, delete the `builder-server` rows of
+`dcl_migration.blob_inventory` and copy the blobs again. A rerun of `blobs
+builder-server` restarts the age of the files it already holds, so the GC's
+one-hour grace counts from the last copy; it must run as the uid that owns the
+tree, as the node must (`services/catalyst/docs/storage.md`).
 
 ```sh
 psql "$TARGET_DATABASE_URL" -X -f tooling/migration/sources/builder-server/start_over.sql
@@ -310,6 +516,10 @@ psql "$TARGET_DATABASE_URL" -X -f tooling/migration/sources/builder-server/start
    `builder.collection_publications` and `builder.validation_requests`.
 5. It deletes every row of `dcl_migration.builder_imported` and the
    `builder-server` rows of `dcl_migration.checkpoint`.
+
+Before the check it refuses a node that holds rows of its own that a run with
+`--keep-node-rows` kept: emptying the tables would delete them, and the check
+alone would not stop it, since their fingerprints match.
 
 A node that ran an import that kept no ledger holds builder rows with no
 `dcl_migration.builder_imported` row, so the check refuses every one of

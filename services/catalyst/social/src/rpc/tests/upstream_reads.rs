@@ -269,7 +269,7 @@ async fn capture() {
     let other = format!("{:#x}", PrivateKeySigner::random().address());
     let started = chrono::Utc::now();
     // The test build links both of rustls' providers, so it cannot pick one itself.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (socket, _) = tokio_tungstenite::connect_async(UPSTREAM)
         .await
         .expect("connects");

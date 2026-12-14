@@ -192,6 +192,8 @@ function usePlaceRating({
       aria-busy={loading || undefined}
     >
       <CardActionButton
+        appearance="toggle"
+        size="lg"
         aria-label="Like"
         aria-disabled={unknown || undefined}
         aria-pressed={unknown ? undefined : liked === true}
@@ -199,6 +201,8 @@ function usePlaceRating({
         icon={liked === true ? <GeneralLikeFilled {...glyph} /> : <GeneralLike {...glyph} />}
       />
       <CardActionButton
+        appearance="toggle"
+        size="lg"
         aria-label="Dislike"
         aria-disabled={unknown || undefined}
         aria-pressed={unknown ? undefined : liked === false}
@@ -206,6 +210,8 @@ function usePlaceRating({
         icon={liked === false ? <GeneralDislikeFilled {...glyph} /> : <GeneralDislike {...glyph} />}
       />
       <CardActionButton
+        appearance="toggle"
+        size="lg"
         aria-label="Favorite"
         aria-disabled={unknown || undefined}
         aria-pressed={unknown ? undefined : favorite}

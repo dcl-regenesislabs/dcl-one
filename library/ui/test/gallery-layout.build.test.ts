@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import path from 'node:path'
-import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowser, openSession } from '../figma/review/scripts/capture-browser.mjs'
 import { checkLayout } from '../gallery/scripts/check-build.mjs'
+import { HARNESS_START_TIMEOUT } from './harness-timeout'
 
 // The gallery build check's layout rule (gallery/scripts/check-build.mjs), run on canvases built to break it the
 // ways a measure can miss: each broken page must fail, and its sound twin must pass, so neither result is vacuous.
@@ -96,17 +96,8 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   origin = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
-  session = await openSession(
-    await findBrowser([
-      process.env.BROWSER_PATH,
-      process.env.CHROME_PATH,
-      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      '/usr/bin/google-chrome',
-      '/usr/bin/chromium',
-      '/usr/bin/chromium-browser'
-    ])
-  )
-}, 30_000)
+  session = await openSession(await findBrowser())
+}, HARNESS_START_TIMEOUT)
 
 afterAll(async () => {
   try {

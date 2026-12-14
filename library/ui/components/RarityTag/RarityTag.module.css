@@ -1,0 +1,55 @@
+@layer dcl.components {
+  .root {
+    display: inline-flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    position: relative;
+    min-height: 26px;
+    max-inline-size: 100%;
+    padding-inline: var(--dcl-space-8);
+    border-radius: var(--dcl-radius-sm);
+    background: var(--rarity-fill);
+    /* Figma's white label on solid fills: named exception `raritytag-contrast` in docs/ui-standards.md. */
+    color: var(--dcl-neutrals-white);
+    overflow-wrap: anywhere;
+  }
+
+  .root[data-appearance='semi-transparent'] {
+    background: color-mix(in srgb, var(--rarity-fill) 40%, transparent);
+    color: var(--rarity-light);
+  }
+
+  .root[data-viewport='mobile'] {
+    gap: var(--dcl-space-4);
+    min-height: 24px;
+    border-radius: var(--dcl-radius-xs);
+  }
+
+  /* The responsive tag is the desktop one until the viewport is narrow or the pointer coarse, then the mobile one. */
+  @media (max-width: 767px), (pointer: coarse) {
+    .root[data-viewport='responsive'] {
+      gap: var(--dcl-space-4);
+      min-height: 24px;
+      border-radius: var(--dcl-radius-xs);
+      font-size: var(--dcl-font-size-label-xs-caps);
+    }
+  }
+
+  .visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  @media (forced-colors: active) {
+    .root {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+  }
+}

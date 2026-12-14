@@ -49,8 +49,8 @@ export const VOICE_PANEL_SIZE = {
   scene: 50
 } as const
 
-/** The chat's shared area (738px): the voice panel sits at its top, the chat fills the rest. */
-const SHARED_AREA = 738
+/** The chat's shared area (643px): the voice panel sits at its top, the chat fills the rest. */
+const SHARED_AREA = 643
 const PANEL_GAP = 3
 /** The collapsed chat (its input row only). */
 const CHAT_INPUT_ROW = 46

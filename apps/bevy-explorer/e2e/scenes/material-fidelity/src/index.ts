@@ -368,6 +368,10 @@ const STATIONS: Station[] = [
           (name) => ({ gltf: cube(name) }),
         ),
       },
+      {
+        label: 'glTF quads, one image file, uvs 0 to 2 · repeat sampler · clamp sampler',
+        cells: [{ gltf: 'assets/quad-repeat.gltf' }, { gltf: 'assets/quad-clamp.gltf' }],
+      },
     ],
   },
 ]

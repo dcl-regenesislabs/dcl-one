@@ -5,7 +5,7 @@ use bevy::{
 };
 use bevy_kira_audio::{AudioControl, AudioInstance, AudioTween};
 use common::{
-    structs::{AudioEmitter, AudioSettings, AudioType, OneShotAudio, PrimaryUser, SystemAudio},
+    structs::{AudioEmitter, AudioSettings, OneShotAudio, PrimaryUser, SystemAudio},
     util::VolumePanning,
 };
 use ipfs::IpfsAssetServer;
@@ -114,23 +114,11 @@ fn manage_audio_sources(
             continue;
         }
 
-        let source_volume = match emitter.ty {
-            AudioType::Voice => settings.voice(),
-            AudioType::System => emitter.volume * settings.system(),
-            AudioType::Avatar => settings.avatar(),
-            AudioType::Scene => {
-                if maybe_scene_ent.is_some_and(|se| current_scenes.contains(&se.root)) {
-                    emitter.volume * settings.scene()
-                } else {
-                    0.0
-                }
-            }
-        };
+        let in_player_scene = maybe_scene_ent.is_some_and(|se| current_scenes.contains(&se.root));
+        let source_volume = emitter.source_volume(&settings, in_player_scene);
 
-        let (emitter_volume, panning) = match (emitter.global, maybe_gt) {
-            (false, Some(gt)) => pan.volume_and_panning(gt.translation(), maybe_layers),
-            _ => (1.0, 0.5),
-        };
+        let (emitter_volume, panning) =
+            pan.emitter_volume_and_panning(&emitter, maybe_gt, maybe_layers);
 
         match existing {
             None => {

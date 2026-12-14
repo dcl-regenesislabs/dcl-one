@@ -8,7 +8,10 @@ use crate::protocol::pulse::decentraland::pulse::{
     ParcelRect, SceneListenerAoi, SceneListenerGrant, SceneListenerHandshakeRequest,
     SceneListenerUpdate,
 };
-use crate::pulse::hardening::{IpWhitelist, SCENE_LISTENER_REALM_BUDGET_COST};
+use crate::pulse::hardening::{
+    DEFAULT_SCENE_LISTENER_MAX_PARCELS, IpWhitelist, SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES,
+    SCENE_LISTENER_REALM_BUDGET_COST,
+};
 use crate::pulse::listener_grant::{
     GRANT_MAX_LIFETIME_MS, GRANT_SKEW_MS, MAX_GRANT_PAYLOAD_BYTES, area, decompose,
 };
@@ -410,43 +413,151 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
     }
 }
 
-/// `PULSE_SCENE_LISTENER_MAX_PARCELS` bounds the grant as the handshake prices it, area plus one
-/// realm, so a handshake announcing the whole grant is never over budget.
+/// The 10,000-parcel square, one rect.
+const SQUARE: &str = "0,0,99,99";
+
+/// A grant is not priced against `PULSE_SCENE_LISTENER_MAX_PARCELS`: a scene larger than the
+/// budget verifies, its handshake is admitted, and its updates are clipped to it as before.
 #[tokio::test]
-async fn a_grant_may_cover_exactly_the_parcel_budget() {
-    let max = 8 + SCENE_LISTENER_REALM_BUDGET_COST;
+async fn a_grant_over_the_parcel_budget_admits_its_scene() {
     let f = Fixture::new().await;
     let mut srv = f.server();
-    srv.max_scene_listener_parcels = max;
-    let at_budget = f.grant(REALM, "0,0,3,1").await;
-    assert!(matches!(
-        srv.dispatch(
-            1,
-            channel::RELIABLE,
-            &f.handshake(aoi(REALM, vec![rect(0, 0, 3, 1)]), Some(at_budget)),
-            f.now_ms,
-            0
-        ),
-        Action::AuthenticatedListener { scope: Some(_), .. }
-    ));
-    let mut srv = f.server();
-    srv.max_scene_listener_parcels = max;
-    let over = f.grant(REALM, "0,0,3,1;4,0,4,0").await;
-    assert!(is_grant_rejection(&srv.dispatch(
+    srv.max_scene_listener_parcels = DEFAULT_SCENE_LISTENER_MAX_PARCELS;
+    let action = srv.dispatch(
         1,
         channel::RELIABLE,
-        &f.handshake(aoi(REALM, vec![rect(0, 0, 0, 0)]), Some(over)),
+        &f.handshake(
+            aoi(REALM, vec![rect(0, 0, 99, 99)]),
+            Some(f.grant(REALM, SQUARE).await),
+        ),
         f.now_ms,
-        0
-    )));
+        0,
+    );
+    match &action {
+        Action::AuthenticatedListener {
+            scope: Some(scope),
+            listener,
+            ..
+        } => {
+            assert_eq!(scope.parcels(), 10_000);
+            assert_eq!(listener.parcel_count(), 10_000);
+        }
+        other => panic!("expected a granted listener, got {other:?}"),
+    }
+    Fixture::admit(&mut srv, 1, action);
+
+    let (action, metrics) = update(&mut srv, aoi(REALM, vec![rect(0, 0, 49, 99)]), 1_000);
+    assert_eq!(action, Action::Applied, "half the grant, over the budget");
+    assert_eq!(observed(&srv).len(), 5_000);
+    assert!(
+        !metrics.contains("pulse_scene_listener_aoi_clipped_total 1"),
+        "{metrics}"
+    );
+
+    let (action, metrics) = update(&mut srv, aoi(REALM, vec![rect(50, 50, 150, 150)]), 2_000);
+    assert_eq!(action, Action::Applied);
+    assert_eq!(observed(&srv).len(), 2_500, "clipped to the grant");
+    assert!(
+        metrics.contains("pulse_scene_listener_aoi_clipped_total 1"),
+        "{metrics}"
+    );
+
+    let (action, _) = update(&mut srv, aoi(REALM, vec![rect(0, 0, 99, 99)]), 3_000);
+    assert_eq!(action, Action::Applied, "the whole grant");
+    assert_eq!(observed(&srv).len(), 10_000);
 }
 
-/// An AoI outside its grant and over the budget gets 20, which the engine renews on, not 15.
+/// The map bounds a grant: one naming every parcel on it verifies and is admitted, and a rect
+/// past the map is still refused.
 #[tokio::test]
-async fn an_aoi_outside_the_grant_and_over_the_budget_is_refused_as_the_grant() {
+async fn a_grant_is_bounded_by_the_map() {
     let f = Fixture::new().await;
     let mut srv = f.server();
-    srv.max_scene_listener_parcels = 8 + SCENE_LISTENER_REALM_BUDGET_COST;
+    let map = rect(-152, -152, 165, 160);
+    let whole = f.grant(REALM, &rects_line(&[map])).await;
+    match srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(aoi(REALM, vec![map]), Some(whole)),
+        f.now_ms,
+        0,
+    ) {
+        Action::AuthenticatedListener {
+            scope: Some(scope),
+            listener,
+            ..
+        } => {
+            assert_eq!(
+                scope.parcels(),
+                i64::from(srv.encoder.max_index_exclusive())
+            );
+            assert_eq!(
+                listener.parcel_count(),
+                usize::try_from(srv.encoder.max_index_exclusive()).unwrap()
+            );
+        }
+        other => panic!("expected a granted listener, got {other:?}"),
+    }
+
+    let mut srv = f.server();
+    let past = f.grant(REALM, "-152,-152,165,161").await;
+    let mut action = Action::Ignore;
+    let metrics = crate::pulse::metrics::render_recorded(|| {
+        action = srv.dispatch(
+            1,
+            channel::RELIABLE,
+            &f.handshake(aoi(REALM, vec![rect(0, 0, 0, 0)]), Some(past)),
+            f.now_ms,
+            0,
+        );
+    });
+    assert!(is_grant_rejection(&action), "{action:?}");
+    assert!(metrics.contains("outcome=\"grant_malformed\""), "{metrics}");
+}
+
+/// A handshake may repeat granted parcels up to the grant's area, counted per rect, as an update
+/// may; one more rect is refused with 19.
+#[tokio::test]
+async fn a_handshake_may_repeat_granted_parcels_up_to_the_grant_area() {
+    let f = Fixture::new().await;
+    let repeats = |n| aoi(REALM, (0..n).map(|_| rect(0, 0, 0, 0)).collect());
+    let mut srv = f.server();
+    match srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(repeats(4), Some(f.valid_grant().await)),
+        f.now_ms,
+        0,
+    ) {
+        Action::AuthenticatedListener {
+            scope: Some(scope),
+            listener,
+            ..
+        } => {
+            assert_eq!(scope.parcels(), 4);
+            assert_eq!(listener.parcel_count(), 1);
+        }
+        other => panic!("expected a granted listener, got {other:?}"),
+    }
+
+    let mut srv = f.server();
+    let bytes = f.handshake(repeats(5), Some(f.valid_grant().await));
+    let mut action = Action::Ignore;
+    let metrics = crate::pulse::metrics::render_recorded(|| {
+        action = srv.dispatch(1, channel::RELIABLE, &bytes, f.now_ms, 0);
+    });
+    assert!(is_field_rejection(&action), "{action:?}");
+    assert!(
+        metrics.contains("outcome=\"grant_overlap_over_area\""),
+        "{metrics}"
+    );
+}
+
+/// An AoI outside its grant gets 20, which the engine renews on.
+#[tokio::test]
+async fn an_aoi_outside_the_grant_is_refused_as_the_grant() {
+    let f = Fixture::new().await;
+    let mut srv = f.server();
     let bytes = f.handshake(
         aoi(REALM, vec![rect(0, 0, 9, 9)]),
         Some(f.valid_grant().await),
@@ -780,17 +891,15 @@ async fn updates_are_clipped_to_the_pinned_grant_and_counted() {
     assert!(srv.peers[&1].scene_listener_scope.is_some());
 }
 
-/// Overlapping rects inside the grant are observed, and charged, once.
+/// Overlapping rects inside the grant are observed once; counted per rect they stay within the
+/// grant's area, which bounds them.
 #[tokio::test]
 async fn overlapping_update_rects_are_deduplicated() {
     let f = Fixture::new().await;
     let mut srv = f.admitted().await;
     let (action, _) = update(
         &mut srv,
-        aoi(
-            REALM,
-            vec![rect(0, 0, 1, 1), rect(0, 0, 1, 1), rect(1, 1, 1, 1)],
-        ),
+        aoi(REALM, vec![rect(0, 0, 1, 0), rect(0, 0, 0, 1)]),
         1_000,
     );
     assert_eq!(action, Action::Applied);
@@ -800,93 +909,20 @@ async fn overlapping_update_rects_are_deduplicated() {
             .as_ref()
             .unwrap()
             .parcel_count(),
-        4
+        3
     );
 }
 
-/// The update is priced as sent, before clipping: a whole grant at exactly the budget passes.
+/// An update is validated as sent and not priced against the budget. Clipping it costs the
+/// granted parcels its rects cover, counted per rect, which may not exceed the grant's area.
 #[tokio::test]
-async fn granted_updates_over_the_budget_are_refused() {
+async fn granted_updates_are_bounded_by_the_grant_not_the_budget() {
     let f = Fixture::new().await;
     let mut srv = f.admitted().await;
-    srv.max_scene_listener_parcels = 4 + SCENE_LISTENER_REALM_BUDGET_COST;
+    srv.max_scene_listener_parcels = 1;
     let (action, _) = update(&mut srv, aoi(REALM, vec![rect(0, 0, 1, 1)]), 1_000);
-    assert_eq!(action, Action::Applied, "the whole grant at the budget");
+    assert_eq!(action, Action::Applied, "the whole grant over the budget");
 
-    let mut srv = f.admitted().await;
-    srv.max_scene_listener_parcels = 8;
-    let many = (0..9).map(|_| rect(0, 0, 0, 0)).collect();
-    let (action, _) = update(&mut srv, aoi(REALM, many), 1_000);
-    assert!(is_field_rejection(&action), "{action:?}");
-
-    let mut srv = f.admitted().await;
-    let (action, _) = update(
-        &mut srv,
-        aoi(REALM, vec![rect(-100, -100, 100, 100)]),
-        1_000,
-    );
-    assert!(is_field_rejection(&action), "{action:?}");
-
-    let mut srv = f.admitted().await;
-    let (action, _) = update(&mut srv, aoi(REALM, vec![rect(1, 1, 0, 0)]), 1_000);
-    assert!(is_field_rejection(&action), "an inverted rect: {action:?}");
-}
-
-/// A granted listener gets no host exemption: its budget is waived only for a trusted source IP,
-/// and then a handshake or update still pays for the granted parcels it overlaps.
-#[tokio::test]
-async fn a_granted_listener_is_priced_unless_its_ip_is_trusted() {
-    let f = Fixture::new().await;
-    let doubled = || aoi(REALM, vec![rect(0, 0, 1, 1), rect(0, 0, 1, 1)]);
-    let dial_with = |srv: &mut PulseServer, area, grant| {
-        srv.max_scene_listener_parcels = 4 + SCENE_LISTENER_REALM_BUDGET_COST;
-        srv.dispatch(
-            1,
-            channel::RELIABLE,
-            &f.handshake(area, Some(grant)),
-            f.now_ms,
-            0,
-        )
-    };
-    let dial = |srv: &mut PulseServer, grant| dial_with(srv, doubled(), grant);
-    let trusted = || {
-        let mut srv = f.server();
-        srv.ip_limiter_options.whitelist = IpWhitelist::parse("192.0.2.1").unwrap();
-        srv.peers.get_mut(&1).unwrap().ip = Some("192.0.2.1".into());
-        srv
-    };
-
-    let mut srv = f.server();
-    let action = dial(&mut srv, f.valid_grant().await);
-    assert!(
-        matches!(
-            action,
-            Action::Reject {
-                reply: None,
-                reason: DisconnectReason::InvalidHandshakeField,
-            }
-        ),
-        "an untrusted address is priced: {action:?}"
-    );
-
-    let mut srv = trusted();
-    let tripled = (0..3).map(|_| rect(0, 0, 1, 1)).collect();
-    let action = dial_with(&mut srv, aoi(REALM, tripled), f.valid_grant().await);
-    assert!(
-        is_field_rejection(&action),
-        "a trusted handshake pays for repeats too: {action:?}"
-    );
-
-    let mut srv = trusted();
-    let action = dial(&mut srv, f.valid_grant().await);
-    assert!(
-        matches!(action, Action::AuthenticatedListener { scope: Some(_), .. }),
-        "a trusted address is exempt: {action:?}"
-    );
-    Fixture::admit(&mut srv, 1, action);
-
-    let (action, _) = update(&mut srv, doubled(), 1_000);
-    assert_eq!(action, Action::Applied);
     let (action, _) = update(
         &mut srv,
         aoi(REALM, vec![rect(-100, -100, 100, 100)]),
@@ -899,12 +935,244 @@ async fn a_granted_listener_is_priced_unless_its_ip_is_trusted() {
     );
     assert_eq!(observed(&srv).len(), 4);
 
-    let tripled = (0..3).map(|_| rect(0, 0, 1, 1)).collect();
-    let (action, _) = update(&mut srv, aoi(REALM, tripled), 3_000);
+    let (action, _) = update(
+        &mut srv,
+        aoi(REALM, vec![rect(0, 0, 0, 1), rect(1, 0, 1, 1)]),
+        3_000,
+    );
+    assert_eq!(
+        action,
+        Action::Applied,
+        "disjoint rects naming the whole grant over the budget"
+    );
+    assert_eq!(observed(&srv).len(), 4);
+
+    let mut area = aoi(REALM, vec![rect(0, 0, 1, 1)]);
+    area.push(SceneListenerAoi {
+        realm: "other.dcl.eth".into(),
+        parcel_rects: vec![rect(0, 0, 9, 9)],
+    });
+    let (action, metrics) = update(&mut srv, area, 4_000);
+    assert_eq!(
+        action,
+        Action::Applied,
+        "another realm with the budget waived"
+    );
+    assert!(observed(&srv).iter().all(|(realm, _)| realm == REALM));
+    assert_eq!(observed(&srv).len(), 4);
+    assert!(
+        metrics.contains("pulse_scene_listener_aoi_clipped_total 1"),
+        "{metrics}"
+    );
+
+    let repeats = |n| aoi(REALM, (0..n).map(|_| rect(0, 0, 0, 0)).collect());
+    let (action, _) = update(&mut srv, repeats(4), 5_000);
+    assert_eq!(action, Action::Applied, "repeats up to the grant's area");
+    assert_eq!(observed(&srv).len(), 1);
+
+    let mut srv = f.admitted().await;
+    let (action, _) = update(&mut srv, repeats(5), 1_000);
     assert!(
         is_field_rejection(&action),
-        "clipping work is capped: {action:?}"
+        "repeats past the grant's area: {action:?}"
     );
+
+    let mut srv = f.admitted().await;
+    let (action, _) = update(&mut srv, aoi(REALM, vec![rect(1, 1, 0, 0)]), 1_000);
+    assert!(is_field_rejection(&action), "an inverted rect: {action:?}");
+
+    let mut srv = f.admitted().await;
+    let (action, _) = update(&mut srv, aoi(REALM, vec![rect(0, 0, 9999, 0)]), 1_000);
+    assert!(is_field_rejection(&action), "off the map: {action:?}");
+}
+
+/// A granted listener is exempt from the budget whatever its source address, and a handshake or
+/// update from a trusted one is bounded by the grant's area like any other.
+#[tokio::test]
+async fn a_granted_listener_is_exempt_whatever_its_source_ip() {
+    let f = Fixture::new().await;
+    let grant = f.valid_grant().await;
+    let doubled = || aoi(REALM, vec![rect(0, 0, 1, 1), rect(0, 0, 1, 1)]);
+    for trusted in [false, true] {
+        let server = || {
+            let mut srv = f.server();
+            // under the grant's area plus the realm charge
+            srv.max_scene_listener_parcels = 4 + SCENE_LISTENER_REALM_BUDGET_COST - 1;
+            if trusted {
+                srv.ip_limiter_options.whitelist = IpWhitelist::parse("192.0.2.1").unwrap();
+                srv.peers.get_mut(&1).unwrap().ip = Some("192.0.2.1".into());
+            }
+            srv
+        };
+        let dial = |srv: &mut PulseServer, area| {
+            let bytes = f.handshake(area, Some(grant.clone()));
+            let mut action = Action::Ignore;
+            let metrics = crate::pulse::metrics::render_recorded(|| {
+                action = srv.dispatch(1, channel::RELIABLE, &bytes, f.now_ms, 0);
+            });
+            (action, metrics)
+        };
+
+        let mut srv = server();
+        let (action, metrics) = dial(&mut srv, doubled());
+        assert!(
+            is_field_rejection(&action),
+            "trusted {trusted}: a handshake repeating the grant: {action:?}"
+        );
+        assert!(
+            metrics.contains("outcome=\"grant_overlap_over_area\""),
+            "{metrics}"
+        );
+
+        let mut srv = server();
+        let (action, _) = dial(&mut srv, aoi(REALM, vec![rect(0, 0, 1, 1)]));
+        assert!(
+            matches!(action, Action::AuthenticatedListener { scope: Some(_), .. }),
+            "trusted {trusted}: the whole grant over the budget: {action:?}"
+        );
+        Fixture::admit(&mut srv, 1, action);
+
+        let (action, _) = update(
+            &mut srv,
+            aoi(REALM, vec![rect(-100, -100, 100, 100)]),
+            1_000,
+        );
+        assert_eq!(action, Action::Applied, "trusted {trusted}");
+        assert_eq!(observed(&srv).len(), 4);
+
+        let (action, _) = update(&mut srv, doubled(), 2_000);
+        assert!(
+            is_field_rejection(&action),
+            "trusted {trusted}: clipping work is capped by the grant: {action:?}"
+        );
+    }
+}
+
+/// The 10,000-parcel square at (-150, -150), tiled as 400 one-by-25 strips: the same parcels as
+/// its one rect, in an encoding past the exempt ceiling (no coordinate is zero, so prost writes
+/// every field).
+fn strips_past_the_exempt_ceiling() -> Vec<SceneListenerAoi> {
+    let strips = (-150..-50)
+        .flat_map(|x| (0..4).map(move |k| rect(x, -150 + 25 * k, x, -126 + 25 * k)))
+        .collect();
+    let area = aoi(REALM, strips);
+    let bytes: usize = area.iter().map(prost::Message::encoded_len).sum();
+    assert!(bytes > SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES, "{bytes}");
+    area
+}
+
+/// The 4096-byte encoded AoI ceiling applies to a granted listener as to the authoritative host:
+/// past it the AoI is priced against the budget like anyone else's.
+#[tokio::test]
+async fn a_granted_aoi_past_the_frame_ceiling_is_priced() {
+    let f = Fixture::new().await;
+    let grant = f.grant(REALM, "-150,-150,-51,-51").await;
+    let whole = || aoi(REALM, vec![rect(-150, -150, -51, -51)]);
+
+    let mut srv = f.server();
+    srv.max_scene_listener_parcels = DEFAULT_SCENE_LISTENER_MAX_PARCELS;
+    let action = srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(strips_past_the_exempt_ceiling(), Some(grant.clone())),
+        f.now_ms,
+        0,
+    );
+    assert!(
+        matches!(
+            action,
+            Action::Reject {
+                reply: None,
+                reason: DisconnectReason::InvalidHandshakeField,
+            }
+        ),
+        "{action:?}"
+    );
+
+    let admitted = || {
+        let mut srv = f.server();
+        srv.max_scene_listener_parcels = DEFAULT_SCENE_LISTENER_MAX_PARCELS;
+        let action = srv.dispatch(
+            1,
+            channel::RELIABLE,
+            &f.handshake(whole(), Some(grant.clone())),
+            f.now_ms,
+            0,
+        );
+        Fixture::admit(&mut srv, 1, action);
+        srv
+    };
+    let mut srv = admitted();
+    let (action, _) = update(&mut srv, strips_past_the_exempt_ceiling(), 1_000);
+    assert!(is_field_rejection(&action), "{action:?}");
+
+    let mut srv = admitted();
+    let (action, _) = update(&mut srv, whole(), 1_000);
+    assert_eq!(action, Action::Applied, "the same parcels as one rect");
+    assert_eq!(observed(&srv).len(), 10_000);
+
+    // past the ceiling but within the budget it is priced and applied
+    let small: Vec<_> = strips_past_the_exempt_ceiling()[0]
+        .parcel_rects
+        .iter()
+        .map(|r| rect(r.min_x, r.min_z, r.min_x, r.min_z))
+        .collect();
+    let small = aoi(REALM, small);
+    let bytes: usize = small.iter().map(prost::Message::encoded_len).sum();
+    assert!(bytes > SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES, "{bytes}");
+    let (action, _) = update(&mut srv, small, 2_000);
+    assert_eq!(action, Action::Applied);
+    assert_eq!(observed(&srv).len(), 400);
+}
+
+/// The exemption is the grant's own: a listed listener ignores the grant it presents and stays
+/// within the budget, refused at the handshake (15) and on an update (19) as without one.
+#[tokio::test]
+async fn a_listed_listener_is_priced_even_with_a_grant() {
+    let f = Fixture::new().await;
+    let grant = f.grant(REALM, SQUARE).await;
+    let listed = || {
+        let mut srv = f.server();
+        srv.max_scene_listener_parcels = DEFAULT_SCENE_LISTENER_MAX_PARCELS;
+        srv.scene_listener_wallets = Some(HashSet::from([f.wallet.to_ascii_lowercase()]));
+        srv
+    };
+    let square = || aoi(REALM, vec![rect(0, 0, 99, 99)]);
+
+    let mut srv = listed();
+    let action = srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(square(), Some(grant.clone())),
+        f.now_ms,
+        0,
+    );
+    assert!(
+        matches!(
+            action,
+            Action::Reject {
+                reply: None,
+                reason: DisconnectReason::InvalidHandshakeField,
+            }
+        ),
+        "{action:?}"
+    );
+
+    let mut srv = listed();
+    let action = srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(aoi(REALM, vec![rect(0, 0, 1, 1)]), Some(grant)),
+        f.now_ms,
+        0,
+    );
+    assert!(
+        matches!(action, Action::AuthenticatedListener { scope: None, .. }),
+        "{action:?}"
+    );
+    Fixture::admit(&mut srv, 1, action);
+    let (action, _) = update(&mut srv, square(), 1_000);
+    assert!(is_field_rejection(&action), "{action:?}");
 }
 
 #[tokio::test]

@@ -2027,53 +2027,38 @@ async fn registry_index(pool: &sqlx::PgPool, seed: &Seed) {
     .unwrap();
 }
 
-/// A loopback Polygon collections subgraph that answers `seed.chain`'s
-/// `rarities` and its `committee` as `accounts` (ordered by id, paged by
-/// `first` and `skip`); returns its URL.
-async fn collections_subgraph(seed: &Seed) -> String {
-    let rarities: Vec<Value> = seed
-        .chain
-        .rarities
-        .iter()
-        .map(|r| serde_json::json!({ "id": r.name, "name": r.name, "price": r.price, "maxSupply": r.max_supply }))
-        .collect();
-    let listed = serde_json::json!({ "data": { "rarities": rarities } });
-    let mut committee: Vec<String> = roles(seed, &seed.chain.committee)
-        .iter()
-        .map(|m| m.to_ascii_lowercase())
-        .collect();
-    committee.sort();
-    let app = Router::new().route(
-        "/graph/collections",
-        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
-            let (listed, committee) = (listed.clone(), committee.clone());
-            async move {
-                if !body["query"]
-                    .as_str()
-                    .is_some_and(|q| q.contains("accounts"))
-                {
-                    return axum::Json(listed);
-                }
-                let skip = body["variables"]["skip"].as_u64().unwrap_or(0) as usize;
-                let first = body["variables"]["first"].as_u64().unwrap_or(100) as usize;
-                let page: Vec<Value> = committee
-                    .into_iter()
-                    .skip(skip)
-                    .take(first)
-                    .map(|m| serde_json::json!({ "id": m, "address": m }))
-                    .collect();
-                axum::Json(serde_json::json!({ "data": { "accounts": page } }))
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    format!("http://{addr}/graph/collections")
+/// The shop's committee index as the capture's chain holds it:
+/// `seed.chain`'s committee set at the published block of a current
+/// `committee` cursor on the node's Polygon chain.
+async fn committee_index(pool: &sqlx::PgPool, seed: &Seed) {
+    for (log_index, member) in roles(seed, &seed.chain.committee).iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO shop.committee_event \
+               (network, block_number, log_index, block_time, contract_address, member, is_member) \
+             VALUES ('matic', 1, $1, 0, $2, $3, true)",
+        )
+        .bind(i32::try_from(log_index).expect("seed.json committee"))
+        .bind(catalyst::chain_index::committee_index::POLYGON_CONTRACTS[0])
+        .bind(member.to_ascii_lowercase())
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO shop.chain_cursor \
+           (indexer, network, start_block, last_block, full_history, folded_block, folded_at, chain_id) \
+         VALUES ($1, 'matic', 0, 1, true, 1, timezone('UTC', now()), 137)",
+    )
+    .bind(catalyst::chain_index::committee_index::INDEXER)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 alloy_sol_types::sol! {
     struct OracleRarity { string name; uint256 maxSupply; uint256 price; }
+    function raritiesCount() external view returns (uint256);
+    function rarities(uint256 index) external view returns (string name, uint256 maxSupply, uint256 price);
     function getRarityByName(string rarity) external view returns (OracleRarity);
     function itemsCount() external view returns (uint256);
 }
@@ -2081,7 +2066,9 @@ alloy_sol_types::sol! {
 /// A loopback Polygon JSON-RPC that answers, the way the capture's fake
 /// does: `eth_chainId` Polygon's, `eth_getCode` code only at a `seed.chain`
 /// collection's contract, a collection contract's `itemsCount()` with its
-/// `seed.chain` items, and `getRarityByName` with `seed.chain`'s MANA prices.
+/// `seed.chain` items, the rarities-with-oracle contract's `raritiesCount()`
+/// and `rarities(i)` with `seed.chain`'s rarities and their USD prices, and
+/// `getRarityByName` with their MANA prices.
 async fn oracle(seed: &Seed) -> String {
     use alloy_sol_types::SolCall;
     let rarities = seed.chain.rarities.clone();
@@ -2123,6 +2110,33 @@ async fn oracle(seed: &Seed) -> String {
                         });
                     }
                     _ => {}
+                }
+                let calldata = alloy_primitives::hex::decode(
+                    body["params"][0]["data"].as_str().unwrap_or_default(),
+                )
+                .unwrap_or_default();
+                if raritiesCountCall::abi_decode(&calldata).is_ok() {
+                    return reply(
+                        alloy_primitives::hex::encode_prefixed(raritiesCountCall::abi_encode_returns(
+                            &alloy_primitives::U256::from(rarities.len()),
+                        ))
+                        .into(),
+                    );
+                }
+                if let Ok(listed) = raritiesCall::abi_decode(&calldata)
+                    && let Ok(index) = usize::try_from(listed.index)
+                    && let Some(r) = rarities.get(index)
+                {
+                    return reply(
+                        alloy_primitives::hex::encode_prefixed(raritiesCall::abi_encode_returns(
+                            &raritiesReturn {
+                                name: r.name.clone(),
+                                maxSupply: r.max_supply.parse().unwrap(),
+                                price: r.price.parse().unwrap(),
+                            },
+                        ))
+                        .into(),
+                    );
                 }
                 let call = alloy_primitives::hex::decode(body["params"][0]["data"].as_str().unwrap_or_default())
                     .ok()
@@ -2622,13 +2636,10 @@ async fn replay_setup() -> Option<Replay> {
     .await
     .unwrap();
     registry_index(&scratch.pool, &seed_data).await;
-    let collections_subgraph = collections_subgraph(&seed_data).await;
+    committee_index(&scratch.pool, &seed_data).await;
     let index = catalyst::chain_index::ChainIndex::new(
         Outbound::for_tests(),
-        catalyst::chain_index::IndexSettings {
-            matic_collections_subgraph_url: Some(collections_subgraph),
-            ..catalyst::chain_index::IndexSettings::for_tests()
-        },
+        catalyst::chain_index::IndexSettings::for_tests(),
     );
     index.allow_loopback_for_tests();
     let dir = TempDir(std::env::temp_dir().join(format!(

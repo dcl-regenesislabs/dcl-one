@@ -29,6 +29,25 @@ pub fn write_connection_unavailable(error: &sqlx::Error) -> bool {
             .is_some_and(|code| matches!(code.as_ref(), "53300" | "25006"))
 }
 
+/// Bounds the transaction's next statements, server side, by the time left
+/// until `deadline`, their lock waits included: a statement still running
+/// then is cancelled by the server, so its connection is free again when its
+/// caller gives up on it. A timeout restarts with every statement, so a
+/// caller that must end by `deadline` sets it again before each one.
+pub async fn bound_statement(
+    conn: &mut sqlx::PgConnection,
+    deadline: std::time::Instant,
+) -> sqlx::Result<()> {
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    sqlx::query(
+        "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)",
+    )
+    .bind(format!("{}ms", left.as_millis().max(1)))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

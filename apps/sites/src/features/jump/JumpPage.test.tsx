@@ -14,6 +14,8 @@ vi.hoisted(() =>
   }),
 );
 
+const X_HREF = "https://x.com/intent/post?text=Party&url=https%3A%2F%2Fdecentraland.org%2Fjump%2Fevents%3Fid%3D1";
+
 afterEach(cleanup);
 
 afterEach(() => {
@@ -177,7 +179,7 @@ describe("JumpEventActions", () => {
           state="upcoming"
           calendarHref="https://calendar.google.com/x"
           remind={{ active: true, pending: false, onToggle }}
-          onShare={vi.fn()}
+          share={{ xHref: X_HREF, onCopyLink: vi.fn() }}
         />,
       );
     });
@@ -203,7 +205,7 @@ describe("JumpEventActions", () => {
 
   describe("when the reminder is pending and there is no calendar link", () => {
     beforeEach(() => {
-      render(<JumpEventActions state="upcoming" remind={{ active: false, pending: true, onToggle: vi.fn() }} onShare={vi.fn()} />);
+      render(<JumpEventActions state="upcoming" remind={{ active: false, pending: true, onToggle: vi.fn() }} share={{ xHref: X_HREF, onCopyLink: vi.fn() }} />);
     });
 
     it("should disable Remind me", () => {
@@ -216,27 +218,88 @@ describe("JumpEventActions", () => {
   });
 
   describe("when Share is clicked", () => {
-    let onShare: Mock;
+    let onCopyLink: Mock;
+    let open: MockInstance<typeof window.open>;
+    let user: ReturnType<typeof userEvent.setup>;
 
     beforeEach(async () => {
-      onShare = vi.fn();
+      onCopyLink = vi.fn();
+      open = vi.spyOn(window, "open").mockReturnValue(null);
+      user = userEvent.setup();
       render(
-        <JumpEventActions
-          state="upcoming"
-          remind={{ active: false, pending: false, onToggle: vi.fn() }}
-          onShare={onShare}
-          shareNotice="Link copied to clipboard."
-        />,
+        <>
+          <JumpEventActions
+            state="upcoming"
+            remind={{ active: false, pending: false, onToggle: vi.fn() }}
+            share={{ xHref: X_HREF, onCopyLink }}
+            shareNotice="Link copied to clipboard."
+          />
+          <p>outside</p>
+        </>,
       );
-      await userEvent.setup().click(screen.getByRole("button", { name: "Share" }));
+      await user.click(screen.getByRole("button", { name: "Share" }));
     });
 
-    it("should share", () => {
-      expect(onShare).toHaveBeenCalledOnce();
+    it("should open the share menu instead of copying the link", () => {
+      expect(screen.getByRole("button", { name: "Share" }).getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share on X", "Copy link"]);
+      expect(onCopyLink).not.toHaveBeenCalled();
+    });
+
+    it("should move the focus to its first entry", () => {
+      expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Share on X" }));
     });
 
     it("should announce the notice", () => {
       expect(screen.getByRole("status").textContent).toBe("Link copied to clipboard.");
+    });
+
+    describe("and Share on X is chosen", () => {
+      beforeEach(async () => {
+        await user.click(screen.getByRole("menuitem", { name: "Share on X" }));
+      });
+
+      it("should open the X post in a new tab and close the menu", () => {
+        expect(open).toHaveBeenCalledWith(X_HREF, "_blank", "noopener");
+        expect(screen.queryByRole("menu")).toBeNull();
+      });
+    });
+
+    describe("and Copy link is chosen", () => {
+      beforeEach(async () => {
+        await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
+      });
+
+      it("should copy the link and close the menu", () => {
+        expect(onCopyLink).toHaveBeenCalledOnce();
+        expect(open).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menu")).toBeNull();
+      });
+    });
+
+    describe("and Escape is pressed", () => {
+      beforeEach(async () => {
+        await user.keyboard("{Escape}");
+      });
+
+      it("should close the menu without sharing and give the focus back to Share", () => {
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Share" }));
+        expect(onCopyLink).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("and the page outside is pressed", () => {
+      beforeEach(async () => {
+        await user.click(screen.getByText("outside"));
+      });
+
+      it("should close the menu without sharing", () => {
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(onCopyLink).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
+      });
     });
   });
 

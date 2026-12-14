@@ -1,10 +1,10 @@
 // from: auth@e081cc6:src/hooks/useAnalytics.ts (trackLoginClick, trackLoginSuccess with identifyUser),
-//       src/shared/utils/errorHandler.ts (Login Error: `error`, `context`), src/shared/onboarding/trackCheckpoint.ts,
+//       src/shared/utils/errorHandler.ts (Login Error: `error`, `context`),
 //       src/components/EmailLoginModal/useEmailOtp.ts (the OTP events), src/modules/analytics/types.ts (the names).
 // decentraland/auth is Apache-2.0.
 // The sign-in pages' events, with upstream's names and properties, to the auth dapp's own Segment source: the warehouse
 // reads the sign-in funnel there. No personal data is sent yet: whether these events may carry the wallet (upstream's
-// `eth_address`, its identify, the checkpoint's identifier) or the e-mail is still to be decided, so they carry neither,
+// `eth_address`, its identify) or the e-mail is still to be decided, so they carry neither,
 // and the auth source drops any userId and identify on its own (core/lib/telemetry/track.ts). Failures are sent as a
 // category, never as the provider's text, which can carry either.
 import { useEffect, useMemo } from "react";
@@ -63,8 +63,6 @@ export type AuthTracker = {
   loginSuccess(account: string, type: LoginType, method?: ConnectionOption): void;
   /** `Login Error`: a sign-in that failed, as its category (authErrorCategory), and where. */
   loginError(error: unknown, context: LoginErrorContext): void;
-  /** `Onboarding Checkpoint` 2 reached, without its identifier until the decision on personal data. */
-  checkpointReached(account: string, method: ConnectionOption | "social"): void;
   otpVerified(): void;
   /** `OTP Verification Failure`, as the failure's category. */
   otpFailed(error: unknown): void;
@@ -75,7 +73,6 @@ const NOTHING: AuthTracker = {
   loginClick() {},
   loginSuccess() {},
   loginError() {},
-  checkpointReached() {},
   otpVerified() {},
   otpFailed() {},
   otpResent() {},
@@ -90,8 +87,6 @@ export function authTracker(sid: string): AuthTracker {
     loginClick: (method, type) => client.track("Click Login Button", { method, type }),
     loginSuccess: (_account, type, method) => client.track("Login Success", { type, ...(method ? { method } : {}) }),
     loginError: (error, context) => client.track("Login Error", { error: authErrorCategory(error), context }),
-    checkpointReached: (_account, method) =>
-      client.track("Onboarding Checkpoint", { checkpointId: 2, action: "reached", source: "auth", metadata: { loginMethod: method } }),
     otpVerified: () => client.track("OTP Verification Success", {}),
     otpFailed: (error) => client.track("OTP Verification Failure", { error: authErrorCategory(error) }),
     otpResent: () => client.track("OTP Resend", {}),
@@ -119,7 +114,6 @@ function sessionTracker(): Deferred {
     loginClick: later("loginClick"),
     loginSuccess: later("loginSuccess"),
     loginError: later("loginError"),
-    checkpointReached: later("checkpointReached"),
     otpVerified: later("otpVerified"),
     otpFailed: later("otpFailed"),
     otpResent: later("otpResent"),

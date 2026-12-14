@@ -154,7 +154,7 @@ export function buildCreateCollectionCall(chainId: number, args: CreateCollectio
   return { contract: getContract(ContractName.CollectionManager, chainId), method: 'createCollection', args }
 }
 
-const EXTERNAL_CALL_TTL_MS = 4 * 60 * 1000
+const EXTERNAL_CALL_TTL_MS = 15 * 60 * 1000
 
 const randomSalt = () => toHex(crypto.getRandomValues(new Uint8Array(32)))
 
@@ -162,8 +162,8 @@ const randomSalt = () => toHex(crypto.getRandomValues(new Uint8Array(32)))
  * The CreditsManager external call that runs createCollection on the creator's behalf. Byte-compatible
  * with decentraland-dapps' `buildCollectionManagerExternalCall`: selector + ABI-encoded params.
  * @param now the node's clock, not the device's, since the node measures the window against its own
- * @returns the call, expiring inside the node's default credit life, since the node co-signs no call that
- *   outlives the credit it issues with it
+ * @returns the call, expiring inside the node's publication credit life, since the node co-signs no call
+ *   that outlives the credit it issues with it
  */
 export function buildCollectionManagerExternalCall(
   chainId: number,
@@ -417,7 +417,7 @@ export type ConsolidateDeps = SyncDeps & {
   onSynced?: () => void
 }
 
-// One hour of 5s polls: the subgraph can lag well past a couple of minutes on a busy Polygon day. Forum post
+// One hour of 5s polls: the chain copy can lag well past a couple of minutes on a busy Polygon day. Forum post
 // recovery (`RECOVERY_GRACE_MS` in forumPost.ts) waits this out, so keep it shorter than that grace.
 const CONSOLIDATE_RETRY_DELAY_MS = 5000
 const CONSOLIDATE_RETRIES = (60 * 60 * 1000) / CONSOLIDATE_RETRY_DELAY_MS

@@ -1376,9 +1376,9 @@ impl StaleProcessingReport {
     }
 }
 
-/// The `credits-settlement` job: every `interval`, the pack-order abandon
-/// sweep and, with a revoker, the revocation pass; both write local
-/// authority, so neither runs while `OPS_WRITES_ENABLED` is off. Each pass
+/// The `credits-settlement` job runs the revocation pass every `interval`
+/// when a revoker is configured. It writes local authority, so it runs only
+/// while `OPS_WRITES_ENABLED` is on. Each pass
 /// also reports, daily, the processing orders nothing moved
 /// ([`settlement_job_pass`]).
 pub fn spawn_settlement_job(
@@ -1390,7 +1390,7 @@ pub fn spawn_settlement_job(
 ) {
     if !writes_enabled {
         tracing::info!(
-            "OPS_WRITES_ENABLED=false: the credits settlement job (pack-order sweep, revocations) is not running"
+            "OPS_WRITES_ENABLED=false: the credits settlement job (revocations, processing report) is not running"
         );
         return;
     }
@@ -1431,8 +1431,7 @@ pub fn spawn_settlement_job(
 }
 
 /// One pass of the settlement job: [`settlement_pass`], then the daily
-/// report. The report only reads, so a pass that failed (its sweep, or its
-/// revocations) still runs it: an order stuck processing is not silenced by
+/// report. The report only reads, so a pass whose revocations failed still runs it: an order stuck processing is not silenced by
 /// another failure. A pass with the switch off skips it, as it skips every
 /// write: this node does not speak for the ledger yet.
 pub(super) async fn settlement_job_pass(
@@ -1463,16 +1462,6 @@ pub(super) async fn settlement_pass(
             ctx.progress(WRITES_DISABLED_MESSAGE);
         }
         return Ok(false);
-    }
-    let abandoned = credits
-        .abandon_stale_pack_orders(super::orders::ABANDON_AFTER)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    if abandoned > 0 {
-        tracing::info!(
-            abandoned,
-            "retired pack orders nobody paid within a session's lifetime"
-        );
     }
     let revoked = match revoker {
         Some(revoker) => Some(revoker.run_pass(ctx).await),

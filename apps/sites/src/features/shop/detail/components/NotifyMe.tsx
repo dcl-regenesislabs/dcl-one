@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
-import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
+import { Alert, Button, FieldError, useShopQuery } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { pdpText } from "@shop/detail/lib/copy";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
@@ -25,21 +25,23 @@ export default function NotifyMe({ contractAddress, itemId, chainId }: { contrac
   const body = status.data as { data?: { subscribed?: boolean }; subscribed?: boolean } | undefined;
   const subscribed = submitted || !!(body?.subscribed ?? body?.data?.subscribed);
 
+  // Figma pdp-buy-section, types not-on-sale and notify-me. The request is signed by the wallet, so a visitor signed out
+  // signs in first (Figma draws the signed-in field only).
   if (!signedIn) {
     return wallet.host?.onSignIn ? (
-      <button type="button" className="shop-notify__btn" onClick={wallet.host.onSignIn} data-testid="notify-signin">
-        {pdpText("notifyMe.signInCta")}
-      </button>
+      <div className="shop-notify">
+        <p className="shop-notify__lead">{pdpText("notifyMe.lead")}</p>
+        <Button variant="primary" size="lg" className="shop-notify__signin" onClick={wallet.host.onSignIn} data-testid="notify-signin">
+          {pdpText("notifyMe.signInCta")}
+        </Button>
+      </div>
     ) : null;
   }
   if (subscribed) {
     return (
-      <p className="shop-notify__done" data-testid="notify-subscribed">
-        <span className="shop-notify__check" aria-hidden>
-          <Icon name="check" size={12} />
-        </span>
+      <Alert tone="success" data-testid="notify-subscribed">
         {pdpText("notifyMe.subscribedBody")}
-      </p>
+      </Alert>
     );
   }
   async function onSubmit(e: FormEvent) {
@@ -58,17 +60,23 @@ export default function NotifyMe({ contractAddress, itemId, chainId }: { contrac
   }
   return (
     <form className="shop-notify" onSubmit={(e) => void onSubmit(e)} data-testid="notify">
-      <label className="shop-notify__field">
-        <span className={accessibility.visuallyHidden}>{pdpText("notifyMe.emailLabel")}</span>
-        <input type="email" required value={email} placeholder={pdpText("notifyMe.emailPlaceholder")} onChange={(e) => setEmail(e.target.value)} />
-      </label>
-      <button type="submit" className="shop-notify__btn" disabled={submitting || !isEmailish(email)}>
-        {pdpText("notifyMe.cta")}
-      </button>
+      <p className="shop-notify__lead">{pdpText("notifyMe.lead")}</p>
+      <div className="shop-notify__row">
+        <label className="shop-notify__field">
+          <span className={accessibility.visuallyHidden}>{pdpText("notifyMe.emailLabel")}</span>
+          <input type="email" required value={email} placeholder={pdpText("notifyMe.emailPlaceholder")} onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        <Button type="submit" variant="primary" size="lg" disabled={submitting || !isEmailish(email)} loading={submitting}>
+          {pdpText("notifyMe.cta")}
+        </Button>
+      </div>
+      {/* The kit's field error (its warning icon and line). The field and its button stay this layout's: Figma's
+          notify-me sets a dark 48px field beside the large button, which neither SubmitField (a light field with the
+          button inside) nor InputField (its own label and frame) draws. */}
       {error ? (
-        <p className="shop-notify__error" role="alert">
-          {pdpText("notifyMe.error")}
-        </p>
+        <div role="alert">
+          <FieldError>{pdpText("notifyMe.error")}</FieldError>
+        </div>
       ) : null}
     </form>
   );

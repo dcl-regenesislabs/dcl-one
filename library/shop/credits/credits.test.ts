@@ -5,7 +5,8 @@ import { reviewAttempt } from "../model/review";
 import { describe, expect, it } from "vitest";
 
 import { createShopClient, type ShopClient } from "../api/shop";
-import { authorizeUsdCredit, authorizeUsdCreditGroup } from "./credits";
+import { authorizeUsdCredit, authorizeUsdCreditGroup, cardPurchasesOf, cardRefusal, decodeUserCredits, getUsdBalance } from "./credits";
+import { ShopApiError } from "../api/client";
 
 const ITEM = { contractAddress: "0x00000000000000000000000000000000000000c1", itemId: "7" };
 
@@ -130,5 +131,35 @@ describe("naming the purchase a credit is for (operationId)", () => {
     await authorizeUsdCreditGroup([{ usdPriceCents: 115, ...ITEM }], "website", stub, reviewAttempt());
     await authorizeUsdCredit(115, { item: ITEM }, stub, reviewAttempt());
     expect(sent.map((s) => s.body)).toEqual([{ items: [{ usdPriceCents: 115, ...ITEM }], source: "website" }, { usdPriceCents: 115, ...ITEM, source: "website" }]);
+  });
+});
+
+describe("the card switch the credits read carries (cardPurchases)", () => {
+  const read = (body: unknown) => ({ credits: { balance: async () => body } }) as unknown as ShopClient;
+
+  it("reads each answer the node gives, a node without the switch as open, and anything else as paused", () => {
+    expect(decodeUserCredits({}).cardPurchases).toBe("open");
+    expect(decodeUserCredits({ cardPurchases: "open" }).cardPurchases).toBe("open");
+    expect(decodeUserCredits({ cardPurchases: "paused" }).cardPurchases).toBe("paused");
+    for (const unknown of ["not-allowed", "limited", "OPEN", null, true, 1]) expect(decodeUserCredits({ cardPurchases: unknown }).cardPurchases).toBe("paused");
+  });
+
+  it("rides on the balance, with or without a usd block, and is unknown until the read lands", async () => {
+    const paused = await getUsdBalance("0xa", read({ usd: { balanceCents: 1234 }, cardPurchases: "paused" }));
+    expect(paused).toMatchObject({ credits: 123, cardPurchases: "paused" });
+    expect(cardPurchasesOf(paused)).toBe("paused");
+    const empty = await getUsdBalance("0xa", read({ cardPurchases: "paused" }));
+    expect(empty).toMatchObject({ credits: 0, cardPurchases: "paused" });
+    expect(cardPurchasesOf(await getUsdBalance("0xa", read({ usd: { balanceCents: 0 } })))).toBe("open");
+    expect(cardPurchasesOf(undefined)).toBeUndefined();
+  });
+
+  it("names the node's refusal of a pack order by its code alone", () => {
+    const refused = (code: string) => new ShopApiError("refused", 403, "/shop-api/v1/pack-orders", { code }, code);
+    expect(cardRefusal(refused("CARD_PURCHASES_PAUSED"))).toBe("paused");
+    expect(cardRefusal(refused("CARD_PURCHASES_NOT_ALLOWED"))).toBeNull();
+    expect(cardRefusal(refused("NEW_ACCOUNT_CARD_LIMIT"))).toBeNull();
+    expect(cardRefusal(new Error("card purchases are paused"))).toBeNull();
+    expect(cardRefusal(null)).toBeNull();
   });
 });

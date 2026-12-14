@@ -11,6 +11,7 @@ import { WEB_PARAMS } from '@explorer-core/engine/generated'
 import { DEBUG_PANEL_PARAM } from '@explorer-core/lib/debugPanelLauncher'
 import { MOCK_SWITCHES } from '@explorer-core/engine/mockSwitches'
 import { ANALYTICS_SESSION_PARAM, isAttributionParam } from '@explorer-core/lib/analytics'
+import { REALM_HELD_PARAM } from '@explorer-core/lib/trustedRealm'
 import { BENCHMARK_PARAMS } from './bootMode'
 
 export type { AcceptedParam } from '@explorer-core/hostContract'
@@ -21,7 +22,9 @@ const PAGE_PARAMS: Record<string, string> = {
   guest: '`1` skips the sign-in screen with a guest login.',
   fps: '`1` shows the frame-rate overlay (Ctrl/Cmd+Shift+F toggles it).',
   pulseCertificateHash:
-    'SHA-256 (hex or base64) of a self-signed Pulse server certificate to trust, for a local or test server named by `pulseServer=` (e.g. `pulseServer=127.0.0.1:7743`).'
+    'SHA-256 (hex or base64) of a self-signed Pulse server certificate to trust, for a local or test server named by `pulseServer=` (e.g. `pulseServer=127.0.0.1:7743`).',
+  sceneJs:
+    'Runs scenes in the browser’s own JavaScript engine, where its debugger can step through one, instead of the scene container.'
 }
 
 const WORLD_NAME = /^[a-z0-9-]+$/
@@ -44,6 +47,8 @@ export function entryRealm(q: URLSearchParams): string | null {
 const INTERNAL_PARAMS = [
   'native',
   'nativeProfileImageBase',
+  // the native engine's: it held the world over the launch's realm (lib/launchGate.ts)
+  REALM_HELD_PARAM,
   DEBUG_PANEL_PARAM,
   'hud',
   'mock',

@@ -89,12 +89,12 @@
       "anchors": []
     },
     "committee-cache": {
-      "text": "GET /v1/committee and every committee decision: the node reads the Polygon collections subgraph's accounts marked isCommitteeMember, as upstream does, one read at a time: a write's decision takes only a read that started after it began, and a read-only decision (GET /v1/committee included) also one that started up to 5 seconds before it, so a member added or removed counts for writes once the subgraph has indexed the change and for reads at most 5 seconds later. Upstream reads the accounts on every GET /v1/committee and keeps its own read an hour for decisions.",
+      "text": "GET /v1/committee and every committee decision: the node reads the shop's published committee index, the MemberSet logs of the node's Polygon chain folded at the block its cursor published, where upstream reads the Polygon collections subgraph's accounts marked isCommitteeMember. It reads one at a time: a write's decision takes only a read that started after it began, and a read-only decision (GET /v1/committee included) also one that started up to 5 seconds before it, so a member added or removed counts for writes once the index has published the change and for reads at most 5 seconds later. Upstream reads the accounts on every GET /v1/committee and keeps its own read an hour for decisions.",
       "captures": [],
       "anchors": []
     },
     "committee-unavailable": {
-      "text": "Every operation a committee member may perform: while the collections subgraph is unset or unreadable, or answers an account that is not an address or more than 1,000 members, the node answers 503 to GET /v1/committee and to every decision only the committee could grant, and a committee member reads published content as any signer does. Upstream answers GET /v1/committee with an empty list and treats nobody as a member when its subgraph can't answer, and reads a committee of any length.",
+      "text": "Every operation a committee member may perform: while the committee index has no current publication for the node's Polygon chain, cannot be read, or holds more than 1,000 members, the node answers 503 to GET /v1/committee and to every decision only the committee could grant, and a committee member reads published content as any signer does. Upstream answers GET /v1/committee with an empty list and treats nobody as a member when its subgraph can't answer, and reads a committee of any length.",
       "captures": [],
       "anchors": []
     },
@@ -237,7 +237,7 @@
       ]
     },
     "rarities-read": {
-      "text": "GET /v1/rarities and GET /v1/rarities/:name: the node answers from one read of the Polygon collections subgraph's rarities and the rarities-with-oracle contract's price of each, kept one minute, and from no read of a name a request brings. When either source can't answer, or the subgraph lists no rarity, more than 100 or a malformed one, the node answers 503 {ok:false, data:{}, error:'The rarities are not available. Try again later.'} and asks again after 30 seconds. Upstream reads both on every request, answers an empty list when the subgraph fails and 404 'Could not fetch rarity from blockchain' when the oracle does.",
+      "text": "GET /v1/rarities and GET /v1/rarities/:name: the node answers from one read of the rarities-with-oracle contract over RPC_ENDPOINT_POLYGON (raritiesCount(), then rarities(i) for each one's name, max supply and USD price, and getRarityByName for the MANA price its oracle rates it at), sorted by name as the subgraph's id order listed them, kept one minute, and from no read of a name a request brings. When that read can't answer, or the contract lists no rarity, more than 100 or a malformed one, the node answers 503 {ok:false, data:{}, error:'The rarities are not available. Try again later.'} and asks again after 30 seconds. Upstream reads the Polygon collections subgraph for the list and the same contract for each MANA price on every request, answers an empty list when the subgraph fails and 404 'Could not fetch rarity from blockchain' when the oracle does.",
       "captures": [],
       "anchors": []
     },
@@ -3080,7 +3080,7 @@
         },
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/22-collection-committee.json",
-          "scope": "Signed GET by a committee member with no other role on a draft; the node reads the same committee from its fake collections subgraph, seeded from seed.json.",
+          "scope": "Signed GET by a committee member with no other role on a draft; the node reads the same committee from its committee index, seeded from seed.json.",
           "replay": []
         },
         {
@@ -5730,7 +5730,7 @@
       "evidence": [
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/06-committee-unsigned.json",
-          "scope": "Unsigned GET; the fake Polygon collections subgraph lists seed.json's committee to upstream and to the node.",
+          "scope": "Unsigned GET; the fake Polygon collections subgraph lists seed.json's committee to upstream, the node's committee index holds it for the node.",
           "replay": []
         },
         {
@@ -5759,13 +5759,18 @@
         },
         {
           "path": "services/catalyst/builder/src/committee.rs",
-          "test": "the_committee_is_the_collections_subgraph_s_committee_accounts",
-          "scope": "The subgraph's accounts lowercased in its order; a full page of 1,000 asks for the next; 503 for a failing subgraph, no subgraph, a malformed account and more than 1,000 members."
+          "test": "the_committee_is_what_the_index_published_at_its_fold",
+          "scope": "The wallets the committee index published set at its fold, lowercased in address order; a later unset takes one off and an event past the fold counts for nothing."
+        },
+        {
+          "path": "services/catalyst/builder/src/committee.rs",
+          "test": "an_index_that_cannot_tell_answers_503",
+          "scope": "503 on GET /v1/committee and on a committee-gated listing for no publication, one older than the index's bound, a quarantined or diverged walk, a partial history, a walk of another chain, and more than 1,000 members."
         },
         {
           "path": "services/catalyst/builder/src/tests/curation_routes.rs",
-          "test": "a_member_the_subgraph_stops_listing_is_refused_its_next_write_and_its_reads_past_the_window",
-          "scope": "A member the subgraph stops listing is refused its next curation write at once and its reads past the 5-second window."
+          "test": "a_member_the_index_stops_holding_is_refused_its_next_write_and_its_reads_past_the_window",
+          "scope": "A member the index stops holding is refused its next curation write at once and its reads past the 5-second window; a committee it cannot read answers 503 to the write."
         }
       ],
       "gaps": [
@@ -5773,7 +5778,7 @@
         "deliberate:committee-unavailable",
         "deliberate:cors-allow-list"
       ],
-      "remaining_verification": "A committee longer than one subgraph page is covered by the node's tests, not by a capture."
+      "remaining_verification": "A committee longer than 1,000 members is covered by the node's tests, not by a capture."
     },
     {
       "id": "api_http:GET:/v1/thirdParties",
@@ -6076,18 +6081,18 @@
       "id": "api_http:GET:/v1/rarities",
       "owner": "small-reads",
       "status": "reviewed",
-      "result": "The unsigned read of two rarities was compared and matches: each rarity the Polygon collections subgraph lists with its USD price as price and prices.USD, and the rarities-with-oracle contract's MANA price as prices.MANA.",
+      "result": "The unsigned read of two rarities was compared and matches: each rarity with its USD price as price and prices.USD and its MANA price as prices.MANA, in name order. The node reads the list and both prices from the rarities-with-oracle contract; upstream reads the list from the Polygon collections subgraph and the MANA price from that contract.",
       "evidence": [
         {
           "path": "services/catalyst/tests/fixtures/conformance/builder/source/259-rarities-unsigned.json",
-          "scope": "Unsigned GET; the fake subgraph lists seed.json's rarities and the fake Polygon RPC answers their oracle prices, on both sides.",
+          "scope": "Unsigned GET; upstream's fake subgraph lists seed.json's rarities and the fake Polygon RPC answers the rarities-with-oracle contract for both sides.",
           "replay": []
         }
       ],
       "gaps": [
         "deliberate:rarities-read"
       ],
-      "remaining_verification": "The failure answers (subgraph or oracle down) are covered by the node's tests, not by a capture."
+      "remaining_verification": "The failure answers (the RPC down, a wrong chain, an empty, oversized or malformed list) are covered by the node's tests, not by a capture."
     },
     {
       "id": "api_http:GET:/v1/rarities/:name",

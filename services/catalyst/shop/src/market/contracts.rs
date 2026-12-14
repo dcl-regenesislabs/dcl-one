@@ -298,7 +298,7 @@ impl Slot {
     {
         let fetched = self
             .value
-            .get_or_fetch((), || async {
+            .get_or_fetch_shared((), || async {
                 let recent = self
                     .failed_at
                     .lock()

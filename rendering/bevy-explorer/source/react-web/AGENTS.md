@@ -91,6 +91,10 @@ server holds.
 ## 6. Checks
 
 - `pnpm run typecheck` must pass.
+- No `onPaste` handler or `clipboardData` read in a HUD field. On a Wayland window the engine
+  types the text of a paste (`docs/guidelines/running.md`, "Wayland and X11"): `clipboardData` is
+  empty there, and a handler that cancels the event stops the paste only when the engine's notice
+  of the key reached the page first.
 - No new hardcoded brand/status colors, radii, or type sizes — grep your diff for raw
   `#` hex and `rgba(` and justify each (most should be a token).
 

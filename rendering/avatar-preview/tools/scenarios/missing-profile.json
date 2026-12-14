@@ -1,0 +1,11 @@
+{
+  "query": "profile=0x0000000000000000000000000000000000000001&debug=1",
+  "steps": [
+    {"probe": "window.__messages.some((m) => m.type === 'load')"},
+    {"probe": "window.__messages.some((m) => m.type === 'error')"}
+  ],
+  "expect": [
+    {"step": 0, "equals": true},
+    {"step": 1, "equals": false}
+  ]
+}

@@ -2,7 +2,9 @@
 //! The snapshot generator (`content::snapshot_gen`) against its contracts,
 //! one scratch database per test (`tests/support/db.rs`; skipped without
 //! CATALYST_TEST_DATABASE_URL):
-//! * the old outdated probe's inclusive window and strict late-arrival rule;
+//! * the old outdated probe's inclusive window and strict late-arrival rule, and
+//!   its tombstone leg: the one statement's answers, and a cost that follows the
+//!   tombstones, not the window;
 //! * an empty database writes nothing until its first deployment;
 //! * the files and CIDs the OLD generator wrote from `fixtures/snapshots/seed.sql`
 //!   (`fixtures/snapshots/old-generator.json`), for a pass and for a later pass
@@ -31,7 +33,10 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use bytes::Bytes;
-use catalyst::content::snapshot_gen::{self, SnapshotGenerator, snapshot_is_outdated};
+use catalyst::content::snapshot_gen::{
+    self, OUTDATED_POINTER_PROBE_SQL, OUTDATED_TOMBSTONED_POINTERS_SQL, OutdatedProbe,
+    SnapshotGenerator, probe_outdated, snapshot_is_outdated,
+};
 use catalyst::content::sync::snapshots::SnapshotScheduling;
 use catalyst::content::sync::worker::{self, SyncSettings};
 use catalyst::content::wire_types::{SnapshotMetadata, TimeRange};
@@ -310,6 +315,589 @@ async fn outdated_probe_preserves_inclusive_range_and_active_late_arrivals() {
     db.teardown().await;
 }
 
+/// The outdated probe as one statement, before its tombstone leg became two
+/// reads (`OUTDATED_TOMBSTONED_POINTERS_SQL`, then `OUTDATED_POINTER_PROBE_SQL`):
+/// the oracle the truth table below checks the probe against.
+const ONE_STATEMENT_OUTDATED_SQL: &str = "SELECT EXISTS (
+         SELECT 1 FROM content.deployments
+         WHERE deleter_deployment IS NULL
+           AND entity_timestamp BETWEEN $1 AND $2
+           AND local_timestamp > $3)
+      OR EXISTS (
+         SELECT 1 FROM content.local_entities le
+         JOIN content.deployments t ON t.entity_id = le.entity_id
+         JOIN content.deployments d ON d.entity_pointers && t.entity_pointers
+         WHERE le.tombstoned_at > $3
+           AND d.entity_timestamp BETWEEN $1 AND $2)";
+
+/// Milliseconds since the epoch as the UTC `timestamp` the columns hold.
+fn utc(ms: i64) -> chrono::NaiveDateTime {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap()
+        .naive_utc()
+}
+
+/// A scene deployment with `pointers` (`None` is a NULL element) that landed at
+/// `local_ms`, overwritten when `deleted`.
+async fn insert_with_pointers(
+    pool: &PgPool,
+    id: &str,
+    entity_ms: i64,
+    local_ms: i64,
+    pointers: &[Option<&str>],
+    deleted: bool,
+) {
+    sqlx::query(
+        "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id, entity_metadata,
+             entity_timestamp, entity_pointers, local_timestamp, auth_chain, deleter_deployment)
+         VALUES ('0x0', 'v3', 'scene', $1, '{}', $2, $3, $4, '[]', $5)",
+    )
+    .bind(id)
+    .bind(utc(entity_ms))
+    .bind(
+        pointers
+            .iter()
+            .map(|p| p.map(str::to_owned))
+            .collect::<Vec<Option<String>>>(),
+    )
+    .bind(utc(local_ms))
+    .bind(deleted.then_some(1_i32))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A locally published scene, tombstoned at `tombstoned_ms` (`None`: still up).
+async fn insert_local(pool: &PgPool, id: &str, tombstoned_ms: Option<i64>) {
+    sqlx::query(
+        "INSERT INTO content.local_entities (entity_id, signer, tombstoned_at) VALUES ($1, '0x0', $2)",
+    )
+    .bind(id)
+    .bind(tombstoned_ms.map(utc))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A deployment of the truth table: id, entity time, pointers, overwritten.
+type Row = (&'static str, i64, &'static [Option<&'static str>], bool);
+
+/// A local scene of the truth table: id, tombstoned (`None`: still up).
+type Local = (&'static str, Option<i64>);
+
+/// A case of the truth table: name, deployments, local scenes, outdated,
+/// window probed.
+type Case = (&'static str, &'static [Row], &'static [Local], bool, bool);
+
+/// The tombstone leg answers as the one statement it replaced, case by case:
+/// a scene tombstoned strictly after the generation outdates a window holding
+/// a deployment that shares one of its pointers (the scene itself included),
+/// with no `deleter_deployment` filter on either side, the window inclusive;
+/// NULL elements and empty pointer lists match nothing. The pointer probe runs
+/// only when a recent tombstone has a pointer.
+#[tokio::test]
+async fn outdated_tombstone_leg_answers_as_the_one_statement_did() {
+    let Some(db) = db::scratch_database().await else {
+        return;
+    };
+    let window = TimeRange {
+        init_timestamp: 1000,
+        end_timestamp: 2000,
+    };
+    let generation = 3000;
+    let cases: &[Case] = &[
+        (
+            "a recent tombstone shares a pointer with a deployment of the window",
+            &[
+                ("t", 500, &[Some("0,0")], false),
+                ("d", 1500, &[Some("0,0"), Some("0,1")], false),
+            ],
+            &[("t", Some(3001))],
+            true,
+            true,
+        ),
+        (
+            "the pointer is shared only outside the window",
+            &[
+                ("t", 500, &[Some("0,0")], false),
+                ("before", 999, &[Some("0,0")], false),
+                ("after", 2001, &[Some("0,0")], false),
+                ("d", 1500, &[Some("5,5")], false),
+            ],
+            &[("t", Some(3001))],
+            false,
+            true,
+        ),
+        (
+            "tombstoned at the generation",
+            &[
+                ("t", 500, &[Some("0,0")], false),
+                ("d", 1500, &[Some("0,0")], false),
+            ],
+            &[("t", Some(3000))],
+            false,
+            false,
+        ),
+        (
+            "tombstoned before the generation",
+            &[
+                ("t", 500, &[Some("0,0")], false),
+                ("d", 1500, &[Some("0,0")], false),
+            ],
+            &[("t", Some(2999))],
+            false,
+            false,
+        ),
+        (
+            "a local scene still published",
+            &[
+                ("t", 500, &[Some("0,0")], false),
+                ("d", 1500, &[Some("0,0")], false),
+            ],
+            &[("t", None)],
+            false,
+            false,
+        ),
+        (
+            "the tombstoned scene itself lies in the window",
+            &[("t", 1500, &[Some("7,7")], false)],
+            &[("t", Some(3001))],
+            true,
+            true,
+        ),
+        (
+            "the tombstoned scene has no pointers",
+            &[("t", 1500, &[], false), ("d", 1500, &[Some("0,0")], false)],
+            &[("t", Some(3001))],
+            false,
+            false,
+        ),
+        (
+            "one of several recent tombstones matches",
+            &[
+                ("t1", 500, &[Some("1,1")], false),
+                ("t2", 500, &[Some("2,2")], false),
+                ("t3", 500, &[Some("3,3")], false),
+                ("d", 2000, &[Some("3,3")], false),
+            ],
+            &[("t1", Some(3001)), ("t2", Some(3001)), ("t3", Some(3500))],
+            true,
+            true,
+        ),
+        (
+            "none of several recent tombstones matches",
+            &[
+                ("t1", 500, &[Some("1,1")], false),
+                ("t2", 500, &[Some("2,2")], false),
+                ("d", 1500, &[Some("3,3")], false),
+            ],
+            &[("t1", Some(3001)), ("t2", Some(3001))],
+            false,
+            true,
+        ),
+        (
+            "a NULL element matches nothing, a NULL in the window included",
+            &[
+                ("t", 500, &[None, Some("4,4")], false),
+                ("d", 1500, &[None, Some("9,9")], false),
+            ],
+            &[("t", Some(3001))],
+            false,
+            true,
+        ),
+        (
+            "the element beside a NULL still matches",
+            &[
+                ("t", 500, &[None, Some("4,4")], false),
+                ("d", 1500, &[Some("4,4")], false),
+            ],
+            &[("t", Some(3001))],
+            true,
+            true,
+        ),
+        (
+            "a tombstone whose pointers are all NULL",
+            &[("t", 1500, &[None], false), ("d", 1500, &[None], false)],
+            &[("t", Some(3001))],
+            false,
+            false,
+        ),
+        (
+            "the window's first millisecond",
+            &[
+                ("t", 500, &[Some("6,6")], false),
+                ("d", 1000, &[Some("6,6")], false),
+            ],
+            &[("t", Some(3001))],
+            true,
+            true,
+        ),
+        (
+            "the window's last millisecond",
+            &[
+                ("t", 500, &[Some("6,6")], false),
+                ("d", 2000, &[Some("6,6")], false),
+            ],
+            &[("t", Some(3001))],
+            true,
+            true,
+        ),
+        (
+            "a tombstone with no deployment row",
+            &[("d", 1500, &[Some("0,0")], false)],
+            &[("ghost", Some(3001))],
+            false,
+            false,
+        ),
+        (
+            "overwritten deployments count on both sides",
+            &[
+                ("t", 500, &[Some("0,0")], true),
+                ("d", 1500, &[Some("0,0")], true),
+            ],
+            &[("t", Some(3001))],
+            true,
+            true,
+        ),
+        (
+            "no local scene at all",
+            &[("d", 1500, &[Some("0,0")], false)],
+            &[],
+            false,
+            false,
+        ),
+    ];
+    for (case, rows, locals, outdated, probed) in cases {
+        sqlx::query("TRUNCATE content.deployments, content.local_entities")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        for (id, entity_ms, pointers, deleted) in *rows {
+            // Landed before the generation: leg 1 stays false.
+            insert_with_pointers(&db.pool, id, *entity_ms, 2500, pointers, *deleted).await;
+        }
+        for (id, tombstoned_ms) in *locals {
+            insert_local(&db.pool, id, *tombstoned_ms).await;
+        }
+        assert_eq!(
+            probe_outdated(&db.pool, &window, generation).await.unwrap(),
+            OutdatedProbe {
+                outdated: *outdated,
+                window_probed: *probed,
+            },
+            "{case}"
+        );
+        let oracle: bool = sqlx::query_scalar(ONE_STATEMENT_OUTDATED_SQL)
+            .persistent(false)
+            .bind(utc(window.init_timestamp))
+            .bind(utc(window.end_timestamp))
+            .bind(utc(generation))
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(oracle, *outdated, "the one statement: {case}");
+    }
+    db.teardown().await;
+}
+
+/// The plan nodes of an `EXPLAIN (FORMAT JSON)` plan that read
+/// `content.deployments`: its scans and the bitmap scans of its indexes.
+fn deployments_nodes(plan: &Value) -> Vec<&Value> {
+    let mut out = Vec::new();
+    let mut stack = vec![plan];
+    while let Some(node) = stack.pop() {
+        if node["Relation Name"] == "deployments"
+            || node["Index Name"]
+                .as_str()
+                .is_some_and(|i| i.starts_with("deployments_"))
+        {
+            out.push(node);
+        }
+        if let Some(children) = node["Plans"].as_array() {
+            stack.extend(children);
+        }
+    }
+    out
+}
+
+/// Every node type in a plan.
+fn node_types(plan: &Value) -> Vec<String> {
+    let mut out = vec![plan["Node Type"].as_str().unwrap_or_default().to_owned()];
+    for child in plan["Plans"].as_array().into_iter().flatten() {
+        out.extend(node_types(child));
+    }
+    out
+}
+
+/// `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` of a production statement with its
+/// production binds, as an unnamed statement: planned with the values, as
+/// `persistent(false)` plans it.
+async fn explain_analyze<'q>(
+    pool: &PgPool,
+    sql: &str,
+    bind: impl FnOnce(
+        sqlx::query::QueryScalar<'q, sqlx::Postgres, Value, sqlx::postgres::PgArguments>,
+    ) -> sqlx::query::QueryScalar<
+        'q,
+        sqlx::Postgres,
+        Value,
+        sqlx::postgres::PgArguments,
+    >,
+) -> Value {
+    let query = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}"
+    )))
+    .persistent(false);
+    let doc: Value = bind(query).fetch_one(pool).await.unwrap();
+    doc[0]["Plan"].clone()
+}
+
+/// Shared buffers (hit and read) a plan's execution touched, children included.
+fn buffers(plan: &Value) -> u64 {
+    plan["Shared Hit Blocks"].as_u64().unwrap() + plan["Shared Read Blocks"].as_u64().unwrap()
+}
+
+/// The tombstone leg's cost depends on the tombstones, not on the window: with
+/// none since the generation it reads no `content.deployments` page; with one
+/// or three, whose pointers no deployment of the window holds, the probe reads
+/// `deployments_entity_pointers_index` alone and about the same buffers for a
+/// window of 2,000 rows as for one of 20,000; under a generic plan it never
+/// repeats a scan of the table. The third tombstone is an estate of nine
+/// parcels: twelve pointers, past the eight at which a plain EXISTS, planned for
+/// its first row, takes a sequential scan of this table for the larger window,
+/// which the `MATERIALIZED` CTE, planned for all its rows, does not. Each holds with `content.local_entities`
+/// never analyzed (as autovacuum leaves a table that small) and analyzed. The
+/// table is ANALYZEd and the pointer index's pending list flushed, as a live
+/// table's autovacuum leaves them: without element statistics the bound array
+/// gets the default selectivity, and an unflushed pending list is read by
+/// every scan of the index (a cost of its own, bounded by
+/// `gin_pending_list_limit` whatever the window).
+#[tokio::test]
+async fn outdated_tombstone_leg_reads_the_pointer_index_not_the_window() {
+    let Some(db) = db::scratch_database().await else {
+        return;
+    };
+    const MINUTE: i64 = 60_000;
+    let base = 1_760_000_000_000;
+    let landed = base + 30 * DAY;
+    let generation = landed + DAY;
+    // 20,000 deployments a minute apart from `base` and 1,000 before it, scenes
+    // on one or two parcels, each parcel deployed about three times, all landed
+    // before the generation (leg 1 stays false).
+    sqlx::query(
+        "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id, entity_metadata,
+             entity_timestamp, entity_pointers, local_timestamp, auth_chain)
+         SELECT '0x0', 'v3', 'scene', 'scene-' || i, '{}', $1 + i * interval '1 minute',
+                CASE WHEN i % 3 = 0 THEN ARRAY[x || ',' || y, (x + 1) || ',' || y]
+                     ELSE ARRAY[x || ',' || y] END,
+                $2, '[]'
+         FROM generate_series(-1000, 19999) AS i,
+              LATERAL (SELECT ((i * 7919) % 7000 + 7000) % 7000 AS parcel) AS p,
+              LATERAL (SELECT parcel % 150 - 75 AS x, parcel / 150 - 25 AS y) AS c",
+    )
+    .bind(utc(base))
+    .bind(utc(landed))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    // Three local scenes outside the window, on parcels no other deployment
+    // holds (a scene, a two-parcel scene and a nine-parcel estate), and one
+    // still published inside it.
+    let tombstoned = [
+        ("tombstoned-1", &[Some("100,100")][..]),
+        ("tombstoned-2", &[Some("101,100"), Some("102,100")][..]),
+        (
+            "tombstoned-3",
+            &[
+                Some("103,100"),
+                Some("104,100"),
+                Some("105,100"),
+                Some("106,100"),
+                Some("107,100"),
+                Some("108,100"),
+                Some("109,100"),
+                Some("110,100"),
+                Some("111,100"),
+            ][..],
+        ),
+    ];
+    for (id, pointers) in tombstoned {
+        insert_with_pointers(&db.pool, id, base - 60 * DAY, landed, pointers, false).await;
+        insert_local(&db.pool, id, None).await;
+    }
+    insert_local(&db.pool, "scene-5", None).await;
+    sqlx::query("ANALYZE content.deployments")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("SELECT gin_clean_pending_list('content.deployments_entity_pointers_index')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let small = TimeRange {
+        init_timestamp: base,
+        end_timestamp: base + 1_999 * MINUTE,
+    };
+    let large = TimeRange {
+        init_timestamp: base,
+        end_timestamp: base + 19_999 * MINUTE,
+    };
+    let sizes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FILTER (WHERE entity_timestamp BETWEEN $1 AND $2) * 100000
+              + count(*) FILTER (WHERE entity_timestamp BETWEEN $1 AND $3)
+         FROM content.deployments",
+    )
+    .bind(utc(base))
+    .bind(utc(small.end_timestamp))
+    .bind(utc(large.end_timestamp))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(sizes, 2_000 * 100_000 + 20_000, "window sizes");
+
+    for analyzed in [false, true] {
+        if analyzed {
+            sqlx::query("ANALYZE content.local_entities")
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE content.local_entities SET tombstoned_at = NULL")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+
+        // No tombstone since the generation: leg 2 never reads the table.
+        for window in [&small, &large] {
+            assert_eq!(
+                probe_outdated(&db.pool, window, generation).await.unwrap(),
+                OutdatedProbe {
+                    outdated: false,
+                    window_probed: false,
+                },
+                "analyzed {analyzed}"
+            );
+        }
+        let plan = explain_analyze(&db.pool, OUTDATED_TOMBSTONED_POINTERS_SQL, |q| {
+            q.bind(utc(generation))
+        })
+        .await;
+        let reads = deployments_nodes(&plan);
+        assert!(!reads.is_empty(), "{plan}");
+        for node in reads {
+            assert_eq!(node["Node Type"], "Index Scan", "{plan}");
+            assert_eq!(node["Index Name"], "deployments_entity_id_key", "{plan}");
+            assert_eq!(node["Parent Relationship"], "SubPlan", "{plan}");
+            assert_eq!(node["Actual Loops"], 0, "analyzed {analyzed}: {plan}");
+        }
+
+        for k in [1_usize, 3] {
+            let ids: Vec<&str> = tombstoned[..k].iter().map(|(id, _)| *id).collect();
+            sqlx::query(
+                "UPDATE content.local_entities SET tombstoned_at = $2 WHERE entity_id = ANY($1)",
+            )
+            .bind(&ids)
+            .bind(utc(generation + 3_600_000))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+            let pointers: Option<Vec<String>> =
+                sqlx::query_scalar(OUTDATED_TOMBSTONED_POINTERS_SQL)
+                    .persistent(false)
+                    .bind(utc(generation))
+                    .fetch_one(&db.pool)
+                    .await
+                    .unwrap();
+            let pointers = pointers.unwrap();
+            assert_eq!(pointers.len(), if k == 1 { 1 } else { 12 }, "{pointers:?}");
+            for window in [&small, &large] {
+                assert_eq!(
+                    probe_outdated(&db.pool, window, generation).await.unwrap(),
+                    OutdatedProbe {
+                        outdated: false,
+                        window_probed: true,
+                    },
+                    "k {k}, analyzed {analyzed}"
+                );
+                let plan = explain_analyze(&db.pool, OUTDATED_POINTER_PROBE_SQL, |q| {
+                    q.bind(utc(window.init_timestamp))
+                        .bind(utc(window.end_timestamp))
+                        .bind(&pointers)
+                })
+                .await;
+                let types = node_types(&plan);
+                assert!(
+                    !types.iter().any(|t| t == "BitmapAnd"),
+                    "k {k}: the probe read the window's index: {plan}"
+                );
+                for node in deployments_nodes(&plan) {
+                    match node["Node Type"].as_str().unwrap() {
+                        "Bitmap Heap Scan" => {}
+                        "Bitmap Index Scan" => assert_eq!(
+                            node["Index Name"], "deployments_entity_pointers_index",
+                            "k {k}: {plan}"
+                        ),
+                        other => panic!("k {k}: the probe scanned the table by {other}: {plan}"),
+                    }
+                }
+                let bound = 50 + 10 * k as u64;
+                assert!(
+                    buffers(&plan) <= bound,
+                    "k {k}, window of {} min: {} buffers over {bound}: {plan}",
+                    (window.end_timestamp - window.init_timestamp) / MINUTE + 1,
+                    buffers(&plan)
+                );
+            }
+        }
+    }
+
+    // A generic plan (a named statement after five calls) prices the array at
+    // the default selectivity: it may take another path, but never repeats a
+    // scan of the table. The guard is against correlated shapes; the bound on
+    // cost is the planner's, one window scan at most.
+    let mut conn = db.pool.acquire().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PREPARE outdated_probe(timestamp, timestamp, text[]) AS {OUTDATED_POINTER_PROBE_SQL};
+         SET plan_cache_mode = force_generic_plan"
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    // The test's own pointers, quoted for an array literal (EXECUTE takes no binds).
+    let pointers = tombstoned
+        .iter()
+        .flat_map(|(_, pointers)| pointers.iter().flatten())
+        .map(|p| format!("\"{p}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let doc: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE outdated_probe('{}', '{}', '{{{pointers}}}')",
+        utc(large.init_timestamp),
+        utc(large.end_timestamp)
+    )))
+    .persistent(false)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let plan = &doc[0]["Plan"];
+    assert!(
+        plan.to_string().contains("$3"),
+        "not a generic plan: {plan}"
+    );
+    for node in deployments_nodes(plan) {
+        assert!(
+            node["Actual Loops"].as_u64().unwrap() <= 1,
+            "the generic plan repeated a scan: {plan}"
+        );
+    }
+    sqlx::raw_sql("DEALLOCATE outdated_probe; RESET plan_cache_mode")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    db.teardown().await;
+}
+
 struct GoldenWindow {
     range: TimeRange,
     hash: String,
@@ -559,6 +1147,13 @@ async fn a_pass_reuses_regenerates_prunes_and_rekeys() {
     let bytes = state.storage.retrieve(&month.hash).await.unwrap().unwrap();
     let wrong = catalyst::auth::hash_bytes_v1(b"a CID from a broken DAG");
     state.storage.store(&wrong, bytes.clone()).await.unwrap();
+    // Older than the collector's age floor: the re-key must restart its age.
+    std::fs::File::options()
+        .write(true)
+        .open(state.storage.file_path(&wrong).await.unwrap().unwrap())
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
     sqlx::query("UPDATE content.snapshots SET hash = $1 WHERE hash = $2")
         .bind(&wrong)
         .bind(&month.hash)
@@ -579,6 +1174,11 @@ async fn a_pass_reuses_regenerates_prunes_and_rekeys() {
     assert_eq!(
         state.storage.retrieve(&month.hash).await.unwrap().unwrap(),
         bytes
+    );
+    let moved = state.storage.file_info(&month.hash).await.unwrap().unwrap();
+    assert!(
+        moved.modified.unwrap().elapsed().unwrap() < std::time::Duration::from_secs(600),
+        "the re-keyed file is young again"
     );
 
     // An entity of the year window overwritten after the pass: the outdated
@@ -1023,7 +1623,6 @@ fn sync_settings(peer: &str) -> SyncSettings {
             scene_concurrency: 1,
         },
         flush_concurrency: 2,
-        bloom_expected_elements: 10_000,
         profile_max_age_ms: 31_536_000_000,
         retry_failed_enabled: false,
         max_retries: 3,

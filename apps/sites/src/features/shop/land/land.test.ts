@@ -21,6 +21,7 @@ import { landCategoryOf, landNetwork, LAND_NETWORKS } from "@shop/land/contracts
 import { computeEstateFingerprint, isEstateListingAffectedByUpgrade, ESTATE_V2_FINGERPRINT_LISTING_CUTOFF } from "@shop/land/estate";
 import { distanceText, estateProximity, parcelProximity, proximityIndex } from "@shop/land/proximity";
 import { stubClient } from "./testkit";
+import { LAND_PRICE_LADDER, LAND_PRICE_SLIDER_MAX, LAND_PRICE_SLIDER_STEPS, landPriceToSliderPos, landSliderPosToPrice } from "@shop/land/priceSlider";
 import {
   coordsId,
   decodeLandTokenId,
@@ -199,5 +200,25 @@ describe("the LAND browse query", () => {
     expect(new URL(client.requests[0]!.url).searchParams.get("contractAddress")).toBe("0xf87e31492faf9a91b02ee0deaad50d51d56d5d4d");
     expect(landData(got!)).toEqual({ kind: "parcel", x: -3, y: 7, description: null, estate: null });
     expect(landParcels(got!)).toEqual([{ x: -3, y: 7 }]);
+  });
+});
+
+describe("the LAND price slider's ladder", () => {
+  it("climbs from 0 to 4,000,000 MANA with a distinct amount at every position", () => {
+    expect(LAND_PRICE_LADDER[0]).toBe(0);
+    expect(LAND_PRICE_LADDER.at(-1)).toBe(LAND_PRICE_SLIDER_MAX);
+    for (let pos = 1; pos <= LAND_PRICE_SLIDER_STEPS; pos++) expect(landSliderPosToPrice(pos)).toBeGreaterThan(landSliderPosToPrice(pos - 1));
+  });
+
+  it("maps every position's amount back to that position, so a keyboard step always moves on", () => {
+    for (let pos = 0; pos <= LAND_PRICE_SLIDER_STEPS; pos++) expect(landPriceToSliderPos(landSliderPosToPrice(pos))).toBe(pos);
+    expect(landSliderPosToPrice(landPriceToSliderPos(0) + 1)).toBe(1);
+    expect(landSliderPosToPrice(landPriceToSliderPos(100) + 1)).toBe(120);
+  });
+
+  it("puts an amount off the ladder at the nearest step, and the ends past them", () => {
+    expect(landSliderPosToPrice(landPriceToSliderPos(2600))).toBe(2500);
+    expect(landPriceToSliderPos(-5)).toBe(0);
+    expect(landPriceToSliderPos(9_000_000)).toBe(LAND_PRICE_SLIDER_STEPS);
   });
 });

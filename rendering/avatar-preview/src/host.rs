@@ -126,9 +126,13 @@ pub enum Command {
     Platform {
         shown: bool,
     },
-    /// Which subject is shown: the item alone, or the avatar wearing it.
+    /// Which subject is shown: the item alone, or the avatar wearing it. `instant` switches
+    /// without the glide, and an instant switch back puts the framing back (the page's switch
+    /// for a screenshot of the item view).
     View {
         item: bool,
+        #[serde(default)]
+        instant: bool,
     },
     /// The orbit camera; every field optional, unset fields keep their value.
     #[serde(rename_all = "camelCase")]
@@ -244,6 +248,20 @@ pub enum Command {
     Metrics {
         id: String,
     },
+    /// Spring-bone parameters for the item `urn` (`physics.setSpringBonesParams`): `params` by
+    /// bone name, each a `@dcl/schemas` `SpringBoneParams`, in place of the ones the item declares,
+    /// on every subject that wears it, now and after a reload. Answered with `springBones` once
+    /// held.
+    SpringBones {
+        id: String,
+        urn: String,
+        params: serde_json::Value,
+    },
+    /// Where the last bone of each spring chain of the subjects in view stands against the bone
+    /// the chain hangs off (the page's debugging read, `?debug=1`).
+    SpringBonePoses {
+        id: String,
+    },
 }
 
 /// What the module reports.
@@ -289,6 +307,71 @@ pub enum Event {
         bodies: usize,
         entities: usize,
     },
+    /// The parameters of a `springBones` request are held.
+    #[serde(rename_all = "camelCase")]
+    SpringBones {
+        id: String,
+    },
+    /// The answer to `springBonePoses`: one point for each chain, in metres.
+    #[serde(rename_all = "camelCase")]
+    SpringBonePoses {
+        id: String,
+        tips: Vec<[f32; 3]>,
+    },
+}
+
+/// Why a metrics request fails when no previewed item has a model in the scene.
+const NO_ITEM_LOADED: &str = "No requested item is loaded";
+/// Why a scene query fails while a load is under way; hosts ask again on this exact text.
+const RELOADING: &str = "The preview is reloading";
+
+/// One mesh of the previewed item, as the metrics count it: `triangles` is `None` while its mesh
+/// asset is not in place.
+struct MeshFacts<M, T> {
+    triangles: Option<usize>,
+    material: M,
+    textures: Vec<T>,
+}
+
+/// The metrics reply: `materials` and `textures` count distinct assets, `meshes` and `bodies` the
+/// mesh entities, `entities` the items they belong to (the preview shows at most one).
+#[derive(Debug, PartialEq, Eq)]
+struct ItemMetrics {
+    triangles: usize,
+    materials: usize,
+    textures: usize,
+    meshes: usize,
+    bodies: usize,
+    entities: usize,
+}
+
+/// Sums the previewed item's meshes. Fails with `NO_ITEM_LOADED` when it has none (no item, or
+/// its model has not loaded yet), and with `RELOADING` when a mesh asset is missing, so a count
+/// short of a mesh's triangles is never reported as final.
+fn item_metrics<M: Eq + std::hash::Hash, T: Eq + std::hash::Hash>(
+    meshes: impl IntoIterator<Item = MeshFacts<M, T>>,
+) -> Result<ItemMetrics, &'static str> {
+    let mut triangles = 0;
+    let mut count = 0;
+    let mut materials = std::collections::HashSet::new();
+    let mut textures = std::collections::HashSet::new();
+    for mesh in meshes {
+        count += 1;
+        triangles += mesh.triangles.ok_or(RELOADING)?;
+        materials.insert(mesh.material);
+        textures.extend(mesh.textures);
+    }
+    if count == 0 {
+        return Err(NO_ITEM_LOADED);
+    }
+    Ok(ItemMetrics {
+        triangles,
+        materials: materials.len(),
+        textures: textures.len(),
+        meshes: count,
+        bodies: count,
+        entities: 1,
+    })
 }
 
 /// The view's state, applied every frame. As in the Unity preview renderer the camera stays put,
@@ -355,6 +438,9 @@ pub struct OrbitCamera {
     /// a view switch glides from where the camera was: its pivot, distance and pitch then, and
     /// how far through the glide it is (0..1)
     blend: Option<(Vec3, f32, f32, f32)>,
+    /// the framing an instant switch left (which view, turn, zoom, pan), put back by an instant
+    /// switch to that view
+    stash: Option<(bool, f32, f32, Vec2)>,
     dragging: bool,
     velocity: f32,
     since_drag: f32,
@@ -398,6 +484,7 @@ impl Default for OrbitCamera {
             tilt: 0.0,
             tilt_velocity: 0.0,
             blend: None,
+            stash: None,
             dragging: false,
             velocity: 0.0,
             since_drag: f32::MAX,
@@ -426,6 +513,33 @@ impl OrbitCamera {
             self.item_target
         } else {
             self.target + self.fit_target
+        }
+    }
+
+    /// Switches the subject. A switch starts the view over, and glides the camera across unless
+    /// `instant`. An instant switch keeps the framing it leaves, and an instant switch back to
+    /// that view puts it back: the page's switch around a screenshot leaves the visitor's turn,
+    /// zoom and pan as they were. Any other switch drops what was kept.
+    pub fn switch_view(&mut self, item: bool, instant: bool) {
+        if self.item_view == item {
+            return;
+        }
+        let from = (self.pivot(), self.distance(), self.pitch(), 0.0);
+        let left = (self.item_view, self.alpha, self.zoom, self.pan);
+        self.item_view = item;
+        self.reset_view();
+        self.alpha = 0.0;
+        self.blend = (!instant).then_some(from);
+        let kept = self.stash.take();
+        if instant {
+            match kept {
+                Some((view, alpha, zoom, pan)) if view == item => {
+                    self.alpha = alpha;
+                    self.zoom = zoom;
+                    self.pan = pan;
+                }
+                _ => self.stash = Some(left),
+            }
         }
     }
 
@@ -513,10 +627,14 @@ impl Plugin for HostPlugin {
         app.init_resource::<PendingOutfit>();
         app.init_resource::<LoadGate>();
         app.init_resource::<HideFace>();
+        app.init_resource::<crate::spring_bones::SpringBonesHost>();
+        app.init_resource::<crate::spring_bones::SpringBonePoseRequests>();
+        app.init_resource::<crate::spring_bones::SpringBonesSettling>();
         app.add_systems(
             Update,
             (
                 apply_commands,
+                crate::spring_bones::apply_spring_bone_params,
                 orbit_input,
                 fit_to_bounds,
                 fit_item,
@@ -527,7 +645,9 @@ impl Plugin for HostPlugin {
                 report_load,
                 send_load,
                 report_emotes,
+                crate::spring_bones::track_spring_bones_settling,
                 run_captures,
+                crate::spring_bones::answer_spring_bone_poses,
             )
                 .chain(),
         );
@@ -561,7 +681,8 @@ fn apply_commands(
     windows: Query<Entity, With<PrimaryWindow>>,
     time: Res<Time>,
     metrics: (
-        Query<(&Mesh3d, &MeshMaterial3d<SceneMaterial>)>,
+        Query<(&Mesh3d, &MeshMaterial3d<SceneMaterial>), Without<avatar::AvatarBodyMesh>>,
+        Query<&Children>,
         Res<Assets<Mesh>>,
         Res<Assets<SceneMaterial>>,
     ),
@@ -570,15 +691,22 @@ fn apply_commands(
         ResMut<LoadGate>,
         ResMut<HideFace>,
     ),
-    (flags, mut images, views, mut effect): (
+    (flags, mut images, views, mut effect, (mut spring_bones, mut pose_requests)): (
         Res<crate::StageFlags>,
         ResMut<Assets<Image>>,
         Query<(&Transform, &bevy::render::camera::Exposure), With<PreviewCamera>>,
         ResMut<crate::effect::EffectSettings>,
+        (
+            ResMut<crate::spring_bones::SpringBonesHost>,
+            ResMut<crate::spring_bones::SpringBonePoseRequests>,
+        ),
     ),
 ) {
     let queued: Vec<Command> = COMMANDS.with(|queue| queue.borrow_mut().drain(..).collect());
     let mut deferred = Vec::new();
+    // an item command despawns the item at the end of this system: a metrics request after it in
+    // the same batch must not count the item it replaced
+    let mut item_replaced = false;
     for command in queued {
         debug!("{command:?}");
         // an emote before the avatar entity exists (the outfit arrived this frame) waits a frame
@@ -633,6 +761,7 @@ fn apply_commands(
                 for item in items.iter() {
                     commands.entity(item).despawn();
                 }
+                item_replaced = true;
                 gate.item_wanted = urn.is_some();
                 gate.item_framed = false;
                 orbit.item_ready = false;
@@ -714,15 +843,11 @@ fn apply_commands(
             Command::Platform { shown } => {
                 orbit.platform = shown;
             }
-            Command::View { item } => {
+            Command::View { item, instant } => {
+                // the camera glides from one subject to the other, as the Unity renderer blends
+                // its cameras, and the view starts over, as it resets its rotator
                 if orbit.item_view != item {
-                    // the camera glides from one subject to the other, as the Unity renderer
-                    // blends its cameras, and the view starts over, as it resets its rotator
-                    let from = (orbit.pivot(), orbit.distance(), orbit.pitch(), 0.0);
-                    orbit.item_view = item;
-                    orbit.reset_view();
-                    orbit.alpha = 0.0;
-                    orbit.blend = Some(from);
+                    orbit.switch_view(item, instant);
                 }
             }
             Command::Camera {
@@ -959,7 +1084,7 @@ fn apply_commands(
                 if gate.armed {
                     emit(&Event::RequestFailed {
                         id,
-                        message: "The preview is reloading".to_owned(),
+                        message: RELOADING.to_owned(),
                     });
                     continue;
                 }
@@ -972,8 +1097,10 @@ fn apply_commands(
                     });
                     continue;
                 };
-                // a second camera where the live one stands, rendering the view off screen at the
-                // requested size, with the same look
+                // a second camera where the live one stands (and following it until the read-back,
+                // so a view switched in the same batch is the one captured), rendering the view off
+                // screen at the requested size, with the same look but without the stage's floors
+                // and boundaries
                 let mut image = Image::new_fill(
                     bevy::render::render_resource::Extent3d {
                         width,
@@ -1002,6 +1129,8 @@ fn apply_commands(
                     },
                     projection.clone(),
                     *transform,
+                    // the default layer alone: not `stage::STAGE_LAYER`
+                    bevy::render::view::RenderLayers::layer(0),
                 ));
                 crate::dress_camera(&mut capture, &flags);
                 capture.insert((
@@ -1010,48 +1139,81 @@ fn apply_commands(
                         id: Some(id),
                         image,
                         frames: 3,
+                        waited: 0.0,
                     },
                 ));
             }
             Command::Metrics { id } => {
-                let (meshes, mesh_assets, materials) = &metrics;
-                let mut triangles = 0;
-                let mut material_ids = std::collections::HashSet::new();
-                let mut texture_ids = std::collections::HashSet::new();
-                let mut count = 0;
-                for (mesh, material) in meshes.iter() {
-                    count += 1;
-                    if let Some(data) = mesh_assets.get(&mesh.0) {
-                        triangles += data
-                            .indices()
-                            .map(|i| i.len() / 3)
-                            .unwrap_or(data.count_vertices() / 3);
-                    }
-                    material_ids.insert(material.0.id());
-                    if let Some(material) = materials.get(&material.0) {
-                        for texture in [
-                            &material.base.base_color_texture,
-                            &material.base.emissive_texture,
-                            &material.base.normal_map_texture,
-                            &material.base.metallic_roughness_texture,
-                        ]
-                        .into_iter()
-                        .flatten()
-                        {
-                            texture_ids.insert(texture.id());
-                        }
-                    }
+                // from an outfit command until `load` the scene still holds the earlier item, or
+                // the new one only in part: the Unity renderer's answer while it reloads
+                if gate.armed {
+                    emit(&Event::RequestFailed {
+                        id,
+                        message: RELOADING.to_owned(),
+                    });
+                    continue;
                 }
-                emit(&Event::Metrics {
-                    id,
-                    triangles,
-                    materials: material_ids.len(),
-                    textures: texture_ids.len(),
-                    meshes: count,
-                    bodies: 0,
-                    entities: count,
-                });
+                // the item subject's own meshes: what the previewed wearable's model holds, without
+                // the hidden base body under it, the avatar, or the stage
+                let (meshes, children, mesh_assets, materials) = &metrics;
+                let item_meshes = items
+                    .iter()
+                    .filter(|_| !item_replaced)
+                    .flat_map(|item| children.iter_descendants(item))
+                    .filter_map(|entity| meshes.get(entity).ok())
+                    .map(|(mesh, material)| MeshFacts {
+                        triangles: mesh_assets.get(&mesh.0).map(|data| {
+                            data.indices()
+                                .map(|i| i.len() / 3)
+                                .unwrap_or(data.count_vertices() / 3)
+                        }),
+                        material: material.0.id(),
+                        textures: materials
+                            .get(&material.0)
+                            .map(|material| {
+                                [
+                                    &material.base.base_color_texture,
+                                    &material.base.emissive_texture,
+                                    &material.base.normal_map_texture,
+                                    &material.base.metallic_roughness_texture,
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .map(|texture| texture.id())
+                                .collect()
+                            })
+                            .unwrap_or_default(),
+                    });
+                match item_metrics(item_meshes) {
+                    Ok(m) => emit(&Event::Metrics {
+                        id,
+                        triangles: m.triangles,
+                        materials: m.materials,
+                        textures: m.textures,
+                        meshes: m.meshes,
+                        bodies: m.bodies,
+                        entities: m.entities,
+                    }),
+                    // with no item, the Unity renderer's answer, which hosts read as "the model is
+                    // not in yet"; with a mesh asset missing, the reload answer they ask again on
+                    Err(message) => emit(&Event::RequestFailed {
+                        id,
+                        message: message.to_owned(),
+                    }),
+                }
             }
+            Command::SpringBones { id, urn, params } => {
+                if !params.is_object() {
+                    emit(&Event::RequestFailed {
+                        id,
+                        message: "spring bone params: an object of params by bone name".to_owned(),
+                    });
+                    continue;
+                }
+                spring_bones.set(&urn, &params);
+                emit(&Event::SpringBones { id });
+            }
+            Command::SpringBonePoses { id } => pose_requests.0.push(id),
         }
     }
     if !deferred.is_empty() {
@@ -1989,18 +2151,51 @@ struct EmoteProgress {
 }
 
 /// A sized screenshot's camera, rendering off screen into `image`: read back once it has had
-/// `frames` frames to render (a new target's pipelines compile in that time), then removed.
+/// `frames` frames to render (a new target's pipelines compile in that time) and the spring bones
+/// in view have come to rest, then removed.
 #[derive(Component)]
 pub struct Capture {
     id: Option<String>,
     image: Handle<Image>,
     frames: u32,
+    /// seconds spent waiting for the spring bones after `frames` ran out
+    waited: f32,
 }
 
-fn run_captures(mut commands: Commands, mut captures: Query<(Entity, &mut Capture)>) {
-    for (camera, mut capture) in captures.iter_mut() {
+/// The longest a sized screenshot waits for the spring bones in view to come to rest, in seconds:
+/// bones that keep swinging (an avatar turning on its own) are captured as they stand then.
+const CAPTURE_SETTLE_LIMIT: f32 = 3.0;
+
+#[allow(clippy::type_complexity)]
+fn run_captures(
+    mut commands: Commands,
+    mut captures: Query<
+        (Entity, &mut Capture, &mut Transform, &mut Projection),
+        Without<PreviewCamera>,
+    >,
+    live: Query<(&Transform, &Projection), With<PreviewCamera>>,
+    settling: Res<crate::spring_bones::SpringBonesSettling>,
+    time: Res<Time>,
+) {
+    let live = live.single().ok();
+    for (camera, mut capture, mut transform, mut projection) in captures.iter_mut() {
+        // where the live camera stands this frame: a view switch sent with the request (the item
+        // view for a host's thumbnail) has moved it since the capture camera was placed
+        if capture.id.is_some() {
+            if let Some((live_transform, live_projection)) = live {
+                *transform = *live_transform;
+                *projection = live_projection.clone();
+            }
+        }
         if capture.frames > 0 {
             capture.frames -= 1;
+            continue;
+        }
+        // a subject switched into view for the capture (the item view, for a host's thumbnail)
+        // starts its simulation then, and its hair falls and swings before it rests: the capture
+        // shows it at rest, as the view does once it has settled
+        if capture.id.is_some() && !settling.settled() && capture.waited < CAPTURE_SETTLE_LIMIT {
+            capture.waited += time.delta_secs();
             continue;
         }
         let Some(id) = capture.id.take() else {
@@ -2044,6 +2239,95 @@ fn encode_png(image: Image) -> Result<String, String> {
 mod tests {
     use super::*;
     use common::runtime_analytics::AvatarLoadStage;
+
+    fn mesh(triangles: usize, material: u32, textures: &[u32]) -> MeshFacts<u32, u32> {
+        MeshFacts {
+            triangles: Some(triangles),
+            material,
+            textures: textures.to_vec(),
+        }
+    }
+
+    #[test]
+    fn an_instant_switch_back_puts_the_framing_back() {
+        let mut orbit = OrbitCamera {
+            alpha: 0.7,
+            zoom: 1.4,
+            pan: Vec2::new(0.1, -0.2),
+            ..default()
+        };
+        orbit.switch_view(true, true);
+        assert!(orbit.item_view && orbit.blend.is_none());
+        assert_eq!((orbit.alpha, orbit.zoom, orbit.pan), (0.0, 1.0, Vec2::ZERO));
+        orbit.switch_view(false, true);
+        assert!(!orbit.item_view && orbit.blend.is_none());
+        assert_eq!(
+            (orbit.alpha, orbit.zoom, orbit.pan),
+            (0.7, 1.4, Vec2::new(0.1, -0.2))
+        );
+    }
+
+    #[test]
+    fn a_gliding_switch_starts_the_view_over() {
+        let mut orbit = OrbitCamera {
+            alpha: 0.7,
+            zoom: 1.4,
+            ..default()
+        };
+        orbit.switch_view(true, true);
+        orbit.switch_view(false, false);
+        assert!(orbit.blend.is_some());
+        assert_eq!((orbit.alpha, orbit.zoom), (0.0, 1.0));
+        assert!(orbit.stash.is_none());
+    }
+
+    #[test]
+    fn no_meshes_is_no_item() {
+        assert_eq!(
+            item_metrics(Vec::<MeshFacts<u32, u32>>::new()),
+            Err(NO_ITEM_LOADED)
+        );
+    }
+
+    #[test]
+    fn a_missing_mesh_asset_is_no_count() {
+        let missing = MeshFacts {
+            triangles: None,
+            material: 1,
+            textures: vec![],
+        };
+        assert_eq!(item_metrics([mesh(540, 1, &[7]), missing]), Err(RELOADING));
+    }
+
+    #[test]
+    fn one_mesh_counts_as_one_item() {
+        assert_eq!(
+            item_metrics([mesh(540, 1, &[7])]),
+            Ok(ItemMetrics {
+                triangles: 540,
+                materials: 1,
+                textures: 1,
+                meshes: 1,
+                bodies: 1,
+                entities: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn shared_materials_and_textures_count_once() {
+        assert_eq!(
+            item_metrics([mesh(100, 1, &[7, 8]), mesh(50, 1, &[7]), mesh(10, 2, &[])]),
+            Ok(ItemMetrics {
+                triangles: 160,
+                materials: 2,
+                textures: 2,
+                meshes: 3,
+                bodies: 3,
+                entities: 1,
+            })
+        );
+    }
 
     #[test]
     fn timing_only_reports_preserve_the_preview_load_result() {

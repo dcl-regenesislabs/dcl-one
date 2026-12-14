@@ -488,8 +488,29 @@ impl Database {
         original_filename: Option<&str>,
         image_content_type: Option<&str>,
     ) -> Result<Option<u64>, sqlx::Error> {
-        let user = image.metadata.user_address.to_lowercase();
         let mut tx = self.pool.begin().await?;
+        let count = Self::insert_image_within_limit_on(
+            &mut tx,
+            image,
+            max_images,
+            original_filename,
+            image_content_type,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(count)
+    }
+
+    /// [`insert_image_within_limit_named`](Self::insert_image_within_limit_named) in the
+    /// caller's transaction, which holds the owner's advisory lock until it ends.
+    pub(crate) async fn insert_image_within_limit_on(
+        tx: &mut sqlx::PgConnection,
+        image: &NewImage,
+        max_images: u64,
+        original_filename: Option<&str>,
+        image_content_type: Option<&str>,
+    ) -> Result<Option<u64>, sqlx::Error> {
+        let user = image.metadata.user_address.to_lowercase();
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
             .bind(&user)
             .execute(&mut *tx)
@@ -514,7 +535,6 @@ impl Database {
         .bind(image_content_type)
         .fetch_optional(&mut *tx)
         .await?;
-        tx.commit().await?;
         Ok(count.map(count_u64))
     }
 

@@ -44,6 +44,18 @@ describe("mobileDeepLink", () => {
       expect(mobileDeepLink(target)).toBe("decentraland://open?position=1%2C1");
     });
   });
+
+  describe("when the target carries a referrer", () => {
+    it("should include a valid lowercased referrer and drop invalid ones", () => {
+      const mixed = "0xAbCdEf0123456789abcdef0123456789ABCDEF01";
+      expect(mobileDeepLink({ coordinates: [1, 2], referrer: mixed })).toBe(
+        `decentraland://open?position=1%2C2&referrer=${mixed.toLowerCase()}`,
+      );
+      expect(mobileDeepLink({ coordinates: [1, 2], referrer: "not-an-address" })).toBe(
+        "decentraland://open?position=1%2C2",
+      );
+    });
+  });
 });
 
 describe("androidIntentUrl", () => {

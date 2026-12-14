@@ -1,12 +1,5 @@
-import {
-  Button,
-  CopyFeedback,
-  Modal,
-  ProfilePic,
-  SearchBar,
-  Spinner,
-  textClasses
-} from '../../../index'
+import { Button, CopyFeedback, Modal, ProfilePic, SearchBar, Spinner } from '../../../index'
+import { FriendEntry } from '../../../components/FriendEntry/FriendEntry'
 import { GeneralPlayers, GeneralSearch, MenusShare } from '../../../foundations/icons'
 
 import {
@@ -120,17 +113,15 @@ export function ProfileFriendsDialog({
         <ul className={styles.friends}>
           {visible.map((friend) => (
             <li key={friend.key}>
-              <Link to={friend.href} className={styles.friend} onClick={close}>
-                <ProfilePic name={friend.name} src={friend.picture} size={40} alt="" />
-                <span className={styles.friendInfo}>
-                  <span className={`${styles.friendName} ${textClasses.bodySmStrong}`}>
-                    {friend.name}
-                  </span>
-                  {friend.addressLabel !== friend.name ? (
-                    <span className={styles.friendAddress}>{friend.addressLabel}</span>
-                  ) : null}
-                </span>
-              </Link>
+              <FriendEntry
+                appearance="web"
+                href={friend.href}
+                linkComponent={Link}
+                onOpen={close}
+                avatar={<ProfilePic name={friend.name} src={friend.picture} size={40} alt="" />}
+                name={friend.name}
+                description={friend.addressLabel === friend.name ? undefined : friend.addressLabel}
+              />
             </li>
           ))}
         </ul>

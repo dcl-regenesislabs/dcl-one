@@ -39,19 +39,38 @@ function isHttpUrl(url: string): boolean {
   }
 }
 
-/** The avatar's full-body snapshot, as the source shows when its 3D preview cannot load. */
-export function AvatarBody({ imageUrl, name }: { imageUrl?: string; name: string }) {
-  const { broken, ref, onError } = useBrokenImage(imageUrl)
+/** A passive live portrait with the full-body snapshot while the preview is unavailable. */
+export function AvatarBody({
+  imageUrl,
+  name,
+  preview
+}: {
+  imageUrl?: string
+  name: string
+  preview?: { content: ReactNode; ready: boolean }
+}) {
+  const snapshot = preview?.ready ? undefined : imageUrl
+  const { broken, ref, onError } = useBrokenImage(snapshot)
   return (
     <div className={styles.body}>
-      {imageUrl && !broken ? (
+      {snapshot && !broken ? (
         <img
           ref={ref}
           className={styles.bodyImage}
-          src={imageUrl}
+          src={snapshot}
           alt={`${name}'s avatar`}
           onError={onError}
         />
+      ) : null}
+      {preview ? (
+        <div
+          className={styles.bodyPreview}
+          role="img"
+          aria-label={`${name}'s avatar`}
+          aria-hidden={!preview.ready}
+        >
+          {preview.content}
+        </div>
       ) : null}
     </div>
   )

@@ -1,12 +1,22 @@
 use crate::scene::Project;
 use crate::ux::{TrySteps, UserError, write_error};
 use anyhow::Result;
+use dcl_scene_authoring::{SDK_BOOT, Scripts, entrypoint_code};
 use std::path::{Path, PathBuf};
 
 pub struct Generated {
     pub dir: PathBuf,
     pub entrypoint: PathBuf,
     pub max_composite_entity: u32,
+    /// Whether the generated entrypoint starts scripts of the scene's composites
+    /// (false with `--ignoreComposite` or `--customEntryPoint`).
+    pub has_scripts: bool,
+    /// Whether the scene is an editor scene (false with `--customEntryPoint`).
+    pub editor_scene: bool,
+    /// Whether the build uses `--customEntryPoint`.
+    pub custom_entry: bool,
+    pub script_paths: Vec<String>,
+    pub skipped: Vec<String>,
 }
 
 fn write_in(dir: &Path, name: &str, content: impl AsRef<[u8]>) -> Result<PathBuf> {
@@ -19,37 +29,69 @@ pub fn generate(
     project: &Project,
     ignore_composite: bool,
     custom_entry: bool,
-    split: bool,
 ) -> Result<Generated> {
     let dir = crate::scene::work_dir(&project.root)
         .map_err(|e| write_error(&project.root.join(".dcl-one"), e))?;
 
-    let user_entry = project.root.join("src/index.ts");
-    let safe_entry = serde_json::to_string(&user_entry.display().to_string().replace('\\', "/"))?;
+    let user_entry = project.root.join("src/index.ts").display().to_string();
 
-    let content = if custom_entry {
-        format!(";\"use strict\";export * from {safe_entry}")
+    let walked_scene =
+        (!ignore_composite).then(|| crate::scene_files::SceneDir::walk(&project.root));
+    let composites = walked_scene
+        .as_ref()
+        .map(|s| dcl_scene_authoring::find_composites(s))
+        .unwrap_or_default();
+
+    let (content, has_scripts, editor_scene, script_paths, skipped) = if custom_entry {
+        // A custom entry starts what it imports: the build reads no script of the composites
+        // for it. The smart-item chunk is installed when its code asks for
+        // `~sdk/script-utils` or `@dcl/asset-packs` (`prebuilt::scene_needs_smart_chunk`).
+        let safe_entry = dcl_scene_authoring::module_literal(&user_entry);
+        (
+            format!(";\"use strict\";export * from {safe_entry}"),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        )
     } else {
-        write_all_composites(project, &dir, ignore_composite)?;
-        write_in(
-            &dir,
-            "script-utils.js",
-            script_utils_content(project, ignore_composite),
-        )?;
+        write_all_composites_from(project, &dir, &composites)?;
+        let scripts = match &walked_scene {
+            Some(scene) => dcl_scene_authoring::scripts(scene, &project.root.display().to_string()),
+            None => Scripts::default(),
+        };
+        let has_scripts = !scripts.is_empty();
+        let editor_scene = project.is_editor_scene();
+        for message in &scripts.skipped {
+            crate::ux::note_stderr(message);
+        }
+        let script_utils = script_utils_content(project, has_scripts, editor_scene);
+        write_in(&dir, "script-utils.js", script_utils)?;
         write_in(&dir, "sdk-boot.js", SDK_BOOT)?;
-        entrypoint_code(&safe_entry, project.is_editor_scene(), split)
+        (
+            entrypoint_code(&user_entry, editor_scene, &scripts),
+            has_scripts,
+            editor_scene,
+            scripts.script_paths,
+            scripts.skipped,
+        )
     };
     let entrypoint = write_in(&dir, "entrypoint.ts", content)?;
 
     let max_composite_entity = if ignore_composite {
         0
     } else {
-        scan_max_composite_entity(&project.root)
+        scan_max_composite_entity_from(&project.root, &composites)
     };
     Ok(Generated {
         dir,
         entrypoint,
         max_composite_entity,
+        has_scripts,
+        editor_scene,
+        custom_entry,
+        script_paths,
+        skipped,
     })
 }
 
@@ -65,82 +107,6 @@ pub fn authoritative_multiplayer(project: &Project) -> bool {
         == Some(true)
 }
 
-const SDK_BOOT: &str = "import { engine, setCompositeProvider } from '@dcl/sdk/ecs'\n\
-                        import { compositeProvider } from '@dcl/sdk/composite-provider'\n\
-                        setCompositeProvider(engine, compositeProvider)\n";
-
-fn entrypoint_code(safe_entry: &str, editor_scene: bool, split: bool) -> String {
-    let composite_fill = if split {
-        "import { compositeFromLoader as __sceneComposites } from './all-composites.js'\nObject.assign(compositeFromLoader, __sceneComposites)\n"
-    } else {
-        ""
-    };
-    let editor_block = if editor_scene {
-        "\nimport { syncEntity } from '@dcl/sdk/network'\nimport players from '@dcl/sdk/players'\nimport { setCompositeProvider } from '@dcl/sdk/ecs'\nimport { initAssetPacks } from '@dcl/asset-packs/dist/scene-entrypoint'\nsetCompositeProvider(engine, compositeProvider)\ninitAssetPacks(engine, { syncEntity }, players)\n"
-            .to_string()
-    } else {
-        "false".to_string()
-    };
-    format!(
-        r#"// BEGIN AUTO GENERATED CODE "~sdk/scene-entrypoint"
-"use strict";
-import {{ engine, NetworkEntity }} from '@dcl/sdk/ecs'
-import * as sdk from '@dcl/sdk'
-import {{ compositeProvider }} from '@dcl/sdk/composite-provider'
-import {{ compositeFromLoader }} from '~sdk/all-composites'
-import {{ _initializeScripts }} from '~sdk/script-utils'
-// Registers the composite provider, and must be imported BEFORE the scene.
-// A scene that calls initAssetPacks() at module scope -- as the Creator Hub
-// templates do -- reads that provider while its own module body runs, and until
-// this existed the only thing registering it was `@dcl/sdk`'s body, which the
-// bundler emits at the END of the chunk. So the editor logged "[asset-packs] No
-// SDK composite provider registered; SPAWN_ENTITY cannot resolve composites"
-// and placing a smart item resolved nothing. Upstream sdk-commands has the same
-// ordering (logic/bundle.ts) and gets away with it only because upstream scenes
-// never call initAssetPacks themselves.
-//
-// A separate module because neither cheaper fix works: statements here run after
-// every import including the scene's, and the bundler does not honour moving
-// `@dcl/sdk` earlier -- a side-effect import is shaken to a bare require and the
-// re-export below then reads a `_dcl_sdk` binding that was never declared, while
-// `export * from` is emitted at the end wherever it is written.
-import './sdk-boot.js'
-import * as entrypoint from {safe_entry}
-{composite_fill}
-{editor_block}
-
-// `console.error(e)` drops the frames, and the host captures its own stack at
-// the call site — this catch block. `e.stack` carries the throw site, so it is
-// a superset of what upstream prints.
-function __reportSceneError(e: any) {{
-  console.error(e && e.stack ? e.stack : e)
-}}
-
-if ((entrypoint as any).main !== undefined) {{
-  function _INTERNAL_startup_system() {{
-    try {{
-      _initializeScripts(engine)
-
-      const maybePromise = (entrypoint as any).main()
-      if (maybePromise && typeof maybePromise === 'object' && typeof (maybePromise as unknown as Promise<unknown>).then === 'function') {{
-        maybePromise.catch(__reportSceneError)
-      }}
-    }} catch (e) {{
-      __reportSceneError(e)
-    }} finally {{
-      engine.removeSystem(_INTERNAL_startup_system)
-    }}
-  }}
-  engine.addSystem(_INTERNAL_startup_system, Infinity)
-}}
-
-export * from '@dcl/sdk'
-export * from {safe_entry}
-export * from '~sdk/script-utils'
-"#
-    )
-}
-
 /// Every composite under `root`, sorted; the walk itself is
 /// [`crate::scene_files::SceneDir`]'s.
 pub fn find_composites(root: &Path) -> Vec<PathBuf> {
@@ -150,45 +116,40 @@ pub fn find_composites(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn write_all_composites(project: &Project, dir: &Path, ignore: bool) -> Result<()> {
+fn composite_load_error(rel: &str, err: impl Into<anyhow::Error>) -> anyhow::Error {
+    let err: anyhow::Error = err.into();
+    UserError::new(
+        format!(
+            "{rel} could not be loaded, so the scene would build with no content from the editor"
+        ),
+        TrySteps::one(format!("fix {rel} — the underlying error is below"))
+            .and("or build without it on purpose: dcl-scene-cli build --ignoreComposite"),
+    )
+    .why(format!("{err:#}"))
+    .into()
+}
+
+fn write_all_composites_from(project: &Project, dir: &Path, composites: &[String]) -> Result<()> {
     let mut lines = Vec::new();
-    if !ignore {
+    if composites.iter().any(|rel| rel == "main.composite") {
         let mut normalizer = dcl_scene_authoring::composite_norm::CompositeNormalizer::new();
-        for path in find_composites(&project.root) {
-            let rel = path
-                .strip_prefix(&project.root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if rel != "main.composite" {
-                continue;
-            }
-            let normalized = std::fs::read_to_string(&path)
-                .map_err(anyhow::Error::from)
-                .and_then(|raw| normalizer.normalize(&raw));
-            match normalized {
-                Ok(json) => lines.push(format!("'{rel}':{json}")),
-                Err(err) => {
-                    return Err(UserError::new(
-                        format!("{rel} could not be loaded, so the scene would build with no content from the editor"),
-                        TrySteps::one(format!("fix {rel} — the underlying error is below"))
-                            .and("or build without it on purpose: dcl-scene-cli build --ignoreComposite"),
-                    )
-                    .why(format!("{err:#}"))
-                    .into());
-                }
-            }
-        }
+        let rel = "main.composite";
+        let path = project.root.join(rel);
+        let raw = std::fs::read_to_string(&path).map_err(|err| composite_load_error(rel, err))?;
+        let json = normalizer
+            .normalize(&raw)
+            .map_err(|err| composite_load_error(rel, err))?;
+        lines.push(format!("'{rel}':{json}"));
     }
     let content = format!("export const compositeFromLoader = {{{}}}", lines.join(","));
     write_in(dir, "all-composites.js", content)?;
     Ok(())
 }
 
-pub fn scan_max_composite_entity(root: &Path) -> u32 {
+fn scan_max_composite_entity_from(root: &Path, composites: &[String]) -> u32 {
     let mut max = 0u32;
-    for path in find_composites(root) {
-        let Ok(raw) = std::fs::read(&path) else {
+    for rel in composites {
+        let Ok(raw) = std::fs::read(root.join(rel)) else {
             continue;
         };
         let Ok(json) = serde_json::from_slice::<serde_json::Value>(&raw) else {
@@ -213,6 +174,11 @@ pub fn scan_max_composite_entity(root: &Path) -> u32 {
     max
 }
 
+pub fn scan_max_composite_entity(root: &Path) -> u32 {
+    let composites = dcl_scene_authoring::find_composites(&crate::scene_files::SceneDir::new(root));
+    scan_max_composite_entity_from(root, &composites)
+}
+
 /// The `~sdk/script-utils` no-op a scene without the smart-item runtime links
 /// against; the generated entrypoint calls `_initializeScripts` unconditionally.
 /// Same export surface as upstream's `generateScriptStubModuleContent`.
@@ -223,84 +189,39 @@ pub const SCRIPT_UTILS_STUB: &str = "export function _initializeScripts(_engine)
 /// unless both packages are on disk (the npm flow; the vendored blob ships this
 /// output prebuilt via `prebuilt::build_chunks`).
 pub fn script_utils_source(project: &Project) -> Option<String> {
+    if !crate::split::has_asset_packs(project) {
+        return None;
+    }
     let code = project
-        .node_module("@dcl/asset-packs")
-        .and_then(|_| project.node_module("@dcl/sdk-commands/dist/logic/runtime-script.js"))
+        .node_module("@dcl/sdk-commands/dist/logic/runtime-script.js")
         .and_then(|p| std::fs::read_to_string(p).ok())?;
     let runtime = rewrite_requires(&strip_cjs(&code.replace(
         "@dcl/inspector/node_modules/@dcl/asset-packs",
         "@dcl/asset-packs",
     )));
     Some(format!(
-        "{runtime}\n\nexport function _initializeScripts(engine) {{\n  const scriptsArray = []\n  return runScripts(engine, scriptsArray)\n}}\n\nexport {{ getScriptInstance, getScriptInstancesByPath, getAllScriptInstances, callScriptMethod }}\n"
+        "{runtime}\n\nexport function _initializeScripts(engine, scripts = []) {{\n  return runScripts(engine, scripts)\n}}\n\nexport {{ getScriptInstance, getScriptInstancesByPath, getAllScriptInstances, callScriptMethod }}\n"
     ))
 }
 
 /// Upstream skips the embedded script runtime for scenes that author no scripts
 /// and are not editor scenes.
-pub fn script_utils_content(project: &Project, ignore_composite: bool) -> String {
-    let has_scripts = !ignore_composite && composites_have_scripts(&project.root);
-    if !has_scripts && !project.is_editor_scene() {
+pub fn script_utils_content(project: &Project, has_scripts: bool, editor_scene: bool) -> String {
+    if !has_scripts && !editor_scene {
         return SCRIPT_UTILS_STUB.to_string();
     }
     script_utils_source(project).unwrap_or_else(|| SCRIPT_UTILS_STUB.to_string())
 }
 
-/// Does any composite author a smart-item script? The Rust side of upstream's
-/// `compositeData.scripts.size > 0`: any entry in an `asset-packs::Script`
-/// component's `value` array flips the gate. Composites that would fail to
-/// instance contribute nothing, matching upstream's per-composite try/catch.
-pub fn composites_have_scripts(root: &Path) -> bool {
-    let (has_scripts, skipped) = composites_script_scan(root);
-    for message in skipped {
-        crate::ux::note_stderr(message);
+/// The scripts of the scene's composites; none with `--ignoreComposite`.
+/// Unlike `@dcl/sdk-commands`, composite scripts still start even when the
+/// scene module exports no `main()`.
+pub fn scripts(root: &Path, ignore_composite: bool) -> Scripts {
+    if ignore_composite {
+        return Scripts::default();
     }
-    has_scripts
-}
-
-fn composites_script_scan(root: &Path) -> (bool, Vec<String>) {
-    let mut normalizer = dcl_scene_authoring::composite_norm::CompositeNormalizer::new();
-    let mut skipped = Vec::new();
-    let has_scripts = find_composites(root).into_iter().any(|path| {
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            return false;
-        };
-        if let Err(err) = normalizer.normalize(&raw) {
-            skipped.push(format!(
-                "composite {} can't be instanced, so its components are ignored: {err:#}",
-                crate::ux::rel_to(root, &path)
-            ));
-            return false;
-        }
-        let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            return false;
-        };
-        json.get("components")
-            .and_then(|c| c.as_array())
-            .is_some_and(|comps| {
-                comps
-                    .iter()
-                    .filter(|c| {
-                        c.get("name").and_then(|n| n.as_str()) == Some("asset-packs::Script")
-                    })
-                    .any(script_component_has_instances)
-            })
-    });
-    (has_scripts, skipped)
-}
-
-fn script_component_has_instances(comp: &serde_json::Value) -> bool {
-    comp.get("data")
-        .and_then(|d| d.as_object())
-        .is_some_and(|data| {
-            data.values().any(|entry| match entry.get("json") {
-                Some(json) => json
-                    .get("value")
-                    .and_then(|v| v.as_array())
-                    .is_some_and(|v| !v.is_empty()),
-                None => entry.get("binary").is_some(),
-            })
-        })
+    let scene = crate::scene_files::SceneDir::new(root);
+    dcl_scene_authoring::scripts(&scene, &root.display().to_string())
 }
 
 fn strip_cjs(code: &str) -> String {
@@ -399,62 +320,85 @@ fn top_level_require(line: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        SCRIPT_UTILS_STUB, composites_have_scripts, composites_script_scan, rewrite_requires,
-        scan_max_composite_entity, script_utils_content, strip_cjs,
+        SCRIPT_UTILS_STUB, entrypoint_code, generate, rewrite_requires, scan_max_composite_entity,
+        script_utils_content, scripts, strip_cjs,
     };
     use crate::scene::{Project, Tmp};
 
-    const MAIN: &str = "assets/scene/main.composite";
-    const UNINSTANCEABLE: &str = r#"{"version":1,"components":[{"name":"core::NotAThing","data":{}},{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts"}]}}}}]}"#;
-
     #[test]
-    fn composites_have_scripts_requires_script_instances() {
-        let t = Tmp::new("hasscripts");
-        std::fs::create_dir_all(t.0.join("assets/scene")).unwrap();
-        assert!(!composites_have_scripts(&t.0));
+    fn entrypoint_imports_each_script_and_starts_its_instances() {
+        let t = Tmp::new("scripts");
         t.write(
-            MAIN,
-            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[]}}}},{"name":"asset-packs::Actions","jsonSchema":{"type":"object"},"data":{"512":{"json":{}}}}]}"#,
-        );
-        assert!(!composites_have_scripts(&t.0));
-        t.write(
-            MAIN,
+            "assets/scene/main.composite",
             r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts","priority":0}]}}}}]}"#,
         );
-        assert!(composites_have_scripts(&t.0));
-    }
-
-    #[test]
-    fn composites_have_scripts_counts_binary_entries_in_instanceable_composites() {
-        let t = Tmp::new("binscripts");
-        t.write(
-            MAIN,
-            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"binary":"AQID"}}}]}"#,
+        let code = entrypoint_code("index.ts", false, &scripts(&t.0, false));
+        let file = t.0.join("src/counter.ts");
+        assert!(code.contains(&format!(
+            "import * as script_0_src_counter from {}\n",
+            serde_json::to_string(&file.display().to_string().replace('\\', "/")).unwrap()
+        )));
+        assert!(code.contains(
+            r#"_initializeScripts(engine, [
+  { ...{"path":"src/counter.ts","priority":0,"entity":512}, module: script_0_src_counter }
+])"#
+        ));
+        // Scripts run even when the scene exports no main(); only main() itself is guarded.
+        assert!(code.contains("\nengine.addSystem(_INTERNAL_startup_system, Infinity)\n"));
+        assert!(code.contains("if ((entrypoint as any).main !== undefined) {\n      const maybePromise = (entrypoint as any).main()"));
+        let ignored = entrypoint_code("index.ts", false, &scripts(&t.0, true));
+        assert!(
+            ignored.contains("_initializeScripts(engine)\n")
+                && !ignored.contains("script_0_src")
+                && ignored.contains("if ((entrypoint as any).main !== undefined) {\n  function _INTERNAL_startup_system()")
         );
-        assert!(composites_have_scripts(&t.0));
     }
 
     #[test]
-    fn non_instanceable_composites_do_not_flip_the_script_gate() {
-        let t = Tmp::new("badscripts");
-        t.write(MAIN, UNINSTANCEABLE);
-        assert!(!composites_have_scripts(&t.0));
+    fn entrypoint_starts_the_scripts_unless_composites_are_ignored() {
+        let t = Tmp::new("scripts-generate");
         t.write(
-            "assets/scene/other.composite",
-            r#"{"version":1,"components":[{"name":"asset-packs::Script","data":{"512":{"json":{"value":[{"path":"src/counter.ts"}]}}}}]}"#,
+            "assets/scene/main.composite",
+            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts","priority":0}]}}}}]}"#,
         );
-        assert!(!composites_have_scripts(&t.0));
-    }
-
-    #[test]
-    fn non_instanceable_composite_skip_is_reported() {
-        let t = Tmp::new("skipnote");
-        t.write(MAIN, UNINSTANCEABLE);
-        let (has_scripts, skipped) = composites_script_scan(&t.0);
-        assert!(!has_scripts);
-        assert_eq!(skipped.len(), 1);
-        assert!(skipped[0].contains("can't be instanced"), "{}", skipped[0]);
-        assert!(skipped[0].contains("main.composite"), "{}", skipped[0]);
+        let project = Project {
+            root: t.0.clone(),
+            scene_json: serde_json::json!({"main": "bin/index.js"}),
+        };
+        let import = format!(
+            "import * as script_0_src_counter from {}\n",
+            serde_json::to_string(
+                &t.0.join("src/counter.ts")
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+            )
+            .unwrap()
+        );
+        for ignore in [false, true] {
+            let made = generate(&project, ignore, false).unwrap();
+            let code = std::fs::read_to_string(made.entrypoint).unwrap();
+            assert_eq!(made.has_scripts, !ignore);
+            assert_eq!(code.contains(&import), !ignore);
+            assert_eq!(code.contains("_initializeScripts(engine)\n"), ignore);
+            assert_eq!(
+                code.contains("\nengine.addSystem(_INTERNAL_startup_system, Infinity)\n"),
+                !ignore
+            );
+            assert_eq!(
+                code.contains(
+                    "if ((entrypoint as any).main !== undefined) {\n  function _INTERNAL_startup_system()"
+                ),
+                ignore
+            );
+        }
+        // A custom entry reads no script of the composites, with or without them.
+        for ignore in [false, true] {
+            let custom = generate(&project, ignore, true).unwrap();
+            assert!(custom.custom_entry && !custom.has_scripts && !custom.editor_scene);
+            let code = std::fs::read_to_string(custom.entrypoint).unwrap();
+            assert!(!code.contains("script_0_"), "{code}");
+        }
     }
 
     #[test]
@@ -469,13 +413,16 @@ mod tests {
             root: t.0.clone(),
             scene_json: serde_json::json!({"main": "bin/index.js"}),
         };
-        assert_eq!(script_utils_content(&project, false), SCRIPT_UTILS_STUB);
-        t.write(
-            MAIN,
-            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"0":{"json":{"value":[{"path":"src/counter.ts"}]}}}}]}"#,
+        assert_eq!(
+            script_utils_content(&project, false, false),
+            SCRIPT_UTILS_STUB
         );
-        assert!(script_utils_content(&project, false).contains("runScripts"));
-        assert_eq!(script_utils_content(&project, true), SCRIPT_UTILS_STUB);
+        assert!(script_utils_content(&project, true, false).contains(
+            "_initializeScripts(engine, scripts = []) {\n  return runScripts(engine, scripts)"
+        ));
+        assert!(script_utils_content(&project, false, true).contains(
+            "_initializeScripts(engine, scripts = []) {\n  return runScripts(engine, scripts)"
+        ));
     }
 
     #[test]
@@ -547,5 +494,146 @@ mod tests {
         assert!(out.contains("import * as asset_packs_1 from \"@dcl/asset-packs\""));
         assert!(!out.contains("require("));
         assert!(out.contains("entity_1.EntityState.Removed"));
+    }
+
+    #[test]
+    fn ignore_composite_skips_scripts_while_keeping_editor_asset_packs_init() {
+        let t = Tmp::new("ignore-composite-editor");
+        t.write("src/index.ts", "export function main() {}");
+        t.write(
+            "assets/scene/main.composite",
+            r#"{"version":1,"components":[{"name":"asset-packs::Actions","jsonSchema":{"type":"object"},"data":{}},{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts","priority":0}]}}}}]}"#,
+        );
+        std::fs::create_dir_all(t.0.join("node_modules/@dcl/asset-packs")).unwrap();
+        t.write(
+            "node_modules/@dcl/sdk-commands/dist/logic/runtime-script.js",
+            "\"use strict\";\nexports.runScripts = runScripts;\nfunction runScripts(engine, scripts) {}\n",
+        );
+        let project = Project {
+            root: t.0.clone(),
+            scene_json: serde_json::json!({"main": "bin/index.js"}),
+        };
+        assert!(project.is_editor_scene());
+
+        let normal = super::generate(&project, false, false).unwrap();
+        assert!(normal.has_scripts);
+        assert!(normal.editor_scene);
+
+        // Matches `@dcl/sdk-commands`: `--ignoreComposite` drops composite scripts
+        // while keeping `initAssetPacks` for editor scenes.
+        let generated = super::generate(&project, true, false).unwrap();
+        assert!(!generated.has_scripts);
+        assert!(generated.editor_scene);
+        let entry = std::fs::read_to_string(&generated.entrypoint).unwrap();
+        assert!(entry.contains("import { initAssetPacks }"), "{entry}");
+        assert!(entry.contains("initAssetPacks(engine"), "{entry}");
+        assert!(!entry.contains("script_0_"), "{entry}");
+
+        // A script-only (non-editor) scene drops both scripts and script-utils runtime.
+        t.write(
+            "assets/scene/main.composite",
+            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts","priority":0}]}}}}]}"#,
+        );
+        let script_only = super::generate(&project, true, false).unwrap();
+        assert!(!script_only.has_scripts);
+        assert!(!script_only.editor_scene);
+        let entry_plain = std::fs::read_to_string(&script_only.entrypoint).unwrap();
+        let utils_plain = std::fs::read_to_string(script_only.dir.join("script-utils.js")).unwrap();
+        assert!(
+            !entry_plain.contains("import { initAssetPacks }"),
+            "{entry_plain}"
+        );
+        assert!(
+            !entry_plain.contains("initAssetPacks(engine"),
+            "{entry_plain}"
+        );
+        assert!(!entry_plain.contains("script_0_"), "{entry_plain}");
+        assert_eq!(utils_plain, SCRIPT_UTILS_STUB);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scripts_skip_symlinks_escaping_scene_root() {
+        let outside = Tmp::new("scripts-outside");
+        outside.write("secret.ts", "export class Secret {}");
+
+        let t = Tmp::new("scripts-symlink");
+        t.write("assets/scene/Scripts/Counter.ts", "export class Counter {}");
+        std::os::unix::fs::symlink(
+            outside.0.join("secret.ts"),
+            t.0.join("assets/scene/Scripts/escape.ts"),
+        )
+        .unwrap();
+        t.write(
+            "assets/scene/main.composite",
+            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"assets/scene/Scripts/escape.ts","priority":0},{"path":"assets/scene/Scripts/Counter.ts","priority":1}]}}}}]}"#,
+        );
+
+        let found = scripts(&t.0, false);
+        assert_eq!(found.skipped.len(), 1);
+        assert!(found.skipped[0].contains("escapes the scene directory"));
+        assert!(!found.imports.contains("escape.ts"));
+        assert!(found.imports.contains("Counter.ts"));
+        let entry = entrypoint_code("index.ts", false, &found);
+        assert!(entry.contains("import * as entrypoint from \"index.ts\"\n"));
+        assert!(entry.contains("export * from \"index.ts\"\n"));
+    }
+
+    #[test]
+    fn generate_warns_on_broken_non_root_composite_and_fails_on_broken_root_composite() {
+        let t = Tmp::new("broken-assets-composite");
+        t.write("src/index.ts", "export function main() {}");
+        t.write("assets/scene/main.composite", "{ not valid json");
+        let project = Project {
+            root: t.0.clone(),
+            scene_json: serde_json::json!({"main": "bin/index.js"}),
+        };
+        // Non-root composite parse failure is reported in `skipped` without stopping generation.
+        let non_root = super::generate(&project, false, false).unwrap();
+        assert!(!non_root.has_scripts && !non_root.editor_scene);
+        assert_eq!(non_root.skipped.len(), 1, "{:?}", non_root.skipped);
+        assert!(
+            non_root.skipped[0].contains("assets/scene/main.composite"),
+            "{:?}",
+            non_root.skipped
+        );
+
+        // Root `main.composite` parse failure still stops generation unless `--ignoreComposite`.
+        std::fs::remove_file(t.0.join(".dcl-one/entrypoint.ts")).unwrap();
+        t.write("main.composite", "{ not valid json");
+        let err = super::generate(&project, false, false)
+            .err()
+            .expect("broken root main.composite must stop generation");
+        let rendered = crate::ux::render(&err, false, false);
+        assert!(
+            rendered.contains("main.composite"),
+            "error should name the broken composite: {rendered}"
+        );
+        assert!(
+            !t.0.join(".dcl-one/entrypoint.ts").exists(),
+            "failed generation must not overwrite entrypoint.ts"
+        );
+        let ignored = super::generate(&project, true, false).unwrap();
+        assert!(!ignored.has_scripts && !ignored.editor_scene);
+    }
+
+    #[test]
+    fn script_utils_source_accepts_nested_inspector_asset_packs() {
+        let t = Tmp::new("script-utils-nested-ap");
+        std::fs::create_dir_all(
+            t.0.join("node_modules/@dcl/inspector/node_modules/@dcl/asset-packs"),
+        )
+        .unwrap();
+        t.write(
+            "node_modules/@dcl/sdk-commands/dist/logic/runtime-script.js",
+            "\"use strict\";\nconst ap = require(\"@dcl/inspector/node_modules/@dcl/asset-packs\");\nexports.runScripts = runScripts;\nfunction runScripts(engine, scripts) { return ap }\n",
+        );
+        let project = Project {
+            root: t.0.clone(),
+            scene_json: serde_json::json!({"main": "bin/index.js"}),
+        };
+        let src = super::script_utils_source(&project).expect("nested asset-packs should resolve");
+        assert!(src.contains("import * as ap from \"@dcl/asset-packs\""));
+        assert!(src.contains("return runScripts(engine, scripts)"));
     }
 }

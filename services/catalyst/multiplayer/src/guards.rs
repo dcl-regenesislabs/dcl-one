@@ -2,10 +2,10 @@
 //! replicas allow twice the start cap): the realms hosted and denied, a cap on pod starts per
 //! window (a scene recovering from a failure takes at most half of it and is always left one,
 //! so neither fresh joins nor retries starve), a cap on scene pods, a cap on a scene's parcels
-//! (Pulse's listener budget), the caches of entities known not to be multiplayer or too large
-//! (an entity hash's metadata never changes), and the scenes whose pod failed since their room
-//! last emptied. The failure cooldown itself is held in the cluster: a failed pod is kept,
-//! stamped `failed-at`, until it ends (`controller`).
+//! (the largest scene this controller hosts), the caches of entities known not to be
+//! multiplayer or too large (an entity hash's metadata never changes), and the scenes whose pod
+//! failed since their room last emptied. The failure cooldown itself is held in the cluster: a
+//! failed pod is kept, stamped `failed-at`, until it ends (`controller`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use crate::assignment::GENESIS_REALM;
 
 pub const VERDICT_CACHE_MAX: usize = 10_000;
-/// Pulse's default `PULSE_SCENE_LISTENER_MAX_PARCELS`.
+/// The largest scene hosted by default, in parcels.
 pub const DEFAULT_MAX_SCENE_PARCELS: usize = 4096;
 
 /// World names compare without `.dcl.eth`, lowercase.
@@ -242,11 +242,10 @@ impl Guards {
     }
 
     /// Refuses a scene over the parcel cap and caches the verdict; `Err(true)` the first time
-    /// this hash is refused, so the caller logs it once.
-    /// Pulse charges the realm too ([`crate::grant::REALM_BUDGET_COST`]), so the scene's own
-    /// share is that much smaller.
+    /// this hash is refused, so the caller logs it once. Pulse prices a granted listener against
+    /// its grant, not its parcel budget, so the cap is the scene's own parcels.
     pub fn parcels(&self, hash: &str, count: usize) -> Result<(), bool> {
-        if count.saturating_add(crate::grant::REALM_BUDGET_COST) <= self.max_parcels {
+        if count <= self.max_parcels {
             return Ok(());
         }
         Err(self.too_large.insert(hash))
@@ -467,17 +466,31 @@ mod tests {
 
     #[test]
     fn a_scene_over_the_parcel_cap_is_refused_and_cached() {
-        // Pulse charges the realm 4 parcels of the budget: 8 leaves a scene 4.
         let g = guards("*").with_max_parcels(8);
-        assert_eq!(g.parcels("small", 4), Ok(()));
+        assert_eq!(g.parcels("small", 8), Ok(()));
         assert!(!g.known_too_large("small"));
-        assert_eq!(g.parcels("big", 5), Err(true));
-        assert_eq!(g.parcels("big", 5), Err(false), "logged once");
+        assert_eq!(g.parcels("big", 9), Err(true));
+        assert_eq!(g.parcels("big", 9), Err(false), "logged once");
         assert!(g.known_too_large("big"));
-        assert_eq!(guards("*").parcels("x", 4092), Ok(()));
-        for count in 4093..=DEFAULT_MAX_SCENE_PARCELS {
-            assert!(guards("*").parcels("x", count).is_err(), "{count}");
-        }
+        assert_eq!(
+            guards("*").parcels("x", DEFAULT_MAX_SCENE_PARCELS),
+            Ok(()),
+            "no realm charge"
+        );
+        assert!(
+            guards("*")
+                .parcels("x", DEFAULT_MAX_SCENE_PARCELS + 1)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_scene_over_pulse_s_parcel_budget_is_hosted_when_the_cap_allows_it() {
+        let square = 10_000;
+        assert!(guards("*").parcels("square", square).is_err());
+        let g = guards("*").with_max_parcels(square);
+        assert_eq!(g.parcels("square", square), Ok(()));
+        assert_eq!(g.parcels("larger", square + 1), Err(true));
     }
 
     #[test]

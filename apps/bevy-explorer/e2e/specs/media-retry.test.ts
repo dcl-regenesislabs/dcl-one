@@ -97,7 +97,10 @@ async function prepare(explorer: Explorer, report: ScenarioReport, server: Realm
   await explorer.setScene(SCENE_TITLE)
 }
 
-const stateLines = (logs: string[], name: string): string[] => logs.filter((line) => line.includes(`video ${name} state=`))
+/** The scene's state lines for one screen. A scene's log says a string in quotes (`LOG "video recover state=VS_PLAYING"`);
+ *  each line is returned without the closing one, so it ends in its state. */
+const stateLines = (logs: string[], name: string): string[] =>
+  logs.filter((line) => line.includes(`video ${name} state=`)).map((line) => line.replace(/"$/, ''))
 
 async function player(explorer: Explorer, source: string): Promise<MediaPlayerRow> {
   const row = (await explorer.mediaState()).players.find((row) => row.source === source)

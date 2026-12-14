@@ -10,9 +10,7 @@ const ADDRESS = `0x10e${'0'.repeat(32)}a7a92`
 // The panel the Me button opens: the player, the wallet address, the rows and what each does.
 function panel(over: Partial<MePanelProps> = {}): MePanelProps {
   const props: MePanelProps = {
-    profile: { address: ADDRESS, name: 'Tester', picture: undefined, hasClaimedName: false },
-    backpackKey: 'I',
-    onBackpack: vi.fn(),
+    profile: { address: ADDRESS, name: 'Tester', hasClaimedName: false },
     onProfile: vi.fn(),
     onClose: vi.fn(),
     ...over
@@ -47,18 +45,17 @@ describe('Me panel', () => {
 
   it('is the dialog "Me" with the rows the bar gives an action for, in the design\'s order', () => {
     panel({ onBadges: vi.fn(), onSignOut: vi.fn(), onExit: vi.fn() })
-    expect(rowNames()).toEqual(['Copy address', 'Backpack', 'Profile', 'Badges', 'Sign Out', 'Exit'])
+    expect(rowNames()).toEqual(['Copy address', 'Profile', 'Badges', 'Sign Out', 'Exit'])
     expect(screen.getAllByRole('separator')).toHaveLength(2)
   })
 
   it('draws no Badges, Sign Out or Exit row, and no second rule, without their actions', () => {
     panel()
-    expect(rowNames()).toEqual(['Copy address', 'Backpack', 'Profile'])
+    expect(rowNames()).toEqual(['Copy address', 'Profile'])
     expect(screen.getAllByRole('separator')).toHaveLength(1)
   })
 
   it.each([
-    ['Backpack', 'onBackpack'],
     ['Profile', 'onProfile'],
     ['Badges', 'onBadges'],
     ['Exit', 'onExit']
@@ -67,7 +64,7 @@ describe('Me panel', () => {
     await userEvent.click(screen.getByRole('button', { name }))
     expect(props[prop]).toHaveBeenCalledTimes(1)
     expect(props.onClose).toHaveBeenCalledTimes(1)
-    for (const other of ['onBackpack', 'onProfile', 'onBadges', 'onSignOut', 'onExit'] as const) if (other !== prop) expect(props[other]).not.toHaveBeenCalled()
+    for (const other of ['onProfile', 'onBadges', 'onSignOut', 'onExit'] as const) if (other !== prop) expect(props[other]).not.toHaveBeenCalled()
   })
 
   it('Sign Out asks first, in a dialog over the open panel, and signs nothing out yet', async () => {
@@ -105,11 +102,9 @@ describe('Me panel', () => {
     expect(props.onExit).not.toHaveBeenCalled()
   })
 
-  it('names a row by its label alone: the key is a hint beside it', () => {
+  it('has no Backpack row: the Backpack has its own button on the bar', () => {
     panel()
-    const backpack = screen.getByRole('button', { name: 'Backpack' })
-    expect(backpack).toHaveTextContent('Backpack[I]')
-    expect(screen.getByRole('button', { name: 'Profile' })).toHaveTextContent(/^Profile$/)
+    expect(screen.queryByRole('button', { name: 'Backpack' })).toBeNull()
   })
 
   it('shows an unclaimed name with the end of its wallet as the tag', () => {
@@ -124,9 +119,15 @@ describe('Me panel', () => {
     expect(screen.queryByText('#7a92')).toBeNull()
   })
 
-  it('gives a claimed name no tag', () => {
+  it('gives a claimed name no tag and the verified mark, and an unclaimed one no mark', () => {
     panel({ profile: { address: ADDRESS, name: 'Tester', hasClaimedName: true } })
     expect(screen.queryByText(/^#/)).toBeNull()
+    expect(screen.getByLabelText('verified')).toBeInTheDocument()
+  })
+
+  it('draws no verified mark beside an unclaimed name', () => {
+    panel()
+    expect(screen.queryByLabelText('verified')).toBeNull()
   })
 
   it('draws INVITE FRIENDS under the wallet only when the bar gives an invite link', () => {
@@ -139,7 +140,7 @@ describe('Me panel', () => {
     Object.assign(navigator, { clipboard: { writeText } })
     const link = `https://decentraland.zone/invite/${ADDRESS}`
     const props = panel({ inviteLink: link })
-    expect(rowNames()).toEqual(['Copy address', 'INVITE FRIENDS', 'Backpack', 'Profile'])
+    expect(rowNames()).toEqual(['Copy address', 'INVITE FRIENDS', 'Profile'])
     await userEvent.click(screen.getByRole('button', { name: 'INVITE FRIENDS' }))
     expect(writeText).toHaveBeenCalledWith(link)
     expect(await screen.findByText('Link copied!')).toBeInTheDocument()
@@ -167,7 +168,7 @@ describe('Me panel', () => {
     panel({ profile: null })
     expect(screen.queryByTitle('Copy address')).toBeNull()
     expect(screen.queryByRole('separator')).toBeNull()
-    expect(rowNames()).toEqual(['Backpack', 'Profile'])
+    expect(rowNames()).toEqual(['Profile'])
   })
 
   it('offers no wallet button when the profile has no wallet address', () => {

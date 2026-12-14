@@ -3,29 +3,39 @@ repository = "github.com/decentraland/builder-server"
 revision = "98897af692f26063a088aebb2ea5bb3f683168a2"
 database_env = "BUILDER_SERVER_DATABASE_URL"
 after = []
+shared_window = true
 notes = """
 Imports collection and item drafts (a collection's published and approved
 state is not imported, the node derives it), item contents, the virtual
 third parties, collection and item curations, collection events and slot
 usage cheques. See MAPPING.md.
 
-Prerequisite, out of scope for a DB import: every item content hash must be
-in the blob store's item-files tree (<STORAGE_ROOT_FOLDER>/item-files) and
-recorded, with its size, in
-dcl_migration.blob_inventory (source 'builder-server', object_key = hash);
-item_content stops on a missing hash of an item it writes.
+Prerequisite: `migrate.py blobs builder-server` copies every item content hash
+from upstream's bucket (contents/<hash>, through --from-s3, --from-dir or its
+public URL with --from-url) into the blob store's item-files
+tree (<STORAGE_ROOT_FOLDER>/item-files) and records it, with its
+size, in dcl_migration.blob_inventory (source 'builder-server', object_key =
+hash); item_content stops on a missing hash of an item it writes.
 
 Not migrated: projects, asset_packs, assets, deployments,
 pools, pool_groups, pool_likes (no target), the collections' managers,
 minters and reviewed_at columns (no target column). collection_publications
 stays the node's.
 
-No step has a watermark: published/curation state is derived from other
-tables, so every run re-scans. dcl_migration.builder_imported records every
-row the import wrote to the builder tables it loads, with a fingerprint of
-the node row; a re-run refreshes those rows from upstream. Deletions
-upstream are not detected: the final sync starts over (start_over.sql,
-MAPPING.md "Start over").
+collection, virtual_third_party (updated_at), collection_event (changed_at:
+the later of the event's created_at and its collection's updated_at), item
+and item_content (changed_at: the latest stamp of the item, its collection
+and its newest item curation, which the row derives from) walk by a
+watermark; the curation and cheque steps read their whole set. After a
+first walk a plain run catches up, every step from the earliest last walk
+start of the source (shared_window); --restart walks everything. A catch-up
+misses writes that keep updated_at and rows left out for node-side reasons
+until upstream changes them (MAPPING.md "Re-runs"). dcl_migration.builder_imported
+records every row the import wrote to the builder tables it loads, with a
+fingerprint of the node row; a re-run refreshes those rows from upstream.
+Deletions upstream are not detected: the final sync is a full pass, a
+start-over and a run (start_over.sql, MAPPING.md "Start over"), or
+`run --keep-node-rows --restart` on a node that keeps its own rows.
 
 The import writes only into a node whose builder rows are exactly what it
 left there: each step's first batch refuses, before writing, a node holding
@@ -33,7 +43,9 @@ a builder row the import didn't record or a recorded row that was changed
 or deleted. Run it with creator writes closed (CREATE_WRITES_ENABLED=false),
 as often as needed, then open them; once writes are open, upstream is
 frozen for the node and the import refuses. See MAPPING.md "Before the
-first run".
+first run". `run --keep-node-rows` imports into such a node anyway: it keeps
+the node's own rows (recorded as adopted in the ledger) and lets upstream win
+on a shared id or key. See MAPPING.md "Keeping the node's rows".
 """
 
 [[step]]
@@ -42,6 +54,7 @@ targets = ["builder.collections"]
 extract = "collection.extract.sql"
 load = "collection.load.sql"
 key = ["id"]
+watermark = "updated_at"
 columns = [
   { name = "id", type = "uuid" },
   { name = "name", type = "text" },
@@ -65,6 +78,7 @@ targets = ["builder.items"]
 extract = "item.extract.sql"
 load = "item.load.sql"
 key = ["id"]
+watermark = "changed_at"
 columns = [
   { name = "id", type = "uuid" },
   { name = "collection_id", type = "uuid" },
@@ -89,6 +103,8 @@ columns = [
   { name = "content_hash", type = "text" },
   { name = "created_at", type = "timestamptz" },
   { name = "updated_at", type = "timestamptz" },
+  { name = "named_hashes", type = "text[]" },
+  { name = "changed_at", type = "timestamptz" },
 ]
 
 [[step]]
@@ -97,6 +113,7 @@ targets = ["builder.uploaded_contents", "builder.item_contents"]
 extract = "item_content.extract.sql"
 load = "item_content.load.sql"
 key = ["item_id", "file"]
+watermark = "changed_at"
 columns = [
   { name = "item_id", type = "uuid" },
   { name = "file", type = "text" },
@@ -104,6 +121,7 @@ columns = [
   { name = "owner", type = "text" },
   { name = "position", type = "integer" },
   { name = "item_updated_at", type = "timestamptz" },
+  { name = "changed_at", type = "timestamptz" },
 ]
 
 [[step]]
@@ -112,6 +130,7 @@ targets = ["builder.virtual_third_parties"]
 extract = "virtual_third_party.extract.sql"
 load = "virtual_third_party.load.sql"
 key = ["id"]
+watermark = "updated_at"
 columns = [
   { name = "id", type = "text" },
   { name = "managers", type = "text[]" },
@@ -163,6 +182,7 @@ targets = ["builder.collection_events"]
 extract = "collection_event.extract.sql"
 load = "collection_event.load.sql"
 key = ["id"]
+watermark = "changed_at"
 requires = "collection_events"
 columns = [
   { name = "id", type = "uuid" },
@@ -172,6 +192,7 @@ columns = [
   { name = "actor_address", type = "text" },
   { name = "payload", type = "jsonb" },
   { name = "created_at", type = "timestamptz" },
+  { name = "changed_at", type = "timestamptz" },
 ]
 
 [[step]]

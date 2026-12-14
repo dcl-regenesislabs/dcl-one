@@ -1234,11 +1234,9 @@ async fn status(state: &SharedState) -> String {
         Ok(_) => "running (desired)",
         Err(_) => "unavailable",
     };
-    let failed: Option<i64> =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM content.failed_deployments")
-            .fetch_one(&state.pool)
-            .await
-            .ok();
+    let failed: Option<i64> = crate::content::failed_deployments_store::count(&state.pool)
+        .await
+        .ok();
     let fleet = super::fleet_jobs::read(&state.pool).await;
     let jobs = fleet
         .as_ref()

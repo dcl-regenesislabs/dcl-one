@@ -1127,7 +1127,6 @@ mod module_sources {
             {"type":"ECDSA_SIGNED_ENTITY","payload":id,"signature":key.sign_message(id.as_bytes()).await.unwrap().to_string()}
         ])).unwrap();
         let sources = crate::content::validator::Sources::new(
-            pool.clone(),
             storage.clone(),
             crate::http::Outbound::for_tests(),
             None,
@@ -1468,6 +1467,7 @@ mod module_sources {
                 ..Default::default()
             }
             .encode_to_vec(),
+            ..Default::default()
         }
     }
 

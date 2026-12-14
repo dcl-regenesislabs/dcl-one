@@ -1,5 +1,5 @@
 import { JumpCard, JumpEventActions, JumpPage } from "@dcl/one-ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { redirect } from "react-router";
 import SitesLayout from "@/features/components/chrome/SitesLayout";
 
@@ -17,6 +17,7 @@ import { cardProps, eventActionState } from "@/features/jump/view";
 import { EVENTS_SECTION, destinationMeta, eventCard, jumpCanonicalPath, sectionCard } from "../lib/destination-meta";
 import { absoluteUrl, publicBase } from "../lib/social-meta";
 import type { Route } from "./+types/jump.events._index";
+import { parseReferrer, storeReferrer } from "@/core/lib/referrer";
 
 /** The card of the event the link opens; an unknown one redirects to the invalid page before this renders. */
 export function meta({ loaderData, location, matches }: Route.MetaArgs) {
@@ -63,7 +64,11 @@ export async function loader({ request }: Route.LoaderArgs) {
         )
       : null,
     shareText: { title: card.title, text: card.description },
-    launch: mobileLaunch(detectPlatform(request.headers.get("user-agent")), card),
+    launch: mobileLaunch(detectPlatform(request.headers.get("user-agent")), {
+      ...card,
+      referrer: parseReferrer(new URL(request.url).searchParams.get("referrer")),
+    }),
+    referrer: parseReferrer(new URL(request.url).searchParams.get("referrer")),
   };
 }
 
@@ -73,20 +78,16 @@ export function headers() {
 }
 
 export default function JumpEvents({ loaderData }: Route.ComponentProps) {
-  const { eventId, card, state, shareUrl, calendarHref, shareText, launch } = loaderData;
+  const { eventId, card, state, shareUrl, calendarHref, shareText, launch, referrer } = loaderData;
+  useEffect(() => {
+    if (referrer) storeReferrer(referrer);
+  }, [referrer]);
   const { identity } = useAuth();
   const remind = useRemindMe(identity, eventId, () => openSignIn(), state === "upcoming");
   const [shareNotice, setShareNotice] = useState<string>();
 
-  async function share() {
-    if (typeof navigator.share === "function") {
-      try {
-        await navigator.share({ title: shareText.title, text: shareText.text, url: shareUrl });
-        return;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-      }
-    }
+  const shareOnX = `https://x.com/intent/post?text=${encodeURIComponent(shareText.title)}&url=${encodeURIComponent(shareUrl)}`;
+  async function copyLink() {
     try {
       await navigator.clipboard.writeText(shareUrl);
       setShareNotice("Link copied to clipboard.");
@@ -105,7 +106,7 @@ export default function JumpEvents({ loaderData }: Route.ComponentProps) {
         state="upcoming"
         calendarHref={calendarHref ?? undefined}
         remind={{ active: remind.active, pending: remind.pending, onToggle: remind.toggle }}
-        onShare={share}
+        share={{ xHref: shareOnX, onCopyLink: () => void copyLink() }}
         shareNotice={[remind.failed ? "Couldn't update your reminder. Try again." : null, shareNotice].filter(Boolean).join(" ") || undefined}
       />
     );
@@ -113,7 +114,7 @@ export default function JumpEvents({ loaderData }: Route.ComponentProps) {
   return (
     <SitesLayout active="play" overlayNav>
       <JumpPage>
-        <JumpCard {...card} {...jumpInFor(card.jumpInHref, launch)} when={when} actions={actions} />
+        <JumpCard {...card} {...jumpInFor(card.jumpInHref, launch, referrer)} when={when} actions={actions} />
       </JumpPage>
     </SitesLayout>
   );

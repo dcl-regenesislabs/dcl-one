@@ -1836,8 +1836,8 @@
     "request": {"method": "GET", "path": "/api/profile/nobody/face.png"},
     "expected": {
       "status": 302, "body": null, "body_match": "shape",
-      "shape": {"invariants": ["body contains 'https://decentraland.org/images/male.png'"]},
-      "headers": {"location": "https://decentraland.org/images/male.png", "cache-control": "max-age=86400"}
+      "shape": {"invariants": ["body contains '/profile-images/event-avatars/default.png'"]},
+      "headers": {"location": "/profile-images/event-avatars/default.png", "cache-control": "max-age=86400"}
     },
     "source": {
       "kind": "source", "repo": "decentraland/events@b60d5bbd",
@@ -1846,15 +1846,15 @@
         "decentraland-gatsby@9.0.1 dist/utils/loader/profile.js:12-23"
       ]
     },
-    "notes": "A user that is not an Ethereum address skips Catalyst and gets createDefaultProfile, whose snapshots.face256 is the DEFAULT_AVATAR; redirectTo sets Cache-Control max-age=86400 and res.redirect(302, url). For a real address the target comes from the Catalyst profile (external) and is not derivable."
+    "notes": "A user that is not an Ethereum address skips Catalyst and gets createDefaultProfile, whose snapshots.face256 is the DEFAULT_AVATAR; redirectTo sets Cache-Control max-age=86400 and res.redirect(302, url). The original DEFAULT_AVATAR was https://decentraland.org/images/male.png. The node redirects to its bundled PNG."
   },
   {
     "id": "events.profile_body.not_an_address", "area": "events",
     "request": {"method": "GET", "path": "/api/profile/nobody/body.png"},
     "expected": {
       "status": 302, "body": null, "body_match": "shape",
-      "shape": {"invariants": ["body contains 'https://decentraland.org/images/male.png'"]},
-      "headers": {"location": "https://decentraland.org/images/male.png", "cache-control": "max-age=86400"}
+      "shape": {"invariants": ["body contains '/profile-images/event-avatars/default.png'"]},
+      "headers": {"location": "/profile-images/event-avatars/default.png", "cache-control": "max-age=86400"}
     },
     "source": {
       "kind": "source", "repo": "decentraland/events@b60d5bbd",
@@ -1863,7 +1863,7 @@
         "decentraland-gatsby@9.0.1 dist/utils/loader/profile.js:12-23"
       ]
     },
-    "notes": "The default profile's snapshots.body is '' which fails isURL, so redirectTo falls back to DEFAULT_AVATAR."
+    "notes": "The default profile's snapshots.body is '' which fails isURL, so redirectTo falls back to DEFAULT_AVATAR. The node keeps the redirect and replaces https://decentraland.org/images/male.png with its bundled PNG."
   },
   {
     "id": "events.status.envelope", "area": "events", "request": {"method": "GET", "path": "/api/status"},
@@ -1883,5 +1883,37 @@
       ]
     },
     "notes": "status() is mounted without an extra handler, so data is exactly {image, version, timestamp}; image/version come from the IMAGE env (`events:<ts>` default). dcl-one's accepted answer: the router's `status` handler (`explore/src/lib.rs`) adds `catalogue`, `configured_mirrors` and `mirrors`, the node's mirror state (ADR 2026-11-05, 'Supersets kept')."
+  },
+  {
+    "id": "events.get_moderation.ok", "area": "events",
+    "request": {"method": "GET", "path": "/api/events/moderation", "auth": "bearer:events-admin"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body": null, "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data"], "data_type": "array", "item_keys": "events.$defs.event_record",
+        "optional_keys": ["previous_place_id"],
+        "invariants": ["data.length == 2", "every item.approved == false"]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/events/handlers.rs:766-789"]},
+    "notes": "dcl-one-only admin moderation queue; lists pending and rejected seeded events."
+  },
+  {
+    "id": "events.get_moderation.no_auth", "area": "events",
+    "request": {"method": "GET", "path": "/api/events/moderation"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid admin credentials", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/events/handlers.rs:771-779"]}
+  },
+  {
+    "id": "events.get_moderation.unconfigured", "area": "events",
+    "request": {"method": "GET", "path": "/api/events/moderation", "auth": "bearer:unconfigured"},
+    "expected": {
+      "status": 403, "content_type": "application/json",
+      "body": {"ok": false, "error": "Admin token not configured", "code": "forbidden"}, "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/events/handlers.rs:771-779"]}
   }
 ]

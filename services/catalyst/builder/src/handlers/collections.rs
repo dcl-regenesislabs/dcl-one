@@ -231,7 +231,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::tests::support::{
-        FakeCommittee, OWNER_KEY, address, cleanup, committee_index, request,
+        FakeCommittee, OWNER_KEY, address, cleanup, index_without_subgraphs, request,
     };
 
     const STRANGER_KEY: &str = "0x2222222222222222222222222222222222222222222222222222222222222222";
@@ -239,9 +239,10 @@ mod tests {
         "0x3333333333333333333333333333333333333333333333333333333333333333";
 
     async fn state(committee: &str) -> Option<SharedState> {
-        let pool = crate::tests::support::scratch_pool(4).await?;
+        let pool = crate::tests::support::own_pool(4).await?;
         let fake = FakeCommittee::with(&[committee]);
-        let market = committee_index(&fake).await;
+        fake.publish(&pool).await;
+        let market = index_without_subgraphs().await;
         Some(Arc::new(
             crate::tests::support::state(pool, Some(market), crate::Settings::default()).await,
         ))

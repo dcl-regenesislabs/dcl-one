@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { openCommunityModal } from '../../features/communities/CommunityModal'
+
+vi.mock('../../features/communities/CommunityModal', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  openCommunityModal: vi.fn(() => () => undefined)
+}))
 import { NotificationsPanel } from '../../features/notifications/NotificationsPanel'
 import type { AppNotification } from '@explorer-core/engine/protocol'
 import type { NotificationsState } from '../../features/session/useEngineSession'
@@ -9,6 +16,28 @@ function panel(list: AppNotification[]): NotificationsState {
 }
 
 describe('NotificationsPanel rendering', () => {
+  it('shows the empty inbox inside the shared panel region: the illustration, its title and the community suggestion', () => {
+    const { container } = render(<NotificationsPanel notifications={panel([])} />)
+    const region = screen.getByRole('region', { name: 'Notifications' })
+    const art = region.querySelector('img') as HTMLImageElement
+    expect(art).toHaveAttribute('src', expect.stringContaining('notifications-empty'))
+    expect(art).toHaveAttribute('width', '120')
+    expect(art).toHaveAttribute('height', '120')
+    expect(art).toHaveAttribute('alt', '')
+    expect(region).toContainElement(screen.getByRole('heading', { name: 'No Notifications Yet' }))
+    expect(region).toContainElement(screen.getByRole('button', { name: 'Decentraland Foundation Community' }))
+    expect(screen.queryByRole('button', { name: 'Mark all read' })).not.toBeInTheDocument()
+    expect(container.querySelectorAll('li')).toHaveLength(0)
+  })
+
+  it('opens the Decentraland Foundation Community and closes the panel from the empty inbox', async () => {
+    const notifications = panel([])
+    render(<NotificationsPanel notifications={notifications} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Decentraland Foundation Community' }))
+    expect(vi.mocked(notifications.toggle)).toHaveBeenCalledTimes(1)
+    expect(openCommunityModal).toHaveBeenCalledWith('e99471aa-31c4-4952-abf6-99905445f43b', expect.any(Function))
+  })
+
   it('shows the friend name + action (not the raw "Social Service …" type)', () => {
     const list: AppNotification[] = [
       {

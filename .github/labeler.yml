@@ -11,6 +11,6 @@ explorer-rust:
           - 'rendering/bevy-explorer/source/.cargo/config.toml'
           - 'rendering/bevy-explorer/source/local-harness/benchmark/**'
           - 'rendering/bevy-explorer/source/local-harness/presence/harness-util/**'
-          - 'rendering/bevy-explorer/source/vendor/**'
+          - 'library/vendor/basisu/**'
           - 'rendering/bevy-explorer/vendor/**'
           - 'rendering/bevy-explorer/patches/**'

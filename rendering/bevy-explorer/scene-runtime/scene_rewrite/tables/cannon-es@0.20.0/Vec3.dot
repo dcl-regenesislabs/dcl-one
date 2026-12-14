@@ -1,0 +1,1 @@
+E(L0){return this.x*L0.x+this.y*L0.y+this.z*L0.z}

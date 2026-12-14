@@ -137,13 +137,13 @@ impl ChainIndex for ManaTransfersIndex {
         for chunk in rows.chunks(1000) {
             written += sqlx::query("INSERT INTO shop.mana_transfer (network, block_number, log_index, transaction_hash, sender, recipient, amount, timestamp) SELECT $1,b,i,x,s,r,a::numeric,t FROM UNNEST($2::bigint[],$3::int[],$4::text[],$5::text[],$6::text[],$7::text[],$8::bigint[]) AS u(b,i,x,s,r,a,t) ON CONFLICT (network,block_number,log_index) DO NOTHING")
                 .bind(self.net.db_name())
-                .bind(chunk.iter().map(|r| r.block).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.index).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.transaction.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.sender.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.recipient.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.amount.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.timestamp).collect::<Vec<_>>())
+                .bind(chain_walk::event_column(chunk, |r| r.block))
+                .bind(chain_walk::event_column(chunk, |r| r.index))
+                .bind(chain_walk::event_column(chunk, |r| r.transaction.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.sender.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.recipient.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.amount.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.timestamp))
                 .execute(&mut *conn).await?.rows_usize();
         }
         Ok(written)
@@ -170,10 +170,13 @@ impl ChainIndex for ManaTransfersIndex {
 pub async fn status(pool: &PgPool) -> Value {
     let mut rows = Vec::new();
     for net in ChainNet::ALL {
-        let c = chain_walk::cursor(pool, INDEXER_MANA, net)
-            .await
-            .ok()
-            .flatten();
+        let c = crate::db::read_scope::named(
+            "indexes.status",
+            chain_walk::cursor(pool, INDEXER_MANA, net),
+        )
+        .await
+        .ok()
+        .flatten();
         rows.push(json!({ "network": net.db_name(), "ready": c.as_ref().is_some_and(|c| chain_walk::is_ready(c, chrono::Utc::now())),
             "lastBlock": c.as_ref().map(|c| c.last_block), "lastBlockTime": c.as_ref().and_then(|c| c.last_block_time),
             "divergedAt": c.as_ref().and_then(|c| c.diverged_at) }));

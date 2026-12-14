@@ -21,7 +21,7 @@ use sqlx::PgPool;
 
 use super::receipts::{self, BuyerNames, Links, Sender};
 use super::tests::{
-    FakeMarket, MockBroker, OwnDatabase, WEBHOOK_SECRET, app, deliver, scratch_wallet, send,
+    FakeMarket, MockPayments, OwnDatabase, WEBHOOK_SECRET, app, deliver, scratch_wallet, send,
     session_order_fixture, stub_stripe, unique,
 };
 use super::{RawSettings, Settings, SharedState, State};
@@ -115,7 +115,7 @@ impl BuyerNames for Names {
 fn links() -> Links {
     Links::new(
         "https://shop.example.org/shop/",
-        None,
+        "https://node.example.org/notifications/assets/email",
         "https://account.example.org",
     )
 }
@@ -155,7 +155,7 @@ pub(super) fn receipts_state(
         Outbound::for_tests(),
         settings,
         Arc::new(FakeMarket::default()),
-        Arc::new(MockBroker::configured()),
+        Arc::new(MockPayments::default()),
         None,
     ));
     assert!(state.receipts.set(Arc::new(sender(mailer))).is_ok());
@@ -324,7 +324,7 @@ async fn a_grant_enqueues_one_receipt_and_one_pass_sends_it() {
     assert!(
         sent[0]
             .html
-            .contains("https://shop.example.org/shop/email/logo.png")
+            .contains("https://node.example.org/notifications/assets/email/logo.png")
     );
     assert_eq!(
         sent[0].args,
@@ -668,7 +668,7 @@ async fn a_stale_claim_records_nothing() {
 fn the_receipt_renders_the_buyer_and_escapes_every_value() {
     let links = Links::new(
         "https://shop.example.org/shop?a=1&b=2",
-        Some("https://cdn.example.org/email/"),
+        "https://cdn.example.org/email/",
         "https://account.example.org/?x=\"y\"",
     );
     let named = receipts::render_purchase_receipt(Some("<b>Ana</b>"), "100000", &links);
@@ -734,14 +734,36 @@ fn the_receipt_renders_the_buyer_and_escapes_every_value() {
     ] {
         assert_eq!(receipts::format_credits(raw), shown, "{raw}");
     }
+}
+
+#[test]
+fn notification_artwork_covers_the_entire_receipt() {
+    let receipt = receipts::render_purchase_receipt(None, "50", &links());
+    for file in [
+        "top-bar",
+        "logo",
+        "credit-glyph",
+        "social-discord",
+        "social-github",
+        "social-x",
+        "social-instagram",
+        "social-youtube",
+        "social-tiktok",
+        "social-linkedin",
+    ] {
+        assert!(
+            receipt.html.contains(&format!(
+                "https://node.example.org/notifications/assets/email/{file}.png"
+            )),
+            "{file}"
+        );
+    }
     assert_eq!(
-        Links::new(
-            "https://shop.example.org/shop/",
-            Some(" "),
-            "https://a.example.org"
-        )
-        .assets_url,
-        "https://shop.example.org/shop/email"
+        receipt
+            .html
+            .matches("https://node.example.org/notifications/assets/email/hero-credits.png")
+            .count(),
+        3
     );
 }
 
@@ -882,7 +904,7 @@ async fn the_operator_sends_a_test_receipt() {
         Outbound::for_tests(),
         state.settings.clone(),
         Arc::new(FakeMarket::default()),
-        Arc::new(MockBroker::configured()),
+        Arc::new(MockPayments::default()),
         None,
     ));
     let (status, _, v) = send(
@@ -902,7 +924,7 @@ async fn the_operator_sends_a_test_receipt() {
         Outbound::for_tests(),
         read_only,
         Arc::new(FakeMarket::default()),
-        Arc::new(MockBroker::configured()),
+        Arc::new(MockPayments::default()),
         None,
     ));
     assert!(gated.receipts.set(Arc::new(sender(mailer.clone()))).is_ok());
@@ -1047,6 +1069,11 @@ async fn refusing_stripe() -> String {
 #[tokio::test]
 async fn an_echoed_recipient_reaches_no_log_row_or_response() {
     let logs = Logs::default();
+    // With one live dispatcher, tracing caches first-use interest from the
+    // calling thread. Keep a second alive so a concurrent test registering a
+    // callsite without our thread-local subscriber cannot disable it, which
+    // would let the absence checks below pass on lines never captured.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
     let _guard = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
             .with_writer(logs.clone())

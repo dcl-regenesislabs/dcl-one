@@ -32,7 +32,6 @@ describe('sidebar clicks', () => {
 
   // The pages open from a row of the panel a bar button opens (a dialog named as the button).
   const rows: [string, string, (s: EngineSession) => (...args: never[]) => void][] = [
-    ['Me', 'Backpack', (s) => s.backpack.toggle],
     ['Me', 'Profile', (s) => s.profile.toggle],
     ['Discover', 'Events', (s) => s.events.toggle],
     ['Discover', 'Places', (s) => s.places.toggle],
@@ -62,15 +61,22 @@ describe('sidebar clicks', () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     const labels = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))
     expect(labels).toEqual([
-      'Sidebar settings', 'Me', 'Map', 'Discover', 'Shop', 'System', 'Notifications',
-      'Scene permissions', 'Skybox', 'Volume', 'Emotes', 'Friends', 'Camera', 'Nearby Voice', 'Chat'
+      'Sidebar settings', 'Me', 'Backpack', 'Map', 'Discover', 'Shop', 'System', 'Notifications',
+      'Scene permissions', 'Volume', 'Emotes', 'Friends', 'Camera', 'Nearby Voice', 'Chat'
     ])
+  })
+
+  it('the Backpack button toggles the Backpack', async () => {
+    const s = fakeSession()
+    await renderSettled(<Sidebar session={s} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Backpack' }))
+    expect(vi.mocked(s.backpack.toggle)).toHaveBeenCalledTimes(1)
   })
 
   it('the "..." panel closes on an outside click', async () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     await userEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    await userEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     expect(screen.getByRole('dialog', { name: 'Sidebar settings' })).toBeInTheDocument()
     await userEvent.click(document.body)
     expect(screen.queryByRole('dialog', { name: 'Sidebar settings' })).toBeNull()
@@ -81,8 +87,8 @@ describe('sidebar clicks', () => {
     const s = fakeSession()
     s.chat = { ...s.chat, open: false }
     await renderSettled(<Sidebar session={s} />)
-    // a hint that says more than the name: Camera names both of its rows
-    const hints: Record<string, string> = { Camera: 'Camera / Gallery' }
+    // unity-explorer's hints where they say other than the name
+    const hints: Record<string, string> = { Me: 'Profile', Volume: 'Audio Settings', Emotes: 'Emotes Wheel', Camera: 'Camera / Gallery' }
     for (const b of screen.getAllByRole('button')) {
       const label = b.getAttribute('aria-label') ?? ''
       if (label === 'Sidebar settings') continue
@@ -153,6 +159,17 @@ describe('friends panel action clicks', () => {
     expect(vi.mocked(openFriendRequest)).toHaveBeenCalledWith('accept', expect.objectContaining({ address: '0xr' }))
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(vi.mocked(friends.act)).toHaveBeenCalledWith('reject', '0xr')
+  })
+
+  it("a received request's actions run without opening the request, and the row opens it", async () => {
+    vi.mocked(openFriendRequest).mockClear()
+    const friends = renderPanel({ received: [{ address: '0xq', name: 'Q', id: 'q1', message: 'Hi there' }] })
+    await userEvent.click(screen.getByRole('tab', { name: /Requests/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(vi.mocked(friends.act)).toHaveBeenCalledWith('reject', '0xq')
+    expect(vi.mocked(openFriendRequest)).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /Hi there/ }))
+    expect(vi.mocked(openFriendRequest)).toHaveBeenCalledWith('received', expect.objectContaining({ address: '0xq', message: 'Hi there' }))
   })
 
   it('cancel a sent request', async () => {

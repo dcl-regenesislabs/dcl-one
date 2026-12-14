@@ -2,19 +2,25 @@
 //! resolve for every realm that is not decentraland.org itself (its
 //! `occupied` set drives genesis terrain generation and gates scene loading;
 //! the web client's fetch shim rewrites
-//! `places-dcf8abb.s3.amazonaws.com/WorldManifest.json` to this path). This
-//! realm mirrors Genesis City, so the canonical manifest is copied verbatim
-//! from decentraland's places pipeline: the roads/occupied/empty split cannot
-//! be derived from deployments alone.
+//! `places-dcf8abb.s3.amazonaws.com/WorldManifest.json` to this path).
 //!
-//! The old `catalyrst-world-manifest-mirror` timer curled it into the www
-//! root nginx served; here the `world-manifest` pass (a periodic job, daily
-//! by default) sends the held copy's validators, keeps the bytes in the ONE
-//! blob store and keys them in the one-row `explore.world_manifest`. A body
-//! that is not a JSON object whose `occupied`, `roads` and `empty` are arrays
-//! (or absent), or that has no occupied parcel, never replaces the held copy
-//! (explorers treat `occupied` as the whole city). Before the first pass the
-//! route answers the unavailable envelope instead of the old bare 404.
+//! One document is held: its bytes in the ONE blob store, keyed by the
+//! one-row `explore.world_manifest`, loaded by every process. Which job
+//! writes that row follows `WORLD_MANIFEST_UPSTREAM_URL`
+//! ([`super::Settings::world_manifest_copied`]):
+//!
+//! - **Unset**: the node computes the manifest from its own active scenes
+//!   and road list ([`native`]) and serves it for revalidation on every use.
+//! - **Set** (the mirror posture): the `world-manifest` pass (a periodic
+//!   job, daily by default, with the explorer mirrors) copies the document
+//!   verbatim from decentraland's places pipeline, sending the held copy's
+//!   validators, and it is served for a day (the old `expires 1d`). A body
+//!   that is not a JSON object whose `occupied`, `roads` and `empty` are
+//!   arrays (or absent), or that has no occupied parcel, never replaces the
+//!   held copy (explorers treat `occupied` as the whole city). The computed
+//!   manifest is then only compared with the copy ([`native`]).
+//!
+//! While no document is held the route answers the unavailable envelope.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,6 +39,9 @@ use super::Shared;
 use super::mirror::{self, Conditional};
 use crate::jobs::JobContext;
 use crate::storage::Storage;
+
+pub mod native;
+pub mod universe;
 
 pub const MIRROR: &str = "world-manifest";
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(24 * 3600);
@@ -280,23 +289,36 @@ fn http_date(t: chrono::DateTime<chrono::Utc>) -> String {
     t.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
 }
 
-/// `GET /world-manifest.json`: the held bytes, `max-age` one day (the old
-/// `expires 1d`), the blob id as the ETag.
+/// `GET /world-manifest.json`: the held bytes, the blob id as the ETag. A
+/// copy is served `max-age` one day (the old `expires 1d`): it is fetched
+/// once a day. A computed manifest follows deployments within minutes, so it
+/// is served `no-cache`: a client asks before every use and an unchanged one
+/// costs a 304 with no body. A `max-age`, however short, would hide a parcel
+/// that just became occupied from a client that gates scene loading on the
+/// list (the places server uploads its own `no-store, no-cache`).
 pub async fn get(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let copied = state.settings.world_manifest_copied();
     let Some(held) = state.world_manifest.snapshot() else {
-        return super::unavailable(
-            MIRROR,
-            Some("EXPLORER_MIRRORS_ENABLED"),
-            "the world manifest has not been mirrored yet (the world-manifest pass runs with the explorer mirrors)",
-        );
+        return if copied {
+            super::unavailable(
+                MIRROR,
+                Some("EXPLORER_MIRRORS_ENABLED"),
+                "the world manifest has not been mirrored yet (the world-manifest pass runs with the explorer mirrors)",
+            )
+        } else {
+            super::unavailable(
+                MIRROR,
+                None,
+                "the world manifest has not been computed yet: this node computes it from its active Genesis \
+                 scenes once it holds them all, and holds none while no Genesis scene is active",
+            )
+        };
     };
     let etag = format!("\"{}\"", held.cid);
     let now = chrono::Utc::now();
-    let mut resp = if headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"))
-    {
+    // Compared weakly: a CDN that compresses on the fly weakens the tag, and
+    // `no-cache` costs a full body on every revalidation without the 304.
+    let mut resp = if super::map::http_cache::if_none_match(&headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         let mut r = Response::new(axum::body::Body::from(held.body.clone()));
@@ -312,6 +334,10 @@ pub async fn get(State(state): State<Shared>, headers: HeaderMap) -> Response {
     }
     if let Ok(v) = HeaderValue::from_str(&http_date(held.fetched_at.and_utc())) {
         h.insert(header::LAST_MODIFIED, v);
+    }
+    if !copied {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        return resp;
     }
     if let Ok(v) = HeaderValue::from_str(&http_date(now + chrono::Duration::seconds(MAX_AGE_SECS)))
     {

@@ -1,28 +1,25 @@
-// MePanel — the panel the Me button opens: who the player is, the wallet address and the invite link to
-// copy, the player's own pages, and the ways out. The bar places it and closes it; every action comes in
+// MePanel — the panel the Me button opens: the player's name, the wallet address and the invite link to
+// copy, the player's own pages, and the ways out, as unity-explorer's profile menu draws them (no picture). The bar places it and closes it; every action comes in
 // by props, and a row whose action the bar does not pass is not drawn.
 
 import { useEffect, useRef, useState } from 'react'
-import { Avatar, showConfirm, showToast } from '../../../design'
+import { showConfirm, showToast, VerifiedBadge } from '../../../design'
 import { isAddress, shortWallet, splitName, userColor } from '@explorer-core/lib/identity'
 import type { Profile } from '@explorer-core/engine/protocol'
-import backpackIcon from '../../../assets/sidebar-rail/me-backpack.svg?no-inline'
 import profileIcon from '../../../assets/sidebar-rail/me-profile.svg?no-inline'
 import badgesIcon from '../../../assets/sidebar-rail/me-badges.svg?no-inline'
 import signOutIcon from '../../../assets/sidebar-rail/me-sign-out.svg?no-inline'
 import exitIcon from '../../../assets/sidebar-rail/me-exit.svg?no-inline'
 import copyIcon from '../../../assets/sidebar-rail/me-copy.svg?no-inline'
+import inviteIcon from '../../../assets/sidebar-rail/me-invite.svg?no-inline'
 import styles from './MePanel.module.css'
-import { MenuList, MenuPanel, MenuRow } from '@dcl/one-ui'
+import { MenuDivider, MenuList, MenuPanel, MenuRow } from '@dcl/one-ui'
 
 export interface MePanelProps {
   /** The local player; the head is left out until the profile has loaded. */
-  profile: Pick<Profile, 'address' | 'name' | 'picture' | 'hasClaimedName' | 'nameColor'> | null
-  /** The key bound to the Backpack, drawn as "[I]" after the label. */
-  backpackKey?: string
+  profile: Pick<Profile, 'address' | 'name' | 'hasClaimedName' | 'nameColor'> | null
   /** The player's invite link, copied by INVITE FRIENDS; the button is left out without one. */
   inviteLink?: string
-  onBackpack: () => void
   /** Open the player's own passport. */
   onProfile: () => void
   /** Open the player's own passport on its badges. */
@@ -40,7 +37,7 @@ const COPIED_MS = 1200
 // The art keeps its own colours (the red Exit), so it is drawn as a picture at its own size.
 const art = (src: string): React.JSX.Element => <img src={src} alt="" draggable={false} />
 
-export function MePanel({ profile, backpackKey, inviteLink, onBackpack, onProfile, onBadges, onSignOut, onExit, onClose }: MePanelProps): React.JSX.Element {
+export function MePanel({ profile, inviteLink, onProfile, onBadges, onSignOut, onExit, onClose }: MePanelProps): React.JSX.Element {
   const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
@@ -85,43 +82,45 @@ export function MePanel({ profile, backpackKey, inviteLink, onBackpack, onProfil
   const footer = onSignOut != null || onExit != null
 
   return (
-    <MenuPanel label="Me">
+    <MenuPanel label="Me" className={styles.root}>
       {profile != null && (
         <>
           <div className={styles.head}>
-            {/* signed in and connected: the picture carries the connection dot */}
-            <Avatar src={profile.picture} name={profile.name} color={color} size={53} status="online" dotPosition="top" className={styles.pic} />
-            <div className={styles.info}>
-              <p className={styles.name} style={{ '--me-name': color } as React.CSSProperties}>
-                <span className={styles.base}>{base}</span>
-                {shownTag !== '' && <span className={styles.tag}>{shownTag}</span>}
-              </p>
-              {wallet != null && (
-                <button type="button" className={styles.wallet} title="Copy address" onClick={() => copy(wallet)}>
-                  <span aria-live="polite">{copied ? 'Copied' : shortWallet(wallet)}</span>
-                  <span className={styles.copy} aria-hidden="true">
-                    {art(copyIcon)}
-                  </span>
-                </button>
-              )}
-              {inviteLink != null && (
-                <button type="button" className={`${styles.wallet} ${styles.invite}`} onClick={() => copyInvite(inviteLink)}>
-                  INVITE FRIENDS
-                </button>
-              )}
-            </div>
+            <p className={styles.name} style={{ '--me-name': color } as React.CSSProperties}>
+              <span className={styles.base}>{base}</span>
+              {shownTag !== '' && <span className={styles.tag}>{shownTag}</span>}
+              {profile.hasClaimedName && <VerifiedBadge size={16} />}
+            </p>
+            {wallet != null && (
+              <button type="button" className={styles.pill} title="Copy address" onClick={() => copy(wallet)}>
+                <span aria-live="polite">{copied ? 'Copied' : shortWallet(wallet)}</span>
+                <span className={styles.copy} aria-hidden="true">
+                  {art(copyIcon)}
+                </span>
+              </button>
+            )}
+            {inviteLink != null && (
+              <button type="button" className={`${styles.pill} ${styles.invite}`} onClick={() => copyInvite(inviteLink)}>
+                <span className={styles.glyph} aria-hidden="true">
+                  {art(inviteIcon)}
+                </span>
+                INVITE FRIENDS
+                <span className={styles.copy} aria-hidden="true">
+                  {art(copyIcon)}
+                </span>
+              </button>
+            )}
           </div>
-          <div className={styles.rule} role="separator" />
+          <MenuDivider />
         </>
       )}
       <MenuList>
-        <MenuRow icon={art(backpackIcon)} label="Backpack" hint={backpackKey} onClick={pick(onBackpack)} />
         <MenuRow icon={art(profileIcon)} label="Profile" onClick={pick(onProfile)} />
         {onBadges != null && <MenuRow icon={art(badgesIcon)} label="Badges" onClick={pick(onBadges)} />}
       </MenuList>
       {footer && (
         <>
-          <div className={styles.rule} role="separator" />
+          <MenuDivider />
           <MenuList>
             {onSignOut != null && <MenuRow icon={art(signOutIcon)} label="Sign Out" aria-haspopup="dialog" onClick={askSignOut(onSignOut)} />}
             {onExit != null && <MenuRow icon={art(exitIcon)} label="Exit" onClick={pick(onExit)} />}

@@ -9,6 +9,9 @@ import { useQuery } from "@tanstack/react-query";
 import { manaBalanceKey, readManaBalanceWei } from "@shop/credits/mana-balance-query";
 import { manaRateQueryOptions } from "@dcl/one-ui/apps/shop/checkout/lib/mana-rate";
 import { settlementChainId } from "@dcl/one-ui/apps/shop/checkout/chain/config";
+import { gaslessEnabled } from "@/data/lib/shop/checkout/chain/config";
+import type { ManaWei } from "@shop/model/money";
+import type { Session } from "@shop/model/settlement";
 import { useShopServices } from "@dcl/one-ui/apps/shop/checkout/services";
 import { getUsdBalance, type UsdBalance } from "@shop/credits/credits";
 import { creditsBalanceKey, nextBalancePoll } from "@shop/credits/balance-query";
@@ -54,6 +57,20 @@ export function useManaBalance(address: string | null | undefined, chainId: numb
     staleTime: 30_000,
     queryFn: () => readManaBalanceWei(address!, chainId, reader),
   });
+}
+
+/** Whether MANA purchases go through the relay: the services' setting, else the deployment's, as the MANA rail reads it. */
+export function manaRelayed(gasless: boolean | undefined): boolean {
+  return (gasless ?? gaslessEnabled()) !== false;
+}
+
+/**
+ * The MANA a buyer is shown, which decides whether it is offered MANA (`offersMana`): a web2 account pays MANA only through
+ * the relay (its in-app signer holds no gas), so with the relay off it is shown none, a saved MANA choice included.
+ */
+export function shownManaBalance(session: Session, balance: bigint | null | undefined, relayed: boolean): ManaWei | null {
+  if (balance == null || (session.kind === "web2" && !relayed)) return null;
+  return balance as ManaWei;
 }
 
 /** The reference MANA/USD rate. */

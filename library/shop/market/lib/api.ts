@@ -201,11 +201,6 @@ export async function fetchAccountMetrics(client: ShopClient, addresses: string[
   return res.data;
 }
 
-/** marketplace account `GET /collections`: a creator's published collections. */
-export async function fetchAccountCollections(client: ShopClient, creator: string, opts: { first?: number; skip?: number } = {}): Promise<{ data: Collection[]; total: number }> {
-  return client.market.collections({ creator: creator.toLowerCase(), first: opts.first ?? 24, skip: opts.skip ?? 0, sortBy: "newest" });
-}
-
 export type AnalyticsTimeframe = "day" | "week" | "month" | "all";
 
 /** v2's `VolumeData` (src/marketplace/rankings.rs): sums as MANA wei decimal strings. */

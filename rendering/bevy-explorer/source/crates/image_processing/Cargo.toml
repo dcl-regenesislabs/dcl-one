@@ -45,6 +45,8 @@ image = { workspace = true }
 ddsfile = "0.5.2"
 # KHR_texture_basisu textures: pure Rust, so the same transcoder runs on web
 basisu = { workspace = true }
+# satellite map tiles, shared with the catalyst node
+dcl-satellite-tiles = { workspace = true }
 gltf = "1.4"
 gltf-json = { version = "1.4", features = ["extensions"] }
 draco-oxide-decoder = { workspace = true }

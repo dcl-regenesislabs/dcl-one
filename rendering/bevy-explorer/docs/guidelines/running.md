@@ -26,6 +26,31 @@ to `~/.local/share/cef` at runtime; on Linux the loader needs `LD_LIBRARY_PATH` 
 `source/readme.md`), and on Windows the desktop workflow's staging shows what CEF needs; there
 `CEF_PATH` takes a Windows path, and `just` runs from Git Bash (see [Platforms](platforms.md#native)).
 
+A `--realm` (or a `--deep-link`'s realm) that is not Decentraland's or the deployment's own asks
+first: the client holds the world on the home realm and the HUD shows its launch gate, where
+Continue travels to the realm and Exit quits. Trusted without asking: a world name; loopback on any
+scheme; over https only, the three named `decentraland.org` hosts, any host under
+`decentraland.zone` and a host under a custom `--base-domain`; and the realm provider, worlds server
+and catalyst the client resolved (`common::trusted_realm`); the HUD also looks the realm up in the
+catalyst server list before it asks. `--preview` and `--editor` never ask, and neither does a run
+with nobody to answer (`--autopilot`, `--testing`, `--system-scene`). A `--content-server` does not
+change the question: its override reaches the realm when Continue takes the player there. The web page
+applies the same rule to `?realm=` before the engine loads, with no exemption a link could set. It
+reads the server list only from a catalyst the gate does not ask about itself: with an untrusted
+`baseDomain`, `gateway` or `catalyst` in the link nothing is fetched before the player answers.
+
+The gate can stop asking about a value. Behind Advanced, "Always allow" remembers each exact
+`name=value` pair on the gate, on this device, when the player continues with it ticked. The next
+launch carrying exactly that pair does not stop on it; any other value of the same parameter does. Four
+kinds of row are asked about every time: one with no value of its own (`sceneJs`), a `gateway` value the
+Explorer refused, a `systemScene`, since it replaces the Explorer's interface and whoever serves that
+address later would take the session over, and an `http://` or `ws://` address that is not on this
+machine, since on another network someone else answers as that host. The pairs are kept with the HUD's
+stored values (the engine's `hud-prefs.json` on desktop), at most 50 of them, and Settings lists them
+in the Gameplay tab, where Forget All makes
+each ask again. On desktop the engine does not read the list: it still starts with the world held
+on the home realm for a `--realm` it does not trust, and the HUD then travels there without asking.
+
 For an isolated native session, set `DCL_PROFILE_DIR` to an absolute directory before launching.
 Config, logs and content cache use that directory instead of the OS profile. Temporary
 embedded-browser data continues to use the process's temporary directory. Relative or empty
@@ -35,6 +60,30 @@ their temporary workspace; this does not redirect explicit scene exports to loca
 
 With Nix, `nix develop .#explorer` from the repository root has the tools and libraries of this
 loop on Linux and macOS, and one Cargo build directory for every worktree (see `source/readme.md`).
+
+### Wayland and X11
+
+On Linux one binary has the two window systems. The window is on Wayland when `WAYLAND_DISPLAY`
+names a reachable session, and on X11 otherwise; `WAYLAND_SOCKET` is cleared and its descriptor
+closed at startup before threads start so the window and the HUD's browser always use the same
+backend. When the Wayland
+session cannot be reached (a variable left from another session, or no `libwayland-client`) and
+`DISPLAY` is set, the client says so and starts on X11. The check is the connection only: a session
+that answers but cannot make the window has no fallback, and the client stops. To force X11 on a
+session that has Wayland, start the client with `WAYLAND_DISPLAY= WAYLAND_SOCKET=` (or
+`WAYLAND_DISPLAY=` empty).
+
+On a Wayland window:
+
+- The `Fullscreen` window setting uses borderless fullscreen (`WindowMode::BorderlessFullscreen`)
+  because Wayland has no exclusive fullscreen mode.
+- The compositor's cursor does not follow the gamepad pointer or the console's cursor steps:
+  Wayland lets no client move the pointer, so gamepad cursor warps are skipped there (and console
+  cursor steps log `could not set cursor position`). Use X11 for a gamepad pointer.
+- The HUD's browser has no clipboard of its own. The engine copies for it, and types the text of a
+  paste when it sees Ctrl+V or Shift+Insert on the window. A paste key that the console plays
+  (`/press_key`) pastes nothing in the HUD.
+- The session's clipboard takes a copy only after a real key or button event.
 
 ### Gateway routing
 
@@ -74,6 +123,16 @@ certificates are checked against the operating system's trust store.
 Native scene Fetch ignores automatic proxy settings, including proxy environment variables.
 It requires a direct connection on networks that mandate an HTTP proxy.
 
+On web, a scene's Fetch and WebSocket go through the same permission, the same limits (five
+requests and thirty-two sockets a scene, the caps on what a socket buffers and receives, and on
+a scene server the request deadline and response size) and the same `wss://` rule. The browser
+resolves names and makes the connections, so the address rule covers what a URL itself says:
+an address written in it, or `localhost`, is refused where native would refuse it. A name
+that resolves to a private address, and an address a redirect leads to, are left to the
+browser's own local-network protection. A request carries no cookies and no referrer. The
+client follows redirects; a scene server fails a request that is redirected. None of this
+applies to a page opened with `sceneJs`, which runs scenes outside the scene container.
+
 Use HTTPS for remote deployments. Plain HTTP sends signed headers and any request
 credentials in cleartext.
 
@@ -84,9 +143,15 @@ Pulse also accepts the `PULSE_SERVER` environment variable. Configure a private 
 `--ethereum-rpc wss://example.org/rpc` as appropriate for that deployment. Storage and Credits
 are the headless server's alone, so only the headless binary takes their flags. Storage
 delegates authorize an origin, so select the intended storage origin explicitly with
-`--storage https://storage.example.org`. A server that pays scene Credits signs its Credits
+`--storage https://storage.example.org`. A server sends its scenes' storage requests there
+itself, since scenes reach storage only through the engine. It takes HTTPS, or an in-cluster
+service over HTTP in the form `http://<name>.<namespace>.svc.cluster.local[:port]`; with any
+other storage value the server runs and answers its scenes' storage requests as unavailable
+([scene storage](security.md#scene-storage)). A server that pays scene Credits signs its Credits
 requests the same way: set `--credits https://credits.example.org` when it is not the base
-domain's, over HTTPS only. The authentication page and public Reels links
+domain's, over HTTPS only. Storage and Credits hostnames must resolve to public addresses, as a
+scene's own requests must; an in-cluster storage service may resolve to private addresses
+instead. The authentication page and public Reels links
 also keep their configured destinations, set with `--auth-page https://example.org/auth`
 and `--reels https://example.org/reels` when needed.
 
@@ -336,7 +401,7 @@ State, in every build:
   `seed <n>` gives the avatar at each position the same look in every session of one build, so
   two runs compare the same crowd; `seed` alone goes back to a new crowd each time.
   `cap <n>` sets Max Avatars for the session only (1 to 1025), past the setting's range (1 to 100), and
-  `cap all` sets no cap, as the player's Unlimited Avatars setting does, so real players and scene avatars hide no demo avatar: either wins
+  `cap all` sets no cap, as the player's Unlimited Avatars setting does, so real players hide no demo avatar: either wins
   over the Max Avatars and Unlimited Avatars settings, which show it disabled while the config file keeps the player's
   values, until `cap` alone goes back to the setting. The reply is JSON: `count`, `built` (demo avatars whose build finished), `shown` (not
   hidden) and `drawn` (a mesh in some view this frame), `cap` (the one in force, `"all"` for none), `sessionCap`
@@ -357,8 +422,8 @@ State, in every build:
   `"all"`; the debug panel's Run overrides section shows `summary` and clears them all): from the settings launch flags (`--fps`,
   `--vsync`, `--no_fog`, `--threads`, `--impost`, `--impost_multi`, `--bake`, `--sysinfo`,
   `--scene_log_to_console`), the console commands that set a setting (`/fps`, `/scene_threads`,
-  `/fog`, `/impost`, `/impost_multisample`, `/spring_bones`, `/avatar_demo cap`) and the host
-  (`/session_graphics`). Their settings show the run's value, disabled; the config file keeps
+  `/fog`, `/impost`, `/impost_multisample`, `/spring_bones`, `/avatar_demo cap`), Auto Graphics (shadows, render scale
+  and bloom while lowered) and the host (`/session_graphics`). Their settings show the run's value, disabled; the config file keeps
   the player's, and a preset or setting changed meanwhile changes the player's. A field has one
   override: a later one replaces the earlier (the host's `/session_graphics fps 30` replaces
   `--fps`), and `clear`, or ending the later one, gives the player's value back, not the earlier
@@ -366,15 +431,19 @@ State, in every build:
 - `/chat_history [count]`: the last chat messages sent and received (200 kept), oldest first,
   with the sender's address and `messageId`, and `total` counting every message so far. Commands,
   emote markers and direct messages are left out; `/dm_history` has those.
-- `/time [hours] [speed] [--force] [--resume]`: the time of day. Bare, it reports
+- `/time [hours] [speed] [--force] [--resume] [--day-cycle]`: the time of day. Bare, it reports
   `time H:M -> H:M, speed S (elapsed: <seconds since midnight>)`: the time the sky shows. While
-  the scene the player stands in holds it (`/sky_state` `sceneLocked`), the Skybox menu is off
+  the scene the player stands in holds it (`/sky_state` `sceneLocked`), the minimap's Night/Day controls are off
   and a `/time` without `--force` moves the clock, not the sky. With the "Allow overriding
   scene controls" setting on nothing is locked and a time the clock is stopped at here wins
   until a scene's time arrives again or the clock runs again. `--force` (with a time) beats a scene's time whatever the setting, until the next
   `/time` that sets a time or a speed; `--resume` runs the clock again and hands the sky back.
-  `/sky_state` adds `timeSource` (`skybox`, `scene` or `clock`), `sceneLocked` and
-  `overrideAllowed`, the Skybox debug section's readings.
+  `--day-cycle` does the same and also puts the clock at the time the day cycle has reached: the
+  cycle starts at 10:00 with the engine and runs on at its own speed while the clock is stopped
+  or set elsewhere. The minimap's Auto switch sends it when turned on.
+  `/sky_state` adds `timeSource` (`skybox`, `scene` or `clock`), `dayCycleHour` (the cycle's
+  time, where `--day-cycle` returns), `sceneLocked` and `overrideAllowed`, the Skybox debug
+  section's readings.
 - `/permissions_in_force`: the permissions whose effect acts on the player now, as JSON:
   `inForce`, a list of `scene` (the hash of the scene that causes it, a portable's or a
   neighbour's included) and `type` (`ForceCamera` while the scene holds the camera,
@@ -384,7 +453,9 @@ State, in every build:
 - `/voice_state`: the mic (`available`, `enabled`, and `sceneBlocked` while the scene the player
   stands in turns nearby voice off or its room refuses the player) and, in LiveKit builds, each voice room's state
   and the addresses speaking.
-- `/nametag_state`: the nametags, as JSON: `visible` (the `/nametags [bool]` toggle), `shown`,
+- `/nametag_state`: the nametags, as JSON: `visible` (the `/nametags [bool]` toggle, which the
+  nametags key, N by default, flips in the world and in photo mode; the value stays when photo
+  mode closes), `shown`,
   `sceneAvatars` (of those shown, the tags over a scene's avatars), `plates` (of those shown, the
   tags with a scene's `AvatarNametag` plate) and `hidden` (the tags that
   don't show), `atlas` (the glyph atlas' distance-field and colour page sizes, in
@@ -468,6 +539,9 @@ State, in every build:
   `filteredOutboundCrdt` and `invalidMessages` cover the engine's message policy across channels;
   `binaryPayloadLimit` is 13,269 bytes on egress. Counters are cumulative since startup, and
   filtering counts packets whose CRDT records changed.
+- `/scene_profile [seconds]`: the functions the script of the scene the player stands in
+  spent its time in, the Scene Script Profile debug section's reading
+  ([what it measures](scene-container.md#where-a-scenes-script-time-goes)).
 - `/item_purchase_state`: the scene item purchase (`openExplorerUi` with `EU_ITEM_PURCHASE`) as
   JSON, the Scene item purchase debug section's source: `hudListeners` (HUDs subscribed to
   requests; with none, a request is answered `REJECTED_FEATURE_DISABLED`), `active` (the request
@@ -594,39 +668,51 @@ State, in every build:
   owner's, or absent) lands in `lastError`. The E2E capture scenario restores with it.
 - `/open_deep_link <url>` (standalone): applies a `decentraland://` place link (realm, position)
   as `--deep-link` does at launch, and answers once the realm or the teleport is set. Sign-in links
-  are not handled.
+  are not handled. A realm the launch would have asked about is refused, with the reason: a
+  running client has nothing to ask a link with. That covers every catalyst but the client's own,
+  since the command does not read the server list.
 
 - `/tree_wind [true|false]`: whether the landscape's trees, bushes, grass, flowers and reeds sway
   in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
   were taken; the visual scenarios hold them still for their frames. The debug panel's
   "Landscape" section toggles it ("Tree wind").
-- `/landscape [ground|trees|grass] [true|false]`: the landscape layers as JSON:
+- `/landscape [ground|trees|grass|impostors] [true|false]`: the landscape layers as JSON:
   `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
-  reeds), `treeCount`, `grassParcels` (empty parcels carrying grass), `grassTufts` (grass tufts in
-  their meshes), `loadDistance` (the scene load distance), `landscapeDistance` (how far the
-  landscape reaches, in m), `treeWind` (whether the landscape sways, as `/tree_wind` sets it) and
-  `groundTextures` (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until
-  one loads, or if it fails, its part of the ground or cliffs is drawn in a flat colour). With a
-  layer and a value it shows or hides that layer, in preview mode only. The debug panel's
+  reeds), `treeCount` (the trees, bushes and stones drawing a model or an impostor), `treeLods`
+  (those in range by what they draw: model, impostor, nothing; one drawing both around its
+  switch counts as each), `grassParcels` (empty parcels
+  carrying grass), `grassTufts` (grass tufts in their meshes), `loadDistance` (the scene load
+  distance), `landscapeDistance` (how far the landscape reaches, in m), `treeWind` (whether the
+  landscape sways, as `/tree_wind` sets it), `impostors` (whether distant trees and bushes draw
+  their impostors; without, they are culled once past their model's range) and `groundTextures`
+  (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until one loads, or if it
+  fails, its part of the ground or cliffs is drawn in a flat colour). With a layer and a value it
+  shows or hides that layer, or switches the impostors, in preview mode only. The debug panel's
   "Landscape" section binds it.
 - `/scene_logs [count] [--since seq] [--severity trace|debug|info|warn|error] [--client]
-  [--panel]`: the active scene's log lines (the debug panel's parcel with `--panel`), oldest
-  first, from the scene's own ring of its last 1000 lines. Every line, of any scene and of the
-  client, takes its `seq` from one counter. The first line is a header `latestSeq=N dropped=N
-  source=scene` (`scene+client` with `--client`, ` omitted=N` when `count` left older lines out):
+  [--panel | --all-scenes]`: the active scene's log lines (the debug panel's parcel with `--panel`,
+  or every loaded scene labelled as `[scene:<label>]` with `--all-scenes`, which conflicts with
+  `--panel`), oldest first, from each scene's ring of its last 1000 lines. Every line, of any scene
+  and of the client, takes its `seq` from one counter. The first line is a header `latestSeq=N
+  dropped=N source=scene` (`scene+client` with `--client`, ` omitted=N` when `count` or the
+  `--all-scenes` exact 512 KiB rendered byte budget left older lines out):
   `latestSeq` is the newest seq given out, to pass as the next read's `--since` (only lines after
   it), and `dropped` counts the lines after the cursor that were evicted before this read (exact
   without `--since`; with it, the most it can be). A `/reload` starts the scene's ring again: the
   new scene's lines take later seqs, so the cursor still selects only them, but the lines the old
   scene wrote after the cursor are gone and `dropped` does not count them. `count` keeps the
   newest lines (20, or all with `--since`). `--client` adds the engine's own warnings and errors
-  from a ring of the last 1000 (never its info lines; a line is cut at 4096 bytes and a credential
-  in it is replaced). On the web a client line logged while the ring is being read or written is
+  from a ring of the last 1000 (and with `--all-scenes`, its info lines from a separate ring of
+  the last 1000). Every returned line (scene or client) is cut at 4096 bytes, scrubbed of
+  credentials on read, and has control/line-separator/bidi characters escaped; scene labels are
+  truncated to 64 bytes with brackets and control characters escaped. On the web a client line
+  logged while its ring is being read or written is
   not kept, and a read whose cursor it follows counts it in `dropped`. Every line reads
-  `<seq> [<time>] [scene] <severity> <text>` or `<seq> [<time>] [client:<target>] <severity>
-  <text>`, whatever the flags. A scene line's time is the scene's own clock, in seconds since it
-  started; a client line's is the engine's, in seconds since launch: the two clocks differ, and
-  the seq gives the order across them. A text's further lines are indented four spaces.
+  `<seq> [<time>] [scene] <severity> <text>`, `<seq> [<time>] [scene:<label>] <severity> <text>`
+  or `<seq> [<time>] [client:<target>] <severity> <text>`. A scene line's time is the scene's own
+  clock, in seconds since it started; a client line's is the engine's, in seconds since launch: the
+  two clocks differ, and the seq gives the order across them. A text's further lines are indented
+  four spaces.
   `--severity` is the least severity shown. A scene's lines are `info` (its `console.log`) or
   `error` (what it writes with `console.error` or throws, and what the engine reports about it),
   so `--severity error` reads every failure of the scene; the client's lines are `warn` or
@@ -638,6 +724,12 @@ State, in every build:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the
   source was created), `retryDelaySeconds` (the wait before the scheduled one, else null),
   `retryGaveUp` and `lastError`.
+- `/auto_graphics_state`: Auto Graphics' reading (enabled, phase, rung, the shadows, render scale and bloom it
+  lowered, the last frame, CPU and GPU medians (`gpuMs`, null when no frame had a GPU time), the display's
+  frame time, the seconds left of the warm-up,
+  `waitingForBoundary` (a descent in which no rung helped ended, or something else ended one of
+  its overrides, and none is tried until the next boundary), and the messages the controller raised). `/auto_graphics_notice` raises a sample message
+  (shadows off, 70%, not counted) without changing any setting, to check the HUD's Auto Graphics toast.
 
 On the web only:
 
@@ -661,7 +753,8 @@ Movement:
 
 - `/movement_state`: the active locomotion settings, the last completed movement step's
   `requested`, `actual` and `external` velocities in SDK axes, whether the player is on the ground
-  and its height over it (the debug panel's Locomotion section).
+  and its height over it, and whether a tap of the walk key toggled walking on (`walkToggled`) (the
+  debug panel's Locomotion section).
 - `/move_player_to <x> <y> <z> [duration] [--camera-target x y z] [--avatar-target x y z] [--wait
   [--timeout-seconds S]]` (preview only): moves the player to a Decentraland world point, over
   `duration` seconds or at once, as a scene's `movePlayerTo` does and through the same mapping
@@ -820,7 +913,15 @@ of the contract.
   first, tick "preserve log" on Console and Network and "show timestamps", then type the URL.
   Attached late, the console holds only the last ~1500 lines. The Chrome extension sees only
   the top frame, never the engine.
-- **The log level is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
+- **Change the log filter while the client runs.** `/log_filter <directives>` replaces the
+  whole filter, in `RUST_LOG` syntax (`/log_filter info,comms=debug,scene_runner=trace`): start
+  with a bare level, or targets no directive names log nothing. `/log_filter` alone replies with
+  the startup and current filter, and `/log_filter startup` restores the startup filter. An
+  invalid directive rejects the whole string. The debug panel's Log levels section shows both
+  filters, applies directives and resets. The filter applies to every layer, so a filter that
+  drops `bevy` or `webgpu_build` during a profiling session also drops Tracy's frame marks and
+  the profiler's spans, and one that drops `webgpu_build` drops benchmark log lines.
+- **The startup filter is compiled in on wasm.** `RUST_LOG="ipfs=debug,scene_runner=info"
   wasm-pack build ...`. Natively `RUST_LOG` replaces the whole filter, so prefix `info,` or
   the scene runner's info lines vanish.
 - **Regression hunts start with the dependency bumps.** Diff `package.json`, both lockfiles
@@ -842,7 +943,8 @@ of the contract.
 
 - **Out-of-bounds culling can't be tested against localhost.** A loopback realm forces
   show-out-of-bounds on regardless of `--preview`. Point the client at the same preview server
-  by LAN address, `--realm http://$(ipconfig getifaddr en0):<port>`. Colliders follow the same
+  by LAN address, `--realm http://$(ipconfig getifaddr en0):<port>`, and continue past the launch
+  gate, which asks about a LAN address. Colliders follow the same
   switch: a run that shows out-of-bounds geometry keeps its colliders on, and any other run turns
   off a collider that leaves the bounds and counts it in the debug panel's Scene Content section,
   and cuts collider queries to the space each scene is drawn in.

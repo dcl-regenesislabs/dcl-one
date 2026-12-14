@@ -167,28 +167,12 @@ mod remote {
     /// A response body is a few hundred bytes; anything past this is not credits-server's answer.
     const MAX_RESPONSE_BYTES: usize = 16 * 1024;
 
-    /// How long a request may take. A claim is sent only while it has more than
-    /// `CREDITS_SEND_MARGIN_MILLIS` left to run, which must stay longer than this.
-    const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+    // A claim is sent only while it has more than `CREDITS_SEND_MARGIN_MILLIS` left to run, which
+    // must stay longer than a request may take.
     const _: () = assert!(
-        (REQUEST_TIMEOUT.as_millis() as i64) < wallet::delegation::CREDITS_SEND_MARGIN_MILLIS
+        (crate::signed_service::REQUEST_TIMEOUT.as_millis() as i64)
+            < wallet::delegation::CREDITS_SEND_MARGIN_MILLIS
     );
-
-    /// The client for credits-server: no redirects, since a redirect would carry the claim header
-    /// wherever it points, and [`REQUEST_TIMEOUT`]. None if it cannot be built, which only refuses.
-    fn http_client() -> Option<&'static reqwest::Client> {
-        static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
-        CLIENT
-            .get_or_init(|| {
-                platform::http_client_builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(REQUEST_TIMEOUT)
-                    .build()
-                    .map_err(|error| error!("scene credits: cannot build the HTTP client: {error}"))
-                    .ok()
-            })
-            .as_ref()
-    }
 
     /// Every header of one Credits request: the delegation's signed-fetch chain over POST, the
     /// URL's path and metadata carrying the body's SHA-256, its claim as `x-authoritative-scope`,
@@ -208,18 +192,6 @@ mod remote {
         Ok(headers)
     }
 
-    /// The response body, or None when it is longer than credits-server ever answers.
-    async fn capped_body(mut response: reqwest::Response) -> Option<Vec<u8>> {
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                return None;
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Some(body)
-    }
-
     /// Sign and send one Credits request. Every failure after the request may have left is
     /// `Unavailable`; failures before it are too, as the scene can only retry either way.
     pub(super) async fn send(
@@ -228,7 +200,7 @@ mod remote {
         delegation: wallet::delegation::CreditsDelegation,
     ) -> GrantCreditsAnswer {
         let unavailable = || GrantCreditsAnswer::refused(GrantCreditsError::Unavailable);
-        let Some(client) = http_client() else {
+        let Some(client) = crate::signed_service::http_client() else {
             return unavailable();
         };
         let headers = match signed_headers(&url, &body, &delegation).await {
@@ -251,7 +223,7 @@ mod remote {
             }
         };
         let status = response.status().as_u16();
-        match capped_body(response).await {
+        match crate::signed_service::capped_body(response, MAX_RESPONSE_BYTES).await {
             Some(bytes) => interpret(status, &bytes),
             None => unavailable(),
         }
@@ -319,6 +291,18 @@ fn recipient_connected(
         .any(|player| player.address == recipient)
 }
 
+async fn send_grant_if_requested(
+    response: RpcResultSender<GrantCreditsAnswer>,
+    send: impl std::future::Future<Output = GrantCreditsAnswer>,
+) -> GrantCreditsAnswer {
+    // Check again on the I/O executor. Once the payment begins, a lost reply is
+    // ambiguous and must follow the existing outcome-ID retry contract.
+    if response.is_cancelled() {
+        return GrantCreditsAnswer::refused(GrantCreditsError::Unavailable);
+    }
+    send.await
+}
+
 pub(crate) fn handle_grant_credits(
     mut commands: Commands,
     mut events: EventReader<RpcCallEvent>,
@@ -339,6 +323,9 @@ pub(crate) fn handle_grant_credits(
         let RpcCall::GrantCredits(request) = &ev.call else {
             continue;
         };
+        if request.response.is_cancelled() {
+            continue;
+        }
         let refuse = |error| request.response.send(GrantCreditsAnswer::refused(error));
         let RpcOrigin::Scene { entity, hash } = &ev.origin else {
             refuse(GrantCreditsError::NotAvailable);
@@ -379,7 +366,10 @@ pub(crate) fn handle_grant_credits(
 
         let connected = recipient_connected(&valid.recipient, *entity, &players, &presence);
         let body = remote::request_body(&valid, connected);
-        let task = IoTaskPool::get().spawn_compat(remote::send(url, body, delegation.clone()));
+        let task = IoTaskPool::get().spawn_compat(send_grant_if_requested(
+            request.response.clone(),
+            remote::send(url, body, delegation.clone()),
+        ));
         commands.spawn((
             PendingGrantCredits {
                 scene: *entity,
@@ -417,6 +407,19 @@ mod lifecycle_tests {
     };
 
     use super::{answer_grant_credits, PendingGrantCredits};
+
+    #[tokio::test]
+    async fn canceled_grant_does_not_start_its_outbound_future() {
+        let (response, reply) = RpcResultSender::channel();
+        let queued = super::send_grant_if_requested(response, async {
+            panic!("a canceled grant must not start the payment")
+        });
+        drop(reply);
+        assert_eq!(
+            queued.await,
+            GrantCreditsAnswer::refused(super::GrantCreditsError::Unavailable)
+        );
+    }
 
     fn app() -> App {
         IoTaskPool::get_or_init(TaskPool::new);

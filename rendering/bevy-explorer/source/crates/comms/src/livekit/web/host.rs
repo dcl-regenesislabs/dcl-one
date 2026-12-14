@@ -4,7 +4,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use bevy::{
-    log::{debug, warn},
+    log::{debug, info, warn},
     platform::collections::HashMap,
     prelude::error,
 };
@@ -464,6 +464,7 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
                         Ok(true) => {
                             copy.set_autoplay(true);
                             copy.set_muted(true);
+                            info!("cast-switch: remote video track {track} attached to media {media_id}");
                             media::host::adopt_video_element(media_id, copy);
                         }
                         result => error!(

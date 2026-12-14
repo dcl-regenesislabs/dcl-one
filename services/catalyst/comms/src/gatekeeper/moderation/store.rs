@@ -94,7 +94,7 @@ fn scene_source(place_id: &str, version: NaiveDateTime) -> String {
 
 #[derive(Clone)]
 pub struct Moderation {
-    pool: PgPool,
+    pub(super) pool: PgPool,
     social: Option<Arc<dyn SocialDirectory>>,
 }
 

@@ -41,12 +41,6 @@ pub struct ItemInfo {
     pub chain_id: u64,
 }
 
-#[derive(Debug, Clone)]
-pub struct OpenOrder {
-    pub token_id: String,
-    pub price_wei: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListingVenue {
     V2 { token_id: String },
@@ -66,12 +60,6 @@ pub enum BasisKind {
     Trade { trade_id: String },
 }
 
-impl BasisKind {
-    pub fn is_single_listing(&self) -> bool {
-        !matches!(self, BasisKind::Primary)
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct ChargeBasis {
     pub info: ItemInfo,
@@ -79,17 +67,11 @@ pub struct ChargeBasis {
     pub kind: BasisKind,
 }
 
-#[derive(Debug, Clone)]
-pub struct PricedItem {
-    pub basis: ChargeBasis,
-    pub credit_price: String,
-}
-
-/// What the fulfilment worker learns about a pinned v3 trade before accepting it.
+/// What the quote learns about the v3 trade a basis was priced from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TradeLookup {
-    /// Open, with the signed trade as the broker expects it (`id`, `signer`,
-    /// `signature`, `checks`, `sent`, `received`).
+    /// Open, with the signed trade as the trades read serializes it (`id`,
+    /// `signer`, `signature`, `checks`, `sent`, `received`).
     Open(serde_json::Value),
     NotFound,
     Closed(String),
@@ -101,11 +83,9 @@ pub const TRADE_CONTRACT_POLYGON: &str = "0x540fb08edb56aae562864b390542c97f5628
 
 pub const ORDER_SCAN_PAGE: usize = 100;
 
-pub const ORDER_SCAN_MAX_PAGES: usize = 20;
-
 pub const QUOTE_ORDER_SCAN_MAX_PAGES: usize = 5;
 
-/// One oracle read serves every quote/cart/checkout/authorize/topup/outbox caller for this long.
+/// One oracle read serves every quote/authorize/topup caller for this long.
 pub const MANA_USD_MEMO_TTL: Duration = Duration::from_secs(20);
 
 /// An open order as the listing selection sees it (the marketplace `Order`
@@ -363,7 +343,7 @@ impl Market for LocalMarket {
 
     async fn mana_usd(&self) -> Result<String, ApiError> {
         // The marketplace's feed where it is wired: the rate the contract converts
-        // with. It sizes credit charges (authorize, cart, top-up, reprice), so its
+        // with. It sizes credit charges (authorize, quote, top-up), so its
         // round keeps the spot's bound, `MANA_PRICE_MAX_STALENESS_SECS`, on the
         // slot's monotonic clock (`mana::feed_rate::current_for_charge`); the
         // catalog may still show an older one. Why a read failed is logged by the
@@ -448,14 +428,6 @@ impl Pricing {
         self.markup_bps
     }
 
-    pub async fn fetch_item(&self, collection: &str, item_id: &str) -> Result<ItemInfo, ApiError> {
-        self.market
-            .items(&[(collection.to_string(), item_id.to_string())])
-            .await?
-            .pop()
-            .unwrap_or_else(|| Err(ApiError::Internal("empty catalog batch".into())))
-    }
-
     pub async fn fetch_items_batch(
         &self,
         pairs: &[(String, String)],
@@ -495,30 +467,9 @@ impl Pricing {
         self.market.trade(id).await
     }
 
-    pub async fn compute_credit_price(
-        &self,
-        pool: &PgPool,
-        mana_wei: &str,
-        mana_usd: &str,
-    ) -> Result<String, ApiError> {
-        let row = sqlx::query(
-            "SELECT ceil( \
-                 ($1::numeric / 1e18) * $2::numeric \
-                 * (1 + ($3::numeric / 10000)) \
-                 / $4::numeric \
-             )::text AS credit_price",
-        )
-        .bind(mana_wei)
-        .bind(mana_usd)
-        .bind(self.markup_bps)
-        .bind(CREDIT_USD)
-        .fetch_one(pool)
-        .await?;
-        Ok(row.get::<String, _>("credit_price"))
-    }
-
-    /// Batched form of [`Self::compute_credit_price`]: `WITH ORDINALITY` pins
-    /// element `i` of the result to the reprice of `weis[i]`.
+    /// The credit price of each MANA amount at `mana_usd` and the markup, in
+    /// one statement: `WITH ORDINALITY` pins element `i` of the result to the
+    /// reprice of `weis[i]`.
     pub async fn compute_credit_prices_batch(
         &self,
         pool: &PgPool,
@@ -595,73 +546,6 @@ impl Pricing {
                 })
             })
             .collect())
-    }
-
-    /// [`Self::fetch_charge_bases_batch`] plus one (memoised) oracle read and
-    /// one batched credit conversion.
-    pub async fn price_items_for_mode(
-        &self,
-        pool: &PgPool,
-        pairs: &[(String, String)],
-        mode: &str,
-        max_pages: usize,
-        buyer: Option<&str>,
-    ) -> Result<Vec<Result<PricedItem, ApiError>>, ApiError> {
-        let bases = self
-            .fetch_charge_bases_batch(pairs, mode, max_pages, buyer)
-            .await?;
-        let weis: Vec<String> = bases
-            .iter()
-            .filter_map(|b| b.as_ref().ok())
-            .map(|b| b.basis_wei.clone())
-            .collect();
-        let mut prices = if weis.is_empty() {
-            Vec::new()
-        } else {
-            let mana_usd = self.fetch_mana_usd().await?;
-            self.compute_credit_prices_batch(pool, &weis, &mana_usd)
-                .await?
-        }
-        .into_iter();
-        Ok(bases
-            .into_iter()
-            .map(|basis| {
-                let basis = basis?;
-                let credit_price = prices.next().ok_or_else(|| {
-                    ApiError::Internal("price batch shorter than its input".into())
-                })?;
-                ensure_charge_covers_payment(&basis.basis_wei, &credit_price)?;
-                Ok(PricedItem {
-                    basis,
-                    credit_price,
-                })
-            })
-            .collect())
-    }
-
-    /// The cheapest fillable MarketplaceV2 listing of an item (the worker's
-    /// fresh-selection path for unpinned secondary rows).
-    pub async fn fetch_open_order(
-        &self,
-        collection: &str,
-        item_id: &str,
-        buyer: &str,
-    ) -> Result<Option<OpenOrder>, ApiError> {
-        let pairs = [(collection.to_ascii_lowercase(), item_id.to_string())];
-        let listings = self
-            .fetch_open_listings_batch(&pairs, ORDER_SCAN_MAX_PAGES, false, Some(buyer))
-            .await?;
-        Ok(listings
-            .get(&pairs[0])
-            .cloned()
-            .flatten()
-            .and_then(|l| match l.venue {
-                ListingVenue::V2 { token_id } => Some(OpenOrder {
-                    token_id,
-                    price_wei: l.price_wei,
-                }),
-                ListingVenue::Trade { .. } => None,
-            }))
     }
 
     /// The cheapest open listing per `(collection, item_id)` pair out of one
@@ -773,7 +657,7 @@ fn mint_undercuts_listing(mint_wei: &str, listing_wei: &str) -> bool {
     }
 }
 
-/// Shared prefix of `charge_is_positive` and `parse_nonneg_decimal`: trim,
+/// The prefix of `charge_is_positive`: trim,
 /// split on the first `.`, accept only `[digits][.[digits]]` with at least one
 /// span non-empty. Deliberately narrower than `CreditAmount`: no sign, no
 /// exponent, no magnitude bound.

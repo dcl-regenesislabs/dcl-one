@@ -62,9 +62,11 @@ const MAX_DECODE_DEPTH: usize = 32;
 // per pump, so one scene can't hold the loop; the rest wait in the scene runtime's queue
 const MAX_MESSAGES_PER_PUMP: usize = 64;
 // rpc channels the scene may hold open at once (pending results plus live subscriptions)
-const MAX_IPC_CHANNELS: usize = 4096;
 // a scene's error message, as forwarded
 const MAX_ERROR_BYTES: usize = 8 * 1024;
+// the stacks a guest noted its script's time under, and a number with each: it keeps a
+// mebibyte of them at most, which grows to two at the most where their places are named by file
+const MAX_PROFILE_BYTES: usize = 4 * 1024 * 1024;
 
 struct Relay {
     scene_id: SceneId,
@@ -86,9 +88,10 @@ struct Relay {
     // the reply channel of an immediate call the engine hasn't answered; nothing more is pulled
     // until it closes
     awaiting_reply: Option<u64>,
-    // engine requests the scene hasn't answered: snapshots, and the slot count of each
-    // allocation in order; a reply without one ends the scene
+    // engine requests the scene hasn't answered: snapshots, profiles, and the slot count of
+    // each allocation in order; a reply without one ends the scene
     snapshot_requests: u32,
+    profile_requests: u32,
     allocation_requests: VecDeque<usize>,
     // only a test scene may ask for snapshot comparisons
     testing: bool,
@@ -106,6 +109,7 @@ struct Relay {
 enum Reply {
     Tick,
     Snapshot,
+    Profile,
     Allocation(usize),
 }
 
@@ -289,7 +293,7 @@ pub fn relay_init() -> u32 {
     let context = ResponseContext {
         ipc_channel_registry: Default::default(),
         ipc_router: ipc_sx,
-        max_channels: Some(MAX_IPC_CHANNELS),
+        max_channels: Some(dcl_types::MAX_SCENE_IPC_CHANNELS),
         parent_token: Some(ipc_close),
     };
     if ENGINE_IPC_CONTEXT
@@ -315,6 +319,7 @@ pub fn relay_init() -> u32 {
         held_tick: None,
         awaiting_reply: None,
         snapshot_requests: 0,
+        profile_requests: 0,
         allocation_requests: VecDeque::new(),
         ended: false,
         scene_wake,
@@ -404,6 +409,7 @@ pub fn relay_pump() -> u32 {
             let reply = match &response {
                 RendererResponse::Ok(..) => Reply::Tick,
                 RendererResponse::GetCrdtSnapshot => Reply::Snapshot,
+                RendererResponse::Profile { .. } => Reply::Profile,
                 RendererResponse::AllocateEntity {
                     count,
                     explicit_ids,
@@ -416,6 +422,9 @@ pub fn relay_pump() -> u32 {
                     Reply::Tick => relay.tick_credits = relay.tick_credits.saturating_add(1),
                     Reply::Snapshot => {
                         relay.snapshot_requests = relay.snapshot_requests.saturating_add(1)
+                    }
+                    Reply::Profile => {
+                        relay.profile_requests = relay.profile_requests.saturating_add(1)
                     }
                     Reply::Allocation(slots) => relay.allocation_requests.push_back(slots),
                 }
@@ -513,6 +522,26 @@ pub fn relay_pump() -> u32 {
                     }
                     relay.snapshot_requests -= 1;
                     relay.forward(response);
+                }
+                Ok(ToEngine::Response(SceneResponse::Profile(profile))) => {
+                    if relay.profile_requests == 0 {
+                        relay.end("unrequested profile");
+                        break;
+                    }
+                    let size = match &profile {
+                        Ok(profile) => profile
+                            .stacks
+                            .iter()
+                            .map(|(_, stack)| 16 + stack.len())
+                            .sum(),
+                        Err(refusal) => refusal.len(),
+                    };
+                    if size > MAX_PROFILE_BYTES {
+                        relay.end("oversized profile");
+                        break;
+                    }
+                    relay.profile_requests -= 1;
+                    relay.forward(SceneResponse::Profile(profile));
                 }
                 Ok(ToEngine::Response(SceneResponse::EntityAllocated(results))) => {
                     // one result per requested slot

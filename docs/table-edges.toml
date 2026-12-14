@@ -1,0 +1,318 @@
+# The tables a backend module reaches in a schema another module owns, by shared SQL
+# (AGENTS.md "Ownership"), and the triggers that run one module's function in another
+# module's write. tooling/table-edge-check.py reads the SQL of services/catalyst (the string
+# literals and .sql files of each module outside its tests) and the statements of the fresh
+# schema (schemas/NN_*.sql), and fails on an edge this file lacks and on a listed edge the
+# code no longer has.
+#
+# An edge here is a recorded fact, not an approval: it says the module names the table,
+# for a read or a write. Adding one is a design decision. Prefer the owner's interface
+# (a trait the lower layer owns, wired in src/serve_adapters.rs), and when shared SQL is
+# the right tool, add the edge with the AGENTS.md and DATABASE.md text that states its
+# columns in the same change.
+#
+# A table is any `schema.table` the files of schemas/ create (the fresh schema, its
+# releases and migrations), in any case, quoted or not, also before a column list or a
+# column. A statement of the fresh schema belongs to the module that owns the first
+# `schema.name` it spells: the body of `CREATE FUNCTION explore.f` is Explore's SQL. What
+# the check does not see: SQL assembled from parts that leave the schema or the table out
+# of one literal, a dotted name that is the whole of its literal (an audit action such as
+# "builder.items.status"), the statements of schemas/releases and schemas/migrations, and
+# code outside services/catalyst (the import tooling, the sites). It does not tell a read
+# from a write.
+
+# The module that owns each schema. `root` is the root crate (ops, presence, serve, main).
+[schemas]
+builder = "builder"
+camera_reel = "camera_reel"
+chat = "social"
+content = "content"
+credits = "shop"
+economy = "shop"
+explore = "explore"
+explore_api = "explore"
+land_authz = "land_authz"
+meta = "db"
+ops = "root"
+presence = "root"
+shop = "shop"
+signatures = "shop"
+social = "social"
+worlds = "worlds"
+
+# Files that name tables of every schema by their role, left out of the check.
+[spanning]
+"services/catalyst/db/src/schema_migrate.rs" = "applies the schema releases, which alter any area's tables"
+"services/catalyst/storage/src/gc.rs" = "the collector's list of every column that names a blob, and of those that do not"
+
+# module -> the tables it reaches outside the schemas it owns.
+[edges]
+builder = [
+  "content.active_pointers",
+  "content.deployments",
+  "shop.collections",
+  "shop.items",
+  "shop.mirror_state",
+]
+camera_reel = [
+  "builder.uploaded_contents",
+  "content.content_files",
+  "explore.place_indexed",
+  "explore.place_moderation",
+  "explore.world_scene_place",
+  "worlds.world_scenes",
+  "worlds.worlds",
+]
+chain_index = [
+  "shop.chain_cursor",
+  "shop.collection_event",
+  "shop.collection_event_tx",
+  "shop.collection_projection",
+  "shop.collections",
+  "shop.committee_event",
+  "shop.curation_repair_debt",
+  "shop.curation_repair_dirty",
+  "shop.curation_repair_dirty_receipt",
+  "shop.curation_repair_projection",
+  "shop.items",
+  "shop.mirror_state",
+  "shop.third_party_registry_event",
+]
+comms = [
+  "content.active_pointers",
+  "content.deployments",
+  "explore.place",
+  "explore.place_indexed",
+  "explore.place_moderation",
+  "explore.place_removal_pending",
+  "explore.place_removal_state",
+  "explore.place_world_local",
+  "explore.world_scene_binding",
+  "explore.world_scene_place",
+  "social.archipelago_v4_assignments",
+  "social.archipelago_v4_meta",
+  "social.communities",
+  "social.community_voice_chat_users",
+  "social.island_admission_fences",
+  "social.island_cleanup_dispatches",
+  "social.island_takeover_receipts",
+  "social.livekit_removal_intents",
+  "social.livekit_webhook_budget",
+  "social.livekit_webhook_effects",
+  "social.livekit_webhook_events",
+  "social.livekit_webhook_ingress",
+  "social.livekit_webhook_rooms",
+  "social.livekit_webhook_sessions",
+  "social.player_connections",
+  "social.player_report_evidence",
+  "social.player_reports",
+  "social.private_voice_chat_participants",
+  "social.private_voice_chats",
+  "social.pulse_authority_generation",
+  "social.pulse_world_password_admissions",
+  "social.room_metadata_projection",
+  "social.room_presenters",
+  "social.scene_admins",
+  "social.scene_bans",
+  "social.scene_screens",
+  "social.scene_stream_access",
+  "social.scene_stream_cleanup",
+  "social.user_bans",
+  "social.user_warnings",
+  "social.world_access_rechecks",
+  "social.world_admission_reservations",
+  "social.world_lobby_members",
+  "social.world_lobby_metadata",
+  "social.world_secret_attempts",
+  "worlds.world_scenes",
+  "worlds.worlds",
+]
+content = [
+  "worlds.thumbnail_aliases",
+]
+explore = [
+  "content.active_pointers",
+  "content.content_files",
+  "content.denylist",
+  "content.deployments",
+  "content.local_entities",
+  "land_authz.authz_event",
+  "land_authz.estate_data_event",
+  "land_authz.estate_land",
+  "land_authz.index_cursor",
+  "land_authz.token_right",
+  "meta.projection_revisions",
+  "ops.asset_bundle_manifests",
+  "ops.file_publications",
+  "ops.imposter_bakes",
+  "presence.hot_scene_snapshots",
+  "presence.scene_occupancy",
+  "presence.snapshots",
+  "presence.world_membership",
+  "shop.items",
+  "social.communities",
+  "social.community_members",
+  "social.event_notification_intents",
+  "social.scene_admins",
+  "worlds.mirror_passes",
+  "worlds.world_scene_identity",
+  "worlds.world_scenes",
+  "worlds.worlds",
+]
+jobs = [
+  "ops.job_lease_fence",
+]
+land_authz = [
+  "shop.land_data",
+]
+message_router = [
+  "social.communities",
+  "social.community_members",
+]
+price = [
+  "economy.price_override_audit",
+  "economy.price_overrides",
+  "economy.price_snapshots",
+]
+root = [
+  "camera_reel.withheld_blobs",
+  "content.denylist",
+  "content.deployments",
+  "content.local_entities",
+  "content.server_sync_cursors",
+  "content.snapshots",
+  "explore.mirror_state",
+  "explore_api.mirror_passes",
+  "land_authz.index_cursor",
+  "shop.chain_cursor",
+  "shop.mirror_state",
+  "shop.trades_mirror",
+  "social.pulse_authority_generation",
+  "worlds.mirror_passes",
+  "worlds.partial_upload_cleanup",
+  "worlds.world_scenes",
+  "worlds.worlds",
+]
+shared = [
+  "explore_api.auth_request_relays",
+  "explore_api.auth_requests",
+  "explore_api.feature_flags",
+  "explore_api.feature_flags_local",
+  "meta.projection_revisions",
+  "ops.admin_audit",
+  "ops.rate_limit_buckets",
+  "social.communities",
+  "social.community_bans",
+  "social.community_members",
+  "social.notification_deliveries",
+  "social.notifications",
+  "social.scene_bans",
+  "social.subscriptions",
+  "social.user_bans",
+]
+shop = [
+  "camera_reel.photo_events",
+  "content.active_pointers",
+  "content.deployments",
+  "explore.event",
+  "explore.mirror_state",
+  "land_authz.authz_event",
+  "land_authz.estate_land",
+  "land_authz.index_cursor",
+  "land_authz.token_name_rank",
+  "land_authz.token_rank",
+  "land_authz.token_right",
+  "ops.admin_audit",
+  "social.notifications",
+  "social.subscriptions",
+]
+social = [
+  "content.active_pointers",
+  "content.content_files",
+  "content.denylist",
+  "content.deployments",
+  "explore.event",
+  "explore.event_attendance_local",
+  "land_authz.authz_event",
+  "land_authz.index_cursor",
+  "shop.chain_cursor",
+  "shop.collections",
+  "shop.items",
+  "shop.nft_contract",
+  "shop.nft_event",
+  "shop.sale_event",
+  "shop.trade_event",
+  "worlds.worlds",
+]
+storage = [
+  "camera_reel.withheld_blobs",
+  "content.denylist",
+  "ops.blob_handoff_pins",
+]
+worlds = [
+  "content.active_pointers",
+  "content.content_files",
+  "content.deployments",
+  "explore.world_scene_place",
+  "social.community_members",
+  "social.scene_admins",
+  "social.scene_bans",
+  "social.world_access_rechecks",
+]
+
+# module -> owner pairs that go against docs/module-layers.toml: the owner is not on a
+# lower layer than the module, so the module cannot call it. The module reaches the
+# owner's tables ([edges]), or its writes run the owner's functions ([triggers], table
+# owner -> function owner). Each pair needs its reason here, naming both when both hold.
+# Three kinds recur for tables: the table lives in the owner's schema but only this module
+# keeps it ("keeps"), the module is the shared write or read path every area uses ("shared
+# path"), or it reads a fact the owner publishes ("reads"). A pair of the first kind is a
+# table in the wrong schema, not a dependency.
+[upward]
+"builder -> shop" = "reads: the Polygon catalogue and its mirror state, for a collection's chain state (AGENTS.md, builder)"
+"chain_index -> shop" = "keeps: the chain indexes write the catalogue, committee, third-party and curation repair tables that shop and builder read"
+"comms -> social" = "keeps: the gatekeeper's room, webhook, island, moderation, report, stream, voice and World password admission tables live in the social schema; it also locks social.communities for a community voice chat"
+"comms -> worlds" = "reads: the world row an admission locks and the world scene a stream key binds to"
+"content -> social" = "triggers: each insert of a profile deployment runs Social's function that queues its profile image job, while a profile-images worker was seen in the last seven days (AGENTS.md, social)"
+"content -> worlds" = "reads: a legacy thumbnail hash's blob, to serve it from /contents"
+"explore -> root" = "reads: the presence archive's snapshots, for live counts and place visits; keeps: the file publication ledger of the asset-bundle and imposter mounts (ADR 2026-11-24 node volume layout)"
+"explore -> shop" = "reads: a collection item's name and image, for the OpenSea metadata resolver"
+"explore -> social" = "reads and writes: the three event edges and the removal trigger's admin read (AGENTS.md, explore); triggers: each write of a local event runs Social's community ranking functions"
+"explore -> worlds" = "reads: world scenes and their identities for place identities, and whether this node hosts a world"
+"jobs -> root" = "keeps: the job lease fence row a fenced transaction checks"
+"land_authz -> shop" = "reads: LAND data names, to rank tokens by name; triggers: writes to its right and event tables run Shop's account listing capture, and a truncate of its right, event, estate or cursor table runs Shop's reset guard"
+"message_router -> social" = "reads: a community's members and state, for a packet's audience (AGENTS.md, comms)"
+"price -> shop" = "keeps: the price snapshots, overrides and their audit in the economy schema"
+"shared -> explore" = "shared path: sign-in request relays and the feature-flag reader every area uses"
+"shared -> root" = "shared path: the admin audit writer and the fleet rate-limit buckets"
+"shared -> social" = "shared path: the notification writer (AGENTS.md) and the ban and community membership checks of shared::identity"
+"shop -> root" = "writes: a credits grant's admin audit row in the grant's own statement"
+"social -> shop" = "reads: the badge processor's sales, items and index cursors (AGENTS.md, social)"
+"storage -> camera_reel" = "reads: withheld photo hashes, so the blob store refuses to serve them"
+"storage -> content" = "reads: the content deny list, so the blob store refuses to serve it"
+"storage -> root" = "keeps: the handoff pins that keep a blob alive while the gateway opens it after the API's answer"
+"worlds -> social" = "reads and writes: community members, scene admins and bans for world policy, and the access recheck revision its scene host reads and queues"
+
+# table -> the functions of another module that its triggers run. The function's work is
+# part of every write the trigger fires on, in the writer's transaction: its cost and its
+# failures belong to that write. `meta` holds the projection revision counter every area's
+# cached projection shares.
+[triggers]
+"content.denylist" = ["meta.advance_projection_revision"]
+"content.deployments" = ["social.profile_deployed"]
+"explore.event" = ["social.note_ranking_event", "social.note_ranking_rebuild"]
+"explore.satellite_region" = ["meta.advance_projection_revision"]
+"explore_api.denylist_users" = ["meta.advance_projection_revision"]
+"explore_api.denylist_users_local" = ["meta.advance_projection_revision"]
+"explore_api.feature_flags" = ["meta.advance_projection_revision"]
+"explore_api.feature_flags_local" = ["meta.advance_projection_revision"]
+"land_authz.authz_event" = ["shop.account_listing_capture_authz_event", "shop.account_listing_guard_reset"]
+"land_authz.estate_land" = ["shop.account_listing_guard_reset"]
+"land_authz.index_cursor" = ["shop.account_listing_guard_reset"]
+"land_authz.token_right" = ["shop.account_listing_capture_token_right", "shop.account_listing_guard_reset"]
+"shop.land_data" = [
+  "land_authz.lock_name_rank_writer",
+  "land_authz.order_long_names",
+  "land_authz.rank_land_name",
+]
+"worlds.world_scenes" = ["explore.clear_world_removal_admin_keys"]

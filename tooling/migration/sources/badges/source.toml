@@ -13,7 +13,9 @@ columns, criteria_steps, the progress document, social.presence_badges) and
 stops on a non-empty batch without it. Not migrated: presence_visits,
 presence_applied_events, presence_pending_leaves, presence_absence_facts
 (in-flight visit tracking and event dedupe), pgmigrations. Left to the node:
-badge_admin_audit (no upstream grant log). Art: `migrate.py blobs badges`."""
+badge_admin_audit (no upstream grant log). Art: `migrate.py blobs badges`.
+The processor's cursors are seeded at the boundary by cutover.sql, run with
+psql outside the engine (MAPPING.md, "Processor cutover")."""
 
 [[step]]
 name = "catalog"

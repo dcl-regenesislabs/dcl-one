@@ -41,6 +41,7 @@ import { stopExplorerGateway } from '/@/modules/explorer-gateway';
 import { runMigrations } from '/@/modules/migrations';
 import { getAnalytics, track, trackLifecycleEvent } from './modules/analytics';
 import { handleAppArguments } from './modules/app-args-handle';
+import { applyEnvSetting } from './modules/env-setting';
 import { registerAppImageProtocolClient, runningAppImage } from './modules/appimage';
 import {
   DEEPLINK_PROTOCOL,
@@ -154,6 +155,7 @@ app
     await runMigrations();
     log.info(`[App] Ready v${app.getVersion()}`);
 
+    await applyEnvSetting();
     handleAppArguments(process.argv);
 
     initIpc({

@@ -17,9 +17,14 @@ SOURCE = 'rendering/bevy-explorer/source/'
 # The crates the engine compiles from tracked bytes. Bevy and the forked crates are git
 # dependencies: Cargo.lock, under SOURCE, names their revisions.
 VENDOR = 'rendering/bevy-explorer/vendor/'
+# The path crates outside the engine's tree it compiles, the web build included: the Basis Universal
+# transcoder and the satellite map tiles it shares with the catalyst node.
+LIBRARY_CRATES = ('library/vendor/basisu/', 'library/dcl-satellite-tiles/')
 PROTO = 'library/protocol/proto/'
 # Both the shell and the compiled engine read the commerce receipt contract.
 COMMERCE_WIRE = 'library/explorer-core/features/shop/commerceWire.json'
+# The launch-realm trust cases: the HUD's rule and the engine's `common` tests both check them.
+TRUSTED_REALM_CASES = 'library/explorer-core/lib/trustedRealmCases.json'
 # The avatar preview: its own workspace, compiled from the engine's crates (tools/package.py lays
 # it out under content-hashed names). Its modules depend on the engine's inputs and its crate; the
 # page and its packaging change only the assembled artifact. Its build outputs are never inputs.
@@ -30,6 +35,21 @@ PREVIEW_OUTPUTS = (PREVIEW + 'target/', PREVIEW + 'web/pkg/', PREVIEW + 'web/pkg
 # load, and Creator Hub's zip-extract, which its pnpm-workspace.yaml puts in place of extract-zip.
 BRIDGE_INPUTS = ('library/hashing/', 'apps/creator-hub/packages/zip-extract/')
 HUD = SOURCE + 'react-web/src/'
+# What the scene runtime in the package is built from (apps/bevy-explorer/build-scene-runtime.py,
+# which keys its build by these): the interpreter guest and the rewrite, the two sets of protocol
+# definitions the guest describes its calls from, and the SDK sources the rewrite's library is.
+RUNTIME = 'rendering/bevy-explorer/scene-runtime/'
+SDK = 'library/js-sdk-toolchain/'
+SCENE_RUNTIME = (RUNTIME + 'js-guest/', RUNTIME + 'ui-nodes/', RUNTIME + 'scene_rewrite/',
+                 RUNTIME + 'rewrite-library/', RUNTIME + 'build_js_guest.sh',
+                 SOURCE + 'crates/dcl_js/proto/', PROTO,
+                 'library/protocol/package.json', 'library/protocol/pnpm-lock.yaml',
+                 'library/protocol/pnpm-workspace.yaml', 'library/protocol/scripts/',
+                 SDK + 'packages/@dcl/ecs/', SDK + 'packages/@dcl/react-ecs/', SDK + 'scripts/',
+                 SDK + 'Makefile', SDK + 'package.json', SDK + 'pnpm-lock.yaml', SDK + 'pnpm-workspace.yaml',
+                 'apps/bevy-explorer/build-scene-runtime.py',
+                 # the toolchain it is built with in CI
+                 '.github/actions/bevy-explorer-scene-runtime/action.yml')
 # The ts-rs bindings both HUD hosts compile (scripts/gen-ts-bindings.sh writes them; tracked).
 BINDINGS = 'library/explorer-core/engine/generated'
 # Shared inputs come from the checked compiler/resolver graph, never a directory allowlist.
@@ -55,6 +75,8 @@ TOOLCHAINS = ('rust-toolchain', 'rust-toolchain.toml')
 BUILD_ENV = ('BEVY_SEGMENT_WRITE_KEY', 'BEVY_ANALYTICS_DEV')
 REQUIRED = ('engine/pkg/webgpu_build_bg.wasm', 'engine/pkg/webgpu_build.js',
             'engine/pkg/manifest.json', 'engine/pkg-scene/dcl_scene_wasm_bg.wasm',
+            'engine/pkg-guest/js_guest.wasm', 'engine/pkg-rewrite/scene_rewrite.wasm',
+            'engine/pkg-rewrite/tables.txt', 'engine/pkg-rewrite/library.js',
             'engine/headless.html', 'bridge-scene/static/BevyExplorerUI/about',
             'movement-scene/static/MovementScene/about',
             'service_worker.js', 'preview_realm.js', 'avatar-preview/index.html')
@@ -111,12 +133,14 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
                 SOURCE + 'scripts/scene-export.mjs')):
             # Web npm metadata still invalidates the assembled artifact, not WASM.
             return False
+        if not engine_only and path.startswith(SCENE_RUNTIME):
+            return True
         if path.startswith(PREVIEW):
             # The engine never reads the preview; markdown selects no lane in bevy-ci.py.
             if (engine_only and not preview) or path.endswith('.md') or path.startswith(PREVIEW_OUTPUTS):
                 return False
             return not (engine_only and path.startswith(PREVIEW_PAGE))
-        return (path.startswith((SOURCE, VENDOR, PROTO, '.cargo/')) or path in shared or path in INPUTS
+        return (path.startswith((SOURCE, VENDOR, *LIBRARY_CRATES, PROTO, '.cargo/')) or path in shared or path in INPUTS
                 # bevy-ci.py selects the web lane for these paths and drops markdown.
                 or (not engine_only and ((path.startswith(BRIDGE_INPUTS) and not path.endswith('.md'))
                                         or path == 'tooling/check-local-hashing.mjs'))
@@ -156,15 +180,16 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root, text=True).split('\0')
         else:
             # Nix's filtered contract has no .git and contains only tracked inputs.
-            tracked = [p.relative_to(root).as_posix() for base in (SOURCE, VENDOR, PROTO, '.cargo')
+            tracked = [p.relative_to(root).as_posix() for base in (SOURCE, VENDOR, *LIBRARY_CRATES, PROTO, '.cargo')
                        for p in ([root / base] if (root / base).is_file() else (root / base).rglob('*'))
                        if p.is_file()]
             tracked += list(INPUTS) + list(shared)
             if not engine_only or preview:
                 tracked += [p.relative_to(root).as_posix() for p in (root / PREVIEW).rglob('*') if p.is_file()]
             if not engine_only:
-                tracked += [p.relative_to(root).as_posix() for base in BRIDGE_INPUTS
-                            for p in (root / base).rglob('*') if p.is_file()]
+                tracked += [p.relative_to(root).as_posix() for base in (*BRIDGE_INPUTS, *SCENE_RUNTIME)
+                            for p in ([root / base] if (root / base).is_file() else (root / base).rglob('*'))
+                            if p.is_file()]
                 if (root / 'tooling/check-local-hashing.mjs').is_file():
                     tracked.append('tooling/check-local-hashing.mjs')
             tracked += [name for name in TOOLCHAINS if (root / name).is_file()]

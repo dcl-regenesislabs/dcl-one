@@ -1,0 +1,12 @@
+[package]
+name = "ui-nodes"
+version = "0.1.0"
+edition = "2021"
+
+# The user interface's node layer: what the interpreter guest (`../js-guest`) renders a
+# JavaScript scene's interface through, and what a Rust scene's would be rendered through. It
+# has no dependencies and is not a member of the engine's workspace. Its tests run natively:
+#   cargo test
+[workspace]
+
+[lib]

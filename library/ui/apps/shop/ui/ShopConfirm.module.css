@@ -1,0 +1,27 @@
+/* The title and text of the Shop's purchase steps (ShopPurchaseDialog): heading/sm centred, the text body/md in Gray. */
+.stop {
+  display: contents;
+}
+.title {
+  width: 100%;
+  margin: 0;
+  font-size: var(--type-22);
+  font-weight: var(--fw-semibold);
+  line-height: 1.25;
+  text-align: center;
+}
+.text {
+  width: 100%;
+  margin: 0;
+  color: var(--shop-gray);
+  font-size: var(--type-16);
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+/* Three or more choices: one under the other across the column, 16px apart. */
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

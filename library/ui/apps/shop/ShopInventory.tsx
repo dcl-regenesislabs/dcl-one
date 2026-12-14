@@ -120,6 +120,7 @@ export function ShopInventorySearch({
   )
 }
 
+/** My Items' Rarity (for wearables and emotes) and Status: shop-filters' filter-rarity and filter-status, each with its divider. */
 export function ShopInventoryFilters({
   rarities,
   showRarity,
@@ -141,6 +142,8 @@ export function ShopInventoryFilters({
     <>
       {showRarity && (
         <ShopFilterSection
+          variant="filterSection"
+          divider
           title="Rarity"
           open={rarityOpen}
           onToggle={() => setRarityOpen(!rarityOpen)}
@@ -150,6 +153,8 @@ export function ShopInventoryFilters({
         </ShopFilterSection>
       )}
       <ShopFilterSection
+        variant="filterSection"
+        divider
         title="Status"
         open={statusOpen}
         onToggle={() => setStatusOpen(!statusOpen)}

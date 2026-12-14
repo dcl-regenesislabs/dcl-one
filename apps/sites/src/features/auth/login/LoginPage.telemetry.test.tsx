@@ -26,7 +26,6 @@ const tracker = vi.hoisted(() => ({
   loginClick: vi.fn(),
   loginSuccess: vi.fn(),
   loginError: vi.fn(),
-  checkpointReached: vi.fn(),
   otpVerified: vi.fn(),
   otpFailed: vi.fn(),
   otpResent: vi.fn(),
@@ -76,15 +75,16 @@ async function typeCode(code = "123456") {
 }
 
 describe("the sign-in page's events", () => {
-  it("an email sign-in: the click, the verified code, checkpoint 2 and the success, with no e-mail", async () => {
+  it("an email sign-in: the click, the verified code and the success, with no e-mail", async () => {
     render(<LoginPage redirectTo="/" layoutVariant="two-options" magicApiKey="pk_example123" />);
     await sendCode();
     expect(tracker.loginClick).toHaveBeenCalledWith("email", "web2");
     await typeCode();
     expect(tracker.otpVerified).toHaveBeenCalledTimes(1);
-    expect(tracker.checkpointReached).toHaveBeenCalledWith("0xabc", "email");
     // On the website the click carries the method, as upstream's success does without it.
     expect(tracker.loginSuccess).toHaveBeenCalledWith("0xabc", "web2");
+    expect(tracker.loginClick.mock.invocationCallOrder[0]).toBeLessThan(tracker.otpVerified.mock.invocationCallOrder[0]);
+    expect(tracker.otpVerified.mock.invocationCallOrder[0]).toBeLessThan(tracker.loginSuccess.mock.invocationCallOrder[0]);
     for (const call of Object.values(tracker).flatMap((spy) => spy.mock.calls)) {
       expect(JSON.stringify(call)).not.toContain("jane.doe@example.com");
     }
@@ -138,7 +138,7 @@ describe("the sign-in page's events", () => {
     }
   });
 
-  it("a browser wallet sign-in: the click, then checkpoint 2 and the success", async () => {
+  it("a browser wallet sign-in: the click, then the success", async () => {
     let accounts: string[] = [];
     installWallet((req) => {
       if (req.method === "eth_accounts") return accounts;
@@ -151,8 +151,8 @@ describe("the sign-in page's events", () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue with MetaMask" }));
     });
     expect(tracker.loginClick).toHaveBeenCalledWith("metamask", "web3");
-    expect(tracker.checkpointReached).toHaveBeenCalledWith(SIGNER, "metamask");
     expect(tracker.loginSuccess).toHaveBeenCalledWith(SIGNER, "web3");
+    expect(tracker.loginClick.mock.invocationCallOrder[0]).toBeLessThan(tracker.loginSuccess.mock.invocationCallOrder[0]);
   });
 
   it("a wallet that fails is a Login Error, handed the failure to categorize", async () => {
@@ -180,7 +180,6 @@ describe("the sign-in page's events", () => {
     );
     await sendCode();
     await typeCode();
-    expect(tracker.checkpointReached).toHaveBeenCalledWith("0xabc", "email");
     expect(tracker.loginSuccess).not.toHaveBeenCalled();
     expect(onSignedIn).toHaveBeenCalledWith(expect.objectContaining({ signer: "0xabc" }), { type: "web2", method: "email" });
   });

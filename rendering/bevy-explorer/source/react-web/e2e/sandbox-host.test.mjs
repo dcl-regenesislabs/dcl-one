@@ -3,11 +3,16 @@ import { test } from 'node:test'
 
 globalThis.self = globalThis
 globalThis.location = { origin: 'https://example.com' }
-globalThis.fetch = async input => String(input).endsWith('.wasm')
-  ? new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), {
+// What the host loads before a worker: its wasm modules, and the rewrite's tables and library as text.
+globalThis.fetch = async input => {
+  const url = String(input)
+  if (url.endsWith('.wasm')) {
+    return new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), {
       headers: { 'Content-Type': 'application/wasm' },
     })
-  : new Response(null, { status: 404 })
+  }
+  return url.includes('/pkg-rewrite/') ? new Response('') : new Response(null, { status: 404 })
+}
 
 const { createSandboxHost } = await import('../../deploy/web/engine/sandbox_host.js')
 

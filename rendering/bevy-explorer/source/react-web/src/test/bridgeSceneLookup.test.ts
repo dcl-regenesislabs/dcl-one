@@ -62,4 +62,16 @@ describe('scene title lookup', () => {
     expect(lookup.poll(HERE)).toBe(true)
     expect(lookup.settle(HERE, false)).toBe(false)
   })
+
+  it('asks again on the same parcel of another realm, and publishes what it finds there', () => {
+    const lookup = createSceneLookup()
+    const inGenesis = `https://realm.example|main|${HERE}`
+    const inWorld = `https://worlds.example/world|boedo.dcl.eth|${HERE}`
+    expect(lookup.poll(inGenesis)).toBe(true)
+    expect(lookup.settle(inGenesis, true)).toBe(true)
+    expect(pollsUntilAsked(lookup, inGenesis)).toBe(Infinity)
+    expect(lookup.poll(inWorld)).toBe(true)
+    expect(lookup.settle(inWorld, true)).toBe(true)
+    expect(pollsUntilAsked(lookup, inWorld)).toBe(Infinity)
+  })
 })

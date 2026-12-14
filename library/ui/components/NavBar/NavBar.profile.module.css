@@ -42,6 +42,10 @@
     );
   }
 
+  .portrait:empty {
+    display: none;
+  }
+
   .portrait img {
     position: absolute;
     inset: 0;

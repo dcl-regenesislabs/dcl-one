@@ -1,13 +1,57 @@
 //! Downloads that failed, by url: a repeat request is answered with the failure instead of
-//! going out again.
+//! going out again. A failed download reads as a [`DownloadFailed`], which says whether asking
+//! again may pass ([`may_pass_on_retry`]).
 
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt};
 
+use bevy::asset::{io::AssetReaderError, AssetLoadError};
 use reqwest::StatusCode;
 use web_time::{Duration, Instant};
 
+/// The error a failed download reads as: its message, and whether asking again may pass.
+#[derive(Debug)]
+pub struct DownloadFailed {
+    message: String,
+    may_pass: bool,
+}
+
+impl DownloadFailed {
+    /// The reader error of a download that failed with `message`.
+    pub fn reader_error(message: String, may_pass: bool) -> AssetReaderError {
+        AssetReaderError::Io(std::sync::Arc::new(std::io::Error::other(Self {
+            message,
+            may_pass,
+        })))
+    }
+}
+
+impl fmt::Display for DownloadFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DownloadFailed {}
+
+/// Whether a load that failed with `error` may pass when asked again: its file could not be
+/// downloaded for a reason that may pass (a connection error, a timeout or stall, a body that
+/// could not be read, a status [`is_definitive`] does not cover). Every other failure is not
+/// one: a definitive status, a body read to its end that does not hash to its name, a file that
+/// downloaded and does not parse, a file that is not there. Neither is a file a loader reads for
+/// itself, such as a glTF's external buffer: the loader's error does not let the download's be
+/// read.
+pub fn may_pass_on_retry(error: &AssetLoadError) -> bool {
+    let AssetLoadError::AssetReaderError(AssetReaderError::Io(error)) = error else {
+        return false;
+    };
+    error
+        .get_ref()
+        .and_then(|error| error.downcast_ref::<DownloadFailed>())
+        .is_some_and(|failed| failed.may_pass)
+}
+
 /// How long any failure is answered from memory before its url is asked for again.
-pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
+pub const RETRY_AFTER: Duration = Duration::from_secs(10);
 
 /// Most urls held at once.
 pub(crate) const LIMIT: usize = 4096;
@@ -32,6 +76,8 @@ pub(crate) enum Repeat {
 struct Failed {
     at: Instant,
     session: Option<StatusCode>,
+    /// whether asking again may pass, as the failure's [`DownloadFailed`] says
+    may_pass: bool,
 }
 
 pub(crate) struct FailedRemotes {
@@ -54,10 +100,24 @@ impl FailedRemotes {
     }
 
     /// Remember that `remote` failed at `now`; `session` is the definitive status that keeps it
-    /// for the session.
+    /// for the session. Asking again may pass unless `session` says otherwise.
+    #[cfg(test)]
     pub(crate) fn record(&mut self, remote: String, session: Option<StatusCode>, now: Instant) {
+        self.record_failure(remote, session, session.is_none(), now);
+    }
+
+    /// [`Self::record`], saying whether asking again may pass: a definitive status that does not
+    /// keep the url for the session (a read not keyed by a content hash) says it does not.
+    pub(crate) fn record_failure(
+        &mut self,
+        remote: String,
+        session: Option<StatusCode>,
+        may_pass: bool,
+        now: Instant,
+    ) {
         let session =
             session.or_else(|| self.entries.get(&remote).and_then(|failed| failed.session));
+        let may_pass = may_pass && session.is_none();
         if !self.entries.contains_key(&remote) && self.entries.len() >= self.limit {
             self.entries
                 .retain(|_, failed| failed.session.is_some() || !expired(failed.at, now));
@@ -73,7 +133,21 @@ impl FailedRemotes {
                 }
             }
         }
-        self.entries.insert(remote, Failed { at: now, session });
+        self.entries.insert(
+            remote,
+            Failed {
+                at: now,
+                session,
+                may_pass,
+            },
+        );
+    }
+
+    /// Whether asking again for `remote`, which failed, may pass; false for a url not held.
+    pub(crate) fn may_pass(&self, remote: &str) -> bool {
+        self.entries
+            .get(remote)
+            .is_some_and(|failed| failed.may_pass)
     }
 
     /// Whether `remote` is answered from memory at `now`. A session entry answers only a

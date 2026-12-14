@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { build } from 'vite'
+import { buildFixture } from './fixture-build'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createServer, type Server } from 'node:http'
@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { releaseHarness } from './release-harness'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowser, openSession } from '../figma/review/scripts/capture-browser.mjs'
+import { HARNESS_START_TIMEOUT } from './harness-timeout'
 
 let server: Server
 let scratch: string
@@ -95,35 +96,13 @@ async function key(value: 'Tab' | 'Escape' | 'Enter', shift = false, waitForClos
 beforeAll(() => {
   preparation = prepareHarness()
   return preparation
-}, 30_000)
+}, HARNESS_START_TIMEOUT)
 
 async function prepareHarness() {
-  const root = path.resolve(import.meta.dirname, '..')
   scratch = await mkdtemp(path.join(tmpdir(), 'navbar-composition-'))
-  const environment = process.env.NODE_ENV
-  process.env.NODE_ENV = 'production'
-  try {
-    await build({
-      configFile: false,
-      root,
-      logLevel: 'silent',
-      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-      resolve: { dedupe: ['react', 'react-dom'] },
-      build: {
-        outDir: scratch,
-        emptyOutDir: true,
-        lib: {
-          entry: path.join(root, 'test/consumer/navbar-composition-browser.tsx'),
-          formats: ['es'],
-          fileName: 'fixture',
-          cssFileName: 'fixture'
-        }
-      }
-    })
-  } finally {
-    if (environment === undefined) delete process.env.NODE_ENV
-    else process.env.NODE_ENV = environment
-  }
+  await buildFixture('test/consumer/navbar-composition-browser.tsx', scratch, {
+    throughPackage: true
+  })
   startupController.signal.throwIfAborted()
   server = createServer((request, response) => {
     void (async () => {
@@ -154,17 +133,7 @@ async function prepareHarness() {
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-  startup = (async () =>
-    openSession(
-      await findBrowser([
-        process.env.BROWSER_PATH,
-        process.env.CHROME_PATH,
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium'
-      ]),
-      { signal: startupController.signal }
-    ))()
+  startup = (async () => openSession(await findBrowser(), { signal: startupController.signal }))()
   session = await startup
 }
 
@@ -279,11 +248,11 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
       )
     expect(await active()).toBe('Close menu')
     for (const label of [
+      'Buy credits',
       'Discover',
       'Docs',
       'Blog',
       'Photos',
-      'Buy credits',
       'Connect wallet',
       'Decentraland home',
       'Close menu'
@@ -294,11 +263,11 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
     for (const label of [
       'Decentraland home',
       'Connect wallet',
-      'Buy credits',
       'Photos',
       'Blog',
       'Docs',
       'Discover',
+      'Buy credits',
       'Close menu'
     ]) {
       await key('Tab', true)
@@ -559,7 +528,7 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
       `(()=>{const a=document.querySelector('[data-testid=navbar-panel]').getAnimations()[0];a.pause();a.currentTime=0})()`
     )
     await key('Tab')
-    expect(await evaluate('document.activeElement.textContent')).toBe('Discover')
+    expect(await evaluate('document.activeElement.textContent')).toBe('Buy credits')
     expect(
       await evaluate(
         `(()=>{const p=document.querySelector('[data-testid=navbar-panel]'),a=document.activeElement,r=a.getBoundingClientRect();return {animations:p.getAnimations().length,visible:a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),bottom:p.contains(document.elementFromPoint(200,820)),locked:document.body.style.overflow==='hidden',header:document.querySelector('nav[aria-label="Main"]').getBoundingClientRect().bottom}})()`

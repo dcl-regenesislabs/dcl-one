@@ -8,6 +8,9 @@ on:
       - 'infra/dev/**'
       - 'infra/gateway/**'
       - 'infra/packages/**'
+      # the profile-images worker's image, which the flake evaluates beside the packages
+      - 'infra/containers/profile-images.nix'
+      - 'infra/containers/layered.nix'
       - 'tooling/dev*'
       - 'tooling/catalyst-test*'
       - 'tooling/enet-provenance.py'
@@ -108,6 +111,7 @@ jobs:
       FOUNDATION_DEV_STARTUP_TIMEOUT: '120'
       # The cluster holds only scratch databases; see tooling/dev.py DISPOSABLE_POSTGRES_SETTINGS.
       FOUNDATION_DEV_DISPOSABLE_POSTGRES: '1'
+      CATALYST_TEST_BINARY_TIMEOUT: ${{ matrix.os == 'macos-15' && '1800' || '900' }}
     steps:
       - name: Reserve disk space for the Rust test build
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
@@ -184,6 +188,7 @@ jobs:
           version: v0.19.0
           disable_annotations: true
       - name: Run backend tests with PostgreSQL and isolated NATS
+        timeout-minutes: ${{ matrix.os == 'macos-15' && 85 || 40 }}
         env:
           SCCACHE_GHA_ENABLED: 'true'
           SCCACHE_GHA_VERSION: dcl-dev-rust-tests-v1
@@ -246,11 +251,15 @@ jobs:
           mkdir -p .cache/nix-roots
           nix develop .#ci --profile .cache/nix-roots/env --command true
           nix-store --add-root .cache/nix-roots/input -r $(nix flake archive --json | jq -r '.inputs | .. | .path? // empty') > /dev/null
-      - name: Put the Nix Rust toolchain on PATH for the cache action
+      - name: Put the Nix Rust toolchain on PATH
         run: |
           toolchain=$(dirname "$(nix develop .#ci --command bash -c 'command -v cargo')")
           test -x "$toolchain/rustc"
           echo "$toolchain" >> "$GITHUB_PATH"
+      - name: Rustfmt over the workspace
+        # Needs no build, so it runs before the cache restore and a difference fails the job at once.
+        # A pull request that changes only the scene CLI sources skips this job; sdk.yml checks those.
+        run: bash tooling/dev-fmt.sh --check
       - name: Restore the Rust dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         env:
@@ -448,7 +457,7 @@ jobs:
           nix-store --add-root .cache/nix-roots/input -r $(nix flake archive --json | jq -r '.inputs | .. | .path? // empty') > /dev/null
       - name: Check configuration and PostgreSQL lifecycle
         timeout-minutes: 20
-        run: nix develop --command python3 -m unittest discover -s tooling/tests -v
+        run: nix develop --command python3 tooling/run-unittest-parallel.py -s tooling/tests -p 'test_*.py' -v
 
   web:
     name: Web tests and contracts (${{ matrix.app }})

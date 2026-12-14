@@ -7,8 +7,14 @@
 //! `from` is the signer, and its `to` is told `tip_received`. The forward
 //! arrives before the index reaches the transaction, so it is kept as a
 //! claim (`shop.tip_claim`) and resolved then, by the request itself or the
-//! `tip-notifications` job; a claim the index never confirms expires after
-//! an hour. The table is bounded without refusing fresh claims: past a
+//! `tip-notifications` job. A claim is kept until the published index can
+//! decide it, through any outage or lag: it expires only once the published
+//! head's block time is [`CLAIM_WINDOW_SECS`] past the claim with no transfer
+//! of the signer in that transaction, so the transaction was not mined within
+//! the window. Wall-clock time alone never expires a claim; while the index is
+//! not published, nothing expires and no forward is stored (below), so the
+//! table holds at most what the caps let in before the outage.
+//! The table is bounded without refusing fresh claims: past a
 //! sender's [`MAX_PENDING_PER_SENDER`] its own oldest unmatched claim makes
 //! room, and past `MARKETPLACE_TIP_MAX_PENDING` the oldest unmatched claim
 //! older than [`EVICTABLE_AFTER_SECS`] does; only when none is that old is
@@ -25,8 +31,9 @@
 //! nothing is stored. With no `mana_transfers` cursor (past
 //! [`FIRST_PASS_GRACE`] with the local setting on), one without its whole
 //! history, or one not advanced for [`INDEX_ABANDONED_SECS`], it is a 503 with
-//! the body code [`TIP_INDEX_UNAVAILABLE`]: its claim could only expire, so
-//! clients stop. With a whole-history walk lagging or paused, a cursor the
+//! the body code [`TIP_INDEX_UNAVAILABLE`]: no claim could settle while it
+//! stays so, so clients stop. With a whole-history walk lagging (its head
+//! more than [`ACCEPT_HORIZON_SECS`] old) or paused, a cursor the
 //! resolver cannot use yet (unbound, bound to another chain or in quarantine:
 //! [`chain_walk::is_walked`] false), or the local walk's first pass still to
 //! come, it is a 503 with `Retry-After`; when the cursor cannot be read, a
@@ -38,8 +45,11 @@
 //! The auth dApp posts cross-origin with signed-fetch headers, so the route
 //! answers the browser's preflight with the events-notifier's CORS ([`CORS`]).
 //! A transfer below the minimum amount, or mined longer than the maximum age
-//! before its claim, is rejected (`TipSettings`). The notification id is a
-//! uuid v5 of the transaction hash.
+//! before its claim, is rejected (`TipSettings`); the age is measured to the
+//! claim's time, so a claim resolved late after an outage is judged as it
+//! would have been on time. The notification id is a uuid v5 of the
+//! transaction hash, so a repeat notifies once, and its time the claim's,
+//! so a late resolve keeps the time the tip was forwarded.
 
 use std::net::SocketAddr;
 use std::sync::LazyLock;
@@ -70,8 +80,13 @@ use crate::shared::signed_fetch::{self, PayloadPolicy, SignedPath};
 pub const KIND: &str = "tip_received";
 const SUBTYPE: &str = "tip-received";
 const NET: ChainNet = ChainNet::Matic;
-/// How long a claim waits for its transfer (the old service's window).
-pub const CLAIM_TTL_SECS: i64 = 3600;
+/// How long a claim waits for its transfer to be mined, in chain time:
+/// the published MANA index's head block time past
+/// the claim, not the wall clock.
+pub const CLAIM_WINDOW_SECS: i64 = 3600;
+/// How old the index head may be when a forward is stored: further behind,
+/// forwards are refused retryably instead of piling claims up behind it.
+const ACCEPT_HORIZON_SECS: i64 = 3600;
 /// The age before another sender's flood may evict an unmatched claim: a
 /// mined tip is indexed well within it.
 pub const EVICTABLE_AFTER_SECS: i64 = 300;
@@ -308,13 +323,13 @@ const TIP_INDEX_UNAVAILABLE: &str = "tip-index-unavailable";
 const INDEX_BEHIND_RETRY_SECS: i64 = 60;
 /// A whole-history cursor not advanced for this long is one nothing walks (or
 /// one held at `MARKETPLACE_INDEX_STOP_BLOCK_MATIC`): no index, not a lag.
-const INDEX_ABANDONED_SECS: i64 = 3 * CLAIM_TTL_SECS;
+const INDEX_ABANDONED_SECS: i64 = 3 * 3600;
 
 /// What the MANA transfer index, walked here or by another process, can do
 /// for a forward now.
 #[derive(Debug, PartialEq, Eq)]
 enum IndexState {
-    /// A live walk near the head ([`chain_walk::is_walked`] within the claim's hour).
+    /// A live walk near the head ([`chain_walk::is_walked`] within [`ACCEPT_HORIZON_SECS`]).
     Serves,
     /// No cursor (setting off, or on past [`FIRST_PASS_GRACE`]), one without its
     /// whole history, or one not advanced for [`INDEX_ABANDONED_SECS`]: no claim
@@ -350,7 +365,7 @@ async fn index_state(state: &SharedState, uptime: std::time::Duration) -> IndexS
     match chain_walk::cursor(&state.pool, INDEXER_MANA, NET).await {
         Ok(Some(c)) if !c.full_history => IndexState::Off,
         Ok(Some(c))
-            if chain_walk::is_walked(&c, now, chrono::Duration::seconds(CLAIM_TTL_SECS)) =>
+            if chain_walk::is_walked(&c, now, chrono::Duration::seconds(ACCEPT_HORIZON_SECS)) =>
         {
             IndexState::Serves
         }
@@ -724,15 +739,69 @@ pub async fn resolve(
     Ok(outcomes)
 }
 
-/// Drops claims past their hour; returns how many.
+/// Drops the claims the published index has decided against: its head block
+/// is [`CLAIM_WINDOW_SECS`] past the claim and it holds no transfer of the
+/// signer in that transaction. The readiness is checked in the same
+/// statement, so an index that is unpublished, stale, rebound, in quarantine
+/// or recovering from a reorg (its publication withdrawn) expires nothing.
+/// Returns how many.
 async fn expire(pool: &PgPool) -> anyhow::Result<u64> {
-    Ok(sqlx::query(
-        "DELETE FROM shop.tip_claim WHERE created_at < timezone('UTC', now()) - make_interval(secs => $1)",
-    )
-    .bind(super::casts::secs_f64(CLAIM_TTL_SECS))
+    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM shop.tip_claim c USING shop.chain_cursor k \
+         WHERE k.indexer = '{}' AND k.network = '{}' AND {} AND k.diverged_at IS NULL \
+           AND c.created_at + make_interval(secs => $1) <= to_timestamp(k.last_block_time) AT TIME ZONE 'UTC' \
+           AND {}",
+        INDEXER_MANA,
+        NET.db_name(),
+        chain_walk::ready_sql("k", "timezone('UTC', now())"),
+        unmatched()
+    )))
+    .bind(super::casts::secs_f64(CLAIM_WINDOW_SECS))
     .execute(pool)
     .await?
     .rows_affected())
+}
+
+/// What one `tip-notifications` pass did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Pass {
+    /// Whether the published index could answer.
+    pub ready: bool,
+    pub notified: usize,
+    pub rejected: usize,
+    pub expired: u64,
+    pub waiting: i64,
+    /// The oldest waiting claim's age, in seconds.
+    pub oldest_secs: Option<i64>,
+}
+
+/// One pass of the job: with the index published, settles what it holds and
+/// expires what it decided against; without it, keeps every claim.
+pub async fn pass(pool: &PgPool, settings: &TipSettings) -> anyhow::Result<Pass> {
+    let ready = chain_walk::ready_cursor(pool, INDEXER_MANA, NET, chrono::Utc::now())
+        .await
+        .is_some();
+    let mut pass = Pass {
+        ready,
+        ..Pass::default()
+    };
+    if ready {
+        let outcomes = resolve(pool, settings, None).await?;
+        pass.notified = outcomes
+            .iter()
+            .filter(|(_, o)| *o == Outcome::Notified)
+            .count();
+        pass.rejected = outcomes.len() - pass.notified;
+        pass.expired = expire(pool).await?;
+    }
+    let (waiting, oldest): (i64, Option<f64>) = sqlx::query_as(
+        "SELECT count(*), EXTRACT(EPOCH FROM timezone('UTC', now()) - min(created_at))::float8 FROM shop.tip_claim",
+    )
+    .fetch_one(pool)
+    .await?;
+    pass.waiting = waiting;
+    pass.oldest_secs = oldest.map(|s| super::casts::f64_to_i64(s.floor()));
+    Ok(pass)
 }
 
 pub fn spawn_job(state: &SharedState, jobs: &Jobs) {
@@ -751,35 +820,27 @@ pub fn spawn_job(state: &SharedState, jobs: &Jobs) {
         move |ctx| {
             let (pool, settings) = (pool.clone(), settings.clone());
             async move {
-                if chain_walk::ready_cursor(&pool, INDEXER_MANA, NET, chrono::Utc::now())
-                    .await
-                    .is_none()
-                {
-                    let expired = expire(&pool).await?;
-                    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.tip_claim")
-                        .fetch_one(&pool)
-                        .await?;
+                let Pass {
+                    ready,
+                    notified,
+                    rejected,
+                    expired,
+                    waiting,
+                    oldest_secs,
+                } = pass(&pool, &settings).await?;
+                let oldest = oldest_secs.map_or(String::new(), |s| format!(", oldest {s}s"));
+                if !ready {
                     ctx.progress(format!(
-                        "MANA transfer index ({}) not ready: {waiting} tip(s) waiting, {expired} expired",
+                        "MANA transfer index ({}) not ready: {waiting} tip(s) kept waiting{oldest}",
                         NET.db_name()
                     ));
                     return Ok(());
                 }
-                let outcomes = resolve(&pool, &settings, None).await?;
-                let expired = expire(&pool).await?;
-                let notified = outcomes
-                    .iter()
-                    .filter(|(_, o)| *o == Outcome::Notified)
-                    .count();
-                let rejected = outcomes.len() - notified;
                 if notified > 0 || rejected > 0 || expired > 0 {
                     tracing::info!(notified, rejected, expired, "tip notifications");
                 }
-                let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.tip_claim")
-                    .fetch_one(&pool)
-                    .await?;
                 ctx.progress(format!(
-                    "{notified} notified, {rejected} rejected, {waiting} waiting, {expired} expired"
+                    "{notified} notified, {rejected} rejected, {waiting} waiting{oldest}, {expired} expired"
                 ));
                 Ok(())
             }
@@ -890,10 +951,11 @@ mod tests {
         .unwrap();
     }
 
-    /// An unmatched claim waits its hour even after the published index
-    /// passes it (a tip slow to mine), then expires.
+    /// An unmatched claim waits until the published index's head is an hour
+    /// of chain time past it (a tip slow to mine), then expires; the wall
+    /// clock alone expires nothing.
     #[tokio::test]
-    async fn unmatched_claims_wait_an_hour() {
+    async fn unmatched_claims_wait_an_hour_of_indexed_chain() {
         let Some(db) = crate::market::tests::support::OwnDb::create("tips_expiry").await else {
             return;
         };
@@ -902,27 +964,184 @@ mod tests {
         for n in 1..=3u8 {
             claim(pool, &settings, &hash(n), TIPPER).await.unwrap();
         }
-        let age = |n: u8, minutes: i32| async move {
+        age_claim(pool, 1, 50).await;
+        age_claim(pool, 2, 61).await;
+        assert_eq!(expire(pool).await.unwrap(), 0, "no index, no expiry");
+        publish_at(pool, 100, now_secs() - 30 * 60).await;
+        assert_eq!(
+            expire(pool).await.unwrap(),
+            0,
+            "a head 29 minutes past the oldest claim decides nothing"
+        );
+        publish_at(pool, 200, now_secs()).await;
+        assert_eq!(expire(pool).await.unwrap(), 1);
+        assert_eq!(
+            stored(pool).await,
+            vec![hash(1), hash(3)],
+            "50 minutes old still waits"
+        );
+        db.drop().await;
+    }
+
+    /// Accepted tips outlive an index outage of hours: no pass expires them
+    /// while the index is unpublished, and on recovery the real tip notifies
+    /// exactly once with its claim's time, its age judged at the claim;
+    /// mismatched, multi-transfer and small claims never notify, and the
+    /// mismatched one expires only once the recovered head passes its hour.
+    #[tokio::test]
+    async fn an_accepted_tip_survives_an_index_outage_past_the_hour() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("tips_outage").await else {
+            return;
+        };
+        let pool = &db.pool;
+        // A short maximum age: a late resolve must not make the tip too old.
+        let settings =
+            TipSettings::parse(DEFAULT_MIN_AMOUNT_WEI, 600, DEFAULT_MAX_PENDING).unwrap();
+        publish(pool, 100).await;
+        for n in 1..=4u8 {
+            assert_eq!(
+                claim(pool, &settings, &hash(n), TIPPER).await.unwrap(),
+                Outcome::Pending
+            );
+            age_claim(pool, n, 180).await;
+        }
+        // The walk stopped three hours ago, just after the claims.
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET last_block_time = $1, folded_at = folded_at - interval '3 hours', \
+                 updated_at = updated_at - interval '3 hours' WHERE indexer = 'mana_transfers'",
+        )
+        .bind(now_secs() - 3 * 3600)
+        .execute(pool)
+        .await
+        .unwrap();
+        for _ in 0..3 {
+            let p = pass(pool, &settings).await.unwrap();
+            assert!(!p.ready);
+            assert_eq!((p.expired, p.waiting), (0, 4), "kept through the outage");
+            assert!(p.oldest_secs.unwrap() >= 3 * 3600 - 5, "{p:?}");
+        }
+        assert_eq!(tip_count(pool).await, 0);
+
+        let claimed = now_secs() - 3 * 3600;
+        let one = "1000000000000000000";
+        // Mined five minutes before its claim: within the maximum age of the claim.
+        transfer(pool, 150, 0, &hash(1), TIPPER, RECEIVER, one, claimed - 300).await;
+        transfer(
+            pool,
+            160,
+            0,
+            &hash(2),
+            &other(2),
+            RECEIVER,
+            one,
+            claimed + 60,
+        )
+        .await;
+        transfer(pool, 170, 0, &hash(3), TIPPER, RECEIVER, one, claimed + 60).await;
+        transfer(pool, 170, 1, &hash(3), TIPPER, RECEIVER, one, claimed + 60).await;
+        transfer(pool, 180, 0, &hash(4), TIPPER, RECEIVER, "1", claimed + 60).await;
+        // It comes back and publishes half an hour of chain past the claims.
+        publish_at(pool, 200, claimed + 30 * 60).await;
+        let p = pass(pool, &settings).await.unwrap();
+        assert!(p.ready);
+        assert_eq!(
+            (p.notified, p.rejected, p.expired, p.waiting),
+            (1, 2, 0, 1),
+            "the stranger's transaction is not decided yet: {p:?}"
+        );
+        assert_eq!(stored(pool).await, vec![hash(2)]);
+        publish_at(pool, 300, now_secs()).await;
+        let p = pass(pool, &settings).await.unwrap();
+        assert_eq!((p.notified, p.expired, p.waiting), (0, 1, 0), "{p:?}");
+
+        assert_eq!(tip_count(pool).await, 1);
+        let (address, id, late): (String, Uuid, f64) = sqlx::query_as(
+            "SELECT address, id, EXTRACT(EPOCH FROM timezone('UTC', now()) - occurred_at)::float8 \
+             FROM social.notifications WHERE type = 'tip_received'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            (address.as_str(), id),
+            (RECEIVER, notification_id(&hash(1)))
+        );
+        assert!(late >= f64::from(3 * 3600 - 5), "the claim's time: {late}");
+
+        // A forward repeated after settlement is a new claim, judged at its
+        // own time; neither it nor further passes notify again.
+        assert_eq!(
+            claim(pool, &TipSettings::default(), &hash(1), TIPPER)
+                .await
+                .unwrap(),
+            Outcome::Notified
+        );
+        assert_eq!(
+            claim(pool, &settings, &hash(1), TIPPER).await.unwrap(),
+            Outcome::Rejected(Rejection::TooOld)
+        );
+        pass(pool, &settings).await.unwrap();
+        assert_eq!(tip_count(pool).await, 1);
+        db.drop().await;
+    }
+
+    /// A cursor that cannot decide (none, in quarantine, recovering from a
+    /// reorg, on another chain, stale or without its whole history) expires
+    /// no claim, however far its head is past it.
+    #[tokio::test]
+    async fn an_index_that_cannot_decide_expires_nothing() {
+        let Some(db) = crate::market::tests::support::OwnDb::create("tips_undecided").await else {
+            return;
+        };
+        let pool = &db.pool;
+        let settings = TipSettings::default();
+        claim(pool, &settings, &hash(1), TIPPER).await.unwrap();
+        age_claim(pool, 1, 600).await;
+        let set = |sql: &'static str| async move {
+            publish(pool, 100).await;
+            sqlx::query(sql).execute(pool).await.unwrap();
+        };
+        assert_eq!(pass(pool, &settings).await.unwrap().waiting, 1, "no cursor");
+        for (case, sql) in [
+            (
+                "quarantined",
+                "UPDATE shop.chain_cursor SET quarantined_at = timezone('UTC', now()), quarantine_reason = 'test'",
+            ),
+            (
+                "diverged",
+                "UPDATE shop.chain_cursor SET folded_block = NULL, folded_at = NULL, diverged_at = timezone('UTC', now())",
+            ),
+            (
+                "diverged, still published",
+                "UPDATE shop.chain_cursor SET diverged_at = timezone('UTC', now())",
+            ),
+            ("another chain", "UPDATE shop.chain_cursor SET chain_id = 1"),
+            (
+                "stale",
+                "UPDATE shop.chain_cursor SET folded_at = folded_at - interval '45 minutes'",
+            ),
+            (
+                "partial history",
+                "UPDATE shop.chain_cursor SET full_history = false",
+            ),
+            (
+                "unpublished head",
+                "UPDATE shop.chain_cursor SET folded_block = last_block - 1",
+            ),
+        ] {
+            set(sql).await;
+            assert_eq!(expire(pool).await.unwrap(), 0, "{case}");
+            assert_eq!(pass(pool, &settings).await.unwrap().waiting, 1, "{case}");
             sqlx::query(
-                "UPDATE shop.tip_claim SET created_at = created_at - make_interval(mins => $2) WHERE transaction_hash = $1",
+                "UPDATE shop.chain_cursor SET quarantined_at = NULL, quarantine_reason = NULL, diverged_at = NULL, chain_id = 137",
             )
-            .bind(hash(n))
-            .bind(minutes)
             .execute(pool)
             .await
             .unwrap();
-        };
-        age(1, 50).await;
-        age(2, 61).await;
-        publish_at(pool, 100, now_secs()).await;
-        assert_eq!(expire(pool).await.unwrap(), 1);
-        let left: Vec<String> = sqlx::query_scalar(
-            "SELECT transaction_hash FROM shop.tip_claim ORDER BY transaction_hash",
-        )
-        .fetch_all(pool)
-        .await
-        .unwrap();
-        assert_eq!(left, vec![hash(1), hash(3)], "50 minutes old still waits");
+        }
+        publish(pool, 100).await;
+        assert_eq!(pass(pool, &settings).await.unwrap().expired, 1);
+        assert_eq!(tip_count(pool).await, 0);
         db.drop().await;
     }
 
@@ -1069,36 +1288,36 @@ mod tests {
     }
 
     /// Two processes over one database give a signer one forward budget
-    /// between them: the peer limiter stands for the other process's.
+    /// between them. Each stands for a process's limiter, with the route's
+    /// scope and capacity, over an hour's window so that neither refills
+    /// while the test runs, and waits for the store as long as a loaded runner
+    /// needs. Under the production deadline a slow answer leaves a process's
+    /// own budget standing, which the fleet limiter's own tests cover; the
+    /// route's limiter is spent through the route above.
     #[tokio::test]
     async fn two_processes_share_one_forward_budget() {
         let Some(pool) = crate::db::scratch::pool(2).await else {
             eprintln!("SKIP: the shared forward budget needs CATALYST_TEST_DATABASE_URL");
             return;
         };
-        // An hour's window on the peer, so its own bucket never refills here.
-        let peer = FleetLimiter::new(
-            FORWARDS_SCOPE,
-            FORWARDS_PER_MINUTE,
-            std::time::Duration::from_secs(3600),
-        );
+        let process = || {
+            FleetLimiter::new(
+                FORWARDS_SCOPE,
+                FORWARDS_PER_MINUTE,
+                std::time::Duration::from_secs(3600),
+            )
+            .with_store_deadline(std::time::Duration::from_secs(30))
+        };
+        let (here, peer) = (process(), process());
         let signer = format!("0x{}", uuid::Uuid::new_v4().simple());
         let mut admitted = 0;
         for attempt in 0..2 * FORWARDS_PER_MINUTE {
-            let allowed = if attempt % 2 == 0 {
-                SIGNER_LIMITER.allow(&pool, &signer).await
-            } else {
-                peer.allow(&pool, &signer).await
-            };
-            if allowed {
+            let limiter = if attempt % 2 == 0 { &here } else { &peer };
+            if limiter.allow(&pool, &signer).await {
                 admitted += 1;
             }
         }
-        // The route's limiter refills over a minute: allow what returned.
-        assert!(
-            (FORWARDS_PER_MINUTE..=FORWARDS_PER_MINUTE + 2).contains(&admitted),
-            "the budget, not twice it: {admitted}"
-        );
+        assert_eq!(admitted, FORWARDS_PER_MINUTE, "the budget, not twice it");
     }
 
     async fn tip_count(pool: &PgPool) -> i64 {
@@ -1181,7 +1400,17 @@ mod tests {
             .execute(pool)
             .await
             .unwrap();
-        assert_eq!(expire(pool).await.unwrap(), 2);
+        assert_eq!(
+            expire(pool).await.unwrap(),
+            1,
+            "the stranger's claim goes; hash(2)'s transfer is indexed, so it waits"
+        );
+        assert_eq!(stored(pool).await, vec![hash(2)]);
+        publish(pool, 250).await;
+        assert_eq!(
+            resolve(pool, &settings, None).await.unwrap(),
+            vec![(hash(2), Outcome::Notified)]
+        );
         for n in 10..10 + MAX_PENDING_PER_SENDER as u8 {
             assert_eq!(
                 claim(pool, &settings, &hash(n), TIPPER).await.unwrap(),
@@ -1877,7 +2106,7 @@ mod tests {
                     .unwrap()
                     .unwrap(),
                 skewed,
-                chrono::Duration::seconds(CLAIM_TTL_SECS),
+                chrono::Duration::seconds(ACCEPT_HORIZON_SECS),
             ),
             "not live even from a clock behind the database's"
         );

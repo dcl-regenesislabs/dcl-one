@@ -2,7 +2,7 @@
 //! local write path, `POST /entities` and `DELETE /scenes/{coord}`.
 //!
 //! A local deploy makes this node the authority for an entity no peer has
-//! (a local scene carries its `content.local_entities` provenance, an
+//! (a local scene, wearable or emote carries its `content.local_entities` provenance, an
 //! unpublish its tombstone), and peer sync is not a backup of that state,
 //! so DATABASE.md ("Bootstrap, schema versions and local writes") requires a restore of this
 //! node's database, blobs and credentials to be demonstrated before the

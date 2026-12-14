@@ -6,16 +6,6 @@
   display: flex;
   flex-direction: column;
   min-height: calc(100vh - var(--nav-h));
-  /* Figma "Radial BG" page field, same stops as the Shop's. */
-  background: radial-gradient(
-      61.64% 109.58% at 50% 54.49%,
-      #952dc6 0%,
-      #7c27a8 25%,
-      #642089 50%,
-      #4b1a6b 75%,
-      #32134c 100%
-    )
-    fixed;
   color: var(--dcl-neutrals-snow);
   font-family: var(--creators-font);
   -webkit-font-smoothing: antialiased;
@@ -61,11 +51,4 @@
   display: grid;
   place-items: center;
   min-height: 60vh;
-}
-
-/* The section's field also sits behind Sites' top bar, which is drawn outside the page (as the Shop's does). */
-:global([data-site-layout]):has(.root) {
-  background: radial-gradient(61.64% 109.58% at 50% 54.49%, #952dc6 0%, #7c27a8 25%, #642089 50%, #4b1a6b 75%, #32134c 100%)
-    fixed;
-  background-color: #32134c;
 }

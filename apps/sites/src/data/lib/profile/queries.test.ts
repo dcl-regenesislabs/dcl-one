@@ -236,7 +236,7 @@ describe("placeOwnersQuery", () => {
 
     it("should read every owner in one batch", () => {
       expect(calls).toHaveLength(1);
-      expect(calls[0].url.pathname).toBe("/lambdas/profiles");
+      expect(calls[0].url.pathname).toBe("/shop-api/v1/profiles/faces");
     });
 
     it("should index the owners by lowercased wallet", () => {

@@ -48,6 +48,14 @@ describe("when loading an invite's referrer", () => {
   });
 
   describe("and resolving the param fails", () => {
+    it("should retry once on a transient error before succeeding", async () => {
+      const profile = { ...referrerFromAddress(ADDRESS), name: "Jane", resolved: true };
+      resolveReferrerAddress.mockRejectedValueOnce(new Error("blip")).mockResolvedValueOnce(ADDRESS);
+      fetchReferrerProfile.mockResolvedValue(profile);
+      expect(await loadInviteReferral("Jane")).toEqual({ referrer: profile });
+      expect(resolveReferrerAddress).toHaveBeenCalledTimes(2);
+    });
+
     it("should reject, so the route keeps the page without a referrer", async () => {
       resolveReferrerAddress.mockRejectedValue(new Error("node down"));
       await expect(loadInviteReferral("Jane")).rejects.toThrow("node down");

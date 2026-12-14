@@ -2,9 +2,9 @@
 //! authoritative key for one session address. Contract:
 //! `docs/comms/multiplayer-channels.md`, "Pulse scene-listener grant".
 
-use std::collections::{BTreeSet, HashSet};
-
-use crate::pulse::hardening::SCENE_LISTENER_REALM_BUDGET_COST;
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use crate::protocol::pulse::decentraland::pulse::{
     ParcelRect, SceneListenerAoi, SceneListenerGrant,
@@ -76,6 +76,12 @@ fn intersect(a: &ParcelRect, b: &ParcelRect) -> Option<ParcelRect> {
 }
 
 impl ListenerScope {
+    /// Parcels the grant names. Its rects are on the map and never overlap, so this is at most
+    /// the map's parcels; it is what bounds a granted listener in place of the parcel budget.
+    pub fn parcels(&self) -> i64 {
+        self.rects.iter().map(area).fold(0, i64::saturating_add)
+    }
+
     /// Granted parcels inside `r`; the grant's rects never overlap, so this is exact.
     fn covered(&self, r: &ParcelRect) -> i64 {
         self.rects
@@ -86,7 +92,7 @@ impl ListenerScope {
     }
 
     /// Granted parcels `aoi` covers, a parcel counted once per rect holding it: what clipping
-    /// it costs.
+    /// it costs. Disjoint rects never cover more than [`Self::parcels`].
     pub fn overlap(&self, aoi: &[SceneListenerAoi]) -> i64 {
         aoi.iter()
             .filter(|realm_aoi| realm_aoi.realm == self.realm)
@@ -108,12 +114,15 @@ impl ListenerScope {
                 .all(|r| is_ordered(r) && self.covered(r) == area(r))
     }
 
-    /// The AoI cut down to this scope, as non-overlapping rects, and whether anything was cut.
-    /// Realms other than the grant's are dropped. Work is bounded by [`Self::overlap`]; callers
-    /// cap it first.
+    /// The AoI cut down to this scope, and whether anything was cut. Realms other than the
+    /// grant's are dropped, and each of its ordered rects is replaced by its intersections with
+    /// the grant's rects. Pieces of one AoI rect are disjoint, but AoI rects that overlap each
+    /// other still do, so the result is neither sorted nor disjoint; the listener's parcel and
+    /// cell sets dedupe. Work is bounded by [`Self::overlap`], which also bounds the total area
+    /// returned; callers cap it first.
     pub fn clip(&self, aoi: &[SceneListenerAoi]) -> (Vec<SceneListenerAoi>, bool) {
         let mut clipped = false;
-        let mut kept = BTreeSet::new();
+        let mut kept = Vec::new();
         for realm_aoi in aoi {
             if realm_aoi.realm != self.realm {
                 clipped = true;
@@ -127,22 +136,17 @@ impl ListenerScope {
                 let mut covered = 0;
                 for i in self.rects.iter().filter_map(|g| intersect(r, g)) {
                     covered += area(&i);
-                    for x in i.min_x..=i.max_x {
-                        for z in i.min_z..=i.max_z {
-                            kept.insert((x, z));
-                        }
-                    }
+                    kept.push(i);
                 }
                 clipped |= covered != area(r);
             }
         }
-        let rects = decompose(&kept);
-        let aoi = if rects.is_empty() {
+        let aoi = if kept.is_empty() {
             Vec::new()
         } else {
             vec![SceneListenerAoi {
                 realm: self.realm.clone(),
-                parcel_rects: rects,
+                parcel_rects: kept,
             }]
         };
         (aoi, clipped)
@@ -152,6 +156,8 @@ impl ListenerScope {
 /// `parcels` as inclusive, non-overlapping rects sorted by `(min_x, min_z)`: from each parcel not
 /// yet covered, in `(x, z)` order, grow along z while parcels remain, then along x a whole column
 /// at a time. The engine's scene-region split gives the same rects.
+/// Test-only: a granted AoI is clipped by rect, never re-tiled.
+#[cfg(test)]
 pub fn decompose(parcels: &BTreeSet<(i32, i32)>) -> Vec<ParcelRect> {
     let mut remaining: HashSet<(i32, i32)> = parcels.iter().copied().collect();
     let mut rects = Vec::new();
@@ -188,7 +194,6 @@ pub fn verify(
     session: &str,
     now_ms: i64,
     encoder: &ParcelEncoder,
-    max_parcels: usize,
 ) -> Result<ListenerScope, GrantError> {
     if grant.payload.len() > MAX_GRANT_PAYLOAD_BYTES || !grant.signature.starts_with("0x") {
         return Err(GrantError::Malformed);
@@ -198,7 +203,7 @@ pub fn verify(
     if !signers.contains(&recovered.to_ascii_lowercase()) {
         return Err(GrantError::Signer);
     }
-    let parsed = parse(&grant.payload, encoder, max_parcels).ok_or(GrantError::Malformed)?;
+    let parsed = parse(&grant.payload, encoder).ok_or(GrantError::Malformed)?;
     let expires_at_ms = parsed.scope.expires_at_ms;
     if now_ms > expires_at_ms.saturating_add(GRANT_SKEW_MS)
         || expires_at_ms > now_ms.saturating_add(GRANT_MAX_LIFETIME_MS + GRANT_SKEW_MS)
@@ -216,7 +221,7 @@ struct Parsed {
     session: String,
 }
 
-fn parse(payload: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<Parsed> {
+fn parse(payload: &str, encoder: &ParcelEncoder) -> Option<Parsed> {
     let mut lines = payload.split('\n');
     if lines.next()? != HEADER {
         return None;
@@ -245,7 +250,7 @@ fn parse(payload: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<P
     let expires_at_ms = chrono::DateTime::parse_from_rfc3339(&expiration)
         .ok()?
         .timestamp_millis();
-    let rects = parse_rects(&rects, encoder, max_parcels)?;
+    let rects = parse_rects(&rects, encoder)?;
     Some(Parsed {
         scope: ListenerScope {
             realm,
@@ -256,12 +261,10 @@ fn parse(payload: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<P
     })
 }
 
-/// `x1,y1,x2,y2;…`: valid inclusive rects, strictly ascending by `(x1, y1)`, non-overlapping,
-/// and priced as the handshake prices them: their area plus one realm within `max_parcels`.
-fn parse_rects(line: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<Vec<ParcelRect>> {
-    let budget = crate::casts::len_i64(max_parcels)
-        - crate::casts::len_i64(SCENE_LISTENER_REALM_BUDGET_COST);
-    let mut total = 0i64;
+/// `x1,y1,x2,y2;…`: valid inclusive rects on the map, strictly ascending by `(x1, y1)` and
+/// non-overlapping. Their area is not priced against the parcel budget: the signer decides it,
+/// and the map bounds it.
+fn parse_rects(line: &str, encoder: &ParcelEncoder) -> Option<Vec<ParcelRect>> {
     let mut rects: Vec<ParcelRect> = Vec::new();
     for item in line.split(';') {
         let mut n = item.split(',').map(|v| v.parse::<i32>().ok());
@@ -279,10 +282,6 @@ fn parse_rects(line: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Optio
                 .last()
                 .is_some_and(|p| (p.min_x, p.min_z) >= (r.min_x, r.min_z))
         {
-            return None;
-        }
-        total += area(&r);
-        if total > budget {
             return None;
         }
         if rects.iter().any(|p| intersect(p, &r).is_some()) {
@@ -321,7 +320,7 @@ mod tests {
             .join(";");
         ListenerScope {
             realm: "r".into(),
-            rects: parse_rects(&line, &encoder, 4096).unwrap(),
+            rects: parse_rects(&line, &encoder).unwrap(),
             expires_at_ms: 0,
         }
     }
@@ -334,34 +333,41 @@ mod tests {
     }
 
     #[test]
-    fn rects_must_be_sorted_disjoint_valid_and_within_the_budget() {
+    fn rects_must_be_sorted_disjoint_and_on_the_map() {
         let encoder = ParcelEncoder::new(Default::default());
-        let realm = SCENE_LISTENER_REALM_BUDGET_COST;
-        assert!(parse_rects("0,0,1,1;2,0,2,0", &encoder, 5 + realm).is_some());
+        assert!(parse_rects("0,0,1,1;2,0,2,0", &encoder).is_some());
         assert!(
-            parse_rects("0,0,1,1;2,0,2,0", &encoder, 4 + realm).is_none(),
-            "over budget once the realm is priced"
-        );
-        assert!(
-            parse_rects("2,0,2,0;0,0,1,1", &encoder, 10).is_none(),
+            parse_rects("2,0,2,0;0,0,1,1", &encoder).is_none(),
             "unsorted"
         );
         assert!(
-            parse_rects("0,0,1,1;1,0,2,0", &encoder, 10).is_none(),
+            parse_rects("0,0,1,1;1,0,2,0", &encoder).is_none(),
             "overlap"
         );
+        assert!(parse_rects("0,0,1,1;0,0,1,1", &encoder).is_none(), "repeat");
+        assert!(parse_rects("1,1,0,0", &encoder).is_none(), "inverted");
+        assert!(parse_rects("0,0,1", &encoder).is_none(), "short");
+        assert!(parse_rects("0,0,1,1,2", &encoder).is_none(), "long");
+        assert!(parse_rects("", &encoder).is_none(), "empty");
+        assert!(parse_rects("0,0,9999,0", &encoder).is_none(), "off the map");
         assert!(
-            parse_rects("0,0,1,1;0,0,1,1", &encoder, 10).is_none(),
-            "repeat"
+            parse_rects("-152,-152,165,161", &encoder).is_none(),
+            "one row past the map"
         );
-        assert!(parse_rects("1,1,0,0", &encoder, 10).is_none(), "inverted");
-        assert!(parse_rects("0,0,1", &encoder, 10).is_none(), "short");
-        assert!(parse_rects("0,0,1,1,2", &encoder, 10).is_none(), "long");
-        assert!(parse_rects("", &encoder, 10).is_none(), "empty");
-        assert!(
-            parse_rects("0,0,9999,0", &encoder, 100_000).is_none(),
-            "off the map"
-        );
+    }
+
+    #[test]
+    fn a_grant_names_at_most_the_map() {
+        let encoder = ParcelEncoder::new(Default::default());
+        let rects = parse_rects("-152,-152,165,160", &encoder).unwrap();
+        let whole = ListenerScope {
+            realm: "r".into(),
+            rects,
+            expires_at_ms: 0,
+        };
+        assert_eq!(whole.parcels(), i64::from(encoder.max_index_exclusive()));
+        assert_eq!(whole.parcels(), 99_534);
+        assert_eq!(scope(vec![rect(0, 0, 99, 99)]).parcels(), 10_000);
     }
 
     #[test]
@@ -419,16 +425,21 @@ mod tests {
     }
 
     #[test]
-    fn clip_cuts_dedupes_and_reports() {
+    fn clip_cuts_and_reports() {
         let s = scope(vec![rect(0, 0, 1, 1), rect(2, 0, 3, 0)]);
         let (inside, cut) = s.clip(&aoi(vec![rect(0, 0, 1, 1)]));
         assert!(!cut);
         assert_eq!(inside, aoi(vec![rect(0, 0, 1, 1)]));
 
-        // overlapping input comes out once
-        let (deduped, cut) = s.clip(&aoi(vec![rect(0, 0, 1, 1), rect(0, 0, 0, 1)]));
+        // overlapping input is not cut and stays within the grant; the listener dedupes it
+        let (overlapping, cut) = s.clip(&aoi(vec![rect(0, 0, 1, 1), rect(0, 0, 0, 1)]));
         assert!(!cut);
-        assert_eq!(deduped, aoi(vec![rect(0, 0, 1, 1)]));
+        assert_eq!(overlapping, aoi(vec![rect(0, 0, 1, 1), rect(0, 0, 0, 1)]));
+        assert_eq!(
+            parcels_of(&overlapping),
+            parcels_of(&aoi(vec![rect(0, 0, 1, 1)]))
+        );
+        assert_eq!(s.overlap(&aoi(vec![rect(0, 0, 1, 1), rect(0, 0, 0, 1)])), 6);
 
         // a rect across two grant rects and past them
         let (across, cut) = s.clip(&aoi(vec![rect(1, 0, 9, 9)]));
@@ -443,5 +454,85 @@ mod tests {
         other[0].realm = "other".into();
         let (none, cut) = s.clip(&other);
         assert!(cut && none.is_empty());
+    }
+
+    fn parcels_of(aoi: &[SceneListenerAoi]) -> BTreeSet<(i32, i32)> {
+        aoi.iter()
+            .flat_map(|a| &a.parcel_rects)
+            .flat_map(|r| {
+                (r.min_x..=r.max_x).flat_map(move |x| (r.min_z..=r.max_z).map(move |z| (x, z)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn clip_keeps_exactly_the_granted_parcels_the_aoi_names() {
+        // an L of two grant rects and a far one
+        let s = scope(vec![
+            rect(0, 0, 4, 1),
+            rect(0, 2, 1, 6),
+            rect(10, 10, 12, 12),
+        ]);
+        let sent = aoi(vec![
+            rect(-3, -3, 20, 20), // spans every grant rect
+            rect(1, 1, 3, 4),     // overlaps the first two and the previous rect
+            rect(11, 11, 11, 11),
+            rect(2, 5, 3, 9), // misses every grant rect
+        ]);
+        let (clipped, cut) = s.clip(&sent);
+        assert!(cut);
+        let granted: BTreeSet<(i32, i32)> = parcels_of(&aoi(s.rects.clone()));
+        assert_eq!(parcels_of(&clipped), granted);
+        // area returned is what overlap priced, so the caller's bound holds
+        let returned: i64 = clipped[0].parcel_rects.iter().map(area).sum();
+        assert_eq!(returned, s.overlap(&sent));
+        assert!(clipped[0].parcel_rects.iter().all(is_ordered));
+
+        // inside one grant rect: returned as sent, not cut
+        let (inside, cut) = s.clip(&aoi(vec![rect(1, 3, 1, 5)]));
+        assert!(!cut);
+        assert_eq!(inside, aoi(vec![rect(1, 3, 1, 5)]));
+    }
+
+    #[test]
+    fn clip_of_rows_across_columns_stays_within_the_grant_area() {
+        // the most pieces a grant and an unpriced AoI allow: as many full-height one-parcel
+        // columns as the payload holds, crossed by one row per map row
+        let encoder = ParcelEncoder::new(Default::default());
+        let payload = |columns: &[ParcelRect]| {
+            let rects = columns
+                .iter()
+                .map(|r| format!("{},{},{},{}", r.min_x, r.min_z, r.max_x, r.max_z))
+                .collect::<Vec<_>>()
+                .join(";");
+            format!(
+                "{HEADER}\nVersion: {VERSION}\nRealm: r\nSceneId: bafkrei{}\nSession: 0x{}\nRects: {rects}\nExpiration: 2026-01-01T00:00:00Z",
+                "a".repeat(52),
+                "a".repeat(40),
+            )
+        };
+        let mut columns = Vec::new();
+        for x in -9.. {
+            columns.push(rect(x, -152, x, 160));
+            if payload(&columns).len() > MAX_GRANT_PAYLOAD_BYTES {
+                columns.pop();
+                break;
+            }
+        }
+        let s = parse(&payload(&columns), &encoder).unwrap().scope;
+        let (min_x, max_x) = (columns[0].min_x, columns[columns.len() - 1].max_x);
+        let sent = aoi((-152..=160).map(|z| rect(min_x, z, max_x, z)).collect());
+        let encoded: usize = sent.iter().map(prost::Message::encoded_len).sum();
+        assert!(encoded <= crate::pulse::hardening::SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES);
+
+        // admitted as an update: what it covers is exactly the grant
+        assert_eq!(s.overlap(&sent), s.parcels());
+        let (clipped, cut) = s.clip(&sent);
+        assert!(!cut);
+        let pieces = &clipped[0].parcel_rects;
+        assert_eq!(pieces.len(), columns.len() * 313);
+        assert!(pieces.iter().all(|p| area(p) == 1));
+        assert_eq!(crate::casts::len_i64(pieces.len()), s.parcels());
+        assert_eq!(parcels_of(&clipped), parcels_of(&aoi(s.rects.clone())));
     }
 }

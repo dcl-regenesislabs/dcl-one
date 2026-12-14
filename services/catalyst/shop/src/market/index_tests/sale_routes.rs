@@ -1633,7 +1633,7 @@ async fn a_projected_mint_keeps_the_published_category_page_available() {
         SELECT 'matic',99,n,99,'add_item',$1,n,'Epic',1000,5,$2,'1:w:Hat:a hat:hat:BaseMale','' FROM generate_series(1,20) n")
         .bind(DAVE).bind(BOB).execute(pool).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
-    project_in(&mut tx, net, 100).await.unwrap();
+    project_in(&mut tx, net, net.chain_id(), 100).await.unwrap();
     tx.commit().await.unwrap();
     crate::market::catalogue::owning::own(pool, "matic", 137, 100, 0).await;
     insert(
@@ -1699,7 +1699,9 @@ async fn a_projected_mint_keeps_the_published_category_page_available() {
     );
     let mut restore = pool.begin().await.unwrap();
     invalidate(&mut restore, net).await.unwrap();
-    project_in(&mut restore, net, 100).await.unwrap();
+    project_in(&mut restore, net, net.chain_id(), 100)
+        .await
+        .unwrap();
     restore.commit().await.unwrap();
     assert_eq!(get_json(&app, path).await, before, "first items pass");
     crate::market::category_jobs::refresh(pool, net)
@@ -1709,7 +1711,7 @@ async fn a_projected_mint_keeps_the_published_category_page_available() {
     sqlx::query("INSERT INTO shop.collection_event(network,block_number,log_index,block_time,kind,contract_address,item_id,account,amount)
         VALUES('matic',101,1,101,'issue',$1,1,$2,1)")
         .bind(DAVE).bind(ALICE).execute(&mut *tx).await.unwrap();
-    let projected = project_in(&mut tx, net, 101).await.unwrap();
+    let projected = project_in(&mut tx, net, net.chain_id(), 101).await.unwrap();
     assert!(!projected.rebuilt);
     tx.commit().await.unwrap();
     assert_eq!(get_json(&app, path).await, before);
@@ -1718,7 +1720,12 @@ async fn a_projected_mint_keeps_the_published_category_page_available() {
     assert_eq!((items, supply.as_str()), (20, "1"));
     let mut tx = pool.begin().await.unwrap();
     invalidate(&mut tx, net).await.unwrap();
-    assert!(project_in(&mut tx, net, 101).await.unwrap().rebuilt);
+    assert!(
+        project_in(&mut tx, net, net.chain_id(), 101)
+            .await
+            .unwrap()
+            .rebuilt
+    );
     tx.commit().await.unwrap();
     assert_eq!(get_json(&app, path).await, before);
     let owed: i64 = sqlx::query_scalar(
@@ -1739,7 +1746,7 @@ async fn a_projected_mint_keeps_the_published_category_page_available() {
         .await
         .unwrap();
     invalidate(&mut tx, net).await.unwrap();
-    project_in(&mut tx, net, 101).await.unwrap();
+    project_in(&mut tx, net, net.chain_id(), 101).await.unwrap();
     tx.commit().await.unwrap();
     let remaining: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM shop.items WHERE network='matic' AND contract_address=$1",
@@ -2159,6 +2166,12 @@ async fn sales_category_pages_count_only_classified_rows() {
         assert_eq!(request.await.unwrap(), before);
 
         let mut writer = db.pool.begin().await.unwrap();
+        // `shop.items` feeds the item offers, which refuse an online
+        // TRUNCATE of their sources: this one is an offline reset.
+        sqlx::query("SET LOCAL shop.trade_listing_offline_reset = on")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
         sqlx::query(truncate).execute(&mut *writer).await.unwrap();
         let (status, error) = get_json(&app, path).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
@@ -2301,6 +2314,12 @@ async fn standing_category_pages_match_the_ledger_across_networks_and_stop_the_c
     ));
     publish_category_emote_orders(pool, ChainNet::Ethereum, 2).await;
     publish_category_emote_orders(pool, ChainNet::Matic, 5001).await;
+    // Give both query paths statistics for the bulk-loaded fixture before
+    // the first request, independent of when autoanalyze runs.
+    sqlx::raw_sql("ANALYZE shop.sale_execution, shop.sale_asset, shop.sale_category")
+        .execute(pool)
+        .await
+        .unwrap();
     for (first, skip) in [(0, 0), (2, 0), (3, 4)] {
         let path = format!("/v1/sales?category=emote&first={first}&skip={skip}");
         let indexed = get_json(&app, &path).await;

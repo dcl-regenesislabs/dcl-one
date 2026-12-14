@@ -123,14 +123,26 @@ fn a_reference_without_a_network_duplicates_a_named_one() {
         ..item(contract, id)
     };
     assert!(!has_unique_items(&[on(None, "7"), on(Some("MATIC"), "7")]));
-    assert!(!has_unique_items(&[on(Some("ETHEREUM"), "7"), on(None, "7")]));
+    assert!(!has_unique_items(&[
+        on(Some("ETHEREUM"), "7"),
+        on(None, "7")
+    ]));
     assert!(!has_unique_items(&[on(None, "7"), on(None, "7")]));
-    assert!(has_unique_items(&[on(Some("ETHEREUM"), "7"), on(Some("MATIC"), "7")]));
+    assert!(has_unique_items(&[
+        on(Some("ETHEREUM"), "7"),
+        on(Some("MATIC"), "7")
+    ]));
     assert!(has_unique_items(&[on(None, "7"), on(Some("MATIC"), "8")]));
     // Padded aliases of one item.
     assert!(!has_unique_items(&[on(None, "07"), on(None, "7")]));
-    assert!(!has_unique_items(&[on(Some("MATIC"), "007"), on(None, "7")]));
-    assert!(!has_unique_items(&[on(Some("MATIC"), "0"), on(Some("MATIC"), "000")]));
+    assert!(!has_unique_items(&[
+        on(Some("MATIC"), "007"),
+        on(None, "7")
+    ]));
+    assert!(!has_unique_items(&[
+        on(Some("MATIC"), "0"),
+        on(Some("MATIC"), "000")
+    ]));
     let upper = OutfitItemRef {
         contract_address: contract.to_ascii_uppercase().replace("0X", "0x"),
         ..on(None, "7")

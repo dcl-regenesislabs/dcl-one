@@ -1,53 +1,60 @@
-// Own-profile edit mode: the form that replaces the passport's About card when you press EDIT on
-// your own passport. Drafts locally and saves once — the engine deploys a new profile version per
-// save, so a field-by-field save would deploy eleven times for one visit.
+// Own-profile editing, in place in the passport's Overview card: one editor for About Me and the info
+// fields, one for the links, each opened by its section's pencil and closed by its own SAVE or CANCEL.
+// A section drafts locally and saves once — the engine deploys a new profile version per save, so a
+// field-by-field save would deploy eleven times for one visit.
 
-import { DateField } from '@dcl/one-ui'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Select, TextArea, TextInput, Trash } from '../../design'
+import { Button, CharCounter, DateField, Dropdown, FieldLabel, GeneralLink } from '@dcl/one-ui'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Close, ControlButton, TextArea, TextInput } from '../../design'
 import type { Profile, ProfileEdit, ProfileInfo } from '@explorer-core/engine/protocol'
 import { FIELD_OPTIONS } from '@explorer-core/features/profile/profileFieldOptions'
 import {
   DESCRIPTION_MAX,
-  LINK_TITLE_MAX,
+  INFO_TEXT_MAX,
   MAX_LINKS,
   PROFILE_FIELDS,
-  isValidLinkUrl
+  type ProfileField
 } from '@explorer-core/features/profile/profileFields'
+import { askForLink, type ProfileLink } from './AddLinkModal'
+import { FIELD_ICONS } from './profileFieldIcons'
 import passportStyles from './ProfilePassport.module.css'
 import styles from './ProfileEditForm.module.css'
-import { Button, FieldLabel } from '@dcl/one-ui'
 
-type LinkDraft = { title: string; url: string }
-
-interface Draft {
-  description: string
-  info: ProfileInfo
-  links: LinkDraft[]
+export interface ProfileEditorProps {
+  profile: Profile
+  saving: boolean
+  /** This section's rejected save, kept beside the edits it did not store. */
+  error: string | null
+  /** Deploy what changed. Only that goes on the wire: the engine merges a partial update, so an
+   *  untouched section is better left out than restated. */
+  onSave: (edit: ProfileEdit) => void
+  /** Leave the editor with nothing to save. */
+  onDone: () => void
+  /** CANCEL. The passport asks first when there are unsaved edits. */
+  onCancel: () => void
+  onDismissError: () => void
+  /** Unsaved edits, so the passport can guard its close paths. */
+  onDirtyChange: (dirty: boolean) => void
 }
 
-const draftOf = (profile: Profile): Draft => ({
+/** The option that stands for a choice the list does not have: picking it turns the field into a typed one. */
+const OTHER = 'Other'
+
+interface InfoDraft {
+  description: string
+  info: ProfileInfo
+}
+
+const infoDraftOf = (profile: Profile): InfoDraft => ({
   description: profile.description ?? '',
-  info: { ...(profile.info ?? {}) },
-  links: (profile.links ?? []).map((l) => ({ ...l }))
+  info: { ...(profile.info ?? {}) }
 })
 
-/** Links as they would be saved: empties dropped, values trimmed, keys in a fixed order — so the
- *  comparison below can't see a difference that is really just the shape the profile came in. */
-const trimmedLinks = (links: LinkDraft[]): LinkDraft[] =>
-  links.filter((l) => l.url.trim() !== '').map((l) => ({ title: (l.title ?? '').trim(), url: l.url.trim() }))
-
-/** Only what actually changed goes on the wire: the engine merges a partial update, so an
- *  untouched section is better left out than restated.
- *
- *  Both sides go through the same normalization: comparing a trimmed draft against the profile's
- *  raw value made stored whitespace (or a link whose keys arrived in another order) look like an
- *  edit nobody made. */
-function editOf(base: Draft, draft: Draft): ProfileEdit {
+/** Both sides go through the same normalization: comparing a trimmed draft against the profile's
+ *  raw value made stored whitespace look like an edit nobody made. */
+function infoEditOf(base: InfoDraft, draft: InfoDraft): ProfileEdit {
   const edit: ProfileEdit = {}
   if (draft.description.trim() !== base.description.trim()) edit.description = draft.description.trim()
-  const links = trimmedLinks(draft.links)
-  if (JSON.stringify(links) !== JSON.stringify(trimmedLinks(base.links))) edit.links = links
   const info: ProfileInfo = {}
   for (const { key } of PROFILE_FIELDS) {
     const value = draft.info[key]?.trim() ?? ''
@@ -57,168 +64,310 @@ function editOf(base: Draft, draft: Draft): ProfileEdit {
   return edit
 }
 
-export function ProfileEditForm({
+/** Links as they are saved: values trimmed, keys in a fixed order — so the comparison can't see a
+ *  difference that is really just the shape the profile came in. */
+const linksOf = (profile: Profile): ProfileLink[] =>
+  (profile.links ?? []).map((l) => ({ title: (l.title ?? '').trim(), url: l.url.trim() }))
+
+function SaveError({ error, onDismiss }: { error: string | null; onDismiss: () => void }): React.JSX.Element | null {
+  if (error == null) return null
+  return (
+    <div className={styles.error} role="alert">
+      <span>{error}</span>
+      <ControlButton size="sm" aria-label="Dismiss error" onClick={onDismiss}>
+        <Close size={14} />
+      </ControlButton>
+    </div>
+  )
+}
+
+function EditActions({
+  saving,
+  canSave,
+  links = false,
+  onCancel,
+  onSave
+}: {
+  saving: boolean
+  canSave: boolean
+  links?: boolean
+  onCancel: () => void
+  onSave: () => void
+}): React.JSX.Element {
+  return (
+    <div className={links ? `${styles.actions} ${styles.actionsLinks}` : styles.actions}>
+      <Button size="md" variant="text" className={styles.action} disabled={saving} onClick={onCancel}>
+        CANCEL
+      </Button>
+      <Button size="md" variant="primary" className={styles.action} loading={saving} disabled={!canSave} onClick={onSave}>
+        SAVE
+      </Button>
+    </div>
+  )
+}
+
+function InfoCell({
+  field,
+  value,
+  disabled,
+  onChange,
+  onDateValidity
+}: {
+  field: ProfileField
+  value: string
+  disabled: boolean
+  onChange: (value: string) => void
+  onDateValidity: (valid: boolean) => void
+}): React.JSX.Element {
+  const { key, label, kind } = field
+  const options = FIELD_OPTIONS[key] ?? []
+  // A choice the list does not have is typed: one the profile already holds (an older client's, or
+  // one edited elsewhere), so opening the editor can't drop it, or what follows picking Other.
+  const [typed, setTyped] = useState<false | 'stored' | 'picked'>(
+    kind === 'select' && value !== '' && !options.includes(value) ? 'stored' : false
+  )
+  const FieldIcon = FIELD_ICONS[key]
+  // The label above is the control's own: a click on it reaches the control, whichever of the three it is.
+  const id = useId()
+  // The clear mark leaves with the choice it clears, so the keyboard goes to the list that takes its place.
+  const [cleared, setCleared] = useState(0)
+  useEffect(() => {
+    if (cleared > 0) document.getElementById(id)?.focus()
+  }, [cleared, id])
+
+  return (
+    <div className={styles.cell}>
+      <div className={styles.cellHead}>
+        <FieldLabel variant="caps" htmlFor={id} icon={<FieldIcon size={20} />}>
+          {label}
+        </FieldLabel>
+        {/* How a choice is taken back: the list has no blank entry. */}
+        {kind === 'select' && (typed !== false || value !== '') && (
+          <ControlButton
+            size="xs"
+            variant="solid"
+            className={styles.clear}
+            aria-label={`Clear ${label}`}
+            disabled={disabled}
+            onClick={() => {
+              setTyped(false)
+              onChange('')
+              setCleared((n) => n + 1)
+            }}
+          >
+            <Close size={16} strokeWidth={3} />
+          </ControlButton>
+        )}
+      </div>
+      {kind === 'date' ? (
+        <DateField
+          entry="text"
+          variant="light"
+          fieldSize="control"
+          id={id}
+          label={label}
+          value={value}
+          onChange={onChange}
+          onValidityChange={onDateValidity}
+          error="Enter a date as DD/MM/YYYY"
+          disabled={disabled}
+        />
+      ) : kind === 'select' && typed === false ? (
+        <Dropdown
+          className={styles.control}
+          controlId={id}
+          label={label}
+          labelHidden
+          placeholder="Select"
+          value={value === '' ? null : value}
+          options={options.map((o) => ({ value: o, label: o }))}
+          onChange={(picked) => {
+            if (picked !== OTHER) return onChange(picked)
+            setTyped('picked')
+            onChange('')
+          }}
+          disabled={disabled}
+        />
+      ) : (
+        <TextInput
+          className={styles.control}
+          id={id}
+          variant="light"
+          size="control"
+          autoFocus={typed === 'picked'}
+          value={value}
+          onChange={onChange}
+          maxLength={INFO_TEXT_MAX}
+          placeholder="Write here"
+          disabled={disabled}
+        />
+      )}
+    </div>
+  )
+}
+
+/** An editor takes the place of the pencil that opened it, so it takes the keyboard as it appears. */
+function useFocusOnOpen(): React.RefObject<HTMLElement | null> {
+  const root = useRef<HTMLElement>(null)
+  useEffect(() => {
+    root.current?.focus({ preventScroll: true })
+  }, [])
+  return root
+}
+
+/** Dismissing the error removes the button that was pressed: the keyboard stays in the editor. */
+const dismissInto = (root: React.RefObject<HTMLElement | null>, dismiss: () => void) => (): void => {
+  dismiss()
+  root.current?.focus({ preventScroll: true })
+}
+
+/** A link in the editor: `id` tells two links with the same title and address apart while they are drawn. */
+type LinkDraft = ProfileLink & { id: number }
+
+/** About Me and the info fields, in place of their read-only text. */
+export function ProfileInfoEditor({
   profile,
   saving,
   error,
   onSave,
+  onDone,
+  onCancel,
   onDismissError,
-  onStatusChange,
-  saveRef
-}: {
-  profile: Profile
-  saving: boolean
-  error: string | null
-  onSave: (edit: ProfileEdit) => void
-  onDismissError: () => void
-  /** Report editability upward: SAVE lives in the passport header (always in view — the form is
-   *  taller than the panel), and the passport guards its close paths on `dirty`. */
-  onStatusChange?: (status: { dirty: boolean; canSave: boolean }) => void
-  /** Filled with the save trigger, so the header's button can fire this form's save. */
-  saveRef?: React.MutableRefObject<(() => void) | null>
-}): React.JSX.Element {
-  const [base] = useState(() => draftOf(profile))
+  onDirtyChange
+}: ProfileEditorProps): React.JSX.Element {
+  const root = useFocusOnOpen()
+  const [base] = useState(() => infoDraftOf(profile))
   const [draft, setDraft] = useState(base)
-  const edit = useMemo(() => editOf(base, draft), [base, draft])
+  const [dateValid, setDateValid] = useState(true)
+  const edit = useMemo(() => infoEditOf(base, draft), [base, draft])
   const dirty = Object.keys(edit).length > 0
-
-  const badLinks = draft.links.some((l) => l.url.trim() !== '' && !isValidLinkUrl(l.url.trim()))
-  const canSave = dirty && !badLinks && !saving
-
   // Primitive deps only: `edit` is a fresh object every keystroke, so depending on it here would
-  // re-notify the parent on every render.
+  // re-notify the passport on every render.
   useEffect(() => {
-    onStatusChange?.({ dirty, canSave })
-  }, [dirty, canSave, onStatusChange])
-  const latestSave = useRef<() => void>(() => {})
-  latestSave.current = () => onSave(edit)
-  useEffect(() => {
-    if (saveRef == null) return
-    saveRef.current = () => latestSave.current()
-    return () => {
-      saveRef.current = null
-    }
-  }, [saveRef])
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
 
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]): void => setDraft((d) => ({ ...d, [key]: value }))
   const setInfo = (key: keyof ProfileInfo, value: string): void =>
     setDraft((d) => ({ ...d, info: { ...d.info, [key]: value } }))
-  const setLink = (index: number, patch: Partial<LinkDraft>): void =>
-    setDraft((d) => ({ ...d, links: d.links.map((l, i) => (i === index ? { ...l, ...patch } : l)) }))
 
   return (
-    <section className={`${passportStyles.card} ${styles.form}`} aria-label="Edit profile">
-      {error != null && (
-        <div className={styles.error} role="alert">
-          <span>{error}</span>
-          <button type="button" className={styles.errorDismiss} aria-label="Dismiss error" onClick={onDismissError}>
-            ×
-          </button>
-        </div>
-      )}
+    <section ref={root} tabIndex={-1} className={styles.editor} aria-label="Edit profile">
+      <SaveError error={error} onDismiss={dismissInto(root, onDismissError)} />
+      <p className={styles.help}>Use this space to describe yourself in a few words.</p>
+      <div className={styles.about}>
+        <TextArea
+          className={styles.aboutField}
+          aria-label="About me"
+          variant="light"
+          size="control"
+          resize="none"
+          value={draft.description}
+          onChange={(description) => setDraft((d) => ({ ...d, description }))}
+          maxLength={DESCRIPTION_MAX}
+          disabled={saving}
+          placeholder="Write about you"
+        />
+        <CharCounter className={styles.aboutCount} current={draft.description.length} max={DESCRIPTION_MAX} />
+      </div>
 
-      <h2 className={`${passportStyles.cardTitle} ${styles.title}`}>About Me</h2>
-      <TextArea
-        aria-label="About me"
-        value={draft.description}
-        onChange={(value) => set('description', value)}
-        maxLength={DESCRIPTION_MAX}
-        counter
-        rows={4}
-        disabled={saving}
-        placeholder="Tell people about yourself"
-      />
-
-      <h2 className={`${passportStyles.cardTitle} ${styles.title}`}>Info</h2>
-      <div className={`${passportStyles.fields} ${styles.fields}`}>
-        {PROFILE_FIELDS.map(({ key, label, kind }) => (
-          <div key={key} className={`${styles.field} ${kind === 'date' ? styles.fieldWide : ''}`.trim()}>
-            <FieldLabel>{label}</FieldLabel>
-            {kind === 'select' ? (
-              <Select
-                aria-label={label}
-                value={draft.info[key] ?? ''}
-                // The blank option is how a field gets cleared; a value the profile already holds
-                // but the list doesn't (an older client's, or one edited elsewhere) is added so
-                // opening the editor can't silently drop it.
-                options={[
-                  { value: '', label: '—' },
-                  ...optionsFor(key, draft.info[key]).map((o) => ({ value: o, label: o }))
-                ]}
-                onChange={(value) => setInfo(key, value)}
-                disabled={saving}
-              />
-            ) : kind === 'date' ? (
-              <DateField
-                label={label}
-                value={draft.info[key] ?? ''}
-                onChange={(value) => setInfo(key, value)}
-                disabled={saving}
-              />
-            ) : (
-              <TextInput
-                aria-label={label}
-                value={draft.info[key] ?? ''}
-                onChange={(value) => setInfo(key, value)}
-                disabled={saving}
-              />
-            )}
-          </div>
+      <div className={styles.grid}>
+        {PROFILE_FIELDS.map((field) => (
+          <InfoCell
+            key={field.key}
+            field={field}
+            value={draft.info[field.key] ?? ''}
+            disabled={saving}
+            onChange={(value) => setInfo(field.key, value)}
+            onDateValidity={setDateValid}
+          />
         ))}
       </div>
 
-      <h2 className={`${passportStyles.cardTitle} ${styles.title}`}>Links</h2>
-      <p className={styles.hint}>Add up to {MAX_LINKS} links to your website or social networks.</p>
-      <div className={styles.links}>
-        {draft.links.map((link, i) => {
-          const invalid = link.url.trim() !== '' && !isValidLinkUrl(link.url.trim())
-          return (
-            <div key={i} className={styles.linkRow}>
-              <TextInput
-                aria-label={`Link ${i + 1} title`}
-                value={link.title}
-                onChange={(title) => setLink(i, { title })}
-                maxLength={LINK_TITLE_MAX}
-                placeholder="Title"
-                disabled={saving}
-              />
-              <TextInput
-                aria-label={`Link ${i + 1} URL`}
-                value={link.url}
-                onChange={(url) => setLink(i, { url })}
-                invalid={invalid}
-                placeholder="https://…"
-                disabled={saving}
-              />
-              <button
-                type="button"
-                className={styles.removeLink}
-                aria-label={`Remove link ${i + 1}`}
-                disabled={saving}
-                onClick={() => set('links', draft.links.filter((_, at) => at !== i))}
-              >
-                <Trash size={15} />
-              </button>
-            </div>
-          )
-        })}
-      </div>
-      {draft.links.length < MAX_LINKS && (
-        <Button appearance="hud"
-          variant="secondary"
-          size="sm"
-          disabled={saving}
-          onClick={() => set('links', [...draft.links, { title: '', url: '' }])}
-        >
-          + ADD LINK
-        </Button>
-      )}
+      {/* SAVE with nothing changed leaves the editor without deploying a profile version. */}
+      <EditActions saving={saving} canSave={dateValid} onCancel={onCancel} onSave={() => (dirty ? onSave(edit) : onDone())} />
     </section>
   )
 }
 
-/** The list for a field, plus whatever the profile already holds if that isn't in it. */
-function optionsFor(key: keyof ProfileInfo, current: string | undefined): string[] {
-  const options = FIELD_OPTIONS[key] ?? []
-  return current != null && current !== '' && !options.includes(current) ? [current, ...options] : options
+/** The links, each with a way to remove it, and a way to add one. A link is not edited in place. */
+export function ProfileLinksEditor({
+  profile,
+  saving,
+  error,
+  onSave,
+  onDone,
+  onCancel,
+  onDismissError,
+  onDirtyChange
+}: ProfileEditorProps): React.JSX.Element {
+  const root = useFocusOnOpen()
+  const [base] = useState(() => linksOf(profile))
+  const nextId = useRef(0)
+  const [drafts, setDrafts] = useState<LinkDraft[]>(() => base.map((link) => ({ ...link, id: nextId.current++ })))
+  const links = drafts.map(({ title, url }) => ({ title, url }))
+  const dirty = JSON.stringify(links) !== JSON.stringify(base)
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+
+  // A remove mark leaves with its link, and ADD leaves with the last link allowed: the keyboard goes to the
+  // link now in that place, else the last one, else ADD.
+  const list = useRef<HTMLDivElement>(null)
+  const focusAt = useRef<number | null>(null)
+  useEffect(() => {
+    const at = focusAt.current
+    focusAt.current = null
+    if (at == null || list.current == null) return
+    const removes = list.current.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove link"]')
+    const next = removes[Math.min(at, removes.length - 1)] ?? list.current.querySelector<HTMLButtonElement>('button[aria-label="Add link"]')
+    next?.focus()
+  }, [drafts])
+  const remove = (at: number): void => {
+    focusAt.current = at
+    setDrafts((current) => current.filter((_, i) => i !== at))
+  }
+
+  const add = async (): Promise<void> => {
+    const link = await askForLink()
+    if (link == null) return
+    setDrafts((current) => {
+      if (current.length >= MAX_LINKS) return current
+      if (current.length + 1 === MAX_LINKS) focusAt.current = current.length
+      return [...current, { ...link, id: nextId.current++ }]
+    })
+  }
+
+  return (
+    <section ref={root} tabIndex={-1} className={styles.editor} aria-label="Edit links">
+      <SaveError error={error} onDismiss={dismissInto(root, onDismissError)} />
+      <p className={styles.help}>
+        Add a maximum of {MAX_LINKS} links to promote your personal website or social networks.
+      </p>
+      <div ref={list} className={passportStyles.links}>
+        {drafts.map((link, i) => (
+          <span key={link.id} className={`${passportStyles.link} ${styles.chip}`}>
+            <GeneralLink size={22} className={passportStyles.linkIcon} aria-hidden="true" />
+            {link.title}
+            <ControlButton
+              size="xs"
+              variant="solid"
+              className={styles.clear}
+              // Named by its title, the one thing the chip shows; a link saved with none is told by its place.
+              aria-label={`Remove link ${link.title || i + 1}`}
+              disabled={saving}
+              onClick={() => remove(i)}
+            >
+              <Close size={16} strokeWidth={3} />
+            </ControlButton>
+          </span>
+        ))}
+        {drafts.length < MAX_LINKS && (
+          <Button size="md" variant="text" className={styles.add} aria-label="Add link" disabled={saving} onClick={() => void add()}>
+            + ADD
+          </Button>
+        )}
+      </div>
+      <EditActions links saving={saving} canSave onCancel={onCancel} onSave={() => (dirty ? onSave({ links }) : onDone())} />
+    </section>
+  )
 }

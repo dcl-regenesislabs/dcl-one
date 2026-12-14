@@ -188,11 +188,13 @@
   display: flex;
   flex-direction: column;
   gap: 30px;
-  padding: 40px 40px 25px;
+  /* The last row ends above the bottom fade, not under it. */
+  --detail-fade: 60px;
+  padding: 40px 40px var(--detail-fade);
   overflow-y: auto;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to bottom, var(--black) calc(100% - 60px), transparent 100%);
-  mask-image: linear-gradient(to bottom, var(--black) calc(100% - 60px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--black) calc(100% - var(--detail-fade)), transparent 100%);
+  mask-image: linear-gradient(to bottom, var(--black) calc(100% - var(--detail-fade)), transparent 100%);
 }
 .detailThumb {
   top: calc(386px + var(--dcl-space-4));

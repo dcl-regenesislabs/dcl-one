@@ -38,7 +38,12 @@ export type TransferReview = SignedCall &
       amount: string;
       recipient: `0x${string}`;
       chainId: number;
-      /** The one place the recipient deployed, when there is exactly one and something locates it. */
+      /**
+       * The one place the catalogue serves with the recipient as its `creator_address`, when there is exactly one and
+       * something locates it (fetchCreatorPlace). That is a listing, not proof of authorship: a derived place serves the
+       * creator its scene names, else the deployment's signer; a mirrored place serves its upstream owner when it has
+       * one, else its upstream `creator_address`.
+       */
       place: TipPlace | null;
     }
   | {
@@ -114,10 +119,14 @@ const LOOKUP_TIMEOUT_MS = 10_000;
 
 /**
  * The place whose served `creator_address` is `creator`, from the node's Places API: only when there is exactly one, and
- * something locates it. The API's `creator_address` filter alone also matches the creator a scene's `scene.json` names,
- * which any deployer can set to any wallet; `only_served_creator` has the node answer only the rows whose served
- * `creator_address` (where a tip goes) is this wallet. The same check runs here on what comes back, for a node that
- * does not read the flag. Never throws: a place is decoration on a tip, and a lookup that fails shows the tip without one.
+ * something locates it. The API's `creator_address` filter alone also matches the creator a mirrored place's document
+ * names beside its owner; `only_served_creator` has the node answer only the rows whose served `creator_address` is this
+ * wallet. The same check runs here on what comes back, for a node that does not read the flag. A place derived from a
+ * scene deployment serves the creator its scene names, else the deployment's signer; a mirrored place serves its
+ * upstream owner when it has one, else its upstream `creator_address`. Any deployer can name any wallet,
+ * so a place shown because its scene names this wallet does not prove the wallet deployed it, and a second place
+ * serving the wallet leaves none shown.
+ * Never throws: a place is decoration on a tip, and a lookup that fails shows the tip without one.
  */
 export async function fetchCreatorPlace(creator: string, fetchImpl: typeof fetch = fetch): Promise<TipPlace | null> {
   const wallet = creator.toLowerCase();

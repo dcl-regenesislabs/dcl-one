@@ -728,6 +728,13 @@
         "experimental": {
           "label": "Experimental features"
         },
+        "dcl_one_env": {
+          "toggle": "Use dcl.dev",
+          "help": "Run Creator Hub against dcl.dev instead of production: sign-in, your NAMEs, publishing to LAND and Worlds, and Jump in all use dcl.dev. Takes effect after a restart. An --env launch option overrides it.",
+          "restart_pending": "Restart Creator Hub to apply this change.",
+          "restart": "Restart now",
+          "argument_in_use": "An --env launch option sets the environment for this session, so this switch applies once Creator Hub starts without it."
+        },
         "dev_asset_catalog": {
           "toggle": "Use development asset CDN",
           "help": "Load smart items from the development CDN instead of production, so assets uploaded from a pull request can be tested before release. Restart the editor and re-add items after changing this. Development builds only."

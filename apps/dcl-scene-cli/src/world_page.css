@@ -1,4 +1,4 @@
-/* The world pages: one centred sheet. Tokens and elements come from ui3 and start/tokens.css. */
+/* The world pages: one centred sheet. Tokens and elements come from start/ui.css and start/tokens.css. */
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--page); }
 body {

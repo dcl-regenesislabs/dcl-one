@@ -1,6 +1,9 @@
-/** decentraland.org's sign-in link for an invite (sites hooks/useReferralUrl.ts): the referrer rides on the sign-in and on its redirect to the download. */
-export function referralUrl(referrer: string): string {
-  if (!referrer) return `/auth/login?${new URLSearchParams({ redirectTo: "/download" })}`;
-  const download = `/download?${new URLSearchParams({ referrer })}`;
-  return `/auth/login?${new URLSearchParams({ referrer, redirectTo: download })}`;
+/**
+ * Invite join link: sign-in carrying the referrer to `/download`, or directly to `/download` when
+ * `dapps-invite-direct-download` is enabled on desktop.
+ */
+export function referralUrl(referrer: string, { directDownload = false }: { directDownload?: boolean } = {}): string {
+  const download = referrer ? `/download?${new URLSearchParams({ referrer })}` : "/download";
+  if (directDownload) return download;
+  return `/auth/login?${new URLSearchParams({ ...(referrer && { referrer }), redirectTo: download })}`;
 }

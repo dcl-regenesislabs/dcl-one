@@ -919,7 +919,10 @@ mod current_tests {
             .collect()
     }
 
-    #[tokio::test]
+    // The paused clock keeps each `replace` inside its validity window however
+    // long one pass over the cohort takes on a slow runner: what is under test is
+    // how many wallets the view holds, not how fast a debug build walks them.
+    #[tokio::test(start_paused = true)]
     async fn configured_transport_and_control_capacity_plus_one_churn_cohort_fit() {
         let current = CurrentAssignments::default();
         let simultaneous = crate::pulse::cluster::control::SUPPORTED_TRANSPORT_PEERS

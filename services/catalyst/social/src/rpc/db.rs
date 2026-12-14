@@ -1063,7 +1063,7 @@ impl Db {
         recipient: &str,
     ) -> Result<bool, DbError> {
         let query = format!(
-            "SELECT EXISTS(SELECT 1 FROM social.friendships f WHERE f.is_active AND $1 IN (f.address_requester, f.address_requested) AND $2 = CASE WHEN f.address_requester = $1 THEN f.address_requested ELSE f.address_requester END AND ({BLOCKING_CONDITION}))"
+            "SELECT EXISTS(SELECT 1 FROM social.friendships f WHERE f.is_active AND {PAIR_COND} AND ({BLOCKING_CONDITION}))"
         );
         Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query))
             .bind(actor.to_lowercase())

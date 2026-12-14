@@ -45,7 +45,7 @@ pub(in crate::market) async fn accounts(
         let committee = require_polygon_cursor(
             &mut snap,
             INDEXER_COMMITTEE,
-            committee_index::START_BLOCK,
+            committee_index::POLYGON.start_block,
             state.settings.market.indexes.committee_enabled,
             Source::CommitteeIndex,
         )

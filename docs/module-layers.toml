@@ -7,6 +7,9 @@
 # reached through their module aliases but depend on nothing in the
 # application. The creator SDK app sits outside the layers: the node never
 # links it.
+#
+# The layers bind SQL too: docs/table-edges.toml [upward] holds the reason for each
+# module that reaches, by shared SQL, the tables of a module not below it.
 
 [layers]
 # leaf crates (services/catalyst/<module>/): db, then jobs, then fed

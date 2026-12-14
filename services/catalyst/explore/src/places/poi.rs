@@ -288,6 +288,27 @@ mod tests {
         assert_eq!(sync(&pool).await.unwrap().removed, 1);
         assert!(categories(&pool, "outside").await.is_empty());
 
+        // The plan as on a node that derives every scene, where the targeted
+        // removal matters: nearly every row is the node's own, and the
+        // statistics say so (`place_source_fetched_idx` keeps them). Where
+        // derived rows are few, the planner may read them through that index
+        // instead, which is as bounded. Inserted 100 a statement: the removal
+        // capture takes an advisory lock per row.
+        for batch in 0..4 {
+            sqlx::query(
+                "INSERT INTO explore.place (id, base_position, raw, origin)
+                 SELECT 'bulk-' || g, g || ',0', jsonb_build_object('source', 'content', 'positions', jsonb_build_array(g || ',0')), 'local'
+                 FROM generate_series($1 * 100 + 1, $1 * 100 + 100) g",
+            )
+            .bind(batch)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query("ANALYZE explore.place")
+            .execute(&pool)
+            .await
+            .unwrap();
         let mut tx = pool.begin().await.unwrap();
         sqlx::query("SET LOCAL enable_seqscan=off")
             .execute(&mut *tx)

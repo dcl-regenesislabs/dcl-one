@@ -17,6 +17,11 @@ describe('cancelKeyCodes', () => {
     expect(isCancelKey(key({ key: 'Escape', code: 'Escape' }))).toBe(true)
   })
 
+  it('never treats a key of an IME composition as cancel', () => {
+    expect(isCancelKey({ key: 'Escape', code: 'Escape', isComposing: true })).toBe(false)
+    expect(isCancelKey({ key: 'Escape', code: 'Escape', keyCode: 229 })).toBe(false)
+  })
+
   it('follows a rebound Cancel: the new key cancels, Escape no longer does', () => {
     setBindingsSnapshot([[{ System: 'Cancel' }, ['KeyR']]])
     expect(cancelKeyCodes()).toEqual(['KeyR'])

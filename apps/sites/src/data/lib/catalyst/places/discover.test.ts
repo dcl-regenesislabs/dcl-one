@@ -282,8 +282,8 @@ describe("when reading Live Now's head count from the dapps-places-live-min-user
 });
 
 describe("when crediting a place", () => {
-  describe("and it has a deployer and an owner", () => {
-    it("should prefer the deployer, lowercased", () => {
+  describe("and it has a creator and an owner", () => {
+    it("should prefer the creator, lowercased", () => {
       expect(
         placeCreatorAddress({
           creator_address: "0x00000000000000000000000000000000000000BB",

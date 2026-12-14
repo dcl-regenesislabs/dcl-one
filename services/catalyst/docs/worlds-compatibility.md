@@ -382,7 +382,10 @@ A difference not listed here is a gap, not a decision.
   `FLEET_API_PROCESSES`, the bytes never below one maximum-size upload, so
   the default byte budget is not divided.
 - **Per-world limits** come from `MAX_PARCELS`, `MAX_FILE_COUNT` and the
-  `worlds.world_limit_overrides` table; there is no `WHITELIST_URL`. Only a
+  `worlds.world_limit_overrides` table; there is no `WHITELIST_URL`.
+  `MAX_PARCELS` defaults to 90,000 parcels per scene. Explicit settings and
+  per-world parcel overrides can set a smaller allowance; coordinate bounds,
+  upload limits and storage allowances still apply. Only a
   row with a size takes the world out of its owner's storage allowance; a
   row that sets parcels alone leaves the allowance in force. As upstream, an
   ENS world's size cap is `ENS_MAX_SIZE` whatever its override row says.

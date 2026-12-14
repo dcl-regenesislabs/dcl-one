@@ -45,12 +45,14 @@ describe('Discover panel', () => {
     expect(screen.getByRole('button', { name: 'Places' })).toHaveTextContent(/^Places$/)
   })
 
-  it.each([
-    [true, true],
-    [false, false]
-  ])('Communities carries the live mark when a member community streams (%s), and keeps its name', (communityStreamLive, shown) => {
-    panel({ communityStreamLive })
-    const mark = within(screen.getByRole('button', { name: 'Communities' })).queryByRole('img', { name: 'A community stream is live' })
-    expect(mark != null).toBe(shown)
+  it('Communities carries the count of member communities streaming voice, keeps its name, and no count at none', () => {
+    panel({ liveCommunities: 2 })
+    expect(screen.getByRole('button', { name: 'Communities' })).toHaveTextContent('Communities2')
+    expect(screen.getByRole('button', { name: 'Places' })).toHaveTextContent(/^Places$/)
+  })
+
+  it('Communities has no count while none streams', () => {
+    panel({ liveCommunities: 0 })
+    expect(screen.getByRole('button', { name: 'Communities' })).toHaveTextContent(/^Communities$/)
   })
 })

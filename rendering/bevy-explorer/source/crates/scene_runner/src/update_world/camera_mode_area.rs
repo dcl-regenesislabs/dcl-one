@@ -280,9 +280,13 @@ pub fn update_camera_mode_area(
                             .and_then(|look_at| {
                                 ctx.bevy_entity(SceneEntityId::from_proto_u32(look_at))
                             }),
-                        transition: maybe_virtual
-                            .as_ref()
-                            .and_then(|v| v.0.default_transition.clone()),
+                        // a virtual camera with no transition cuts to its view
+                        transition: Some(
+                            maybe_virtual
+                                .as_ref()
+                                .and_then(|v| v.0.default_transition.clone())
+                                .unwrap_or_default(),
+                        ),
                         fov: maybe_virtual
                             .as_ref()
                             .and_then(|v| v.0.fov)

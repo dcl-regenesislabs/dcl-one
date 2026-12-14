@@ -35,8 +35,11 @@ understand the change in one sitting.
 - Comments explain current invariants and constraints. Keep implementation provenance and
   decision history out of them; apply the [public-prose rule](#public-prose).
 - Existing comments survive a refactor unless they became wrong.
-- Limit each `Drop` implementation to one blocking operation. Release a lock before taking
-  another or doing file I/O. Put multi-step cleanup in an explicit completion path.
+- A `Drop` only releases what the value owns and signals the work's owner (a flag, a
+  non-blocking channel send, an abort, a lock). Beyond those: no calls into other libraries, no
+  IO, no spawning, at most one lock, and no field whose own drop does any of that: it runs
+  wherever the last owner lets go. Cleanup that needs more happens in the task or system that
+  owns it, or in an explicit completion path.
 - Reuse what exists: protocol and SDK types, the existing scheduling, picking and loading
   paths, helpers such as `scene_runner::parcel_to_vec3` and `vec3_to_parcel`. Hand-rolled
   parallels are the main source of drift.
@@ -48,6 +51,10 @@ understand the change in one sitting.
 
 ## Tests
 
+- When several entry points accept the same setting, share its parser and source the CLI's
+  possible values from the same definitions. For changes to enumerated options, test accepted
+  spellings, rejected values and defaults. Check that CLI help and completion metadata list the
+  same values the parser accepts.
 - Test behaviour at a boundary, not the shape of the implementation. A test that has to change
   when the code is refactored without a behaviour change is a cost, not an asset.
 - For route and service contracts, exercise the actual producers and consumers, such as the
@@ -59,6 +66,8 @@ understand the change in one sitting.
   selectors include the test, including any explicit opt-in, and that the job has the tools
   and files the test needs. Check path filters against changes to the test's inputs, including
   routing sources outside the engine workspace.
+- `dcl_deno`'s `self_signed_wss_is_refused` runs the `openssl` command to make its
+  certificate, so the machine running `cargo test` needs it on `PATH`.
 - Parse structured output; never string-compare it. Serialisation order is not stable across
   feature unification.
 - For anything animated or staged, test what lands mid-way, not only the happy path. Enumerate

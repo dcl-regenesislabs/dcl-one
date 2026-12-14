@@ -117,6 +117,7 @@ async function bundleSandbox(startup = false) {
         reply({ type: 'SCRUB_RESULT', capabilities: { names, fetchOwners, navigatorNames: [...navigatorNames], modernGlobals, scopeChecks } })
       }
       export const is_super = () => false
+      export const op_guest_module = () => undefined
       export const builtin_module = () => ''
       export const wasm_init_scene = () => ({
         get_scene_title: () => 'startup test',
@@ -229,6 +230,8 @@ test('scene Fetch isolates workers and preserves the browser request', { timeout
       res.setHeader('Content-Type', 'application/wasm')
       return res.end(Buffer.from([0,97,115,109,1,0,0,0]))
     }
+    // the rewrite's tables and library, which a host fetches as text before its first worker
+    if (path.startsWith('/engine/pkg-rewrite/')) return res.end('')
     res.setHeader('Content-Type', 'text/javascript')
     if (path === '/engine/pkg/sandbox_worker.bundle.js') {
       return res.end(url.searchParams.has('startup') ? startupSandbox : sandbox)

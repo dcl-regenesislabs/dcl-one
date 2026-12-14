@@ -1,6 +1,5 @@
 /* Laid out on the 1920×1080 canvas and scaled with the HUD; it hangs above the point the widget
-   sets (9px under the button's bottom, 14px right of it), 1px left and 2px up of that point: the
-   design's panel starts 13px from the button and ends 7px under it. */
+   sets: the button's bottom, 12px right of it. */
 .panel {
   position: fixed;
   z-index: calc(var(--z-hud) + 1);
@@ -12,11 +11,9 @@
   box-sizing: border-box;
   border-radius: var(--r-md);
   background: var(--panel);
-  box-shadow: var(--shadow-rail-panel);
   color: var(--text);
   transform: translateY(-100%) scale(var(--ui-scale));
   transform-origin: left bottom;
-  translate: calc(-1px * var(--ui-scale)) calc(-2px * var(--ui-scale));
   animation: fade-in 300ms linear both;
 }
 @keyframes fade-in {
@@ -33,10 +30,8 @@
   inset: -16px -16px -16px -14px;
   z-index: -1;
 }
-/* the title keeps the slot of the divider the design leaves undrawn: one more 16px gap under it */
 .title {
   height: 22px;
-  margin-bottom: 16px;
   padding: 0 16px;
   font-size: var(--type-18);
   font-weight: var(--fw-semibold);
@@ -49,8 +44,14 @@
   height: 30px;
   padding: 0 16px;
 }
-/* the switch follows the label at the row's gap */
+/* the 1px line under the title, white at 3 % */
+.divider {
+  height: 1px;
+  background: var(--white-3);
+}
+/* the label takes the row's free width, so the switch ends at the right padding */
 .label {
+  flex: 1;
   font-size: var(--type-14);
   font-weight: var(--fw-semibold);
 }

@@ -728,6 +728,13 @@
         "experimental": {
           "label": "实验性功能"
         },
+        "dcl_one_env": {
+          "toggle": "使用 dcl.dev",
+          "help": "让 Creator Hub 连接 dcl.dev 而不是正式环境：登录、你的 NAME、发布到 LAND 和 Worlds 以及 Jump in 都使用 dcl.dev。重启后生效。启动时的 --env 选项优先。",
+          "restart_pending": "重启 Creator Hub 以应用此更改。",
+          "restart": "立即重启",
+          "argument_in_use": "本次会话的环境由启动时的 --env 选项决定，因此此开关会在 Creator Hub 不带该选项启动后生效。"
+        },
         "dev_asset_catalog": {
           "toggle": "使用开发环境资源 CDN",
           "help": "从开发环境 CDN（而非生产环境）加载智能物件，以便在合并前测试从 pull request 上传的资源。更改此项后请重启编辑器并重新添加物件。仅限开发版本。"

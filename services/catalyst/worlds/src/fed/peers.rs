@@ -151,6 +151,15 @@ impl PeerNotAdmitted {
     }
 }
 
+/// A peer URL as a refusal names it: scheme and host, never the userinfo,
+/// path or query, which may hold a token.
+fn shown(url: &str) -> String {
+    Url::parse(url)
+        .ok()
+        .and_then(|u| Some(format!("{}://{}", u.scheme(), u.host_str()?)))
+        .unwrap_or_default()
+}
+
 impl std::fmt::Display for PeerNotAdmitted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -185,11 +194,12 @@ impl std::fmt::Display for PeerNotAdmitted {
             ),
             Self::PinnedRootOnCleartextUrl { peer_id, url } => write!(
                 f,
-                "peer {peer_id}: mtls_root_pem is set, but worlds_url is cleartext ({url}), so \
+                "peer {peer_id}: mtls_root_pem is set, but worlds_url is cleartext ({}), so \
                  the pinned root authenticates nothing \u{2014} there is no TLS handshake for it to \
                  apply to. This entry claims to be pinned and is not. Use an https worlds_url \
                  to make the pin real, or clear mtls_root_pem to say plainly that this loopback \
-                 peer is unauthenticated"
+                 peer is unauthenticated",
+                shown(url)
             ),
             Self::UnusablePinnedRoot { peer_id, source } => {
                 write!(
@@ -199,12 +209,12 @@ impl std::fmt::Display for PeerNotAdmitted {
             }
             Self::WorldsUrlUnparseable {
                 peer_id,
-                url,
+                url: _,
                 source,
             } => {
                 write!(
                     f,
-                    "peer {peer_id}: worlds_url {url:?} does not parse as a URL: {source}"
+                    "peer {peer_id}: worlds_url does not parse as a URL: {source}"
                 )
             }
             Self::WorldsUrlNotHttps {
@@ -213,27 +223,30 @@ impl std::fmt::Display for PeerNotAdmitted {
                 scheme,
             } => write!(
                 f,
-                "peer {peer_id}: worlds_url {url:?} has scheme {scheme:?}; worlds federation \
+                "peer {peer_id}: worlds_url {} has scheme {scheme:?}; worlds federation \
                  speaks https only (plain http is permitted for a literal loopback host, and \
-                 only with WORLDS_FED_ALLOW_INSECURE_LOOPBACK_PEERS=1)"
+                 only with WORLDS_FED_ALLOW_INSECURE_LOOPBACK_PEERS=1)",
+                shown(url)
             ),
-            Self::WorldsUrlHasNoHost { peer_id, url } => {
+            Self::WorldsUrlHasNoHost { peer_id, url: _ } => {
                 write!(
                     f,
-                    "peer {peer_id}: worlds_url {url:?} has no host to pin a certificate against"
+                    "peer {peer_id}: worlds_url has no host to pin a certificate against"
                 )
             }
             Self::WorldsUrlNotPublic { peer_id, url, host } => write!(
                 f,
-                "peer {peer_id}: worlds_url {url:?} names {host:?}, which the SSRF guard refuses \
+                "peer {peer_id}: worlds_url {} names {host:?}, which the SSRF guard refuses \
                  (a private, link-local, internal or single-label host); a federation peer is a \
                  public endpoint. A literal loopback host is the one exception, for a local test \
-                 rig only"
+                 rig only",
+                shown(url)
             ),
             Self::WorldsUrlIsThisNode { peer_id, url, own } => write!(
                 f,
-                "peer {peer_id}: worlds_url {url:?} is this node itself ({own}); a node cannot \
-                 federate with its own routes \u{2014} that is a mirror loop"
+                "peer {peer_id}: worlds_url {} is this node itself ({own}); a node cannot \
+                 federate with its own routes \u{2014} that is a mirror loop",
+                shown(url)
             ),
             Self::ClientBuildFailed { peer_id, source } => write!(
                 f,
@@ -742,6 +755,58 @@ impl WorldsFederationPeers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal names a peer URL by its scheme and host: the rest may hold a token.
+    #[test]
+    fn a_refusal_names_no_userinfo_path_or_query() {
+        let url = "http://user-example:pw-example@peer.example.org/path-token?key=query-token";
+        let (peer_id, url) = ("p".to_string(), url.to_string());
+        for refusal in [
+            PeerNotAdmitted::PinnedRootOnCleartextUrl {
+                peer_id: peer_id.clone(),
+                url: url.clone(),
+            },
+            PeerNotAdmitted::WorldsUrlUnparseable {
+                peer_id: peer_id.clone(),
+                url: url.clone(),
+                source: "relative URL without a base".into(),
+            },
+            PeerNotAdmitted::WorldsUrlNotHttps {
+                peer_id: peer_id.clone(),
+                url: url.clone(),
+                scheme: "http".into(),
+            },
+            PeerNotAdmitted::WorldsUrlHasNoHost {
+                peer_id: peer_id.clone(),
+                url: url.clone(),
+            },
+            PeerNotAdmitted::WorldsUrlNotPublic {
+                peer_id: peer_id.clone(),
+                url: url.clone(),
+                host: "peer.example.org".into(),
+            },
+            PeerNotAdmitted::WorldsUrlIsThisNode {
+                peer_id: peer_id.clone(),
+                url: url.clone(),
+                own: "https://peer.example.org".into(),
+            },
+        ] {
+            let text = refusal.to_string();
+            for secret in ["user-example", "pw-example", "path-token", "query-token"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
+        let text = PeerNotAdmitted::WorldsUrlNotHttps {
+            peer_id,
+            url,
+            scheme: "http".into(),
+        }
+        .to_string();
+        assert!(
+            text.contains("worlds_url http://peer.example.org has"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn loopback_host_check_is_literal_not_resolved() {

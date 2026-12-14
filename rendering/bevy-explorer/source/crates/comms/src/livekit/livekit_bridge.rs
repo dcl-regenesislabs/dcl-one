@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use common::structs::AudioDecoderError;
-use futures_lite::{future::yield_now, StreamExt};
+use futures_lite::StreamExt;
 use livekit::{
     prelude::RemoteTrackPublication,
     track::{RemoteAudioTrack, RemoteVideoTrack},
@@ -42,24 +42,41 @@ impl AudioTrackKiraBridge {
                     .build()
                     .unwrap();
 
-                let handle = runtime.spawn(async move {
-                    while let Some(frame) = rtc_stream.next().await {
-                        match sender.send(frame).await {
-                            Ok(()) => (),
-                            Err(mpsc::error::SendError(_)) => {
-                                error!("Failed to send audio frame.");
-                                break;
+                let rtc_track = audio_track.rtc_track();
+                // The worker exits when the track leaves `Live` or the decoder drops its receiver.
+                runtime.block_on(async move {
+                    let mut liveness = tokio::time::interval(Duration::from_millis(100));
+                    liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    'outer: loop {
+                        let maybe_frame = tokio::select! {
+                            maybe_frame = rtc_stream.next() => maybe_frame,
+                            _ = sender.closed() => break,
+                            _ = liveness.tick() => {
+                                if rtc_track.state() != RtcTrackState::Live {
+                                    break;
+                                }
+                                continue;
                             }
-                        }
+                        };
+                        let Some(frame) = maybe_frame else {
+                            break;
+                        };
+                        let permit = loop {
+                            tokio::select! {
+                                permit = sender.reserve() => match permit {
+                                    Ok(permit) => break permit,
+                                    Err(_) => break 'outer,
+                                },
+                                _ = liveness.tick() => {
+                                    if rtc_track.state() != RtcTrackState::Live {
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                        };
+                        permit.send(frame);
                     }
                 });
-
-                let rtc_track = audio_track.rtc_track();
-                while rtc_track.state() == RtcTrackState::Live {
-                    std::thread::sleep(Duration::from_millis(100));
-                    runtime.block_on(yield_now());
-                }
-                handle.abort();
 
                 debug!(
                     "Audio worker thread {:?} ({:?}) ended.",

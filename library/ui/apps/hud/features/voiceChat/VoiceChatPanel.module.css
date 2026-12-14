@@ -1,5 +1,5 @@
 /* Voice chat panel — the private call titlebar (incoming / outgoing / connecting / in call / error)
-   and the community stream (speakers, people, controls). The panel stacks over the chat in a 738px
+   and the community stream (speakers, people, controls). The panel stacks over the chat in a 643px
    shared area: it is --panel-h tall (VOICE_PANEL_SIZE, set by VoiceChatPanel.tsx) and sits on the chat column
    (--chat-h), scaled with the HUD from the bottom-left like the chat. Layout only: every control is
    a design primitive. */
@@ -10,7 +10,7 @@
   /* lined up with the chat input below: 5px in from each side of the chat's 356px column
      (Chat.module.css .inputRow) */
   left: calc((56px + 5px) * var(--ui-scale));
-  bottom: calc((5px + var(--chat-h) + 3px) * var(--ui-scale));
+  bottom: calc((12px + var(--chat-h) + 3px) * var(--ui-scale));
   z-index: var(--z-hud);
   display: flex;
   flex-direction: column;

@@ -36,7 +36,7 @@ const ASSETS: { key: string; match: (name: string) => boolean; option: Omit<Down
   {
     key: "macos-arm64",
     match: (n) => n.includes("mac-arm64") && n.endsWith(".dmg"),
-    option: { os: "macOS", osKey: "macos", arch: "arm64", archLabel: "Apple Silicon" },
+    option: { os: "macOS", osKey: "macos", arch: "arm64", archLabel: "Apple silicon" },
   },
   {
     key: "macos-amd64",

@@ -14,7 +14,6 @@ const FACE = "https://profile-images.decentraland.org/entities/bafkreiexample/fa
 const referrer = (overrides: Partial<ReferrerVM> = {}): ReferrerVM => ({
   name: "Jane",
   address: ADDRESS.toLowerCase(),
-  hasClaimedName: true,
   resolved: true,
   face256: FACE,
   ...overrides,

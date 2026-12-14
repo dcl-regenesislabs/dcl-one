@@ -1,7 +1,8 @@
+use axum::Extension;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -24,14 +25,55 @@ use crate::shared::auth_relays::{
 /// forwarded from an upstream relay, is answered without it.
 pub async fn send_transaction(
     State(state): State<SharedState>,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    match relay(&state, &headers, body).await {
-        Ok(response) => response,
-        Err(Failure::NotSent(err)) => err.into_not_sent_response(),
-        Err(Failure::MaybeSent(err)) => err.into_response(),
+    let started = std::time::Instant::now();
+    // A request whose address names no one client is not burst-limited: a
+    // shared bucket would throttle every caller behind the same gateway.
+    let client = super::super::request_limit::client_source(
+        &headers,
+        peer.map(|Extension(ConnectInfo(peer))| peer),
+        &state.settings.trusted_proxy_cidrs,
+    );
+    if let Some(key) = client
+        && let Err(wait) = state.request_limit.check(&key)
+    {
+        let retry = wait
+            .as_secs()
+            .saturating_add(u64::from(wait.subsec_nanos() != 0))
+            .max(1);
+        // A named request may already have been sent by another post. Throttling
+        // does not read its claim and therefore cannot promise it was not sent.
+        let mut response = if headers.contains_key(auth_relays::HEADER) {
+            ApiError::RateLimited.into_response()
+        } else {
+            ApiError::RateLimited.into_not_sent_response()
+        };
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, retry.into());
+        super::super::metrics::request("rate_limited", started.elapsed());
+        return response;
     }
+    let (result, response) = match relay(&state, &headers, body).await {
+        Ok(response) => (
+            if response.status().is_success() {
+                "ok"
+            } else {
+                "forwarded_error"
+            },
+            response,
+        ),
+        Err(Failure::NotSent(err)) => {
+            super::super::metrics::validation(err.metric_reason());
+            ("not_sent", err.into_not_sent_response())
+        }
+        Err(Failure::MaybeSent(err)) => ("uncertain", err.into_response()),
+    };
+    super::super::metrics::request(result, started.elapsed());
+    response
 }
 
 enum Failure {
@@ -87,6 +129,15 @@ async fn relay(
         return reconciled(state, named.as_deref(), &tx, err).await;
     }
 
+    let authorized = match state.transaction.authorize_relay().await {
+        Ok(authorized) => authorized,
+        Err(err) => return reconciled(state, named.as_deref(), &tx, err).await,
+    };
+    if let Err(err) = state.transaction.check_transaction(&tx, &authorized).await {
+        super::super::metrics::validation("simulation");
+        return reconciled(state, named.as_deref(), &tx, err).await;
+    }
+
     let session_id = uuid::Uuid::new_v4().to_string();
 
     // The approval request the call answers, when the post names one: claimed before any quota
@@ -134,10 +185,6 @@ async fn relay(
         return Err(NotSent(err));
     }
 
-    let authorized = match state.transaction.authorize_relay().await {
-        Ok(authorized) => authorized,
-        Err(err) => return Err(failed_send(state, &session_id, &sender, claim, err).await),
-    };
     if let Some(upstream) = authorized.upstream() {
         return forward_upstream(state, upstream, headers, &body, &sender, &session_id, claim)
             .await;
@@ -744,9 +791,25 @@ async fn forward_upstream(
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok());
 
+    super::super::metrics::dispatch("upstream", "started");
+    let started = std::time::Instant::now();
     let forwarded = match upstream.forward(body, content_type).await {
-        Ok(f) => f,
-        Err(err) => return Err(failed_send(state, session_id, sender, claim, err).await),
+        Ok(f) => {
+            super::super::metrics::dispatch_finished(
+                "upstream",
+                if f.is_success() {
+                    "response_ok"
+                } else {
+                    "response_error"
+                },
+                started.elapsed(),
+            );
+            f
+        }
+        Err(err) => {
+            super::super::metrics::dispatch_finished("upstream", "error", started.elapsed());
+            return Err(failed_send(state, session_id, sender, claim, err).await);
+        }
     };
 
     // An approval request's call the upstream reports relayed, with a valid hash: its quota

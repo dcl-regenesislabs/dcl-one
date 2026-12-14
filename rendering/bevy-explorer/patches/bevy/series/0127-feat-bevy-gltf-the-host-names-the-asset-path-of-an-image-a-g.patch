@@ -1,0 +1,507 @@
+From 0000000000000000000000000000000000000000
+Subject: feat(bevy_gltf): the host names the asset path of an image a glTF references by uri
+Date: 2026-12-04T13:29:41+00:00
+
+---
+diff --git a/crates/bevy_gltf/src/lib.rs b/crates/bevy_gltf/src/lib.rs
+index abbb82e7cec83ec84fb9912fe37f0fb9b6e7b886..e477731ce1867912f13d0b82c03fe03e4ddf5bc5 100644
+--- a/crates/bevy_gltf/src/lib.rs
++++ b/crates/bevy_gltf/src/lib.rs
+@@ -120,6 +120,7 @@ pub use {assets::*, label::GltfAssetLabel, loader::*};
+ pub struct GltfPlugin {
+     custom_vertex_attributes: HashMap<Box<str>, MeshVertexAttribute>,
+     uri_resolver: Option<GltfUriResolver>,
++    image_path: Option<GltfImagePath>,
+ }
+ 
+ impl GltfPlugin {
+@@ -143,6 +144,13 @@ impl GltfPlugin {
+         self.uri_resolver = Some(resolver);
+         self
+     }
++
++    /// Set what names the asset path of each image a glTF references by uri. See
++    /// [`GltfLoader::image_path`].
++    pub fn with_image_path(mut self, image_path: GltfImagePath) -> Self {
++        self.image_path = Some(image_path);
++        self
++    }
+ }
+ 
+ impl Plugin for GltfPlugin {
+@@ -169,6 +177,7 @@ impl Plugin for GltfPlugin {
+             supported_compressed_formats,
+             custom_vertex_attributes: self.custom_vertex_attributes.clone(),
+             uri_resolver: self.uri_resolver.clone(),
++            image_path: self.image_path.clone(),
+         });
+     }
+ }
+diff --git a/crates/bevy_gltf/src/loader/extensions/khr_materials_anisotropy.rs b/crates/bevy_gltf/src/loader/extensions/khr_materials_anisotropy.rs
+index 451317674b10e23d8c03d6901c0355cf5124e953..7c3cc1e83f9ee71ad08ab716ed7d897fab7391fd 100644
+--- a/crates/bevy_gltf/src/loader/extensions/khr_materials_anisotropy.rs
++++ b/crates/bevy_gltf/src/loader/extensions/khr_materials_anisotropy.rs
+@@ -41,7 +41,7 @@ impl AnisotropyExtension {
+         load_context: &mut LoadContext,
+         document: &Document,
+         material: &Material,
+-        uri_resolver: Option<&crate::GltfUriResolver>,
++        uris: crate::loader::GltfUris<'_>,
+     ) -> Option<AnisotropyExtension> {
+         let extension = material
+             .extensions()?
+@@ -55,7 +55,7 @@ impl AnisotropyExtension {
+             .map(|json_info| {
+                 (
+                     uv_channel(material, "anisotropy", json_info.tex_coord),
+-                    texture_handle_from_info(&json_info, document, load_context, uri_resolver),
++                    texture_handle_from_info(&json_info, document, load_context, uris),
+                 )
+             })
+             .unzip();
+diff --git a/crates/bevy_gltf/src/loader/extensions/khr_materials_clearcoat.rs b/crates/bevy_gltf/src/loader/extensions/khr_materials_clearcoat.rs
+index a0ab410a7e8006fdd27c0f117dad5fcdea010db9..4b811c5e1dcda48a0103e914e362c1d8309a085d 100644
+--- a/crates/bevy_gltf/src/loader/extensions/khr_materials_clearcoat.rs
++++ b/crates/bevy_gltf/src/loader/extensions/khr_materials_clearcoat.rs
+@@ -45,7 +45,7 @@ impl ClearcoatExtension {
+         load_context: &mut LoadContext,
+         document: &Document,
+         material: &Material,
+-        uri_resolver: Option<&crate::GltfUriResolver>,
++        uris: crate::loader::GltfUris<'_>,
+     ) -> Option<ClearcoatExtension> {
+         let extension = material
+             .extensions()?
+@@ -60,7 +60,7 @@ impl ClearcoatExtension {
+             extension,
+             "clearcoatTexture",
+             "clearcoat",
+-            uri_resolver,
++            uris,
+         );
+ 
+         #[cfg(feature = "pbr_multi_layer_material_textures")]
+@@ -72,7 +72,7 @@ impl ClearcoatExtension {
+                 extension,
+                 "clearcoatRoughnessTexture",
+                 "clearcoat roughness",
+-                uri_resolver,
++                uris,
+             );
+ 
+         #[cfg(feature = "pbr_multi_layer_material_textures")]
+@@ -83,7 +83,7 @@ impl ClearcoatExtension {
+             extension,
+             "clearcoatNormalTexture",
+             "clearcoat normal",
+-            uri_resolver,
++            uris,
+         );
+ 
+         Some(ClearcoatExtension {
+diff --git a/crates/bevy_gltf/src/loader/extensions/khr_materials_specular.rs b/crates/bevy_gltf/src/loader/extensions/khr_materials_specular.rs
+index 62a87188d0dc4e122bd050e030f5bdf3c9bf45a9..0ef2fedaccdef9ccadab402c8808aefde2c7fd72 100644
+--- a/crates/bevy_gltf/src/loader/extensions/khr_materials_specular.rs
++++ b/crates/bevy_gltf/src/loader/extensions/khr_materials_specular.rs
+@@ -45,7 +45,7 @@ impl SpecularExtension {
+         _load_context: &mut LoadContext,
+         _document: &Document,
+         material: &Material,
+-        _uri_resolver: Option<&crate::GltfUriResolver>,
++        _uris: crate::loader::GltfUris<'_>,
+     ) -> Option<Self> {
+         let extension = material
+             .extensions()?
+@@ -60,7 +60,7 @@ impl SpecularExtension {
+             extension,
+             "specularTexture",
+             "specular",
+-            _uri_resolver,
++            _uris,
+         );
+ 
+         #[cfg(feature = "pbr_specular_textures")]
+@@ -71,7 +71,7 @@ impl SpecularExtension {
+             extension,
+             "specularColorTexture",
+             "specular color",
+-            _uri_resolver,
++            _uris,
+         );
+ 
+         Some(SpecularExtension {
+diff --git a/crates/bevy_gltf/src/loader/gltf_ext/material.rs b/crates/bevy_gltf/src/loader/gltf_ext/material.rs
+index 7fea2b112da6656f862758e6612be5bd7bc9a618..4db579d52157ab29cbd639868ce40c5cf00cfb27 100644
+--- a/crates/bevy_gltf/src/loader/gltf_ext/material.rs
++++ b/crates/bevy_gltf/src/loader/gltf_ext/material.rs
+@@ -35,7 +35,7 @@ pub(crate) fn parse_material_extension_texture(
+     extension: &Map<String, Value>,
+     texture_name: &str,
+     texture_kind: &str,
+-    uri_resolver: Option<&crate::GltfUriResolver>,
++    uris: crate::loader::GltfUris<'_>,
+ ) -> (UvChannel, Option<Handle<Image>>) {
+     match extension
+         .get(texture_name)
+@@ -47,7 +47,7 @@ pub(crate) fn parse_material_extension_texture(
+                 &json_info,
+                 document,
+                 load_context,
+-                uri_resolver,
++                uris,
+             )),
+         ),
+         None => (UvChannel::default(), None),
+diff --git a/crates/bevy_gltf/src/loader/gltf_ext/texture.rs b/crates/bevy_gltf/src/loader/gltf_ext/texture.rs
+index f2eee48b2b1ccb76c13dde416dfefc9434f549dc..4cb014c1b3a53b5a835b1601dfb294c4ddd27e8b 100644
+--- a/crates/bevy_gltf/src/loader/gltf_ext/texture.rs
++++ b/crates/bevy_gltf/src/loader/gltf_ext/texture.rs
+@@ -15,14 +15,14 @@ use gltf::{
+ use gltf::{json::texture::Info, Document};
+ 
+ use crate::{
+-    loader::{resolve_uri, DataUri},
+-    GltfAssetLabel, GltfUriResolver,
++    loader::{DataUri, GltfUris},
++    GltfAssetLabel,
+ };
+ 
+ pub(crate) fn texture_handle(
+     texture: &Texture<'_>,
+     load_context: &mut LoadContext,
+-    uri_resolver: Option<&GltfUriResolver>,
++    uris: GltfUris<'_>,
+ ) -> Handle<Image> {
+     // no image (`allow_empty_texture`): `load_image` registers a placeholder under the label
+     let Some(image) = texture.source() else {
+@@ -39,7 +39,7 @@ pub(crate) fn texture_handle(
+                 load_context.get_label_handle(texture_label(texture).to_string())
+             } else {
+                 let parent = load_context.path().parent().unwrap();
+-                let image_path = resolve_uri(uri_resolver, parent, uri);
++                let image_path = uris.image(texture, parent, uri);
+                 load_context.load(image_path)
+             }
+         }
+@@ -125,11 +125,11 @@ pub(crate) fn texture_handle_from_info(
+     info: &Info,
+     document: &Document,
+     load_context: &mut LoadContext,
+-    uri_resolver: Option<&GltfUriResolver>,
++    uris: GltfUris<'_>,
+ ) -> Handle<Image> {
+     let texture = document
+         .textures()
+         .nth(info.index.value())
+         .expect("Texture info references a nonexistent texture");
+-    texture_handle(&texture, load_context, uri_resolver)
++    texture_handle(&texture, load_context, uris)
+ }
+diff --git a/crates/bevy_gltf/src/loader/mod.rs b/crates/bevy_gltf/src/loader/mod.rs
+index 8f1b75d5a9d8b44ab1beb7569a6592bd93f55bd9..74447cf1e7952725f29e5ab02475cce0dba7537c 100644
+--- a/crates/bevy_gltf/src/loader/mod.rs
++++ b/crates/bevy_gltf/src/loader/mod.rs
+@@ -157,6 +157,54 @@ pub(crate) fn resolve_uri(
+     }
+ }
+ 
++/// The settings the loader gives an image a glTF references by uri.
++pub struct GltfImageSettings {
++    /// Colour (sRGB) or data (linear), from how the glTF's materials use the image.
++    pub is_srgb: bool,
++    /// The sampler of the glTF texture.
++    pub sampler: ImageSamplerDescriptor,
++    /// The usages of the load, [`GltfLoaderSettings::load_materials`].
++    pub asset_usage: RenderAssetUsages,
++}
++
++/// Names the asset path of an image a glTF references by uri, from the path its uri resolved to
++/// and the settings it loads with.
++///
++/// See [`GltfLoader::image_path`].
++pub type GltfImagePath = Arc<dyn Fn(PathBuf, &GltfImageSettings) -> PathBuf + Send + Sync>;
++
++#[derive(Clone, Copy)]
++pub(crate) struct GltfUris<'a> {
++    pub(crate) resolver: Option<&'a GltfUriResolver>,
++    pub(crate) image_path: Option<&'a GltfImagePath>,
++    pub(crate) linear_textures: &'a HashSet<usize>,
++    pub(crate) asset_usage: RenderAssetUsages,
++}
++
++impl GltfUris<'_> {
++    /// `load_image` loads the image at this path and `texture_handle` names it there for a
++    /// material: both must take the path from here.
++    pub(crate) fn image(
++        &self,
++        texture: &gltf::Texture<'_>,
++        parent_path: &Path,
++        uri: &str,
++    ) -> PathBuf {
++        let path = resolve_uri(self.resolver, parent_path, uri);
++        let Some(image_path) = self.image_path else {
++            return path;
++        };
++        image_path(
++            path,
++            &GltfImageSettings {
++                is_srgb: !self.linear_textures.contains(&texture.index()),
++                sampler: texture_sampler(texture),
++                asset_usage: self.asset_usage,
++            },
++        )
++    }
++}
++
+ /// Loads glTF files with all of their data as their corresponding bevy representations.
+ pub struct GltfLoader {
+     /// List of compressed image formats handled by the loader.
+@@ -169,6 +217,12 @@ pub struct GltfLoader {
+     /// namespace cannot express that through [`Path::join`] alone, since `join` treats every
+     /// leading component as an ordinary directory.
+     pub uri_resolver: Option<GltfUriResolver>,
++    /// Names the asset path of each image a glTF references by uri, after `uri_resolver`.
++    ///
++    /// An asset path holds one asset, with the settings of its first load, so two glTFs that
++    /// reference one image file with different settings share the first one's image unless
++    /// this gives each set of settings a path of its own. Defaults to the resolved path.
++    pub image_path: Option<GltfImagePath>,
+     /// Custom vertex attributes that will be recognized when loading a glTF file.
+     ///
+     /// Keys must be the attribute names as found in the glTF data, which must start with an underscore.
+@@ -464,6 +518,12 @@ async fn load_gltf<'a, 'b, 'c>(
+     let buffer_data = load_buffers(&gltf, load_context, loader.uri_resolver.as_ref()).await?;
+ 
+     let linear_textures = get_linear_textures(&gltf.document);
++    let uris = GltfUris {
++        resolver: loader.uri_resolver.as_ref(),
++        image_path: loader.image_path.as_ref(),
++        linear_textures: &linear_textures,
++        asset_usage: settings.load_materials,
++    };
+ 
+     #[cfg(feature = "bevy_animation")]
+     let paths = {
+@@ -768,7 +828,7 @@ async fn load_gltf<'a, 'b, 'c>(
+             &linear_textures,
+             load_context.asset_path(),
+             parent_path,
+-            loader.uri_resolver.as_ref(),
++            uris,
+             loader.supported_compressed_formats,
+             settings.load_materials,
+             settings.transfer_priority,
+@@ -818,7 +878,7 @@ async fn load_gltf<'a, 'b, 'c>(
+                 load_context,
+                 &gltf.document,
+                 false,
+-                loader.uri_resolver.as_ref(),
++                uris,
+             );
+             if let Some(name) = material.name() {
+                 named_materials.insert(name.into(), handle.clone());
+@@ -1126,7 +1186,7 @@ async fn load_gltf<'a, 'b, 'c>(
+                         #[cfg(feature = "bevy_animation")]
+                         None,
+                         &gltf.document,
+-                        loader.uri_resolver.as_ref(),
++                        uris,
+                     );
+                     if result.is_err() {
+                         err = Some(result);
+@@ -1276,7 +1336,7 @@ fn load_image<'a, 'b>(
+     linear_textures: &HashSet<usize>,
+     gltf_path: &AssetPath<'_>,
+     parent_path: &'b Path,
+-    uri_resolver: Option<&GltfUriResolver>,
++    uris: GltfUris<'_>,
+     supported_compressed_formats: CompressedImageFormats,
+     render_asset_usages: RenderAssetUsages,
+     transfer_priority: RenderAssetTransferPriority,
+@@ -1567,7 +1627,7 @@ fn load_image<'a, 'b>(
+                     label: GltfAssetLabel::Texture(gltf_texture.index()),
+                 })
+             } else {
+-                let image_path = resolve_uri(uri_resolver, parent_path, uri);
++                let image_path = uris.image(&gltf_texture, parent_path, uri);
+                 Ok(ImageOrPath::Path {
+                     path: image_path,
+                     is_srgb,
+@@ -1585,7 +1645,7 @@ fn load_material(
+     load_context: &mut LoadContext,
+     document: &Document,
+     is_scale_inverted: bool,
+-    uri_resolver: Option<&GltfUriResolver>,
++    uris: GltfUris<'_>,
+ ) -> Handle<StandardMaterial> {
+     let material_label = material_label(material, is_scale_inverted);
+     load_context.labeled_asset_scope(material_label.to_string(), |load_context| {
+@@ -1599,7 +1659,7 @@ fn load_material(
+             .unwrap_or_default();
+         let base_color_texture = pbr
+             .base_color_texture()
+-            .map(|info| texture_handle(&info.texture(), load_context, uri_resolver));
++            .map(|info| texture_handle(&info.texture(), load_context, uris));
+ 
+         let uv_transform = pbr
+             .base_color_texture()
+@@ -1613,7 +1673,7 @@ fn load_material(
+         let normal_map_texture: Option<Handle<Image>> =
+             material.normal_texture().map(|normal_texture| {
+                 // TODO: handle normal_texture.scale
+-                texture_handle(&normal_texture.texture(), load_context, uri_resolver)
++                texture_handle(&normal_texture.texture(), load_context, uris)
+             });
+ 
+         let metallic_roughness_channel = pbr
+@@ -1627,7 +1687,7 @@ fn load_material(
+                 uv_transform,
+                 "metallic/roughness",
+             );
+-            texture_handle(&info.texture(), load_context, uri_resolver)
++            texture_handle(&info.texture(), load_context, uris)
+         });
+ 
+         let occlusion_channel = material
+@@ -1636,7 +1696,7 @@ fn load_material(
+             .unwrap_or_default();
+         let occlusion_texture = material.occlusion_texture().map(|occlusion_texture| {
+             // TODO: handle occlusion_texture.strength() (a scalar multiplier for occlusion strength)
+-            texture_handle(&occlusion_texture.texture(), load_context, uri_resolver)
++            texture_handle(&occlusion_texture.texture(), load_context, uris)
+         });
+ 
+         let emissive = material.emissive_factor();
+@@ -1647,7 +1707,7 @@ fn load_material(
+         let emissive_texture = material.emissive_texture().map(|info| {
+             // TODO: handle occlusion_texture.strength() (a scalar multiplier for occlusion strength)
+             warn_on_differing_texture_transforms(material, &info, uv_transform, "emissive");
+-            texture_handle(&info.texture(), load_context, uri_resolver)
++            texture_handle(&info.texture(), load_context, uris)
+         });
+ 
+         #[cfg(feature = "pbr_transmission_textures")]
+@@ -1665,7 +1725,7 @@ fn load_material(
+                             texture_handle(
+                                 &transmission_texture.texture(),
+                                 load_context,
+-                                uri_resolver,
++                                uris,
+                             )
+                         });
+ 
+@@ -1697,7 +1757,7 @@ fn load_material(
+                     .unwrap_or_default();
+                 let thickness_texture: Option<Handle<Image>> =
+                     volume.thickness_texture().map(|thickness_texture| {
+-                        texture_handle(&thickness_texture.texture(), load_context, uri_resolver)
++                        texture_handle(&thickness_texture.texture(), load_context, uris)
+                     });
+ 
+                 (
+@@ -1725,15 +1785,15 @@ fn load_material(
+         let ior = material.ior().unwrap_or(1.5);
+ 
+         // Parse the `KHR_materials_clearcoat` extension data if necessary.
+-        let clearcoat = ClearcoatExtension::parse(load_context, document, material, uri_resolver)
++        let clearcoat = ClearcoatExtension::parse(load_context, document, material, uris)
+             .unwrap_or_default();
+ 
+         // Parse the `KHR_materials_anisotropy` extension data if necessary.
+-        let anisotropy = AnisotropyExtension::parse(load_context, document, material, uri_resolver)
++        let anisotropy = AnisotropyExtension::parse(load_context, document, material, uris)
+             .unwrap_or_default();
+ 
+         // Parse the `KHR_materials_specular` extension data if necessary.
+-        let specular = SpecularExtension::parse(load_context, document, material, uri_resolver)
++        let specular = SpecularExtension::parse(load_context, document, material, uris)
+             .unwrap_or_default();
+ 
+         // We need to operate in the Linear color space and be willing to exceed 1.0 in our channels
+@@ -1845,7 +1905,7 @@ fn load_node(
+     #[cfg(feature = "bevy_animation")] animation_roots: &HashSet<usize>,
+     #[cfg(feature = "bevy_animation")] mut animation_context: Option<AnimationContext>,
+     document: &Document,
+-    uri_resolver: Option<&GltfUriResolver>,
++    uris: GltfUris<'_>,
+ ) -> Result<(), GltfError> {
+     let mut gltf_error = None;
+     let transform = node_transform(gltf_node);
+@@ -1959,7 +2019,7 @@ fn load_node(
+                             load_context,
+                             document,
+                             is_scale_inverted,
+-                            uri_resolver,
++                            uris,
+                         );
+                     }
+ 
+@@ -2115,7 +2175,7 @@ fn load_node(
+                 #[cfg(feature = "bevy_animation")]
+                 animation_context.clone(),
+                 document,
+-                uri_resolver,
++                uris,
+             ) {
+                 gltf_error = Some(err);
+                 return;
+@@ -3155,4 +3215,59 @@ mod test {
+             other => panic!("uvs are not Float32x2: {other:?}"),
+         }
+     }
++
++    #[test]
++    fn an_image_by_uri_is_named_from_its_textures_settings() {
++        use super::{GltfImagePath, GltfImageSettings, GltfUris};
++        use bevy_asset::RenderAssetUsages;
++        use bevy_image::ImageAddressMode;
++        use std::sync::Arc;
++
++        let gltf = super::parse_gltf(
++            br#"{
++                "asset": {"version": "2.0"},
++                "images": [{"uri": "tex.png"}],
++                "samplers": [{"wrapS": 10497, "wrapT": 10497}, {"wrapS": 33071, "wrapT": 33071}],
++                "textures": [
++                    {"source": 0, "sampler": 0},
++                    {"source": 0, "sampler": 1},
++                    {"source": 0, "sampler": 1}
++                ],
++                "materials": [{"normalTexture": {"index": 2}}]
++            }"#,
++        )
++        .unwrap();
++        let linear_textures = super::get_linear_textures(&gltf.document);
++        let image_path: GltfImagePath = Arc::new(|path, settings: &GltfImageSettings| {
++            path.join(format!(
++                "{:?}-{}-{:?}",
++                settings.sampler.address_mode_u, settings.is_srgb, settings.asset_usage
++            ))
++        });
++        let named = GltfUris {
++            resolver: None,
++            image_path: Some(&image_path),
++            linear_textures: &linear_textures,
++            asset_usage: RenderAssetUsages::RENDER_WORLD,
++        };
++        let plain = GltfUris {
++            image_path: None,
++            ..named
++        };
++        let parent = Path::new("models");
++        let textures: Vec<_> = gltf.document.textures().collect();
++        let path =
++            |uris: GltfUris, texture: usize| uris.image(&textures[texture], parent, "tex.png");
++
++        let usage = RenderAssetUsages::RENDER_WORLD;
++        let expected = |wrap: ImageAddressMode, is_srgb: bool| {
++            Path::new("models/tex.png").join(format!("{wrap:?}-{is_srgb}-{usage:?}"))
++        };
++        assert_eq!(path(named, 0), expected(ImageAddressMode::Repeat, true));
++        assert_eq!(path(named, 1), expected(ImageAddressMode::ClampToEdge, true));
++        assert_eq!(path(named, 2), expected(ImageAddressMode::ClampToEdge, false));
++        for texture in 0..3 {
++            assert_eq!(path(plain, texture), Path::new("models/tex.png"));
++        }
++    }
+ }

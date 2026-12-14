@@ -8,12 +8,15 @@
 import type { Eip1193Provider } from '@web-core/auth/eip1193'
 import type { ShopClient } from '@shop/api/shop'
 import { partitionCart, type CartGroup } from '@shop/cart/partition'
+import { presentPayment } from '@shop/payment/present'
 import type { CartStore } from '@shop/cart/store'
 import type { ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
 import { reviewCart, type ResolvedLine } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
 import type { ApprovalRequest, GroupResult } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { RailContext } from '@dcl/one-ui/apps/shop/checkout/purchase/rail'
 import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import { gaslessEnabled, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
 import { chainLabel } from '@shop/model/chain'
 import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
@@ -299,7 +302,13 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
     // Only through the relay (a sale that can be retried at its nonce): none with the relay off.
     if (!(svc.rail().gasless ?? gaslessEnabled())) return null
     const priced = cartLines.map((line) => ({ line: { ...line, method: 'mana' as const }, offer: offers[line.id]! }))
-    const partition = partitionCart(priced, session, { creditsBalance, manaBalance: manaBalance as ManaWei })
+    const ctx = { creditsBalance, manaBalance: manaBalance as ManaWei }
+    // A line only a web3 wallet pays in MANA (its MANA option asks for a wallet: one settling on Ethereum, a legacy order
+    // or a rental) is never paid here by an in-app account, as the web Shop refuses it too: none of the cart is. A Polygon
+    // resale or bundle an in-app account pays through the relay.
+    const walletOnly = priced.some(({ offer }) => offer && presentPayment(offer, session, ctx).options.some((o) => o.method === 'mana' && o.state.kind === 'walletRequired'))
+    if (walletOnly) return null
+    const partition = partitionCart(priced, session, ctx)
     if (partition.refused.length > 0 || partition.groups.length === 0) return null
     const groups: { group: CartGroup; price: bigint }[] = []
     for (const group of partition.groups) {
@@ -570,9 +579,12 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       handOff: (a) => attempt.handOff(a),
       mayApprove: () => attempt.approving()
     }
+    // What the buyer confirmed: the group's lines at the offers shown. Bound innermost, on the wallet itself: the prompt, the
+    // attempt and the guard all see what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: part.group.key, priced: part.priced }]))
     let provider: Eip1193Provider
     try {
-      provider = svc.manaGuard(attempt.observe(host.prompting(op, wallet, quote.kind)), intent)
+      provider = svc.manaGuard(attempt.observe(host.prompting(op, intentProvider(wallet, confirmed, () => current() && attempt.open()), quote.kind)), intent)
     } catch (e) {
       return refused(e instanceof WalletRefusal ? `${e.message} No MANA was spent.` : cannotPayMana(quote))
     }
@@ -597,7 +609,9 @@ export function createManaFlow(host: ManaFlowHost): ManaFlow {
       op.manaSending = true
       try {
         result = await svc.run(
-          { ctx, store, guard: createSpendGuard(), requestApproval: (request) => authorize(op, request, ctx, terms, attempt, working, cart?.progress) },
+          // The guard lets an approve go only from the buyer's AUTHORIZE (`mayApprove`): every wallet's approval takes that
+          // step, an in-app (managed) wallet's too, whose signer would otherwise sign it unasked.
+          { ctx, store, guard: createSpendGuard(), requestApproval: (request) => authorize(op, request, ctx, terms, attempt, working, cart?.progress), approvalStepAlways: true },
           group,
           resolved
         )

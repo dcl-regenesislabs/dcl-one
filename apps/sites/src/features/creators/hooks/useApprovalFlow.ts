@@ -286,7 +286,7 @@ export function useApprovalFlow(
     }
     try {
       // Only `updatedAt` is read from this fetch: the plan is built from the items the curator reviewed, as the legacy
-      // builder does. builder-server answers 200 with the on-chain fields blank when its subgraph query fails, which
+      // builder does. The builder answers 200 with the on-chain fields blank when its chain read fails, which
       // would read here as unpublished items or as every item needing a rescue. A fetch that fails outright doesn't
       // block the approval either: the check is an extra over legacy, which approves what it loaded.
       const fetched = await fetchItems().catch((error: unknown) => {
@@ -410,7 +410,7 @@ export function useApprovalFlow(
             collection_id: collection.id,
             tx_hash: txHash
           })
-          // Success waits for builder-server, which reads `is_approved` from a lagging subgraph, so a reload right
+          // Success waits for the builder, which reads `is_approved` from a lagging chain copy, so a reload right
           // after it shows the collection approved. Past the timeout the cache carries the on-chain result instead.
           const indexed = await waitForIndexer(
             () => fetchCollection(address, collection.id),

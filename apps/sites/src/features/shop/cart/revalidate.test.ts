@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { usdCents } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
-import { parcelResale, storeMint, web2, web3 } from "@shop/payment/fixtures";
+import type { Session } from "@shop/model/settlement";
+import { parcelResale, SIGNED_OUT, storeMint, web2, web3 } from "@shop/payment/fixtures";
 import { diffLine, SEEN_RECENT_MS, seenRecently, type OfferFetcher } from "@shop/cart/revalidate";
 import { useCartRevalidation } from "./revalidate";
 
@@ -38,7 +39,10 @@ describe("diffLine", () => {
       { lineId: "l0", kind: "priceChanged", method: "credits", before: { method: "credits", quoted: 115 }, after: { method: "credits", quoted: 130 } },
     ]);
     expect(diffLine(lineFor(offer), null, s)).toEqual([{ lineId: "l0", kind: "unavailable" }]);
-    expect(diffLine(lineFor(offer, { method: "mana" }), storeMint(web2()), web2())).toEqual([
+    // A web2 account may pay MANA on a Polygon mint: its MANA line stays (the payment checks what it holds).
+    expect(diffLine(lineFor(offer, { method: "mana" }), storeMint(web2()), web2())).toEqual([]);
+    // A session that can't pay MANA has it withdrawn, never moved to Credits.
+    expect(diffLine(lineFor(offer, { method: "mana" }), storeMint(SIGNED_OUT), SIGNED_OUT)).toEqual([
       { lineId: "l0", kind: "methodWithdrawn", method: "mana", allowed: ["credits"] },
     ]);
     expect(diffLine(lineFor(offer, { quantity: 4 }), { ...offer, available: 3 }, s)).toEqual([
@@ -76,6 +80,31 @@ describe("useCartRevalidation", () => {
     expect(result.current.canConfirm).toBe(true);
     rerender({ revision: "1" });
     await waitFor(() => expect(fetchOffers).toHaveBeenCalledTimes(2));
+  });
+
+  it("re-quotes a line added signed out under the account that signs in, and blocks confirmation until that answer is in", async () => {
+    // Quoted signed out, a mint carries Credits alone: a signed-out session is offered nothing else.
+    const out = storeMint(SIGNED_OUT);
+    expect(out.quotes.map((q) => q.method)).toEqual(["credits"]);
+    let answer: (offers: Record<string, PurchaseOffer | null>) => void = () => {};
+    const asked: Session[] = [];
+    const quotedFor = (session: Session): OfferFetcher => async () => {
+      asked.push(session);
+      return session.kind === "signedOut" ? { l0: out } : new Promise((resolve) => (answer = resolve));
+    };
+    const lines = [lineFor(out)];
+    const { result, rerender } = renderHook(({ session }) => useCartRevalidation(lines, session, quotedFor(session)), { initialProps: { session: SIGNED_OUT as Session } });
+    await waitFor(() => expect(result.current.status).toBe("current"));
+    // The account signs in: every line is priced again under it, and nothing can be confirmed until it answers.
+    const account = web2();
+    rerender({ session: account });
+    await waitFor(() => expect(asked.at(-1)).toEqual(account));
+    expect(result.current.status).toBe("checking");
+    expect(result.current.canConfirm).toBe(false);
+    await act(async () => answer({ l0: storeMint(account) }));
+    await waitFor(() => expect(result.current.status).not.toBe("checking"));
+    // The offer a confirmation then builds on is the account's, with its MANA quote.
+    expect(result.current.offers.l0?.quotes.map((q) => q.method)).toEqual(["credits", "mana"]);
   });
 
   it("a failed review blocks confirmation", async () => {

@@ -50,16 +50,6 @@
   background: var(--lobby-black-60);
 }
 .arrow {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 14px;
-  background: var(--lobby-white-10);
-  color: var(--lobby-snow);
-  cursor: pointer;
   opacity: 0;
   transition:
     opacity var(--lobby-dur-arrow) ease-out,
@@ -68,16 +58,6 @@
 .rail:hover .arrow,
 .rail:focus-within .arrow {
   opacity: 1;
-}
-.arrow:hover {
-  background: var(--lobby-white-20);
-}
-.arrow:active {
-  background: var(--lobby-white-10);
-}
-.arrow:focus-visible {
-  outline: 2px solid var(--lobby-snow);
-  outline-offset: 2px;
 }
 .dots {
   /* The pill keeps the outer 4px from each end dot's former margin. */

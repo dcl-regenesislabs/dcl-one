@@ -19,6 +19,11 @@ export async function openDeepLink(url: string) {
   return invoke('electron.openDeepLink', url);
 }
 
+/** Restarts the app, e.g. to apply a setting read only at startup. */
+export async function relaunch() {
+  await invoke('electron.relaunch');
+}
+
 export async function showSaveDialog(opts: Partial<SaveDialogOptions>) {
   return invoke('electron.showSaveDialog', opts);
 }

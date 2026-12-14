@@ -7,8 +7,8 @@ Explorer Error, Explorer Scene Load Times, Explorer Move To Parcel, system_info_
 Message Sent, First Move In World, time_spent_in_world, Feature Flags Resolved, Settings
 Snapshot; `data_definition.rs`) and, on the web, the page's screens and clicks, which reach it
 through the `/track` console command (`page_events.rs`: a base64 JSON array of
-`{event, properties, timestamp, messageId}`, queued as sent). The sender posts batches through
-Decentraland's Segment domain (`api.e.decentraland.org`) because browser ad blockers and DNS
+`{event, properties, timestamp, messageId?, preAuth?, restored?}`, queued as sent). The sender posts batches
+through Decentraland's Segment domain (`api.e.decentraland.org`) because browser ad blockers and DNS
 filters can block the default Segment host.
 
 Ordinary events carry the common fields (`dcl_eth_address`, `dcl_is_guest`, `realm`, `position`,
@@ -27,6 +27,19 @@ the host page hands over at launch as host-only web params:
   client. The warehouse joins the session to the web visit on it. On the web the page also
   reports the link's own campaign as `Install Attribution` (`react-web/review.md`, "Boot"), for
   a visit that lands on the explorer without a landing page before it.
+
+The hosted web engine on the exact `dcl.dev` hostname adds `deployment: "dcl_dev"` to
+eligible ordinary events and aggregate commerce receipts. Their environment remains `dev`.
+Native runs, forced development builds, and launches in the editor, in preview, or toward a
+local realm have no deployment label. A hosted session also omits the label on events queued
+in a local scene. Startup events use the launch state until the realm resolves. A non-loopback
+realm that identifies itself as local in realm metadata can therefore contribute labeled startup events.
+Only page events carrying the current engine session get a label. Events restored from the saved
+page queue omit it even if a sign-in redirect reused the same session.
+The engine reserves `deployment`, `environment`, `is_local_scene`, and `renderer_version` from
+page and HUD properties. It also drops variants that differ in case, spaces, underscores, or
+hyphens at the top level. Segment normalizes property names when it writes warehouse columns.
+The Analytics debug section shows the current environment and deployment.
 
 Nothing leaves before the user has accepted the terms (`AppConfig::terms_accepted()`, set on the
 welcome page). Events queue meanwhile (2000, the oldest dropped) and go out on the first tick

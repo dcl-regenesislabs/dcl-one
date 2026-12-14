@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 
-import { Button, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
+import { Button, NavArrow, PaginationDots, ShopGlyph as Icon, shopCreditsCoinUrl, useShopQuery } from "@dcl/one-ui";
 import { isShopApiError } from "@shop/api/client";
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { SHOP_BASE } from "@shop/route-aliases";
@@ -16,9 +16,6 @@ import { formatCredits, formatCreditsFull } from "@shop/checkout/lib/currency";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
-import navChevronLeft from "../icons/nav-chevron-left.svg?url";
-import navChevronRight from "../icons/nav-chevron-right.svg?url";
-import creditsCoin from "../components/assets/credits-coin.svg?url";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "../components/rail.css";
 import "./overviewoutfits.css";
@@ -146,7 +143,7 @@ function OutfitCard({ outfit, items, resolving }: { outfit: OutfitSummary; items
             </span>
           ) : priced ? (
             <span className="shop-outfit-card__price">
-              <img className="shop-outfit-card__coin" src={creditsCoin} alt="" width={16} height={16} />
+              <img className="shop-outfit-card__coin" src={shopCreditsCoinUrl} alt="" width={16} height={16} />
               <span title={formatCreditsFull(credits)} aria-hidden>{formatCredits(credits)}</span>
               <span className={accessibility.visuallyHidden}>{t("assetCard.credits", { count: credits })}</span>
             </span>
@@ -250,9 +247,7 @@ export default function OverviewOutfitsRow() {
       </header>
       <div className="shop-rail__viewport shop-outfits-row__viewport">
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="left" data-testid="outfits-row-prev" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={navChevronLeft} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="left" data-testid="outfits-row-prev" direction="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")} />
         ) : null}
         <div className="shop-outfits-row__track" ref={trackRef} data-testid="outfits-row-track">
           {visible.map((o) => (
@@ -260,25 +255,19 @@ export default function OverviewOutfitsRow() {
           ))}
         </div>
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="right" data-testid="outfits-row-next" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={navChevronRight} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="right" data-testid="outfits-row-next" direction="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")} />
         ) : null}
       </div>
       {showControls ? (
-        <div className="shop-rail__dots" role="group" data-testid="outfits-row-dots" aria-label={t("overview.carouselPages", { title })}>
-          {Array.from({ length: dotCount }, (_, i) => (
-            <button
-              key={i}
-              type="button"
-              className="shop-rail__dot"
-              data-active={i === activeDot || undefined}
-              onClick={() => scrollToPage(dotPage(i))}
-              aria-label={t("overview.goToPage", { page: dotPage(i) + 1 })}
-              aria-current={i === activeDot ? "true" : undefined}
-            />
-          ))}
-        </div>
+        <PaginationDots
+          className="shop-rail__dots"
+          data-testid="outfits-row-dots"
+          count={dotCount}
+          current={activeDot}
+          onSelect={(dot) => scrollToPage(dotPage(dot))}
+          label={t("overview.carouselPages", { title })}
+          pageLabel={(n) => t("overview.goToPage", { page: dotPage(n - 1) + 1 })}
+        />
       ) : (
         <div className="shop-rail__dots" aria-hidden data-testid="rail-dots-reserved" />
       )}

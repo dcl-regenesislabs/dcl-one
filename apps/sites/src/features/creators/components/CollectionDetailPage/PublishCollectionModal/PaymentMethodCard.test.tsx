@@ -54,6 +54,12 @@ describe('PaymentMethodCard', () => {
     expect(openExternal).not.toHaveBeenCalled()
   })
 
+  it('offers no way to get more when given neither a link nor an action', () => {
+    renderCard({ getMoreUrl: undefined })
+    expect(screen.queryByTestId('payment-method-credits-buy')).not.toBeInTheDocument()
+    expect(screen.getByTestId('payment-method-credits-input')).toBeDisabled()
+  })
+
   it('shortens the label to "Buy" when several methods are shown', () => {
     renderCard({ method: 'mana', compactBuy: true, showCheckbox: true })
     expect(screen.getByTestId('payment-method-mana-buy')).toHaveTextContent(/^Buy$/)

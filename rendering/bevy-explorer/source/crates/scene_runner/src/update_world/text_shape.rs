@@ -145,7 +145,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{renderer_context::RendererSceneContext, ContainingScene, SceneEntity};
 
 use super::{
-    fonts::{FamilyKey, SceneFontServer, TextFontFamily},
+    fonts::{is_cjk, FamilyKey, SceneFontServer, TextFontFamily},
     glyph_sdf::sdf_from_mask,
     rich_text::{
         apply_case, no_break, read_tag, replace_character_tags, Case, Markup, SMALL_CAPS_SCALE,
@@ -210,6 +210,8 @@ pub struct TextShapeMesh {
     meshes: Vec<Entity>,
     layout: ShapeLayout,
     generation: u32,
+    /// The generation of [`CJK_ATLAS`] sampled, for a text with glyphs there.
+    cjk_generation: Option<u32>,
 }
 
 /// The glyphs an entity outside the text shapes draws from an atlas: a rebuild of that atlas
@@ -241,6 +243,9 @@ pub struct RetryTextShape {
     /// Every glyph of that layout has been requested: the next try can stop at the first one
     /// not ready.
     requested: bool,
+    /// A span draws from the Chinese face, which had no data at the last try. Holds only until
+    /// the component changes.
+    awaits_cjk: bool,
 }
 
 /// A text shape's layout: what it was laid out from, and the result. Independent of the atlas,
@@ -518,6 +523,10 @@ pub enum AtlasKey {
     /// An engine feature's own atlas, named by the feature: scene text can't evict its glyphs.
     Engine(&'static str),
 }
+
+/// The atlas of the glyphs drawn from the Chinese face, whatever the text's family: a text with
+/// thousands of distinct ideographs fills this one, never a family's.
+const CJK_ATLAS: AtlasKey = AtlasKey::Engine("cjk");
 
 impl From<&TextFontFamily> for AtlasKey {
     fn from(family: &TextFontFamily) -> Self {
@@ -1288,6 +1297,12 @@ fn auto_fit_point_size(
     Some(fit.clamp(AUTO_MIN_PT, AUTO_MAX_PT))
 }
 
+fn awaits_face(spans: &[TextSpanData], face: Option<AssetId<Font>>, fonts: &Assets<Font>) -> bool {
+    face.is_some_and(|face| {
+        !fonts.contains(face) && spans.iter().any(|(_, font, ..)| font.font.id() == face)
+    })
+}
+
 fn span_iter(
     entity: Entity,
     spans: &[TextSpanData],
@@ -1317,6 +1332,9 @@ pub struct TextQuad {
 #[derive(Clone)]
 pub struct LaidOutText {
     glyphs: Vec<LaidOutGlyph>,
+    /// The glyphs drawn from [`CJK_ATLAS`]: none until [`LaidOutText::keep_apart`] takes them
+    /// out of `glyphs`.
+    apart: Vec<LaidOutGlyph>,
     /// Untextured quads sampling the white block: marks and lines.
     bars: Vec<TextQuad>,
     /// Width of the widest line and height of all the lines.
@@ -1332,10 +1350,22 @@ pub struct LaidOutText {
 /// colour.
 #[derive(Clone)]
 struct LaidOutGlyph {
+    span: usize,
     key: CacheKey,
     pen: Vec2,
     scale: f32,
     color: LinearRgba,
+}
+
+impl LaidOutText {
+    /// Move the glyphs of the spans `apart` picks out of the family's atlas.
+    fn keep_apart(&mut self, apart: impl Fn(usize) -> bool) {
+        let (kept, glyphs) = std::mem::take(&mut self.glyphs)
+            .into_iter()
+            .partition(|glyph| apart(glyph.span));
+        self.apart = kept;
+        self.glyphs = glyphs;
+    }
 }
 
 /// Lay the spans out: a glyph per glyph and a quad per extra. `width` wraps (if `linebreak`
@@ -1400,6 +1430,7 @@ pub fn layout_text(
 
     let mut out = LaidOutText {
         glyphs: Vec::new(),
+        apart: Vec::new(),
         bars: Vec::new(),
         size,
         effective_pt,
@@ -1476,6 +1507,7 @@ pub fn layout_text(
             let physical = glyph.physical((0.0, 0.0), 1.0);
 
             out.glyphs.push(LaidOutGlyph {
+                span,
                 key: physical.cache_key,
                 pen: Vec2::new(
                     physical.x as f32,
@@ -1503,11 +1535,32 @@ pub fn glyph_quads(
     in_flight: &mut usize,
     all_requested: bool,
 ) -> Result<(Vec<TextQuad>, Vec<TextQuad>), Pending> {
+    let (glyph_quads, color_quads) = quads_of(
+        &text.glyphs,
+        atlas,
+        images,
+        font_system,
+        in_flight,
+        all_requested,
+    )?;
     let mut sdf_quads = text.bars.clone();
+    sdf_quads.extend(glyph_quads);
+    Ok((sdf_quads, color_quads))
+}
+
+fn quads_of(
+    glyphs: &[LaidOutGlyph],
+    atlas: &mut GlyphAtlas,
+    images: &mut Assets<Image>,
+    font_system: &mut CosmicFontSystem,
+    in_flight: &mut usize,
+    all_requested: bool,
+) -> Result<(Vec<TextQuad>, Vec<TextQuad>), Pending> {
+    let mut sdf_quads = Vec::new();
     let mut color_quads = Vec::new();
     let mut pending = false;
     let mut deferred = false;
-    for glyph in &text.glyphs {
+    for glyph in glyphs {
         let slot = match atlas.glyph(glyph.key, images, font_system, in_flight) {
             Ok(Some(slot)) => slot,
             // no ink
@@ -1611,7 +1664,7 @@ fn update_text_shapes(
         (
             Entity,
             &SceneEntity,
-            &TextShape,
+            Ref<TextShape>,
             Option<&TextShapeMesh>,
             Option<&RetryTextShape>,
         ),
@@ -1665,6 +1718,7 @@ fn update_text_shapes(
                     since: frame.0,
                     layout: None,
                     requested: false,
+                    awaits_cjk: false,
                 });
             }
             deferred += 1;
@@ -1676,6 +1730,7 @@ fn update_text_shapes(
                 since: frame.0,
                 layout: None,
                 requested: false,
+                awaits_cjk: false,
             });
         };
 
@@ -1701,13 +1756,27 @@ fn update_text_shapes(
             continue;
         }
 
+        // left as it is, the text keeps its `since`: the oldest build first when the face lands
+        if maybe_retry.is_some_and(|retry| retry.awaits_cjk)
+            && !text_shape.is_changed()
+            && scene_fonts
+                .requested_cjk_face()
+                .is_some_and(|cjk| !scene_fonts.assets().contains(cjk))
+        {
+            continue;
+        }
+
         let atlas_key = AtlasKey::from(&family);
+        let cjk_generation = atlases.get(&CJK_ATLAS).map(|atlas| atlas.generation);
         let atlas = atlases.get_or_create(atlas_key.clone(), &mut images);
 
         if let Some(prior) = maybe_prior {
             if prior.layout.source == text_shape.0
                 && prior.layout.atlas == atlas_key
                 && prior.generation == atlas.generation
+                && prior
+                    .cjk_generation
+                    .is_none_or(|generation| Some(generation) == cjk_generation)
             {
                 commands.entity(ent).try_remove::<RetryTextShape>();
                 continue;
@@ -1816,6 +1885,19 @@ fn update_text_shapes(
                     retry(&mut commands);
                     continue;
                 }
+                if awaits_face(
+                    &spans,
+                    scene_fonts.requested_cjk_face(),
+                    scene_fonts.assets(),
+                ) {
+                    commands.entity(ent).try_insert(RetryTextShape {
+                        since: frame.0,
+                        layout: None,
+                        requested: false,
+                        awaits_cjk: true,
+                    });
+                    continue;
+                }
 
                 // `lineSpacing` adds hundredths of the text's font size between lines; one that
                 // isn't a finite number adds nothing
@@ -1894,6 +1976,10 @@ fn update_text_shapes(
                         continue;
                     }
                 };
+                let mut text = text;
+                if let Some(cjk) = scene_fonts.requested_cjk_face() {
+                    text.keep_apart(|span| spans[span].1.font.id() == cjk);
+                }
                 ShapeLayout {
                     source: text_shape.0.clone(),
                     atlas: atlas_key.clone(),
@@ -1907,24 +1993,46 @@ fn update_text_shapes(
         let padding_right = text_shape.0.padding_right() * pix_per_m;
         let add_y_pix = (text_shape.0.padding_bottom() - text_shape.0.padding_top()) * pix_per_m;
 
-        let (sdf_quads, color_quads) = match glyph_quads(
+        let quads = glyph_quads(
             &layout.text,
             atlas,
             &mut images,
             &mut font_system,
             &mut in_flight,
             all_requested,
-        ) {
-            Ok(quads) => quads,
-            Err(Pending { all_requested }) => {
+        );
+        let cjk_quads = if layout.text.apart.is_empty() {
+            Ok(Vec::new())
+        } else {
+            quads_of(
+                &layout.text.apart,
+                atlases.get_or_create(CJK_ATLAS, &mut images),
+                &mut images,
+                &mut font_system,
+                &mut in_flight,
+                all_requested,
+            )
+            .map(|(sdf_quads, _)| sdf_quads)
+        };
+        let (sdf_quads, color_quads, cjk_quads) = match (quads, cjk_quads) {
+            (Ok((sdf_quads, color_quads)), Ok(cjk_quads)) => (sdf_quads, color_quads, cjk_quads),
+            (quads, cjk_quads) => {
                 // glyphs are being rastered; finish when they have landed
+                let all_requested = [quads.err(), cjk_quads.err()]
+                    .into_iter()
+                    .flatten()
+                    .all(|pending| pending.all_requested);
                 commands.entity(ent).try_insert(RetryTextShape {
                     since: frame.0,
                     layout: Some(layout),
                     requested: all_requested,
+                    awaits_cjk: false,
                 });
                 continue;
             }
+        };
+        let (Some(atlas), cjk_atlas) = (atlases.get(&atlas_key), atlases.get(&CJK_ATLAS)) else {
+            continue;
         };
 
         // the block (lines + side padding) is anchored at the entity by the alignment. when
@@ -1962,14 +2070,19 @@ fn update_text_shapes(
         let effects = TextEffects::from_text_shape(&text_shape.0);
         let layers = effects
             .layers()
-            .map(|layer| (Page::Sdf, &sdf_quads, layer))
+            .map(|layer| (&atlas_key, atlas, Page::Sdf, &sdf_quads, layer))
             .chain(std::iter::once((
+                &atlas_key,
+                atlas,
                 Page::Color,
                 &color_quads,
                 Layer::bitmap(),
-            )));
+            )))
+            .chain(effects.layers().filter_map(|layer| {
+                cjk_atlas.map(|atlas| (&CJK_ATLAS, atlas, Page::Sdf, &cjk_quads, layer))
+            }));
         let mut mesh_ents = Vec::new();
-        for (page, quads, layer) in layers {
+        for (atlas_key, atlas, page, quads, layer) in layers {
             let Some(atlas_page) = atlas.page(page).filter(|_| !quads.is_empty()) else {
                 continue;
             };
@@ -2027,10 +2140,14 @@ fn update_text_shapes(
         }
 
         clean_up_text_shape(&mut commands, ent, maybe_prior);
+        let cjk_generation = cjk_atlas
+            .filter(|_| !layout.text.apart.is_empty())
+            .map(|atlas| atlas.generation);
         commands.entity(ent).try_insert(TextShapeMesh {
             meshes: mesh_ents,
             layout,
             generation: atlas.generation,
+            cjk_generation,
         });
 
         debug!("[{}] textshape {ent:?}", frame.0);
@@ -2094,8 +2211,16 @@ fn maintain_glyph_atlases(
                 .iter()
                 .map(|(_, mesh, _)| &mesh.layout)
                 .chain(pending.iter().filter_map(|retry| retry.layout.as_ref()))
-                .filter(|layout| layout.atlas == *key)
-                .flat_map(|layout| layout.text.glyphs.iter().map(|glyph| glyph.key))
+                .flat_map(|layout| {
+                    let glyphs = if *key == CJK_ATLAS {
+                        layout.text.apart.as_slice()
+                    } else if layout.atlas == *key {
+                        layout.text.glyphs.as_slice()
+                    } else {
+                        &[]
+                    };
+                    glyphs.iter().map(|glyph| glyph.key)
+                })
                 .chain(
                     other_uses
                         .iter()
@@ -2113,12 +2238,18 @@ fn maintain_glyph_atlases(
                 // everything built against the old texture is stale; it keeps drawing from
                 // the old texture (via its old material) until it is rebuilt
                 for (ent, mesh, waiting) in shapes.iter() {
-                    if mesh.layout.atlas == *key && mesh.generation != atlas.generation && !waiting
-                    {
+                    let stale = if *key == CJK_ATLAS {
+                        mesh.cjk_generation
+                            .is_some_and(|generation| generation != atlas.generation)
+                    } else {
+                        mesh.layout.atlas == *key && mesh.generation != atlas.generation
+                    };
+                    if stale && !waiting {
                         commands.entity(ent).try_insert(RetryTextShape {
                             since: frame.0,
                             layout: None,
                             requested: false,
+                            awaits_cjk: false,
                         });
                     }
                 }
@@ -2452,6 +2583,50 @@ fn span_font_size(font_size: f32, base_size: f32, span_size: f32) -> f32 {
     font_size * share * FONT_SIZE_SCALE
 }
 
+/// How a grapheme of scene text is drawn. An emoji follows its Unicode presentation: its default
+/// one, or the one a variation selector asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drawn {
+    /// in the text's face and colour. An emoji whose default presentation is text (©, ❤, ▶, ♥)
+    /// is text too, where it is a lone character the face has
+    Text,
+    /// left to the text's glyph fallback, untinted: a lone emoji character whose default
+    /// presentation is text and which the text's face lacks (ℹ in Inter, ❤ in Noto Serif).
+    /// Another text face draws it, or else the colour emoji face does, whose image a tint would
+    /// colour
+    Fallback,
+    /// from the colour emoji font, untinted: an emoji whose default presentation is the emoji
+    /// (😀), one a variation selector asks for (❤️), or a sequence
+    Emoji,
+    /// from the Chinese face, in the text's colour: a character `is_cjk` names that the text's
+    /// face lacks
+    Cjk,
+}
+
+impl Drawn {
+    /// `face_has` tells whether the text's face has a character.
+    fn of(grapheme: &str, face_has: impl FnOnce(char) -> bool) -> Self {
+        let Some(emoji) = emojis::get(grapheme) else {
+            return match grapheme.chars().next() {
+                Some(c) if is_cjk(c) && !face_has(c) => Self::Cjk,
+                _ => Self::Text,
+            };
+        };
+        let mut chars = grapheme.chars();
+        match (chars.next(), chars.next()) {
+            // a lone character whose emoji in full has the selector after it: text by default
+            (Some(lone), None) if emoji.as_str() != grapheme => {
+                if face_has(lone) {
+                    Self::Text
+                } else {
+                    Self::Fallback
+                }
+            }
+            _ => Self::Emoji,
+        }
+    }
+}
+
 fn build_text_spans(
     text: &str,
     font_size: f32,
@@ -2635,40 +2810,55 @@ fn build_text_spans(
             if small {
                 piece_font.font_size *= SMALL_CAPS_SCALE;
             }
-            // emoji draw in their own colours, in spans of their own
+            // an emoji that is not text draws in its own colours, in a span of its own
+            let emoji_font = TextFont {
+                font: fonts.emoji_face(),
+                ..piece_font.clone()
+            };
+            let cjk_font = piece
+                .chars()
+                .any(|c| is_cjk(c) && !fonts.has_glyph(&piece_font.font, c))
+                .then(|| TextFont {
+                    font: fonts.cjk_face(),
+                    ..piece_font.clone()
+                });
             let mut run_start = 0;
-            let mut run_is_emoji = None;
-            let mut push_run = |spans: &mut Vec<TextSpanData>, run: &str, is_emoji: bool| {
+            let mut run_drawn = None;
+            let mut push_run = |spans: &mut Vec<TextSpanData>, run: &str, drawn: Drawn| {
                 if let Some(link) = link.as_ref() {
                     links.push((spans.len(), link.clone()));
                 }
                 spans.push((
                     TextSpan::new(run),
-                    piece_font.clone(),
-                    if is_emoji {
-                        TextColor(Color::WHITE)
-                    } else {
+                    match drawn {
+                        Drawn::Emoji => emoji_font.clone(),
+                        Drawn::Cjk => cjk_font.clone().unwrap_or_else(|| piece_font.clone()),
+                        Drawn::Text | Drawn::Fallback => piece_font.clone(),
+                    },
+                    if matches!(drawn, Drawn::Text | Drawn::Cjk) {
                         color
+                    } else {
+                        TextColor(Color::WHITE)
                     },
                     maybe_extras,
                 ));
             };
             for (char_index, grapheme) in piece.grapheme_indices(true) {
-                let is_emoji = emojis::get(grapheme).is_some();
-                match run_is_emoji {
-                    Some(run_emoji) if run_emoji != is_emoji => {
-                        push_run(&mut spans, &piece[run_start..char_index], run_emoji);
+                let drawn = Drawn::of(grapheme, |c| fonts.has_glyph(&piece_font.font, c));
+                match run_drawn {
+                    Some(run) if run != drawn => {
+                        push_run(&mut spans, &piece[run_start..char_index], run);
                         run_start = char_index;
-                        run_is_emoji = Some(is_emoji);
+                        run_drawn = Some(drawn);
                     }
-                    None => run_is_emoji = Some(is_emoji),
+                    None => run_drawn = Some(drawn),
                     _ => (),
                 }
             }
             push_run(
                 &mut spans,
                 &piece[run_start..],
-                run_is_emoji.unwrap_or(false),
+                run_drawn.unwrap_or(Drawn::Text),
             );
         }
 
@@ -2748,5 +2938,214 @@ mod span_size_tests {
             span_font_size(RASTER_FONT_SIZE, 10.0, -5.0),
             RASTER * MIN_SIZE_SCALE
         );
+    }
+}
+
+#[cfg(test)]
+mod emoji_span_tests {
+    use std::sync::Arc;
+
+    use bevy::{
+        asset::{
+            io::memory::{Dir, MemoryAssetReader},
+            weak_handle,
+        },
+        ecs::system::RunSystemOnce,
+    };
+    use ipfs::{IpfsIo, IpfsResource};
+    use ui_core::{user_font, EmojiFont, FontName};
+
+    use super::*;
+    use crate::update_world::fonts::{tests::builtin_fonts, SceneFonts};
+
+    const EMOJI_FONT: Handle<Font> = weak_handle!("7f1b6c1e-3b6e-4a53-9d0f-5c5a4e6d2a11");
+
+    /// The spans of black `text` in a built-in family that have text, as their text, face and
+    /// colour.
+    fn spans(text: &str, family: FontName) -> Vec<(String, Handle<Font>, Color)> {
+        builtin_fonts();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Font>()
+            .init_resource::<SceneFonts>()
+            .insert_resource(IpfsResource {
+                inner: Arc::new(IpfsIo::new(
+                    false,
+                    Box::new(MemoryAssetReader {
+                        root: Dir::default(),
+                    }),
+                    None,
+                    Default::default(),
+                    1,
+                    tokio::sync::mpsc::unbounded_channel().0,
+                )),
+            })
+            .insert_resource(EmojiFont(EMOJI_FONT));
+        // the built-in faces, under the ids `user_font` hands out. Those are another collection's
+        // first ids, so this one reserves as many before it takes them
+        let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
+        let _reserved: Vec<_> = builtin_fonts()
+            .iter()
+            .map(|_| fonts.reserve_handle())
+            .collect();
+        for (id, font) in builtin_fonts().iter() {
+            fonts.insert(id, font.clone());
+        }
+        let text = text.to_owned();
+        let build = move |mut fonts: SceneFontServer| {
+            let family = TextFontFamily::Builtin(family);
+            let (spans, _) = build_text_spans(
+                &text,
+                16.0,
+                16.0,
+                Color::BLACK,
+                &family,
+                &mut fonts,
+                Surface::Ui,
+            );
+            let span = |(span, font, color, _): TextSpanData| (span.0, font.font, color.0);
+            let spans = spans.into_iter().map(span);
+            spans.filter(|(text, ..)| !text.is_empty()).collect()
+        };
+        app.world_mut().run_system_once(build).unwrap()
+    }
+
+    #[test]
+    fn an_emoji_that_is_not_text_takes_the_colour_emoji_font_whatever_the_texts_face() {
+        for family in [
+            FontName::SceneSans,
+            FontName::Serif,
+            FontName::Mono,
+            FontName::Sans,
+        ] {
+            // one a variation selector asks for (Inter has ❤ and ▶), one whose default
+            // presentation is the emoji, and sequences, the last without its selectors
+            let spans = spans("I ❤️ it 😀<b>▶️ 👍🏽👁\u{200d}🗨</b>", family);
+
+            let regular = user_font(family, WeightName::Regular);
+            let bold = user_font(family, WeightName::Bold);
+            assert_eq!(
+                spans,
+                [
+                    ("I ".to_owned(), regular.clone(), Color::BLACK),
+                    ("❤️".to_owned(), EMOJI_FONT, Color::WHITE),
+                    (" it ".to_owned(), regular, Color::BLACK),
+                    ("😀".to_owned(), EMOJI_FONT, Color::WHITE),
+                    ("▶️".to_owned(), EMOJI_FONT, Color::WHITE),
+                    (" ".to_owned(), bold, Color::BLACK),
+                    ("👍🏽👁\u{200d}🗨".to_owned(), EMOJI_FONT, Color::WHITE),
+                ],
+                "{family:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn chinese_and_kana_a_face_lacks_take_the_face_fetched_for_them() {
+        for family in [
+            FontName::SceneSans,
+            FontName::Serif,
+            FontName::Mono,
+            FontName::Sans,
+        ] {
+            let spans = spans("OK 中文 ひカ！<b>語</b>", family);
+
+            let regular = user_font(family, WeightName::Regular);
+            let texts = spans.iter().map(|(text, ..)| text.as_str());
+            assert_eq!(
+                texts.collect::<Vec<_>>(),
+                ["OK ", "中文", " ", "ひカ！", "語"],
+                "{family:?}"
+            );
+            let cjk = spans[1].1.clone();
+            assert!(cjk != regular && cjk != EMOJI_FONT, "{family:?}");
+            let faces = spans.iter().map(|(_, face, _)| face.clone());
+            assert_eq!(
+                faces.collect::<Vec<_>>(),
+                [regular.clone(), cjk.clone(), regular, cjk.clone(), cjk],
+                "{family:?}"
+            );
+            assert!(spans.iter().all(|(.., color)| *color == Color::BLACK));
+        }
+    }
+
+    #[test]
+    fn characters_of_blocks_the_fetched_file_has_nothing_of_stay_in_the_texts_face() {
+        // ideograph extension A, a compatibility ideograph, half-width katakana
+        let text = "OK\u{3400}\u{f900}\u{ff76}";
+        let spans = spans(text, FontName::SceneSans);
+
+        let regular = user_font(FontName::SceneSans, WeightName::Regular);
+        let faces = spans
+            .iter()
+            .map(|(text, face, _)| (text.as_str(), face.clone()));
+        assert_eq!(faces.collect::<Vec<_>>(), [(text, regular)]);
+    }
+
+    #[test]
+    fn a_text_awaits_a_face_only_while_a_span_draws_from_it_and_it_has_no_data() {
+        let mut fonts = Assets::<Font>::default();
+        let face = fonts.reserve_handle();
+        let other = fonts.reserve_handle();
+        let span = |text: &str, font: &Handle<Font>| -> TextSpanData {
+            let font = TextFont {
+                font: font.clone(),
+                ..Default::default()
+            };
+            (TextSpan::new(text), font, TextColor(Color::BLACK), None)
+        };
+        let with = [span("OK ", &other), span("中文", &face)];
+        let without = [span("OK", &other)];
+
+        assert!(awaits_face(&with, Some(face.id()), &fonts));
+        assert!(!awaits_face(&without, Some(face.id()), &fonts));
+        assert!(!awaits_face(&with, None, &fonts));
+
+        let data = builtin_fonts().iter().next().expect("a built-in face").1;
+        fonts.insert(face.id(), data.clone());
+        assert!(!awaits_face(&with, Some(face.id()), &fonts));
+    }
+
+    #[test]
+    fn a_lone_text_emoji_is_text_in_a_face_that_has_it() {
+        for (family, text) in [
+            (FontName::SceneSans, "© 2025 ❤ ▶ ⚠"),
+            (FontName::Serif, "™ ♥ ♠ ↔"),
+            (FontName::Mono, "® ▶ ◀ ▪"),
+            (FontName::Sans, "© ‼ ℹ"),
+        ] {
+            let spans = spans(text, family);
+
+            let face = user_font(family, WeightName::Regular);
+            assert_eq!(spans, [(text.to_owned(), face, Color::BLACK)], "{family:?}");
+        }
+
+        // by the face of the span: Inter Bold has ⚠
+        let spans = spans("<b>⚠</b>", FontName::SceneSans);
+
+        let bold = user_font(FontName::SceneSans, WeightName::Bold);
+        assert_eq!(spans, [("⚠".to_owned(), bold, Color::BLACK)]);
+    }
+
+    #[test]
+    fn a_lone_text_emoji_its_face_lacks_is_left_to_glyph_fallback_untinted() {
+        for (family, lacked) in [
+            (FontName::SceneSans, "ℹ"),
+            (FontName::Serif, "❤"),
+            (FontName::Mono, "⚠"),
+            (FontName::Sans, "▶"),
+        ] {
+            let spans = spans(&format!("{lacked} Tip"), family);
+
+            let face = user_font(family, WeightName::Regular);
+            assert_eq!(
+                spans,
+                [
+                    (lacked.to_owned(), face.clone(), Color::WHITE),
+                    (" Tip".to_owned(), face, Color::BLACK),
+                ],
+                "{family:?}"
+            );
+        }
     }
 }

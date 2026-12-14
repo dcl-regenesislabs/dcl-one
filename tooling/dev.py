@@ -133,15 +133,19 @@ def livekit_credentials():
 
 # The message router's metrics port, in the ingress block after the ingress's four.
 MESSAGE_ROUTER_METRICS_OFFSET = 4
+# The profile-images worker's metrics port, the next one of that block.
+PROFILE_IMAGES_METRICS_OFFSET = 5
 
 
 def ingress_ports_free(base, router=True):
     # Valkey, the ingress HTTP relay and its health check on loopback; RTMP on every interface, where
-    # livekit-ingress always listens (it has no bind address setting). New blocks reserve the router's port too.
+    # livekit-ingress always listens (it has no bind address setting). New blocks reserve the router's port and
+    # the profile-images worker's too.
     ports = [(socket.SOCK_STREAM, base, '127.0.0.1'), (socket.SOCK_STREAM, base + 1, '0.0.0.0'),
              (socket.SOCK_STREAM, base + 2, '127.0.0.1'), (socket.SOCK_STREAM, base + 3, '127.0.0.1')]
     if router:
         ports.append((socket.SOCK_STREAM, base + MESSAGE_ROUTER_METRICS_OFFSET, '127.0.0.1'))
+        ports.append((socket.SOCK_STREAM, base + PROFILE_IMAGES_METRICS_OFFSET, '127.0.0.1'))
     return bindable(ports)
 
 
@@ -267,10 +271,20 @@ def scene_proxy_hosts(config):
 # Cast on this stack, from settings.json. `"cast_bot_bin"`: the built `cast-bot` (`nix build .#cast-bot`) the API
 # starts per presentation; unset, or a path that is not executable (a warning, never a stop: every command
 # reads this), presentations answer 503. `"personal_worlds": N`: the realm hosts N personal test worlds
-# (`<address>.dcl.eth`); unset, none.
+# (`<address>.dcl.eth`); unset, none. `"cast_presentations": N`: N presentations run at once, 0 for no limit;
+# unset, the API's default.
 def cast_settings(config):
     keys = {'cast_bot_bin': 'CAST_BOT_BIN', 'personal_worlds': 'WORLDS_PERSONAL_WORLDS_MAX'}
     env = {env: str(config[key]) for key, env in keys.items() if config.get(key)}
+    if 'cast_presentations' in config and config['cast_presentations'] is not None:
+        limit = config['cast_presentations']
+        # Tokio Semaphore::MAX_PERMITS is usize::MAX >> 3; larger values panic on startup.
+        max_permits = (sys.maxsize * 2 + 1) >> 3
+        if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= max_permits:
+            env['MAX_CONCURRENT_PRESENTATIONS'] = str(limit)
+        else:
+            print(f'settings.json: cast_presentations {limit!r} must be an integer in 0..={max_permits}; ignored',
+                  file=sys.stderr)
     if 'CAST_BOT_BIN' in env and not os.access(env['CAST_BOT_BIN'], os.X_OK):
         print(f"settings.json: cast_bot_bin {env.pop('CAST_BOT_BIN')} is not executable; Cast presentations answer 503",
               file=sys.stderr)
@@ -318,6 +332,7 @@ def message_router_metrics_port(config):
     return config['ingress_port'] + MESSAGE_ROUTER_METRICS_OFFSET
 
 
+
 def message_router_env(config):
     # The router holds no LiveKit secret: the API mints its token at the internal route.
     env = {key: os.environ[key] for key in ('PATH', 'HOME', 'TMPDIR', 'SSL_CERT_FILE', 'NIX_SSL_CERT_FILE')
@@ -334,8 +349,8 @@ def message_router_env(config):
 
 
 # The engine's headless avatar renderer, as `make bevy-avatar-render` leaves it (apps/bevy-explorer/build-avatar-render.py
-# writes the wrapper that carries its library path). Profile face and body images render here once it is built;
-# FOUNDATION_DEV_AVATAR_RENDER_BIN names one built elsewhere.
+# writes the wrapper that carries its library path). Once it is built the stack runs `catalyst profile-images`, which
+# draws profile face and body images with it; FOUNDATION_DEV_AVATAR_RENDER_BIN names one built elsewhere.
 AVATAR_RENDER_BIN = ROOT / 'apps/bevy-explorer/dist/avatar_render'
 
 
@@ -575,6 +590,8 @@ def runtime_env(config, refuse_exposed_relayer=True):
         # worktree) would otherwise fail to start its API.
         'INDEX_METRICS_BIND': f'127.0.0.1:{base + 6}',
         'SERVE_METRICS_BIND': f'127.0.0.1:{base + 1}',
+        **({'PROFILE_IMAGES_METRICS_BIND': f"127.0.0.1:{config['ingress_port'] + PROFILE_IMAGES_METRICS_OFFSET}"}
+           if 'ingress_port' in config else {}),
         'PG_POOL_SIZE': '12', 'SERVE_UNSYNCED': 'true',
         # The stack's own livekit-server (the `livekit` task) and its generated pair.
         'LIVEKIT_HOST': f'ws://127.0.0.1:{livekit_ports(config)[0]}',
@@ -601,6 +618,7 @@ def runtime_env(config, refuse_exposed_relayer=True):
         'CONTENT_FORWARD_UPSTREAM_URL': '', 'WORLDS_FORWARD_UPSTREAM_URL': '',
         'STORAGE_ROOT_FOLDER': str(STATE / 'content'),
         'AB_CDN_CACHE_DIR': str(STATE / 'ab-cdn'), 'AB_CDN_CACHE_MAX_BYTES': '536870912',
+        'SATELLITE_MAPS_CACHE_MAX_BYTES': '268435456',
         'PROFILE_IMAGES_CACHE_DIR': str(STATE / 'profile-images'),
         'PROFILE_IMAGES_CACHE_MAX_BYTES': '134217728',
         'BVIMPOSTERS_STORE_ROOT': str(STATE / 'imposters'),
@@ -630,7 +648,8 @@ def runtime_env(config, refuse_exposed_relayer=True):
             # serves the node under subdomains (a leading dot allows them all).
             'DEV_ALLOWED_HOSTS': host if ip_literal(host) else f'.{host}',
             # The API binds loopback, so its only peer is the front on this host: trusting it gives the
-            # `/contents` rate limit and the deploy and referral quotas each client's own address again.
+            # `/contents` rate limit, the transaction relay's burst limit and the deploy and referral quotas
+            # each client's own address again.
             'HTTP_TRUSTED_PROXY_CIDRS': '127.0.0.1/32,::1/128',
         })
         # Cast client composition: clients fetch the slide pictures at the presenter's host label, which the
@@ -670,6 +689,8 @@ def runtime_env(config, refuse_exposed_relayer=True):
             'EVENTS_FEATURE_FLAGS_URL': 'https://feature-flags.decentraland.org',
             'EXPLORER_REGISTRY_SOURCE_URL': 'https://asset-bundle-registry.decentraland.org',
             'ABGEN_UPSTREAM_AB_CDN': 'https://ab-cdn.decentraland.org',
+            # The satellite map's KTX2 tiles, served as JPEG at /satellite-maps (the web Shop's LAND map).
+            'SATELLITE_MAPS_UPSTREAM_URL': 'https://abgen-cdn.decentraland.org/SatelliteMaps',
             # Temporary: imposter tiles read through from the community CDN until the node bakes
             # its own (decentraland/dcl-one#1711).
             'BVIMPOSTERS_UPSTREAM_URL': 'https://bevy-imposters.dclregenesislabs.xyz',
@@ -759,8 +780,6 @@ def testnet_env(config, refuse_exposed_relayer=True):
         'MARKETPLACE_NFT_INDEX_ENABLED': 'false',
         # This non-walking dev profile uses the graph for rental assets.
         'SHOP_RENTALS_INDEX_ENABLED': 'false',
-        # The Committee contracts are Polygon mainnet's; RPC_ENDPOINT_POLYGON is Amoy here.
-        'MARKETPLACE_COMMITTEE_INDEX_ENABLED': 'false',
         'VITE_SHOP_CHAIN_ID': '80002',
         # The catalogue's chainId for MATIC items, and the chain the Shop's coupons pair with: the pages ask the
         # node to settle on it, and the node refuses a catalogue chain that differs from COLLECTIONS_CHAIN_ID.
@@ -827,9 +846,7 @@ def relayer_env(config, refuse_exposed_relayer=True):
 
     The key is then the stack's direct signer elsewhere too, though little of it acts on Amoy, where the node knows
     no Decentraland MANA or store contracts (DclContracts::for_chain is Polygon's alone): /v1/payments/config names
-    its address as `payTo` but answers disabled, with no MANA token; the broker buy refuses the chain before it
-    signs; the escrow release and reclaim also need the admin token and LANDILER_ESCROW_ADDRESS, which this profile
-    doesn't set. The broker reconciler starts, with no broker buys to reconcile.
+    its address as `payTo` but answers disabled, with no MANA token.
 
     Its spend is bounded per transaction by the fee cap, and per day by TESTNET_RELAYER_FREE_CALLS_PER_DAY for free
     calls but only by the per-address quota for sales and credits purchases, and addresses cost nothing to make.
@@ -1010,6 +1027,16 @@ def project(config, postgres_only=False):
         # runs in `serve`: its fold debits the credits ledger.
         processes['index'] = process('index', {'postgres': 'process_healthy',
                                                'api-build': 'process_completed_successfully'})
+    if avatar_render_bin():
+        # The API never starts the renderer: this worker draws what it queues (runtime_env tells it one runs).
+        worker = process('profile-images', {'postgres': 'process_healthy',
+                                            'api-build': 'process_completed_successfully'})
+        if 'ingress_port' in config:
+            # Ready once it has reached the database, and not while its renderer cannot start.
+            worker['readiness_probe'] = {
+                'http_get': {'host': '127.0.0.1', 'port': config['ingress_port'] + PROFILE_IMAGES_METRICS_OFFSET,
+                             'path': '/health'}, 'period_seconds': 2, 'failure_threshold': 300}
+        processes['profile-images'] = worker
     return {'version': '0.5', 'processes': processes}
 
 
@@ -1061,7 +1088,9 @@ def postgres(config):
                            '-p', str(config['port'] + 3), '-k', '',
                            '-c', 'max_connections=400', '-c', 'shared_buffers=64MB',
                            # Concurrent test binaries apply the schema at once; an apply holds thousands of locks.
-                           '-c', 'max_locks_per_transaction=256', *durability], env)
+                           '-c', 'max_locks_per_transaction=256',
+                           # The schema runner's holders report is tested against a prepared transaction.
+                           '-c', 'max_prepared_transactions=2', *durability], env)
 
 
 def ensure_collation(config, database='catalyst'):
@@ -1142,6 +1171,7 @@ def seed_dev_flags(config):
 
 # Long-running tasks and the signal that stops each one cleanly.
 SERVICES = {'postgres': signal.SIGINT, 'api': signal.SIGTERM, 'sites': signal.SIGTERM, 'index': signal.SIGTERM,
+            'profile-images': signal.SIGTERM,
             'valkey': signal.SIGTERM, 'livekit': signal.SIGTERM, 'ingress': signal.SIGTERM,
             'pulse': signal.SIGTERM, 'nats': signal.SIGTERM, 'message-router': signal.SIGTERM}
 
@@ -1246,6 +1276,9 @@ def task(name):
     elif name == 'index':
         binary = BACKEND / 'target/debug/catalyst'
         os.execve(binary, [str(binary), 'index'], runtime_env(config))
+    elif name == 'profile-images':
+        binary = BACKEND / 'target/debug/catalyst'
+        os.execve(binary, [str(binary), 'profile-images'], runtime_env(config))
     elif name in ('api-build', 'api-run'):
         target = BACKEND / 'target'
         env = dict(os.environ)
@@ -1586,6 +1619,7 @@ def wait_ready(timeout, postgres_only=False):
                         if any(checks[name]['status'] != 'pass' for name in ('postgres', 'comms')):
                             raise RuntimeError('Waiting for the database and Pulse')
             print('API and Sites are ready.')
+            warm_base_wearables(config)
             return wait_first_mirror_pass(config, deadline)
         except (urllib.error.URLError, TimeoutError, OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError):
             delay = next(delays, None)
@@ -1605,6 +1639,37 @@ def first_pass_pending(status):
     pending = [name for name, source in data['configured_mirrors'].items() if source and name not in done]
     failed = {m['mirror']: m['last_error'] for m in data['mirrors'] if m['mirror'] in pending and m.get('last_error')}
     return pending, failed
+
+
+BASE_AVATARS_COLLECTION = 'urn:decentraland:off-chain:base-avatars'
+
+
+def warm_base_wearables(config):
+    """Asks this stack's node for the base avatar wearables, so content read-through copies them from SYNC_SOURCE.
+
+    An unsynced copy holds none, and /create's base wearable pickers list the node's own. The copy finishes in the
+    background within a few minutes. Best effort: a failure only warns."""
+    try:
+        source = runtime_env(config, refuse_exposed_relayer=False).get('SYNC_SOURCE', '')
+        peer = source.split(',')[0].strip().removesuffix('/content')
+        if not peer:
+            return
+        # The peers refuse urllib's default user agent.
+        listing = urllib.request.Request(
+            f'{peer}/lambdas/collections/wearables?collectionId={BASE_AVATARS_COLLECTION}',
+            headers={'user-agent': 'dcl-one-dev'})
+        with urllib.request.urlopen(listing, timeout=10) as response:
+            pointers = [wearable['id'] for wearable in json.load(response)['wearables']]
+        local = urllib.request.Request(
+            f"http://127.0.0.1:{config['port']}/content/entities/active",
+            data=json.dumps({'pointers': pointers}).encode(), headers={'content-type': 'application/json'})
+        with urllib.request.urlopen(local, timeout=10) as response:
+            held = len(json.load(response))
+    except Exception as error:  # noqa: BLE001 - best effort against a third-party peer; never fails startup.
+        print(f'Could not warm the base wearables ({error}); /create lists none until they are read.')
+        return
+    if held < len(pointers):
+        print(f'Copying the {len(pointers)} base wearables from {peer}; /create lists them within a few minutes.')
 
 
 def wait_first_mirror_pass(config, deadline):
@@ -1699,8 +1764,8 @@ def main():
         commands.add_parser(command)
     commands.add_parser('up').add_argument('--postgres-only', action='store_true',
                                           help='Start only PostgreSQL for backend tests')
-    commands.add_parser('logs').add_argument('service', choices=('api', 'api-build', 'sites', 'postgres', 'web-install', 'index', 'valkey', 'livekit', 'ingress', 'pulse', 'nats', 'message-router', 'service'))
-    commands.add_parser('restart').add_argument('service', choices=('api', 'api-build', 'sites', 'postgres', 'web-install', 'index', 'valkey', 'livekit', 'ingress', 'pulse', 'nats', 'message-router'))
+    commands.add_parser('logs').add_argument('service', choices=('api', 'api-build', 'sites', 'postgres', 'web-install', 'index', 'profile-images', 'valkey', 'livekit', 'ingress', 'pulse', 'nats', 'message-router', 'service'))
+    commands.add_parser('restart').add_argument('service', choices=('api', 'api-build', 'sites', 'postgres', 'web-install', 'index', 'profile-images', 'valkey', 'livekit', 'ingress', 'pulse', 'nats', 'message-router'))
     commands.add_parser('service', help='Run the stack as a per-user systemd unit or LaunchAgent').add_argument(
         'action', choices=('install', 'uninstall'))
     wait_parser = commands.add_parser('wait')
@@ -1713,8 +1778,8 @@ def main():
     origin_parser.add_argument('--key', default='', help='Its PEM private key')
     commands.add_parser('trades-snapshot', help="Write the mirrored trades to a gzipped SQL file").add_argument('out')
     commands.add_parser('_task', help='Internal supervised process').add_argument('task', choices=(
-        'postgres', 'database-ready', 'api-build', 'api', 'api-run', 'web-install', 'sites', 'index', 'valkey', 'valkey-ready',
-        'livekit', 'ingress', 'pulse', 'nats', 'message-router'))
+        'postgres', 'database-ready', 'api-build', 'api', 'api-run', 'web-install', 'sites', 'index', 'profile-images',
+        'valkey', 'valkey-ready', 'livekit', 'ingress', 'pulse', 'nats', 'message-router'))
     args = parser.parse_args()
     if args.command == '_task':
         task(args.task)

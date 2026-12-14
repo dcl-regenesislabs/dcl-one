@@ -6,6 +6,7 @@
 // waits in prefs, so the sign-in screen's events survive the auth redirect.
 
 import { getPref, PREF, setPref } from './prefs'
+import { queryString } from './queryString'
 import { onShellMessage } from './shell'
 
 export interface QueuedEvent {
@@ -17,6 +18,8 @@ export interface QueuedEvent {
   messageId?: string
   // Transport-only. The engine cannot assign a wallet to a click made before sign-in.
   preAuth?: true
+  // Transport-only. A saved event cannot establish the current deployment's eligibility.
+  restored?: true
 }
 
 export type EngineConsole = (line: string) => Promise<string>
@@ -49,7 +52,9 @@ const persist = (): void => {
 function restore(): QueuedEvent[] {
   try {
     const parsed: unknown = JSON.parse(getPref(PREF.analyticsQueue) || '[]')
-    return Array.isArray(parsed) ? parsed.filter(isQueuedEvent) : []
+    return Array.isArray(parsed)
+      ? parsed.filter(isQueuedEvent).map((event) => ({ ...event, restored: true }))
+      : []
   } catch {
     return []
   }
@@ -157,7 +162,7 @@ export function isAttributionParam(name: string): boolean {
 export function dropAttributionParams(also: string[] = []): void {
   const q = new URLSearchParams(location.search)
   for (const name of [...q.keys()]) if (isAttributionParam(name) || name === ANALYTICS_SESSION_PARAM || also.includes(name)) q.delete(name)
-  const search = q.size > 0 ? '?' + q.toString() : ''
+  const search = q.size > 0 ? '?' + queryString(q) : ''
   if (search !== location.search) history.replaceState(null, '', location.pathname + search + location.hash)
 }
 

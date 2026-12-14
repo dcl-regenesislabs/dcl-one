@@ -223,16 +223,7 @@ pub async fn failed_retry(
     }
     let outcome: Result<Response, sqlx::Error> = async {
         let mut tx = state.pool.begin().await?;
-        let rearmed = sqlx::query(
-            "UPDATE content.failed_deployments
-             SET next_retry_at = '1970-01-01 00:00:00'::timestamp, retry_count = 0,
-                 reason = CASE WHEN reason = 'Deployment rejected' THEN 'Deployment error' ELSE reason END
-             WHERE entity_id = $1",
-        )
-        .bind(&req.id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        let rearmed = crate::content::failed_deployments_store::rearm(&mut tx, &req.id).await?;
         let entry = audit::Entry::new(session.address(), DOMAIN, "failed-deployments.retry")
             .target(Some(&req.id))
             .detail(json!({ "entityId": req.id, "rearmed": rearmed == 1 }))
@@ -273,11 +264,11 @@ pub async fn failed_clear(
     }
     let outcome: Result<Response, sqlx::Error> = async {
         let mut tx = state.pool.begin().await?;
-        let removed = if all {
-            sqlx::query("DELETE FROM content.failed_deployments").execute(&mut *tx).await?.rows_affected()
-        } else {
-            sqlx::query("DELETE FROM content.failed_deployments WHERE entity_id = $1").bind(&req.id).execute(&mut *tx).await?.rows_affected()
-        };
+        let removed = crate::content::failed_deployments_store::clear(
+            &mut tx,
+            (!all).then_some(req.id.as_str()),
+        )
+        .await?;
         let scope = if all { "all" } else { "one" };
         let entry = audit::Entry::new(session.address(), DOMAIN, "failed-deployments.clear")
             .target((!all).then_some(req.id.as_str()))
@@ -317,14 +308,6 @@ struct PeerCursor {
     updated_at: chrono::NaiveDateTime,
 }
 
-#[derive(sqlx::FromRow)]
-struct FailedCounts {
-    total: i64,
-    due_now: i64,
-    waiting: i64,
-    without_auth_chain: i64,
-}
-
 /// `GET /admin/api/sync`: the orchestrator's state and control, the
 /// per-peer cursors and the failed-deployment counts (`now` is a parameter;
 /// the counts scan the bounded retry backlog, not a history table).
@@ -353,17 +336,8 @@ pub async fn sync(_session: AdminSession, State(state): State<SharedState>) -> R
         )
         .fetch_all(&state.pool)
         .await?;
-        let failed = sqlx::query_as::<_, FailedCounts>(
-            "SELECT count(*)::bigint AS total,
-                    count(*) FILTER (WHERE next_retry_at <= $1 AND reason <> 'Deployment rejected'
-                        AND CASE WHEN json_typeof(auth_chain) = 'array' THEN json_array_length(auth_chain) > 0 ELSE false END)::bigint AS due_now,
-                    count(*) FILTER (WHERE next_retry_at > $1)::bigint AS waiting,
-                    count(*) FILTER (WHERE NOT CASE WHEN json_typeof(auth_chain) = 'array' THEN json_array_length(auth_chain) > 0 ELSE false END)::bigint AS without_auth_chain
-             FROM content.failed_deployments",
-        )
-        .bind(now)
-        .fetch_one(&state.pool)
-        .await?;
+        let failed =
+            crate::content::failed_deployments_store::operator_counts(&state.pool, now).await?;
         Ok(AdminEnvelope::success(json!({
             "state": sync_state,
             "readyTypes": ready_types,

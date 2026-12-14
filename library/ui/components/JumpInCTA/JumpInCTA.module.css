@@ -5,20 +5,16 @@
 
 @layer dcl.components {
   .root {
+    composes: face from '../CtaButton/CtaButton.module.css';
     position: relative;
-    display: flex;
-    box-sizing: border-box;
-    flex-direction: row;
-    justify-content: center;
-    align-items: center;
     margin: 0;
     border: none;
     background-color: var(--dcl-primary-primary);
     color: var(--dcl-neutrals-white);
     text-decoration: none;
-    white-space: nowrap;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+    --cta-spinner-head: var(--dcl-neutrals-white);
 
     &:hover:not(:disabled, [data-disabled], [data-loading]) {
       background-color: var(--dcl-primary-primary-light-1);
@@ -40,48 +36,44 @@
     }
   }
 
-  /* xl: the place card's CTA as decentraland.org renders it (Figma xl: 56px tall, gap 12px). */
   .xl {
-    composes: text627574746f6e2f786c from '../../foundations/typography/text-styles.module.css';
-    gap: var(--dcl-space-8);
-    height: 46px; /* reference 46px (Figma 56px), no size token */
-    padding: var(--dcl-space-0) var(--dcl-space-48);
-    border-radius: var(--dcl-radius-lg);
-    --jump-in-icon: 24px;
+    composes: xl from '../CtaButton/CtaButton.module.css';
   }
 
   .lg {
-    composes: text627574746f6e2f6c67 from '../../foundations/typography/text-styles.module.css';
-    gap: var(--dcl-space-8);
-    height: 48px;
-    padding: var(--dcl-space-0) var(--dcl-space-32);
-    border-radius: var(--dcl-radius-md);
-    --jump-in-icon: 20px;
+    composes: lg from '../CtaButton/CtaButton.module.css';
+  }
+
+  /* The mobile height of Button's lg, for a CTA that sits beside one. */
+  @media (max-width: 767px), (pointer: coarse) {
+    .lg[data-viewport='responsive'] {
+      height: 52px;
+    }
   }
 
   .md {
-    composes: text627574746f6e2f6d64 from '../../foundations/typography/text-styles.module.css';
-    gap: var(--dcl-space-8);
-    height: 40px;
-    padding: var(--dcl-space-0) var(--dcl-space-24);
-    border-radius: var(--dcl-radius-md);
-    --jump-in-icon: 20px;
+    composes: md from '../CtaButton/CtaButton.module.css';
   }
 
   .sm {
-    composes: text627574746f6e2f736d from '../../foundations/typography/text-styles.module.css';
-    gap: var(--dcl-space-4);
-    height: 32px;
-    padding: var(--dcl-space-0) var(--dcl-space-16);
-    border-radius: var(--dcl-radius-sm);
-    --jump-in-icon: 16px;
+    composes: sm from '../CtaButton/CtaButton.module.css';
+  }
+
+  /* xl: the place card's CTA as decentraland.org renders it (Figma xl: 56px tall, gap 12px, 32px mark). */
+  .root.xl {
+    --cta-height: 46px; /* reference 46px, no size token */
+    --cta-gap: var(--dcl-space-8);
+    --cta-icon: 24px;
   }
 
   /* Not in Figma: the Explorer HUD's Jump In on its cards. Its 6px radius and its pressed red have no
      token. */
+  .root.hud {
+    --cta-padding: var(--dcl-space-0);
+    --cta-radius: 6px;
+  }
+
   .hud {
-    padding: var(--dcl-space-0);
-    border-radius: 6px;
     box-shadow: 0 2px 2px rgba(0, 0, 0, 0.05);
     color: var(--dcl-neutrals-snow);
     font-family: inherit;
@@ -120,8 +112,8 @@
 
   .icon {
     flex-shrink: 0;
-    width: var(--jump-in-icon);
-    height: var(--jump-in-icon);
+    width: var(--cta-icon);
+    height: var(--cta-icon);
   }
 
   /* The reference icon: a #fcfcfc frame at 30% and a #fcfcfc arrow (Figma: a filled primary square). */
@@ -132,30 +124,5 @@
 
   .iconArrow {
     fill: var(--dcl-neutrals-snow);
-  }
-
-  /* The ring of Button's loading state (800 ms a turn, still under reduced motion), sized to the icon it
-     replaces. The Spinner component draws its arc in the primary colour, which is this surface. */
-  .spinner {
-    flex-shrink: 0;
-    box-sizing: border-box;
-    width: var(--jump-in-icon);
-    height: var(--jump-in-icon);
-    border: calc(var(--jump-in-icon) * 0.133) solid var(--dcl-transparencies-black-20);
-    border-top-color: var(--dcl-neutrals-white);
-    border-radius: var(--dcl-radius-full);
-    animation: dcl-jump-in-spin 0.8s linear infinite;
-  }
-
-  @keyframes dcl-jump-in-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: none;
-    }
   }
 }

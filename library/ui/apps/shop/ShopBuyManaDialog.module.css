@@ -1,0 +1,149 @@
+/* Buy MANA (ShopBuyManaDialog) on the web modal with its title bar (Modal layout="titled"). Inside its content, as the
+   design system's buy-mana modals draw it: a column whose parts sit 32px apart (space/32); a centred group 16px apart
+   (an illustration or the spinner, the amount, body/md text in text/secondary-on-brand); a box of black at 20%,
+   radius/lg, 16px of padding and 12px between its rows (the benefits, the purchase status); body/sm notes. Transak's
+   widget keeps its own 450 by 650px frame under the modal's 560px. */
+@layer dcl.components {
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-32);
+  }
+
+  .lead,
+  .text {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    text-align: center;
+  }
+
+  .box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-12);
+    margin: 0;
+    padding: var(--dcl-space-16);
+    border-radius: var(--dcl-radius-lg);
+    background: var(--dcl-transparencies-black-20);
+    list-style: none;
+  }
+
+  .benefit {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    display: flex;
+    gap: var(--dcl-space-12);
+    align-items: center;
+    color: var(--dcl-text-primary);
+  }
+
+  .benefit > svg {
+    flex: none;
+  }
+
+  .action {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-12);
+    align-items: center;
+  }
+
+  .wide {
+    align-self: stretch;
+  }
+
+  /* body/sm at Figma's 20px line height. */
+  .footnote,
+  .note {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    line-height: 20px;
+    text-align: center;
+  }
+
+  .error {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-feedback-error);
+    text-align: center;
+  }
+
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-16);
+    align-items: center;
+  }
+
+  /* The design system's modal-illustration: 60px, clipped to a circle, which hides the art's corner sparkle. */
+  .illustration {
+    display: block;
+    width: 60px;
+    height: 60px;
+    border-radius: var(--dcl-radius-full);
+  }
+
+  .reason {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary-on-brand);
+    text-align: center;
+  }
+
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--dcl-space-12);
+  }
+
+  .rowLabel {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary);
+  }
+
+  .rowValue {
+    display: flex;
+    margin: 0;
+  }
+
+  /* The design system's `price` with the MANA currency: md is a 16px mark and body/md-strong, lg a 20px mark and
+     heading/4, 4px apart. */
+  .figure {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    color: var(--dcl-text-primary);
+  }
+
+  .figure[data-size='lg'] {
+    font-size: var(--dcl-font-size-heading-4);
+    line-height: 1.25;
+  }
+
+  .widget {
+    position: relative;
+    width: 100%;
+    height: min(650px, calc(100vh - 200px));
+    min-height: 480px;
+    border-radius: var(--dcl-radius-md);
+    overflow: hidden;
+    background: var(--dcl-bg-surface-brand);
+  }
+
+  .widgetSpinner {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+  }
+
+  .frame {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+}

@@ -1,9 +1,8 @@
 import type { ComponentType, ReactNode } from 'react'
 
-import { Button, type PlaceCardLinkProps } from '../../../index'
+import { Button, EmptyState, type PlaceCardLinkProps } from '../../../index'
 import { CardImage } from '../../../components/CardImage/CardImage'
 import { GeneralDecentralandColor, GeneralGallery } from '../../../foundations/icons'
-import { EmptyMessage } from '../profile/EmptyMessage'
 import styles from './ReelsPage.module.css'
 
 export function ReelsPage({
@@ -78,13 +77,15 @@ export function ReelsEmpty({
   }[reason]
 
   return (
-    <EmptyMessage
-      icon={<GeneralGallery size={32} />}
+    <EmptyState
+      size="lg"
+      iconWash
+      icon={<GeneralGallery size={48} />}
       title={copy[0]!}
       subtitle={copy[1]!}
-      action={
+      actions={
         onRetry ? (
-          <Button variant="outline" onClick={onRetry}>
+          <Button variant="outline" size="lg" onClick={onRetry}>
             Try again
           </Button>
         ) : null

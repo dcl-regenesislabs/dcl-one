@@ -71,8 +71,8 @@ the player owns.
 - The relay cannot tell a web3 sign-in from an in-app one, so restricting Donate to web3 sign-ins is the
   shell's check, not the relay's.
 - Whoever may deploy a scene chooses its recipient: the scene's deployer and a World's owner receive nothing
-  unless the scene names them. The places service's `creator_address` (the deployer, or a World's owner) plays no
-  part in Donate.
+  unless the scene names them. The places service's `creator_address` (the creator a scene names, else the
+  deployment's signer; a mirrored place's owner; or a World's owner) plays no part in Donate.
 - A World with more than 100 scenes, or whose scenes name different creators, shows no Donate on the map's place
   panel; inside it, the scene stood on decides.
 - A player whose tip the relay refuses cannot tip from the wallet instead.

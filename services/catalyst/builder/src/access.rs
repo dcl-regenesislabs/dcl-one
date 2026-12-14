@@ -73,6 +73,7 @@ use uuid::Uuid;
 
 use crate::chain_index::third_parties::Provider;
 use crate::chain_state::{self, DecisionView};
+use crate::committee;
 use crate::curation::ITEM_CURATED;
 use crate::http::{ApiError, Subject};
 use crate::items::urn::ThirdPartyItemUrn;
@@ -1013,7 +1014,45 @@ pub async fn collection_items(
         Ok(id) => registry_for(state, Since::read(), &[id], &[]).await?,
         Err(_) => None,
     };
-    let (mut conn, view) = decision(state).await?;
+    let invalid_status = || {
+        status
+            .filter(|s| !CURATION_STATUSES.contains(s))
+            .map(|status| {
+                ApiError::bad_request("Invalid Status provided")
+                    .with_data(json!({ "id": raw, "status": status }))
+            })
+    };
+    let chain = state.items.network.chain_id;
+    let mut conn = state.items.pool().acquire().await?;
+    let view = match chain_state::for_decision(&mut conn, &state.items.clock, chain).await {
+        Ok(view) => view,
+        // The owner lists its own draft's items from a stale copy, as it reads the draft itself.
+        Err(stale) => {
+            let Ok(id) = Uuid::parse_str(raw) else {
+                return Err(stale);
+            };
+            return match own_draft_while_stale(
+                &mut conn,
+                &state.items.clock,
+                chain,
+                signer,
+                id,
+                providers(&registry),
+            )
+            .await?
+            {
+                Some(programmatic) => invalid_status().map_or(
+                    Ok(CollectionRead {
+                        id,
+                        full: true,
+                        programmatic,
+                    }),
+                    Err,
+                ),
+                None => Err(stale),
+            };
+        }
+    };
     let id = match Uuid::parse_str(raw) {
         Ok(id) => id,
         Err(_) if dcl_auth::is_eth_address(raw) => {
@@ -1040,9 +1079,8 @@ pub async fn collection_items(
         .await?
         .ok_or_else(|| not_found(id, COLLECTIONS))?;
     drop(conn);
-    if let Some(status) = status.filter(|s| !CURATION_STATUSES.contains(s)) {
-        return Err(ApiError::bad_request("Invalid Status provided")
-            .with_data(json!({ "id": raw, "status": status })));
+    if let Some(invalid) = invalid_status() {
+        return Err(invalid);
     }
     let s = signer.as_str();
     collection_read(state, &c, id, s)
@@ -1880,7 +1918,8 @@ pub(crate) async fn confirm_collection_sync(
         .await?
         .ok_or_else(|| not_found(sync.id, COLLECTIONS))?;
     if !c.role(&sync.signer)
-        && !(sync.committee && on_committee(state, Since::write(), &sync.signer).await?)
+        && !(sync.committee
+            && committee::is_member_on(conn, state.settings.network.chain_id, &sync.signer).await?)
     {
         return Err(unauthorized_user(&sync.signer, COLLECTIONS, sync.id));
     }
@@ -2098,19 +2137,33 @@ async fn admit(
 }
 
 /// `curator`, admitted as the committee when the signer is on it: for a
-/// write the transition table gives only the committee (503 while the
-/// committee can't be read).
-pub async fn as_committee(state: &SharedState, mut curator: Curator) -> Result<Curator, ApiError> {
+/// write the transition table gives only the committee, decided on the
+/// write's own connection (503 while the committee can't be read).
+pub async fn as_committee(
+    conn: &mut PgConnection,
+    state: &SharedState,
+    mut curator: Curator,
+) -> Result<Curator, ApiError> {
     if !curator.committee {
-        curator.committee = on_committee(state, Since::write(), &curator.signer).await?;
+        curator.committee =
+            committee::is_member_on(conn, state.settings.network.chain_id, &curator.signer).await?;
     }
     Ok(curator)
 }
 
 /// Whether `address` is on the current committee: who may be assigned a
 /// review (503 while the committee can't be read).
-pub async fn assignable(state: &State, address: &str) -> Result<bool, ApiError> {
-    on_committee(state, Since::write(), &address.to_ascii_lowercase()).await
+pub async fn assignable(
+    conn: &mut PgConnection,
+    state: &State,
+    address: &str,
+) -> Result<bool, ApiError> {
+    committee::is_member_on(
+        conn,
+        state.settings.network.chain_id,
+        &address.to_ascii_lowercase(),
+    )
+    .await
 }
 
 /// May set the status of item curations of one published collection
@@ -2212,17 +2265,27 @@ pub(crate) async fn confirm_curator(
             .with_data(json!({ "id": curator.collection, "ethAddress": s })));
     }
     keeps_role(curator, role)?;
-    keeps_committee(state, curator, false).await?;
+    keeps_committee(conn, state, curator, false).await?;
     curated_state(conn, curator, c).await
 }
 
 /// 403 when the committee admitted `curator`, no `role` on the collection
-/// still admits it, and a committee read that started after the decision no
-/// longer lists it.
-async fn keeps_committee(state: &State, curator: &Curator, role: bool) -> Result<(), ApiError> {
+/// still admits it, and the index no longer holds it on the committee at
+/// the transaction's own read.
+async fn keeps_committee(
+    conn: &mut PgConnection,
+    state: &State,
+    curator: &Curator,
+    role: bool,
+) -> Result<(), ApiError> {
     if curator.committee
         && !role
-        && !on_committee(state, Since::write(), curator.signer.as_str()).await?
+        && !committee::is_member_on(
+            conn,
+            state.settings.network.chain_id,
+            curator.signer.as_str(),
+        )
+        .await?
     {
         return Err(ApiError::forbidden("Unauthorized").with_data(
             json!({ "id": curator.item.unwrap_or(curator.collection), "ethAddress": curator.signer }),
@@ -2243,7 +2306,7 @@ pub(crate) async fn confirm_reviewer(
 ) -> Result<CuratedState, ApiError> {
     let (c, role) = curated(conn, view, curator).await?;
     keeps_role(curator, role)?;
-    keeps_committee(state, curator, role).await?;
+    keeps_committee(conn, state, curator, role).await?;
     curated_state(conn, curator, c).await
 }
 

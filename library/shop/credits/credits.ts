@@ -39,14 +39,55 @@ export type HeldCredits = {
   purchases: { credits: number; releasesAtSeconds: number | null; contractAddress: string | null; itemId: string | null }[];
 };
 
-export type UsdBalance = { balanceCents: UsdCents; credits: number; held?: HeldCredits };
+/**
+ * Whether Credits can be bought by card now, as the node answers it (`dapps-shop-credits-card`, read by the node, never
+ * from the flags file here): only `open` offers a pack purchase; `paused` is the switch off.
+ */
+export type CardPurchases = "open" | "paused";
+
+/** The `usd` block of a credits read. */
+export type UsdBlock = { balanceCents: UsdCents; credits: number; held?: HeldCredits };
+
+/**
+ * The `usd` block with the read's own `cardPurchases`, decoded: a node that has no card switch sends none, and card
+ * purchases stay as they were there (open).
+ */
+export type UsdBalance = UsdBlock & { cardPurchases: CardPurchases };
 
 export type UserCreditsResponse = {
   credits: ServerCredit[];
   totalCredits: number;
   totals: { expiring: number; nonExpiring: number };
-  usd?: UsdBalance;
+  usd?: UsdBlock;
+  cardPurchases: CardPurchases;
 };
+
+/** The node's `cardPurchases`: absent is a node without the switch (open); a value this page does not know closes it. */
+export function decodeCardPurchases(v: unknown): CardPurchases {
+  return v === undefined || v === "open" ? "open" : "paused";
+}
+
+/** What a page says where it would offer a pack while the card is paused. */
+export const CARD_CLOSED: Record<Exclude<CardPurchases, "open">, string> = {
+  paused: "Buying Credits by card is paused for now. The Credits you have still work everywhere in the Shop.",
+};
+
+/** A pack order the node refused by its card switch (403 `CARD_PURCHASES_PAUSED`), as the state it stands for; else null. */
+export function cardRefusal(e: unknown): Exclude<CardPurchases, "open"> | null {
+  return (e as { code?: unknown } | null)?.code === "CARD_PURCHASES_PAUSED" ? "paused" : null;
+}
+
+/**
+ * How long a surface waits for the card switch's read before it lets a pack be bought anyway (/play's question to the
+ * app, the Shop's Buy): a read that is slow answers `open`, as a failed one does, and the node refuses a payment itself
+ * while the switch is off. Well under the app's 10 s for a shell request.
+ */
+export const CARD_READ_BOUND_MS = 5_000;
+
+/** Whether a pack may be offered for this balance's wallet: unknown until its read lands, then `open` only. */
+export function cardPurchasesOf(balance: UsdBalance | undefined): CardPurchases | undefined {
+  return balance?.cardPurchases;
+}
 
 type Json = Record<string, unknown>;
 
@@ -88,7 +129,7 @@ function decodeHeld(v: unknown): HeldCredits | undefined {
 }
 
 /** The `usd` block: whole credits are the balance's floor; `held` only when something is held. */
-export function decodeUsdBalance(v: unknown): UsdBalance {
+export function decodeUsdBalance(v: unknown): UsdBlock {
   const u = obj(v);
   if (!u) return { balanceCents: ZERO_CENTS, credits: 0 };
   const balanceCents = cents(u.balanceCents);
@@ -104,6 +145,7 @@ export function decodeUserCredits(v: unknown): UserCreditsResponse {
     totalCredits: num(r.totalCredits),
     totals: { expiring: num(totals.expiring), nonExpiring: num(totals.nonExpiring) },
     ...(r.usd !== undefined ? { usd: decodeUsdBalance(r.usd) } : {}),
+    cardPurchases: decodeCardPurchases(r.cardPurchases),
   };
 }
 
@@ -112,10 +154,10 @@ export async function getUserCredits(address: string, client: ShopClient, signal
   return decodeUserCredits(await client.credits.balance<unknown>(address, { signal }));
 }
 
-/** The spendable USD balance; zero when the feature is off or nothing was bought yet. */
+/** The spendable USD balance (zero when the feature is off or nothing was bought yet), with the wallet's `cardPurchases`. */
 export async function getUsdBalance(address: string, client: ShopClient, signal?: AbortSignal): Promise<UsdBalance> {
-  const { usd } = await getUserCredits(address, client, signal);
-  return usd ?? { balanceCents: ZERO_CENTS, credits: 0 };
+  const { usd, cardPurchases } = await getUserCredits(address, client, signal);
+  return { ...(usd ?? { balanceCents: ZERO_CENTS, credits: 0 }), cardPurchases };
 }
 
 /** One checkout line: what is bought and what it is quoted at. The credit that pays for it is shared. */

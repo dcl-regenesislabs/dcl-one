@@ -106,6 +106,7 @@ fn serve_av_sources(mut sources: ResMut<AvSources>, mut receiver: ResMut<MediaEv
         loop {
             match source.commands.try_recv() {
                 Ok(AVCommand::Dispose) | Err(TryRecvError::Disconnected) => {
+                    info!("media {id} released");
                     send_host(HostCommand::Drop(*id));
                     send_target(*id, None);
                     break false;

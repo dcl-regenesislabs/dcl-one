@@ -16,13 +16,89 @@ fn shader(path: &std::path::Path) -> ShaderRef {
 }
 
 /// Transparent stage pieces draw in this order whatever their distance: the floor, the shadow on
-/// it, the mist behind the avatar, the dust in front of it, then the vignette over everything.
+/// it, a prop's fire, the mist behind the avatar, the dust in front of it, then the vignette over
+/// everything.
 pub mod order {
     pub const FLOOR: f32 = 0.0;
     pub const BLOB: f32 = 1000.0;
+    pub const FIRE: f32 = 1500.0;
     pub const MIST: f32 = 2000.0;
     pub const DUST: f32 = 3000.0;
     pub const VIGNETTE: f32 = 100_000.0;
+}
+
+/// The backdrop picture, with snow over it where the mask is white. A look without snow gets
+/// zero strengths, and any picture for the mask and the flakes.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct BackdropMaterial {
+    #[uniform(0)]
+    pub backdrop: BackdropUniform,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub mask: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub snow: Handle<Image>,
+}
+
+impl Material for BackdropMaterial {
+    fn fragment_shader() -> ShaderRef {
+        shader(&embedded_path!("lobby_backdrop.wgsl"))
+    }
+
+    fn specialize(
+        _: &MaterialPipeline<Self>,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+/// One fire emitter's particles, added to what is behind them.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct FireMaterial {
+    #[uniform(0)]
+    pub fire: FireUniform,
+    #[texture(1)]
+    #[sampler(2)]
+    pub glow: Handle<Image>,
+}
+
+impl Material for FireMaterial {
+    fn vertex_shader() -> ShaderRef {
+        shader(&embedded_path!("lobby_fire.wgsl"))
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        shader(&embedded_path!("lobby_fire.wgsl"))
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn depth_bias(&self) -> f32 {
+        order::FIRE
+    }
+
+    fn specialize(
+        _: &MaterialPipeline<Self>,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.vertex.buffers = vec![layout
+            .0
+            .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?];
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
 }
 
 pub type FloorMaterial = ExtendedMaterial<FloorExtension>;
@@ -54,6 +130,23 @@ impl MaterialExtension for RockExtension {
 
     fn fragment_shader() -> ShaderRef {
         shader(&embedded_path!("lobby_rock.wgsl"))
+    }
+}
+
+pub type PropMaterial = ExtendedMaterial<PropExtension>;
+
+/// A prop's surface with a share of the view's ambient light.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub struct PropExtension {
+    #[uniform(100)]
+    pub prop: PropUniform,
+}
+
+impl MaterialExtension for PropExtension {
+    type Base = StandardMaterial;
+
+    fn fragment_shader() -> ShaderRef {
+        shader(&embedded_path!("lobby_prop.wgsl"))
     }
 }
 
@@ -196,7 +289,10 @@ impl Material for VignetteMaterial {
     }
 }
 
-pub use uniforms::{DustUniform, FloorUniform, MistUniform, RockUniform, VignetteUniform};
+pub use uniforms::{
+    BackdropUniform, DustUniform, FireUniform, FloorUniform, MistUniform, PropUniform, RockUniform,
+    VignetteUniform,
+};
 
 mod uniforms {
     #![expect(
@@ -210,6 +306,34 @@ mod uniforms {
     };
 
     #[derive(Clone, Copy, Default, Debug, ShaderType)]
+    pub struct BackdropUniform {
+        /// linear rgb of the flake centres, their strength in alpha
+        pub snow_color: Vec4,
+        /// linear rgb of the glow around each flake, its strength in alpha
+        pub snow_glow: Vec4,
+        /// fall speed, tiling, the picture's width over its height, wind
+        pub snow: Vec4,
+    }
+
+    #[derive(Clone, Copy, Default, Debug, ShaderType)]
+    pub struct FireUniform {
+        /// particles a second, slots, metres a second squared upwards, the glow's brightness
+        pub emission: Vec4,
+        /// a life in seconds (min, max), then the speed upwards at birth (min, max)
+        pub lifetime_speed: Vec4,
+        /// metres across (min, max), then the turbulence's strength and cells a metre
+        pub size_noise: Vec4,
+        /// the box particles are born in, then how fast the turbulence scrolls
+        pub spawn_scroll: Vec4,
+        /// over the particle's life: (life, size factor, slope)
+        pub size_keys: [Vec4; 3],
+        /// (life, srgb)
+        pub color_keys: [Vec4; 3],
+        /// (life, opacity)
+        pub alpha_keys: [Vec4; 4],
+    }
+
+    #[derive(Clone, Copy, Default, Debug, ShaderType)]
     pub struct FloorUniform {
         /// linear rgb added at the centre
         pub spot_color: Vec4,
@@ -221,6 +345,12 @@ mod uniforms {
         pub blend_start: f32,
         pub blend_end: f32,
         pub blend_hardness: f32,
+    }
+
+    #[derive(Clone, Copy, Default, Debug, ShaderType)]
+    pub struct PropUniform {
+        /// the share of the view's ambient light kept, 0..1
+        pub ambient: f32,
     }
 
     #[derive(Clone, Copy, Default, Debug, ShaderType)]
@@ -263,9 +393,9 @@ mod uniforms {
     pub struct VignetteUniform {
         /// linear rgba
         pub color: Vec4,
-        /// half width, reach above and reach below the centre, in frame units
+        /// half width, reach below and reach above the centre, in frame units
         pub mask_radii: Vec4,
-        /// in frame units from the bottom left
+        /// in frame units from the top left
         pub mask_center: Vec2,
         pub intensity: f32,
         pub smoothness: f32,

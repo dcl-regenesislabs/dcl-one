@@ -50,11 +50,14 @@ It installs with pnpm as one workspace with a single lockfile
   on a UI background and `getPlayer().forceRender`, each documented as supported only by the Bevy
   Explorer. The rest of that layer (react-ecs scroll and render-to-texture, `setGltfMesh`, shaped
   raycasts) has no helper here; its fields stay in `library/protocol` and the generated components.
-- Nine components only the Bevy Explorer implements are not exported by the SDK: `GltfNode`,
-  `GltfNodeState`, `UiScrollResult`, `UiCanvas`, `GlobalLight`, `AvatarMovement`,
-  `AvatarMovementInfo`, `UiLayoutFeedback` and `ExplorerConfiguration`. Their ids are in
-  `NON_EXPOSED_LIST` (`scripts/protocol-buffer-generation/index.ts`), beside `MapPin`; the
-  protocol still defines them. A scene that needs one builds with the `experimental-bevy` SDK.
+- Ten components only the Bevy Explorer implements are not exported by the SDK: `GltfNode`,
+  `GltfNodeState`, `UiScrollResult`, `UiCanvas`, `GlobalLight`, `PostProcessing`,
+  `AvatarMovement`, `AvatarMovementInfo`, `UiLayoutFeedback` and `ExplorerConfiguration`. Their
+  ids are in `NON_EXPOSED_LIST` (`scripts/protocol-buffer-generation/index.ts`), beside `MapPin`;
+  the protocol still defines them. A scene that needs one builds with an SDK that exports it: the
+  movement scene with the `experimental-bevy` SDK, and the bridge scene, which sets
+  `PostProcessing`, with a pull request preview of the SDK here built with that list empty (the
+  `@dcl-regenesislabs/sdk` version in its `package.json`).
 - `protoc` comes from `SDK_PROTOC` when set: a name on `PATH` (`SDK_PROTOC=protoc` in the Nix
   shell, or brew's on a Mac without Rosetta) or a path, resolved to an absolute path. It is not
   `PROTOC`, which prost reads for the Rust crates. CI leaves it unset and uses the SDK's download
@@ -100,8 +103,8 @@ It installs with pnpm as one workspace with a single lockfile
    to it publishes `@dcl/*` under the `auth-server` dist-tag from `sdk-release.yml`. Still needed:
    `decentraland/js-sdk-toolchain` to stop publishing that tag, and a scheduled merge of `main`
    into the branch.
-3. Build the bridge scene from the SDK here, in place of the pinned snapshot published from
-   `decentraland/js-sdk-toolchain`'s `experimental-bevy`.
+3. Build the bridge scene from a release of the SDK here, in place of the pull request preview
+   it pins.
 4. `make lint-packages` (inherited) checks only the root manifest: its `packages/*/package.json`
    glob does not match `packages/@dcl/*`.
 5. Sites, the template games, the editor scene and the scene CLI templates consume one SDK version.

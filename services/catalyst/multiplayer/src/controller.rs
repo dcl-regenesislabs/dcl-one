@@ -430,7 +430,7 @@ impl Controller {
             self.guards.remember_not_multiplayer(&target.entity_hash);
             return Start::Refused(Refusal::NotMultiplayer);
         }
-        // Pulse refuses a listener grant over its parcel budget.
+        // The largest scene this controller hosts (`MULTIPLAYER_MAX_SCENE_PARCELS`).
         if let Err(first) = self
             .guards
             .parcels(&target.entity_hash, entity.parcels.len())

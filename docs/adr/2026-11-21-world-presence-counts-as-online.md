@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-21
+- Superseded in part by: [Pulse is the online authority](2026-12-10-pulse-is-the-online-authority.md) (proposed), for the topology union, once social reads the Pulse view.
 
 ## Context
 
@@ -63,8 +64,8 @@ rooms, and then:
 
 A read that a webhook overtook still corrects drift this way, even though admission
 refuses to certify it. A read that fails after listing rooms for any reason but
-LiveKit itself (changed inventory, budget, deadline) confirms and adds the sessions
-it listed and ends none.
+LiveKit itself (changed inventory, budget, deadline, or listed rooms no LiveKit node
+answers for) confirms and adds the sessions it listed and ends none.
 
 **Bound.** A session that no event or read has confirmed for 90 s stops counting;
 sessions expire from a deadline-ordered queue.
@@ -100,8 +101,8 @@ exists in this tree.
 - A wallet in a LiveKit room this node refuses to resolve produces no event and no
   read entry, so it is not counted as online.
 - If LiveKit stays unreachable, players who joined more than 90 s earlier go offline
-  until a read succeeds. A read interrupted by a changed inventory, budget or
-  deadline confirms what it listed. The read budget is 4,096 rooms or 100,000
+  until a read succeeds. A read interrupted by a changed inventory, budget,
+  deadline or a listed room no LiveKit node answers for confirms what it listed. The read budget is 4,096 rooms or 100,000
   participants.
 - This is the first publisher on `comms.room_events.v1`, Genesis scene rooms
   included. Any NATS client allowed to publish on it can set World presence, the

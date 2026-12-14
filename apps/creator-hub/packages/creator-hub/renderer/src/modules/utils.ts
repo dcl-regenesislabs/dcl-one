@@ -1,4 +1,5 @@
 import { env } from '#preload';
+import { Env } from '/shared/types/env';
 import type { FeedbackContact } from '/shared/types/feedback';
 import { config } from '/@/config';
 
@@ -45,8 +46,18 @@ export const CREATE_EVENT_URL = config.get('CREATE_EVENT_URL');
  */
 export const getJumpInDeeplink = (world: string) => {
   const dclEnv = env.getEnv() === 'dev' ? 'zone' : 'org';
-  return `decentraland://?realm=${world}&dclenv=${dclEnv}`;
+  return `decentraland://?realm=${deeplinkRealm(world)}&dclenv=${dclEnv}`;
 };
+
+/**
+ * The deeplink realm of a World. The desktop client resolves a bare World name against the
+ * production Worlds server, so under dcl-one, whose Worlds live on its own server, it gets that
+ * World's full realm URL instead.
+ */
+const deeplinkRealm = (world: string) =>
+  env.getEnv() === Env.DCL_ONE
+    ? encodeURIComponent(`${config.get('WORLDS_CONTENT_SERVER_URL')}/world/${world}`)
+    : world;
 
 /**
  * Shareable web link for a published world. Opens in the browser, so it works
@@ -76,9 +87,13 @@ export const getSceneJumpInDeeplink = (
   { position = false }: { position?: boolean } = {},
 ) => {
   const dclEnv = env.getEnv() === 'dev' ? 'zone' : 'org';
-  if (!location.world)
-    return `decentraland://?position=${location.x},${location.y}&dclenv=${dclEnv}`;
+  if (!location.world) {
+    // A bare position lands in production Genesis City; under dcl-one, the scene is on its catalyst.
+    const realm =
+      env.getEnv() === Env.DCL_ONE ? `realm=${encodeURIComponent(config.get('PEER_URL'))}&` : '';
+    return `decentraland://?${realm}position=${location.x},${location.y}&dclenv=${dclEnv}`;
+  }
   return position
-    ? `decentraland://?realm=${location.world}&position=${location.x},${location.y}&dclenv=${dclEnv}`
+    ? `decentraland://?realm=${deeplinkRealm(location.world)}&position=${location.x},${location.y}&dclenv=${dclEnv}`
     : getJumpInDeeplink(location.world);
 };

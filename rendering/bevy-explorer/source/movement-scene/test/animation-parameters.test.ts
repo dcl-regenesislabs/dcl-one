@@ -2,20 +2,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AnimationParameters, ModelState } from '../src/animation-parameters'
 import { GlideProp } from '../src/glide-prop'
+import { model } from './player'
 
 const DT = 1 / 60
-
-// The model standing on the ground, unless `o` says otherwise.
-const model = (o: Partial<ModelState> = {}): ModelState => ({
-  gait: 'idle', horizontalSpeed: 0, verticalSpeed: 0, grounded: true, jumpCount: 0, isDoubleJump: false,
-  jumpStartHeight: undefined, glideProp: GlideProp.CLOSED, stunned: false, ...o,
-})
 
 test('an avatar standing on the ground sets no state but the ground', () => {
   const tick = new AnimationParameters().update(model(), DT)
   assert.deepEqual(tick.params, {
     MovementBlend: 0, Jump: false, JumpCount: 0, JumpVariation: 0, IsGrounded: true, IsFalling: false, IsLongFall: false,
-    IsStunned: false, StartGliding: false, IsGliding: false,
+    SlideBlend: 0, IsStunned: false, StartGliding: false, IsGliding: false,
   })
   assert.equal(tick.jumpingOrFalling, false)
   assert.equal(tick.newJump, false)

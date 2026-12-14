@@ -204,8 +204,8 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         # They need only the dev shell, so smoke does not wait for them and they skip its caches.
         found = jobs()
         smoke, tooling = found['smoke'], found['tooling']
-        suite = 'nix develop --command python3 -m unittest discover -s tooling/tests -v\n'
-        self.assertEqual(sum(body.count('unittest discover -s tooling/tests -v') for body in found.values()), 1)
+        suite = "nix develop --command python3 tooling/run-unittest-parallel.py -s tooling/tests -p 'test_*.py' -v\n"
+        self.assertEqual(sum(body.count("tooling/run-unittest-parallel.py -s tooling/tests -p 'test_*.py' -v") for body in found.values()), 1)
         self.assertIn(suite, tooling)
         self.assertIn('    name: Tooling tests\n', tooling)
         self.assertIn('    needs: changes\n', tooling)
@@ -590,36 +590,53 @@ class DevelopmentWorkflowTest(unittest.TestCase):
                     self.assertNotEqual(previous, current)
                     previous = current
 
-    def test_creator_hub_workflows_track_shared_tooltip_sources(self):
+    def test_creator_hub_workflows_track_shared_ui_sources(self):
         ci = CREATOR_HUB.read_text()
         push_patterns = re.findall(r"^      - '([^']+)'$", ci, re.M)
-        pr_pattern = re.search(r"grep -qE '([^']+)'", ci)[1]
-        shared_filter = {'library/ui/components/Tooltip/**', 'library/ui/package.json'}
+        selection = json.loads((WORKFLOW.parents[2] / 'apps/creator-hub/e2e-selection.json').read_text())['creator-hub']
+
+        def selected(path):
+            return any(fnmatch.fnmatch(path, pattern) for pattern in selection)
+
+        roots = ['assets', 'components', 'foundations', 'hooks', 'apps/shop', 'apps/sites']
+        files = ['index.ts', 'css-modules.d.ts', 'text-styles.ts', 'content.helpers.ts', 'link.helpers.ts', 'package.json']
+        shared_filter = {f'library/ui/{root}/**' for root in roots} | {f'library/ui/{file}' for file in files}
+
         def ui_paths(paths):
             return {path for path in paths if path.startswith('library/ui/')}
 
-        renderer_filter = shared_filter | {'library/ui/apps/creatorHub.ts', 'library/ui/components/ParcelAtlas/**'}
+        renderer_filter = shared_filter | {'library/ui/apps/creatorHub.ts'}
         self.assertEqual(ui_paths(push_patterns), renderer_filter)
-        for path in ['library/ui/apps/creatorHub.ts', 'library/ui/components/ParcelAtlas/ParcelAtlas.tsx',
-                     'library/ui/components/Tooltip/Tooltip.tsx',
-                     'library/ui/components/Tooltip/Tooltip.module.css', 'library/ui/package.json']:
+        for path in ['library/ui/apps/creatorHub.ts', 'library/ui/index.ts', 'library/ui/components/Button/Button.tsx',
+                     'library/ui/components/Modal/ModalPortalContext.ts', 'library/ui/foundations/foundations.css',
+                     'library/ui/apps/sites/assets/video_landing.webm', 'library/ui/package.json',
+                     'library/ui/css-modules.d.ts']:
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatch.fnmatch(path, pattern) for pattern in push_patterns))
-                self.assertRegex(path, pr_pattern)
-        for unrelated in ['docs/ui-components.md', 'library/ui/components/Button/Button.tsx',
-                          'library/ui/index.ts', 'library/ui/pnpm-lock.yaml']:
-            self.assertNotRegex(unrelated, pr_pattern)
+                self.assertTrue(selected(path))
+        for unrelated in ['docs/ui-components.md', 'library/ui/gallery/README.md',
+                          'library/ui/apps/creatorHub.test.ts', 'library/ui/pnpm-lock.yaml']:
+            self.assertFalse(selected(unrelated), unrelated)
 
         for workflow in ['build', 'e2e']:
             source = CREATOR_HUB.with_name(f'creator-hub-{workflow}.yml').read_text()
-            cached = re.findall(r"'(library/ui/[^']+)'", source)
+            cached = re.findall(r"'(library/ui/[^',]+)'", source)
             self.assertEqual(set(cached), renderer_filter if workflow == 'build' else shared_filter, workflow)
+            for shared_config in ['tsconfig.one-ui.json', 'pnpm-workspace.yaml']:
+                self.assertIn(f"'apps/creator-hub/{shared_config}'", source)
+        atoms = 'apps/creator-hub/packages/creator-hub/renderer/src/atoms'
+        self.assertIn(f"'{atoms}/**'", CREATOR_HUB.with_name('creator-hub-e2e.yml').read_text())
         for workflow in ['inspector', 'desktop']:
             source = CREATOR_HUB.with_name(f'creator-hub-{workflow}.yml').read_text()
             version_paths = re.search(r'change_path: "([^"]+)"', source)[1].split()
-            patterns = renderer_filter if workflow == 'desktop' else shared_filter
-            self.assertEqual(ui_paths(version_paths), {path.removesuffix('/**') for path in patterns}, workflow)
+            imported = {'library/ui/components/Tooltip', 'library/ui/package.json'}
             if workflow == 'inspector':
+                imported |= {'library/ui/foundations'}
+            if workflow == 'desktop':
+                imported |= {'library/ui/apps/creatorHub.ts', 'library/ui/components/ParcelAtlas'}
+            self.assertEqual(ui_paths(version_paths), imported, workflow)
+            if workflow == 'inspector':
+                self.assertIn(atoms, version_paths)
                 note_paths = re.search(r"paths: '([^']+)'", source)[1].split(',')
                 sections = re.search(r"section_names: '([^']+)'", source)[1].split(',')
                 self.assertEqual(set(version_paths), set(note_paths))

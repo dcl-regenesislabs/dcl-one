@@ -47,7 +47,7 @@ const build = (os: string, osKey: string, arch: string, archLabel: string, fileN
 const RELEASE = {
   version: "1.2.3",
   options: {
-    "macos-arm64": build("macOS", "macos", "arm64", "Apple Silicon", "hub-mac-arm64.dmg"),
+    "macos-arm64": build("macOS", "macos", "arm64", "Apple silicon", "hub-mac-arm64.dmg"),
     "macos-amd64": build("macOS", "macos", "amd64", "Intel", "hub-mac-x64.dmg"),
     "windows-amd64": build("Windows", "windows", "amd64", "x64", "hub-win-x64.exe"),
   },

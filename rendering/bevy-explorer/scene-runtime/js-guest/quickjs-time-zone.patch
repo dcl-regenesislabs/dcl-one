@@ -1,0 +1,61 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -49146,6 +49146,28 @@
+     return -tm.tm_gmtoff / 60;
+ #endif /* NO_TM_GMTOFF */
+ #endif
++}
++
++/* dcl: the same for a local time: 't' is what the clock reads, in ms as if it were UTC.
++   getTimezoneOffset wants a UTC time, and 't' taken for one may be on the other side of a
++   change of the clocks from the time meant: the offset is sought on each side of it and kept
++   if the time it gives reads back as 't'. A time the clocks pass twice is the earlier one,
++   and one they skip is read with the offset from before (ECMA-262 21.4.1.26, UTC(t)). */
++static int getLocalTimezoneOffset(int64_t t) {
++    int before, after;
++    bool before_reads_back, after_reads_back;
++
++    if (t < -8640000000000000 - 86400000 || t > 8640000000000000 + 86400000)
++        return getTimezoneOffset(t);
++    before = getTimezoneOffset(t - 86400000);
++    after = getTimezoneOffset(t + 86400000);
++    if (before == after)
++        return before;
++    before_reads_back = getTimezoneOffset(t + (int64_t)before * 60000) == before;
++    after_reads_back = getTimezoneOffset(t + (int64_t)after * 60000) == after;
++    if (before_reads_back && after_reads_back)
++        return before < after ? before : after;
++    return after_reads_back ? after : before;
+ }
+ 
+ /* RegExp */
+@@ -57455,7 +57477,7 @@
+     /* adjust for local time and clip */
+     if (is_local) {
+         int64_t ti = tv < INT64_MIN ? INT64_MIN : tv >= 0x1p63 ? INT64_MAX : (int64_t)tv;
+-        tv += getTimezoneOffset(ti) * 60000;
++        tv += getLocalTimezoneOffset(ti) * 60000;
+     }
+     d = time_clip(tv);
+ out:
+--- a/wasm-shim/shim.c
++++ b/wasm-shim/shim.c
+@@ -33,11 +33,15 @@
+     return 0;
+ }
+ 
+-// sandboxed scripts run in UTC: no tz database, offset 0. quickjs only reads
+-// tm_gmtoff on this path.
++// dcl: the user's time zone, from the embedder: seconds east of UTC there at a time given in
++// seconds since the unix epoch. There is no tz database here.
++__attribute__((import_module("env"), import_name("__rquickjs_host_utc_offset_s")))
++extern int __rquickjs_host_utc_offset_s(double unix_seconds);
++
++// quickjs only reads tm_gmtoff on this path.
+ struct tm *localtime_r(const time_t *restrict t, struct tm *restrict tm) {
+-    (void)t;
+     memset(tm, 0, sizeof(*tm));
++    tm->tm_gmtoff = __rquickjs_host_utc_offset_s((double)*t);
+     return tm;
+ }
+ 

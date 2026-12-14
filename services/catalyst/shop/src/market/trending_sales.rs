@@ -97,32 +97,18 @@ impl SignalSale {
     }
 }
 
-const RECENT_SALES: &str = "SELECT a.network, a.contract_address, coalesce(a.item_id, v1.item_id)::text AS item_id, \
-         a.price::text AS price, coalesce(i.creator, v1.creator) AS creator \
-     FROM shop.sale_execution e \
-     JOIN shop.sale_asset a USING (network, block_number, log_index) \
-     LEFT JOIN shop.items i ON (i.network, i.contract_address, i.item_id) = (a.network, a.contract_address, a.item_id) \
-       AND i.chain_id = $5 \
-     LEFT JOIN LATERAL ( \
-         SELECT issue.detail FROM shop.nft_event issue \
-         WHERE a.item_id IS NULL AND a.token_id IS NOT NULL \
-           AND (issue.network, issue.contract_address, issue.token_id) = (a.network, a.contract_address, a.token_id) \
-           AND issue.kind = 'issue_v1' AND (issue.block_number, issue.log_index) <= (a.block_number, a.log_index) \
-         ORDER BY issue.block_number DESC, issue.log_index DESC LIMIT 1 \
-     ) issue ON true \
-     LEFT JOIN shop.collections co ON issue.detail IS NOT NULL \
-       AND (co.network, co.contract_address) = (a.network, a.contract_address) AND co.chain_id = $5 \
-     LEFT JOIN shop.items v1 ON (v1.network, v1.contract_address) = (a.network, a.contract_address) \
-       AND v1.chain_id = $5 AND v1.urn = co.urn || ':' || issue.detail \
-     WHERE e.network = $1 AND e.block_number <= $2 AND e.block_time > $3 \
-       AND e.kind IN ('store', 'order', 'bid', 'trade') \
-       AND (e.kind <> 'trade' OR NOT EXISTS ( \
-           SELECT FROM shop.sale_asset other \
-           WHERE (other.network, other.block_number, other.log_index) = (a.network, a.block_number, a.log_index) \
-             AND other.ordinal <> a.ordinal)) \
-       AND coalesce(a.item_id, v1.item_id) IS NOT NULL AND a.price > 0 AND a.currency = $4 \
-     ORDER BY e.block_time DESC, e.block_number DESC, e.log_index DESC, a.ordinal DESC \
-     LIMIT $6";
+const RECENT_SALES: &str = concat!("SELECT ", include_str!("trending_signals.sql"));
+
+pub(super) fn warn_if_capped(net: ChainNet, from: i64, cap: i64, count: i64) {
+    if count >= cap {
+        tracing::warn!(
+            network = net.db_name(),
+            from,
+            cap,
+            "the trending signal's read reached its safety cap; the window's older sales may have been left out"
+        );
+    }
+}
 
 /// Both networks' sales publications, as the request's snapshot took them.
 #[derive(Debug, Clone)]
@@ -198,14 +184,7 @@ impl Published {
                 .fetch_all(&mut *c)
                 .await
                 .map_err(readers::index_read_error)?;
-            if super::casts::len_i64(rows.len()) >= cap {
-                tracing::warn!(
-                    network = net.db_name(),
-                    from,
-                    cap,
-                    "the trending signal's read reached its safety cap; the window's older sales may have been left out"
-                );
-            }
+            warn_if_capped(*net, from, cap, super::casts::len_i64(rows.len()));
             out.extend(rows);
         }
         self.ensure_fresh()?;
@@ -673,6 +652,43 @@ mod tests {
             [("8", Some(SELLER)), ("7", Some(BUYER))],
             "latest log first"
         );
+        // A direct sale without a catalogue creator still consumes one of
+        // this network's slots. An unresolved legacy token does not.
+        let mut missing = sale(ChainNet::Ethereum, 5, 5, now, "order", "999");
+        missing.contract = contract.into();
+        insert(&pool, &missing).await;
+        async fn owner_of_second_slot(pool: &PgPool, from: i64) -> String {
+            super::super::creator_rail::build_parts(
+                &mut pool.acquire().await.unwrap(),
+                ChainNet::Ethereum,
+                100,
+                from,
+                2,
+                None,
+            )
+            .await
+            .unwrap();
+            let rows: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT creator,sales FROM shop.creator_rail_part
+                WHERE network='ethereum' AND window_start=$1 AND sales>0",
+            )
+            .bind(from)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].1, 1);
+            rows[0].0.clone()
+        }
+        assert_eq!(owner_of_second_slot(&pool, from).await, SELLER);
+        // The block matches the sale; only the earlier log can change token
+        // 4's sale into an eligible one and displace token 2 at the cap.
+        sqlx::query("INSERT INTO shop.nft_event(network,block_number,log_index,block_time,kind,emitter,contract_address,token_id,detail)
+            VALUES ('ethereum',5,9,1,'issue_v1',$1,$1,4,'hat')").bind(contract).execute(&pool).await.unwrap();
+        assert_eq!(owner_of_second_slot(&pool, from).await, SELLER);
+        sqlx::query("UPDATE shop.nft_event SET log_index=3 WHERE network='ethereum' AND block_number=5 AND log_index=9")
+            .execute(&pool).await.unwrap();
+        assert_eq!(owner_of_second_slot(&pool, from).await, BUYER);
         pool.close().await;
     }
 
@@ -723,25 +739,50 @@ mod tests {
         pool.close().await;
     }
 
-    /// What a test's thread logs, as text.
-    #[derive(Clone, Default)]
-    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Captured {
-        fn text(&self) -> String {
-            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-        }
+    #[tokio::test]
+    async fn the_standings_build_warns_at_the_cap_before_dropping_missing_creators() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let net = ChainNet::Matic;
+        let now = Utc::now().timestamp() - 60;
+        let from = super::super::items::midnight_days_ago(30);
+        let first = sale(net, 1, 1, now, "store", "1");
+        add_item(&pool, net, &first.contract, "1", SELLER).await;
+        insert(&pool, &first).await;
+        insert(&pool, &sale(net, 2, 1, now - 1, "store", "1")).await;
+        let logs = crate::market::tests::support::Logs::capture();
+        let mut c = pool.acquire().await.unwrap();
+        super::super::creator_rail::build_parts(&mut c, net, 100, from, 3, None)
+            .await
+            .unwrap();
+        assert!(!logs.take().contains("safety cap"), "one below the cap");
+        insert(&pool, &sale(net, 3, 1, now - 2, "store", "999")).await;
+        super::super::creator_rail::build_parts(&mut c, net, 100, from, 3, None)
+            .await
+            .unwrap();
+        let text = logs.take();
+        let warnings: Vec<_> = text.lines().filter(|l| l.contains("safety cap")).collect();
+        assert_eq!(warnings.len(), 1, "{text}");
+        assert!(
+            warnings[0].contains("matic")
+                && warnings[0].contains(&format!("from={from}"))
+                && warnings[0].contains("cap=3"),
+            "{text}"
+        );
+        let attributed: i64 = sqlx::query_scalar(
+            "SELECT sales FROM shop.creator_rail_part
+            WHERE window_start=$1 AND network='matic' AND creator=$2",
+        )
+        .bind(from)
+        .bind(SELLER)
+        .fetch_one(&mut *c)
+        .await
+        .unwrap();
+        assert_eq!(
+            attributed, 2,
+            "the third signal consumed a slot without contributing revenue"
+        );
     }
 
     /// A read that reaches the safety cap keeps each network's newest `cap`
@@ -775,14 +816,7 @@ mod tests {
         for net in ChainNet::ALL {
             publish(&pool, net, 100).await;
         }
-        let logs = Captured::default();
-        let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::WARN)
-            .finish();
-        let _logging = tracing::subscriber::set_default(subscriber);
+        let logs = crate::market::tests::support::Logs::capture();
         let state = state(&pool, true);
         let mut c = pool.acquire().await.unwrap();
         let published = published(&state, &mut c).await.unwrap();
@@ -790,7 +824,7 @@ mod tests {
         let got = published.sales_capped(&mut c, from, 3).await.unwrap();
         let items: Vec<&str> = got.iter().map(|s| s.item_id.as_str()).collect();
         assert_eq!(items, ["101", "100", "4", "3", "2"]);
-        let text = logs.text();
+        let text = logs.take();
         let warnings: Vec<&str> = text.lines().filter(|l| l.contains("safety cap")).collect();
         assert_eq!(warnings.len(), 1, "{text}");
         assert!(

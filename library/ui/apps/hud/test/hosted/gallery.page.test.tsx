@@ -7,7 +7,8 @@ import { pending } from '@explorer-core/lib/analytics'
 import type { GalleryState, ProfileState, ReelPage } from '../../features/session/useEngineSession'
 import { fakeProfileState } from '../harness'
 import type { GalleryPhoto } from '@explorer-core/engine/protocol'
-import { PopupHost, closeTopPopup, hasOpenPopup, openPopup } from '../../design'
+import { PopupHost, ToastHost, closeTopPopup, dismissToast, hasOpenPopup, openPopup } from '../../design'
+import { expectConsoleOutput } from '@explorer-core/test/console'
 
 const profile: ProfileState = fakeProfileState({
   data: { address: '0xme', name: 'Mojito', hasClaimedName: true, isGuest: false }
@@ -66,6 +67,14 @@ beforeEach(() => {
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } })
 })
 
+// A toast outlives the page that showed it.
+const GONE_KEYS = ['camera-reel', 'camera-reel-delete', 'camera-reel-download']
+afterEach(() => {
+  act(() => {
+    for (const key of GONE_KEYS) dismissToast(key)
+  })
+})
+
 describe('GalleryPage', () => {
   it('renders nothing when closed, and reads nothing', () => {
     const g = gallery(photos, { open: false })
@@ -100,6 +109,7 @@ describe('GalleryPage', () => {
   })
 
   it('a first page that fails (even by rejecting) shows an error with Retry, not the empty reel', async () => {
+    expectConsoleOutput('warn', [['[gallery] reel page failed', new Error('bridge gone')]])
     let fail = true
     const fetchPage = vi.fn(async (offset: number, limit: number): Promise<ReelPage> => {
       if (fail) throw new Error('bridge gone')
@@ -372,5 +382,508 @@ describe('GalleryPage', () => {
       })
       expect(screen.queryByRole('menu', { name: 'Photo options' })).toBeNull()
     })
+  })
+})
+
+describe('selecting', () => {
+  const reelOf = (n: number): GalleryPhoto[] => Array.from({ length: n }, (_, i): GalleryPhoto => ({ id: `r${i}`, url: `https://img/${i}.jpg`, dateTime: FEB }))
+
+  function mountPage(g: GalleryState): ReturnType<typeof render> & { reopen: (open: boolean) => void } {
+    const page = (open: boolean): React.JSX.Element => (
+      <>
+        <GalleryPage gallery={{ ...g, open }} profile={profile} onNavigate={vi.fn()} onJumpIn={vi.fn()} onViewProfile={vi.fn()} />
+        <PopupHost />
+        <ToastHost />
+      </>
+    )
+    const view = render(page(true))
+    return { ...view, reopen: (open) => view.rerender(page(open)) }
+  }
+
+  const boxes = (): HTMLInputElement[] => screen.queryAllByRole<HTMLInputElement>('checkbox', { name: /^Select photo/ })
+  const press = (name: string): Promise<void> => userEvent.click(screen.getByRole('button', { name }))
+  // A thumbnail answers a click once its image has loaded: not in selection mode, which needs no load.
+  async function startSelecting(): Promise<void> {
+    await loadThumbnails()
+    await press('SELECT')
+  }
+  // The dialog is rendered after the page, so its button is the last of its name.
+  const confirmDialog = (label: string): Promise<void> => userEvent.click(screen.getAllByRole('button', { name: label }).at(-1) as HTMLElement)
+  const viewport = (): void => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1900)
+  }
+  const downloads: string[] = []
+  beforeEach(() => {
+    downloads.length = 0
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    // jsdom cannot follow the download link
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['jpeg']) })))
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('Select shows the action bar with 0 selected, and Download and Delete are disabled', async () => {
+    mountPage(gallery(photos))
+    await loadThumbnails()
+    expect(screen.queryByText('0 selected')).toBeNull()
+    await press('SELECT')
+    expect(screen.getByText('0 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'DOWNLOAD' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'DELETE' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeEnabled()
+    expect(boxes()).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Photo options' })).toBeNull()
+  })
+
+  it('has no Select for an empty reel', async () => {
+    mountPage(gallery([]))
+    expect(await screen.findByText('There are no photos yet')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'SELECT' })).toBeNull()
+  })
+
+  it('keeps the Gallery heading and the storage meter while selecting', async () => {
+    mountPage(gallery(photos))
+    await startSelecting()
+    expect(screen.getByRole('heading', { name: 'Gallery' })).toBeInTheDocument()
+    expect(screen.getByText('Storage 2/500 photos taken')).toBeInTheDocument()
+  })
+
+  it('counts the photos picked, and Download and Delete wake up', async () => {
+    mountPage(gallery(photos))
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    expect(boxes().map((b) => b.checked)).toEqual([true, false])
+    expect(screen.getByRole('button', { name: 'DOWNLOAD' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'DELETE' })).toBeEnabled()
+    await userEvent.click(boxes()[0])
+    expect(screen.getByText('0 selected')).toBeInTheDocument()
+  })
+
+  it('Cancel leaves selection mode and clears it', async () => {
+    mountPage(gallery(photos))
+    await startSelecting()
+    await userEvent.click(boxes()[1])
+    await press('CANCEL')
+    expect(boxes()).toHaveLength(0)
+    expect(screen.queryByText(/ selected$/)).toBeNull()
+    await press('SELECT')
+    expect(screen.getByText('0 selected')).toBeInTheDocument()
+  })
+
+  it('closing and reopening the gallery clears the selection', async () => {
+    const view = mountPage(gallery(photos))
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    view.reopen(false)
+    view.reopen(true)
+    await loadThumbnails()
+    expect(boxes()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'SELECT' })).toBeInTheDocument()
+  })
+
+  it('does not open the photo viewer for a selected tile', async () => {
+    mountPage(gallery(photos))
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    expect(screen.queryByRole('dialog', { name: 'Photo' })).toBeNull()
+  })
+
+  it('Select all loads the remaining pages and selects every photo', async () => {
+    viewport()
+    const g = gallery(reelOf(230))
+    mountPage(g)
+    await loadThumbnails()
+    expect(g.fetchPage).toHaveBeenCalledTimes(1)
+    await press('SELECT')
+    await press('SELECT ALL')
+    expect(await screen.findByText('230 selected')).toBeInTheDocument()
+    expect(vi.mocked(g.fetchPage).mock.calls.map(([offset]) => offset)).toEqual([0, 100, 200])
+    expect(screen.getByRole('button', { name: 'DESELECT ALL' })).toBeEnabled()
+  })
+
+  it('disables Select all while the pages load', async () => {
+    viewport()
+    const reel = reelOf(230)
+    const held: Array<(page: ReelPage) => void> = []
+    const fetchPage = vi.fn((offset: number, limit: number): Promise<ReelPage> => {
+      if (offset === 0) return Promise.resolve({ ok: true, photos: reel.slice(0, limit), total: 230, max: 500 })
+      return new Promise((resolve) => held.push(resolve))
+    })
+    mountPage(gallery(reel, { fetchPage }))
+    await startSelecting()
+    await press('SELECT ALL')
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeDisabled()
+    act(() => held[0]({ ok: true, photos: reel.slice(100, 200), total: 230, max: 500 }))
+    await waitFor(() => expect(held).toHaveLength(2))
+    act(() => held[1]({ ok: true, photos: reel.slice(200), total: 230, max: 500 }))
+    expect(await screen.findByText('230 selected')).toBeInTheDocument()
+  })
+
+  it('reads SELECT ALL until every photo is picked, then DESELECT ALL, which clears the picks and stays in selection mode', async () => {
+    mountPage(gallery(reelOf(3)))
+    await startSelecting()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeInTheDocument()
+    await userEvent.click(boxes()[0])
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeInTheDocument()
+    await press('SELECT ALL')
+    expect(await screen.findByText('3 selected')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'SELECT ALL' })).toBeNull()
+    await press('DESELECT ALL')
+    expect(screen.getByText('0 selected')).toBeInTheDocument()
+    expect(boxes().map((b) => b.checked)).toEqual([false, false, false])
+    expect(screen.getByRole('button', { name: 'DOWNLOAD' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeInTheDocument()
+  })
+
+  it('goes back to SELECT ALL when one photo is deselected', async () => {
+    mountPage(gallery(reelOf(3)))
+    await startSelecting()
+    await press('SELECT ALL')
+    await screen.findByRole('button', { name: 'DESELECT ALL' })
+    await userEvent.click(boxes()[1])
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'DESELECT ALL' })).toBeNull()
+  })
+
+  it('keeps reading SELECT ALL while photos are left to load, even with every held photo picked', async () => {
+    const reel = reelOf(150)
+    // The second page never lands.
+    const fetchPage = vi.fn((offset: number, limit: number): Promise<ReelPage> =>
+      offset === 0 ? Promise.resolve({ ok: true, photos: reel.slice(0, limit), total: 150, max: 500 }) : new Promise(() => {})
+    )
+    mountPage(gallery(reel, { fetchPage }))
+    await startSelecting()
+    for (const box of boxes()) fireEvent.click(box)
+    expect(screen.getByText('100 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeInTheDocument()
+    // 100 clicks, each one a render of the 100 photos
+  }, 20_000)
+
+  it('Select all with a failed page selects nothing and says so', async () => {
+    viewport()
+    const reel = reelOf(230)
+    const fetchPage = vi.fn(async (offset: number, limit: number): Promise<ReelPage> =>
+      offset === 0 ? { ok: true, photos: reel.slice(0, limit), total: 230, max: 500 } : { ok: false, photos: [], total: 0, max: 0 }
+    )
+    mountPage(gallery(reel, { fetchPage }))
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await press('SELECT ALL')
+    expect(await screen.findByText("Couldn't load all your photos. Please try again!")).toBeInTheDocument()
+    // The selection is as it was, and the grid offers to load the page again.
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'RETRY' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeEnabled()
+  })
+
+  it('Delete asks once with the batch wording, then the photos disappear before the service answers', async () => {
+    const g = gallery(reelOf(5))
+    const answers: Array<() => void> = []
+    vi.mocked(g.remove).mockImplementation(() => new Promise((resolve) => answers.push(() => resolve({ ok: true, current: 3, max: 500 }))))
+    mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[1])
+    await userEvent.click(boxes()[3])
+    await press('DELETE')
+    expect(screen.getByText('Are you sure you want to permanently delete 2 photos?')).toBeInTheDocument()
+    expect(g.remove).not.toHaveBeenCalled()
+    await confirmDialog('DELETE')
+    await waitFor(() => expect(g.remove).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(g.remove).mock.calls.map(([id]) => id)).toEqual(['r1', 'r3'])
+    // Both are gone from the grid, and from the meter, with nothing answered yet.
+    expect(boxes()).toHaveLength(3)
+    expect(screen.getByText('Storage 3/500 photos taken')).toBeInTheDocument()
+    expect(screen.getByText('Deleting 0 of 2')).toBeInTheDocument()
+    expect(screen.queryByText('Are you sure you want to permanently delete 2 photos?')).toBeNull()
+    await act(async () => answers.forEach((answer) => answer()))
+    expect(await screen.findByText('2 photos successfully deleted')).toBeInTheDocument()
+  })
+
+  it('Cancel on the question deletes nothing', async () => {
+    const g = gallery(reelOf(3))
+    mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await press('DELETE')
+    await confirmDialog('CANCEL')
+    expect(g.remove).not.toHaveBeenCalled()
+    expect(boxes()).toHaveLength(3)
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+  })
+
+  it("after a full success selection mode ends, and the storage shows the service's count", async () => {
+    const g = gallery(reelOf(5))
+    // Answered in the order they were asked: the lowest count is the last state.
+    let left = 12
+    vi.mocked(g.remove).mockImplementation(async () => ({ ok: true, current: left--, max: 500 }))
+    mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await userEvent.click(boxes()[1])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    expect(await screen.findByText('2 photos successfully deleted')).toBeInTheDocument()
+    expect(boxes()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'SELECT' })).toBeInTheDocument()
+    expect(screen.getByText('Storage 11/500 photos taken')).toBeInTheDocument()
+  })
+
+  it('photos whose delete failed come back selected, and Try again deletes them without asking again', async () => {
+    const g = gallery(reelOf(4))
+    let tries = 0
+    vi.mocked(g.remove).mockImplementation(async (id) => {
+      if (id === 'r2' && tries++ === 0) return { ok: false }
+      return { ok: true, current: 3, max: 500 }
+    })
+    mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[1])
+    await userEvent.click(boxes()[2])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    expect(await screen.findByText("1 photo couldn't be deleted.")).toBeInTheDocument()
+    // r1 is gone; r2 is back where it was, selected, and the bar counts it.
+    expect(boxes().map((b) => b.checked)).toEqual([false, true, false])
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    expect(screen.getByText('Storage 3/500 photos taken')).toBeInTheDocument()
+    await press('Try again')
+    expect(await screen.findByText('Photo successfully deleted')).toBeInTheDocument()
+    expect(vi.mocked(g.remove).mock.calls.map(([id]) => id)).toEqual(['r1', 'r2', 'r2'])
+    expect(screen.queryByText(/permanently delete/)).toBeNull()
+    expect(boxes()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'SELECT' })).toBeInTheDocument()
+  })
+
+  it('Download keeps the selection', async () => {
+    mountPage(gallery(reelOf(3)))
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await userEvent.click(boxes()[2])
+    await press('DOWNLOAD')
+    expect(await screen.findByText('2 photos successfully downloaded')).toBeInTheDocument()
+    expect(downloads).toHaveLength(1)
+    expect(downloads[0]).toMatch(/^decentraland-photos-\d{4}-\d{2}-\d{2}\.zip$/)
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(boxes().map((b) => b.checked)).toEqual([true, false, true])
+  })
+
+  it('downloads one selected photo as a single file', async () => {
+    mountPage(gallery(photos))
+    await startSelecting()
+    await userEvent.click(boxes()[1])
+    await press('DOWNLOAD')
+    expect(await screen.findByText('Photo successfully downloaded')).toBeInTheDocument()
+    expect(downloads).toEqual(['jan.jpg'])
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['https://img/jan.jpg'])
+  })
+
+  it('over 300 selected photos asks before building the zip', async () => {
+    viewport()
+    mountPage(gallery(reelOf(301)))
+    await loadThumbnails()
+    await press('SELECT')
+    await press('SELECT ALL')
+    expect(await screen.findByText('301 selected')).toBeInTheDocument()
+    await press('DOWNLOAD')
+    expect(screen.getByText('Download 301 photos?')).toBeInTheDocument()
+    await confirmDialog('CANCEL')
+    expect(fetch).not.toHaveBeenCalled()
+    await press('DOWNLOAD')
+    await confirmDialog('DOWNLOAD')
+    expect(await screen.findByText('301 photos successfully downloaded', undefined, { timeout: 10_000 })).toBeInTheDocument()
+  })
+
+  it('does not ask for 300 photos or fewer', async () => {
+    viewport()
+    mountPage(gallery(reelOf(300)))
+    await loadThumbnails()
+    await press('SELECT')
+    await press('SELECT ALL')
+    expect(await screen.findByText('300 selected')).toBeInTheDocument()
+    await press('DOWNLOAD')
+    expect(screen.queryByText(/^Download \d+ photos\?$/)).toBeNull()
+    expect(await screen.findByText('300 photos successfully downloaded', undefined, { timeout: 10_000 })).toBeInTheDocument()
+  })
+
+  it('Download and Delete are disabled while a batch runs', async () => {
+    const g = gallery(reelOf(3))
+    let answer: () => void = () => {}
+    vi.mocked(g.remove).mockImplementation(() => new Promise((resolve) => (answer = () => resolve({ ok: true, current: 2, max: 500 }))))
+    mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    await waitFor(() => expect(g.remove).toHaveBeenCalled())
+    // Picking and cancelling still work meanwhile.
+    await userEvent.click(boxes()[0])
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'DOWNLOAD' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'DELETE' })).toBeDisabled()
+    // Reading the rest of the reel waits for the batch too.
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeDisabled()
+    await act(async () => answer())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'DELETE' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'DOWNLOAD' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'SELECT ALL' })).toBeEnabled()
+  })
+
+  it('says nothing about a failed load when the Gallery is closed during Select all', async () => {
+    viewport()
+    const reel = reelOf(230)
+    const held: Array<(page: ReelPage) => void> = []
+    const fetchPage = vi.fn((offset: number, limit: number): Promise<ReelPage> => {
+      if (offset === 0) return Promise.resolve({ ok: true, photos: reel.slice(0, limit), total: 230, max: 500 })
+      return new Promise((resolve) => held.push(resolve))
+    })
+    const view = mountPage(gallery(reel, { fetchPage }))
+    await startSelecting()
+    await press('SELECT ALL')
+    await waitFor(() => expect(held).toHaveLength(1))
+    view.reopen(false)
+    act(() => held[0]({ ok: false, photos: [], total: 0, max: 0 }))
+    await act(async () => {})
+    expect(screen.queryByText("Couldn't load all your photos. Please try again!")).toBeNull()
+    // Opened again, it starts clean.
+    view.reopen(true)
+    await loadThumbnails()
+    expect(boxes()).toHaveLength(0)
+    expect(screen.queryByText("Couldn't load all your photos. Please try again!")).toBeNull()
+  })
+
+  it("says nothing about a failed load when the lobby's Gallery unmounts during Select all", async () => {
+    viewport()
+    const reel = reelOf(230)
+    const held: Array<(page: ReelPage) => void> = []
+    const fetchPage = vi.fn((offset: number, limit: number): Promise<ReelPage> => {
+      if (offset === 0) return Promise.resolve({ ok: true, photos: reel.slice(0, limit), total: 230, max: 500 })
+      return new Promise((resolve) => held.push(resolve))
+    })
+    // Toasts in a root of their own, which outlives the Gallery.
+    render(<ToastHost />)
+    const page = render(
+      <GalleryPage gallery={gallery(reel, { fetchPage })} profile={profile} onNavigate={vi.fn()} onJumpIn={vi.fn()} compact={{ onTravel: vi.fn() }} />
+    )
+    await loadThumbnails()
+    await press('SELECT')
+    await press('SELECT ALL')
+    await waitFor(() => expect(held).toHaveLength(1))
+    page.unmount()
+    act(() => held[0]({ ok: false, photos: [], total: 0, max: 0 }))
+    await act(async () => {})
+    expect(screen.queryByText("Couldn't load all your photos. Please try again!")).toBeNull()
+  })
+
+  it('the storage meter is the reel less the photos being deleted when the Gallery is reopened mid-batch, and the whole reel again if they all fail', async () => {
+    const g = gallery(reelOf(5))
+    const answers: Array<(ok: boolean) => void> = []
+    vi.mocked(g.remove).mockImplementation(() => new Promise((resolve) => answers.push((ok) => resolve(ok ? { ok: true, current: 3, max: 500 } : { ok: false }))))
+    const view = mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[1])
+    await userEvent.click(boxes()[3])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    await waitFor(() => expect(g.remove).toHaveBeenCalledTimes(2))
+    view.reopen(false)
+    view.reopen(true)
+    // The service has not answered, so the fresh read still lists them: they stay hidden.
+    expect(await screen.findByText('Storage 3/500 photos taken')).toBeInTheDocument()
+    expect(screen.queryByText('Storage 0/500 photos taken')).toBeNull()
+    await act(async () => answers.forEach((answer) => answer(false)))
+    expect(await screen.findByText('Storage 5/500 photos taken')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Open photo' })).toHaveLength(5))
+  })
+
+  it('takes the Try again toast down when the Gallery closes', async () => {
+    const g = gallery(reelOf(3))
+    vi.mocked(g.remove).mockImplementation(async () => ({ ok: false }))
+    const view = mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    expect(await screen.findByText("1 photo couldn't be deleted.")).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    view.reopen(false)
+    expect(screen.queryByText("1 photo couldn't be deleted.")).toBeNull()
+  })
+
+  it("takes the Try again toast down when the lobby's Gallery unmounts", async () => {
+    const g = gallery(reelOf(3))
+    vi.mocked(g.remove).mockImplementation(async () => ({ ok: false }))
+    const page = render(<GalleryPage gallery={g} profile={profile} onNavigate={vi.fn()} onJumpIn={vi.fn()} compact={{ onTravel: vi.fn() }} />)
+    // The dialogs and toasts are in a root of their own, after the page, which outlives it.
+    render(
+      <>
+        <PopupHost />
+        <ToastHost />
+      </>
+    )
+    await loadThumbnails()
+    await press('SELECT')
+    await userEvent.click(boxes()[0])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    expect(await screen.findByText("1 photo couldn't be deleted.")).toBeInTheDocument()
+    page.unmount()
+    expect(screen.queryByText("1 photo couldn't be deleted.")).toBeNull()
+  })
+
+  it("a lobby Gallery reopened mid-batch keeps the photos still being deleted out of view, and shows a failed one again", async () => {
+    const g = gallery(reelOf(3))
+    let answer: (ok: boolean) => void = () => {}
+    vi.mocked(g.remove).mockImplementation(() => new Promise((resolve) => (answer = (ok) => resolve(ok ? { ok: true, current: 2, max: 500 } : { ok: false }))))
+    const lobby = (): React.JSX.Element => <GalleryPage gallery={g} profile={profile} onNavigate={vi.fn()} onJumpIn={vi.fn()} compact={{ onTravel: vi.fn() }} />
+    const first = render(lobby())
+    render(
+      <>
+        <PopupHost />
+        <ToastHost />
+      </>
+    )
+    await loadThumbnails()
+    await press('SELECT')
+    await userEvent.click(boxes()[0])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    await waitFor(() => expect(g.remove).toHaveBeenCalledWith('r0'))
+    first.unmount()
+
+    // The service still lists r0 and counts it: the reopened Gallery leaves it out all the same.
+    const second = render(lobby())
+    expect(await screen.findByText('Storage 2/500 photos taken')).toBeInTheDocument()
+    expect(await loadThumbnails()).toHaveLength(2)
+
+    await act(async () => answer(false))
+    await waitFor(() => expect(screen.getByText('Storage 3/500 photos taken')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Open photo' })).toHaveLength(3))
+    second.unmount()
+  })
+
+  it('a batch that ends after the Gallery closed reports its failures with no Try again', async () => {
+    const g = gallery(reelOf(3))
+    let answer: () => void = () => {}
+    vi.mocked(g.remove).mockImplementation(() => new Promise((resolve) => (answer = () => resolve({ ok: false }))))
+    const view = mountPage(g)
+    await startSelecting()
+    await userEvent.click(boxes()[0])
+    await press('DELETE')
+    await confirmDialog('DELETE')
+    await waitFor(() => expect(g.remove).toHaveBeenCalled())
+    view.reopen(false)
+    await act(async () => answer())
+    expect(await screen.findByText("1 photo couldn't be deleted.")).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
   })
 })

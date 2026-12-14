@@ -1,0 +1,224 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .toast {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    min-height: 70px;
+    /* The design's fixed 300px pill, narrower only when its host is. */
+    inline-size: min(300px, 100%);
+    max-width: min(100%, calc(100vw - var(--dcl-space-32)));
+    padding: var(--dcl-space-4) var(--dcl-space-24) var(--dcl-space-4) var(--dcl-space-4);
+    border: 0;
+    border-radius: var(--dcl-radius-full);
+    background: linear-gradient(var(--dcl-brand-lavender), var(--dcl-brand-purple));
+    color: var(--dcl-neutrals-snow);
+    font: inherit;
+    text-align: start;
+    animation: arrival 150ms ease-out;
+  }
+
+  button.toast {
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    button.toast:hover {
+      filter: brightness(0.92);
+    }
+  }
+
+  button.toast:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
+
+  .frame {
+    position: relative;
+    box-sizing: border-box;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 62px;
+    height: 62px;
+    border: 2px solid var(--dcl-primary-alt-primary-alt);
+    border-radius: var(--dcl-radius-full);
+    background: radial-gradient(var(--dcl-brand-lavender), var(--dcl-brand-purple-dark));
+  }
+
+  .image {
+    position: relative;
+    display: block;
+    width: 42px;
+    height: 44px;
+    object-fit: contain;
+  }
+
+  .image[data-loaded] {
+    animation: artwork-entry 420ms ease-out both;
+  }
+
+  .copy {
+    position: relative;
+    display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .title {
+    font-size: var(--dcl-font-size-body-xs);
+    font-weight: 600;
+    line-height: 16px;
+  }
+
+  /* A name inside the title (a gift's sender): black weight and a shadow that keeps it legible on the gradient. The
+     shadow has no token. */
+  .title :is(b, strong) {
+    font-weight: 900;
+    text-shadow:
+      0 1px 2px rgb(0 0 0 / 0.7),
+      0 0 8px rgb(0 0 0 / 0.45);
+  }
+
+  /* The arrival shine of a badge or gift notification: a glow and rays grow behind the artwork from 783ms to 1033ms,
+     the rays turn once in 3833ms, and sparkles fade in and sway. Each layer then holds its last frame. Sizes are
+     relative to the frame: the rays reach 15px past it, which a toast 16px below the top of the screen still
+     shows whole, and stay under the copy. The pale yellow tint has no token. */
+  .shine {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .glow,
+  .rays,
+  .sparkles {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    translate: -50% -50%;
+    border-radius: var(--dcl-radius-full);
+  }
+
+  .glow {
+    width: 169%;
+    height: 169%;
+    background: radial-gradient(closest-side, rgb(255 254 186 / 0.2), rgb(255 254 186 / 0));
+    animation: shine-grow 1033ms both;
+  }
+
+  .rays {
+    width: 160%;
+    height: 160%;
+    background: repeating-conic-gradient(rgb(255 254 186 / 0.6) 0deg 9deg, transparent 9deg 30deg);
+    mask: radial-gradient(closest-side, #000 45%, transparent);
+    animation:
+      shine-grow 1033ms both,
+      rays-turn 3833ms cubic-bezier(0.333, 0, 0.667, 0.667) both;
+  }
+
+  .sparkles {
+    width: 118%;
+    height: 118%;
+    background:
+      radial-gradient(circle at 18% 30%, var(--dcl-brand-yellow) 0 2.5%, transparent 4%),
+      radial-gradient(circle at 30% 12%, var(--dcl-brand-yellow) 0 1.5%, transparent 3%),
+      radial-gradient(circle at 52% 6%, var(--dcl-neutrals-white) 0 1.5%, transparent 2.5%),
+      radial-gradient(circle at 74% 14%, var(--dcl-brand-orange) 0 2.5%, transparent 4%),
+      radial-gradient(circle at 88% 34%, var(--dcl-brand-yellow) 0 1.5%, transparent 3%),
+      radial-gradient(circle at 92% 58%, var(--dcl-brand-yellow) 0 2%, transparent 3.5%),
+      radial-gradient(circle at 80% 82%, var(--dcl-neutrals-white) 0 1.5%, transparent 2.5%),
+      radial-gradient(circle at 60% 94%, var(--dcl-brand-yellow) 0 2%, transparent 3.5%),
+      radial-gradient(circle at 36% 90%, var(--dcl-brand-orange) 0 2.5%, transparent 4%),
+      radial-gradient(circle at 14% 74%, var(--dcl-brand-yellow) 0 1.5%, transparent 3%),
+      radial-gradient(circle at 6% 50%, var(--dcl-neutrals-white) 0 1.5%, transparent 2.5%);
+    animation:
+      sparkles-in 1033ms both,
+      sparkles-sway 3833ms both;
+  }
+
+  @keyframes shine-grow {
+    0%,
+    75.8% {
+      scale: 0;
+      animation-timing-function: cubic-bezier(0.333, 0, 0.667, 1);
+    }
+
+    100% {
+      scale: 1;
+    }
+  }
+
+  @keyframes rays-turn {
+    from {
+      rotate: 0deg;
+    }
+
+    to {
+      rotate: 360deg;
+    }
+  }
+
+  @keyframes sparkles-in {
+    0%,
+    75.8% {
+      opacity: 0;
+      animation-timing-function: cubic-bezier(0.333, 0, 0.667, 1);
+    }
+
+    100% {
+      opacity: 0.5;
+    }
+  }
+
+  @keyframes sparkles-sway {
+    0% {
+      rotate: 36deg;
+      animation-timing-function: cubic-bezier(0.333, 0, 0.667, 1);
+    }
+
+    20.4% {
+      rotate: 0deg;
+      animation-timing-function: cubic-bezier(0.333, 0, 0.667, 1);
+    }
+
+    100% {
+      rotate: 36deg;
+    }
+  }
+
+  @keyframes arrival {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes artwork-entry {
+    0% {
+      opacity: 0;
+      transform: scale(0.65) rotate(-12deg);
+    }
+
+    65% {
+      opacity: 1;
+      transform: scale(1.1) rotate(4deg);
+    }
+
+    100% {
+      transform: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .toast,
+    .image[data-loaded] {
+      animation: none;
+    }
+
+    .shine {
+      display: none;
+    }
+  }
+}

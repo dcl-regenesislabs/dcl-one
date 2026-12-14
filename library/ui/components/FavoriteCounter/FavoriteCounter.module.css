@@ -1,0 +1,133 @@
+/* Figma `favorite-counter`: a pill holding mark-as-favorite and the count. */
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  /* md: 40px, 12px sides, an 8px gap, body/md-strong. */
+  .root {
+    position: relative;
+    display: inline-flex;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    height: 40px;
+    padding-inline: var(--dcl-space-12);
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-white);
+    color: var(--dcl-neutrals-black);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-md-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+    transition: background 150ms ease-out;
+  }
+
+  /* sm: 24px, 6px sides, a 4px gap, a 12px count. */
+  .root[data-size='sm'] {
+    gap: var(--dcl-space-4);
+    height: 24px;
+    padding-inline: 6px;
+    font-size: var(--dcl-font-size-body-xs);
+    line-height: 1.25;
+  }
+
+  /* sm with no count: the heart alone in a 24px circle. */
+  .root[data-size='sm'][data-alone] {
+    justify-content: center;
+    width: 24px;
+    padding-inline: 0;
+  }
+
+  .root[data-theme='dark'] {
+    background: var(--dcl-transparencies-white-10);
+    color: var(--dcl-neutrals-snow);
+  }
+
+  /* The heart draws in the pill's colour: black on the light pill, Snow on the dark one. */
+  .root .heart {
+    position: static;
+    color: inherit;
+  }
+
+  /* Figma's light selected heart is all ruby, its outline too; the dark one keeps the Snow outline. */
+  .root[data-theme='light'] .heart[data-state='selected'] {
+    color: var(--dcl-primary-primary);
+  }
+
+  /* The heart's press reaches the whole pill, and past it by `--favorite-counter-press-outset` (a card's corner, where
+     the 24px pill is a small target). */
+  .root .heart::after {
+    position: absolute;
+    inset: var(--favorite-counter-press-outset, 0);
+    border-radius: var(--dcl-radius-full);
+    content: '';
+  }
+
+  .root .heart:focus-visible {
+    outline: none;
+  }
+
+  .root:has(> .heart:focus-visible) {
+    outline: 2px solid var(--dcl-neutrals-white);
+    outline-offset: 2px;
+  }
+
+  .root[data-theme='light']:has(> .heart:focus-visible) {
+    outline-color: var(--dcl-neutrals-black);
+  }
+
+  /* A plain count stays in flow under the heart's press area, so a press on it reaches the heart. */
+  .count {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+  }
+
+  /* A count with its own action takes the pill's end, above the heart's press area. */
+  button.count {
+    position: relative;
+    z-index: 2;
+    align-self: stretch;
+    margin-inline: calc(-1 * var(--dcl-space-4)) calc(-1 * var(--dcl-space-12));
+    padding-inline: var(--dcl-space-4) var(--dcl-space-12);
+    border-radius: 0 var(--dcl-radius-full) var(--dcl-radius-full) 0;
+    cursor: pointer;
+  }
+
+  .root[data-size='sm'] button.count {
+    margin-inline: calc(-1 * 2px) -6px;
+    padding-inline: 2px 6px;
+  }
+
+  button.count:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+
+  /* Figma state=hover: Pearl under the light pill, 20% white under the dark one. */
+  @media (hover: hover) {
+    .root:not([data-busy]):hover {
+      background: var(--dcl-neutrals-pearl);
+    }
+
+    .root[data-theme='dark']:not([data-busy]):hover {
+      background: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .root {
+      border: 1px solid ButtonText;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .root {
+      transition: none;
+    }
+  }
+}

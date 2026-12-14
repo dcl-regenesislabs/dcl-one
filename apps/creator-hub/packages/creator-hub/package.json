@@ -93,7 +93,7 @@
     "test": "pnpm run test:unit",
     "test:e2e": "pnpm run compile && playwright test --project=electron-offline --project=electron-live",
     "test:e2e:ci": "electron-builder build --config electron-builder.cjs --dir && playwright test --project=electron-offline",
-    "test:e2e:ci:live": "playwright test --project=electron-live",
+    "test:e2e:ci:live": "electron-builder build --config electron-builder.cjs --dir && playwright test --project=electron-live --global-timeout=2400000",
     "test:e2e:live": "pnpm run compile && playwright test --project=electron-live",
     "test:e2e:scene": "pnpm run compile && playwright test --project=electron-scene",
     "test:main": "node ../../scripts/rolldown.js vitest run -r main --passWithNoTests",

@@ -407,8 +407,10 @@ pub fn counted_sql(alias: &str, since_p: &str) -> String {
 pub enum NotReady {
     /// No source, or no recent complete pass: the envelope's message.
     Refused(String),
-    /// The pass marker could not be read.
-    Database(sqlx::Error),
+    /// The pass marker could not be read. Shared, as the memoized marker
+    /// read ([`readiness`]) may hand one failure to every request that
+    /// waited on it.
+    Database(std::sync::Arc<sqlx::Error>),
 }
 
 /// Whether `shop.trades` may be read as the truth, or the envelope to
@@ -427,11 +429,14 @@ pub async fn ready(state: &MarketplaceState) -> Result<Readiness, Response> {
 #[derive(Debug)]
 pub(super) enum CheckError {
     Refused(Source, String),
-    Database(Source, sqlx::Error),
+    Database(Source, std::sync::Arc<sqlx::Error>),
 }
 
 impl CheckError {
-    pub(super) fn into_response(self, read_error: fn(sqlx::Error) -> Response) -> Response {
+    pub(super) fn into_response(
+        self,
+        read_error: fn(std::sync::Arc<sqlx::Error>) -> Response,
+    ) -> Response {
         match self {
             Self::Refused(source, why) => unavailable(source, &why),
             Self::Database(Source::TradeEventsIndex, error)
@@ -452,6 +457,7 @@ impl CheckError {
                 Some(super::trade_events::unreadable_reason(error))
             }
             Self::Database(_, error) => {
+                crate::db::read_scope::observe(&error);
                 tracing::error!(%error, "trades_mirror read failed");
                 None
             }
@@ -501,7 +507,7 @@ pub(super) async fn ready_checked_for_networks_on(
         })?;
     let stale = super::trade_events::stale_networks_on(conn, nets, now)
         .await
-        .map_err(|error| CheckError::Database(Source::TradeEventsIndex, error))?;
+        .map_err(|error| CheckError::Database(Source::TradeEventsIndex, error.into()))?;
     if !stale.is_empty() {
         return Err(CheckError::Refused(
             Source::TradeEventsIndex,
@@ -516,6 +522,7 @@ pub(super) fn not_ready_response(not_ready: NotReady) -> Response {
     match not_ready {
         NotReady::Refused(why) => unavailable(Source::TradesMirror, &why),
         NotReady::Database(e) => {
+            crate::db::read_scope::observe(&e);
             tracing::error!(error = %e, "trades_mirror read failed");
             super::internal_server_error()
         }
@@ -525,6 +532,23 @@ pub(super) fn not_ready_response(not_ready: NotReady) -> Response {
 /// The marker of a configured upstream's last complete pass.
 const PASS_SQL: &str =
     "SELECT completed_at FROM shop.trades_mirror WHERE id = 1 AND upstream_url = $1";
+
+/// [`PASS_SQL`] for `upstream`, run as the statement `trades.pass`: a cut
+/// is counted where the read fails, so the cached read ([`readiness`])
+/// hands it to the requests that waited on it.
+async fn read_pass<'c>(
+    conn: impl sqlx::PgExecutor<'c>,
+    upstream: String,
+) -> sqlx::Result<Option<NaiveDateTime>> {
+    crate::db::read_scope::named(
+        "trades.pass",
+        sqlx::query_scalar::<_, Option<NaiveDateTime>>(PASS_SQL)
+            .bind(upstream)
+            .fetch_optional(conn),
+    )
+    .await
+    .map(Option::flatten)
+}
 
 /// What [`ready`] decides from the settings alone, or `Err(upstream)`: the
 /// upstream whose pass marker decides.
@@ -566,12 +590,10 @@ pub async fn readiness(state: &MarketplaceState) -> Result<Readiness, NotReady> 
     };
     let completed = state
         .trades_ready
-        .get_or_fetch((), || async move {
-            sqlx::query_scalar::<_, Option<NaiveDateTime>>(PASS_SQL)
-                .bind(upstream)
-                .fetch_optional(&state.pool)
+        .get_or_fetch_shared((), || async move {
+            read_pass(&state.pool, upstream)
                 .await
-                .map(Option::flatten)
+                .map_err(std::sync::Arc::new)
         })
         .await
         .map_err(NotReady::Database)?;
@@ -591,12 +613,9 @@ pub async fn readiness_on(
         Ok(decided) => return decided,
         Err(upstream) => upstream,
     };
-    let completed = sqlx::query_scalar::<_, Option<NaiveDateTime>>(PASS_SQL)
-        .bind(upstream)
-        .fetch_optional(conn)
+    let completed = read_pass(conn, upstream)
         .await
-        .map(Option::flatten)
-        .map_err(NotReady::Database)?;
+        .map_err(|e| NotReady::Database(e.into()))?;
     marker_verdict(state, completed, now)
 }
 
@@ -1517,6 +1536,7 @@ fn number_param(pairs: &[(String, String)], key: &str) -> Result<Option<i64>, Re
 }
 
 fn market_error(e: sqlx::Error) -> Response {
+    crate::db::read_scope::observe(&e);
     tracing::error!(error = %e, "trades query failed");
     (
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -1573,15 +1593,12 @@ pub async fn get_trade(State(state): State<SharedState>, Path(id): Path<String>)
 }
 
 /// The mirror's pass marker and row counts: the freshness a client or an
-/// operator can read (`completedAt` is the last complete pass).
+/// operator can read (`completedAt` is the last complete pass). The counts
+/// are the sums `shop.trades`' statement triggers keep
+/// ([`super::trades_count`]), a small table, not a scan of every trade.
 pub async fn get_mirror_status(State(state): State<SharedState>) -> Response {
     let configured = state.settings.trades_sync_upstream_url.is_some();
-    let counts: Result<(i64, i64), sqlx::Error> = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE mirrored_from IS NOT NULL), count(*) FILTER (WHERE mirrored_from IS NULL) \
-         FROM shop.trades",
-    )
-    .fetch_one(&state.pool)
-    .await;
+    let counts = super::trades_count::read(&state.pool).await;
     let (mirrored, local) = match counts {
         Ok(c) => c,
         Err(e) => return market_error(e),
@@ -1686,6 +1703,169 @@ mod tests {
 
     use super::fixtures::{detail as fixture_detail, list_row as fixture_list_row};
     use super::*;
+
+    /// A pass marker the cached read cannot fetch answers the plain 500
+    /// and logs the database error. On a caller's snapshot, a failed
+    /// trade-events state read answers that index's envelope with its warn
+    /// line, and a failed read of the mirror's marker answers through the
+    /// caller's read error.
+    #[tokio::test]
+    async fn an_unreadable_marker_or_index_state_answers_and_logs_as_it_did() {
+        use crate::market::tests::support::{Logs, state_without_db_settings, status_and_json};
+        use serde_json::json;
+        const POOL: &str = "pool timed out while waiting for an open connection";
+        let state = state_without_db_settings(crate::market::Settings {
+            trades_sync_upstream_url: Some("https://node.example/v1/trades".into()),
+            ..crate::market::Settings::for_tests()
+        });
+        let logs = Logs::capture();
+
+        let Err(response) = ready(&state).await else {
+            panic!("an unreadable pass marker is not ready");
+        };
+        assert_eq!(
+            status_and_json(response).await,
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "Internal Server Error", "message": "Internal Server Error" })
+            )
+        );
+        let logged = logs.take();
+        assert_eq!(logged.lines().count(), 1, "{logged}");
+        assert!(
+            logged.contains(&format!("trades_mirror read failed error={POOL}")),
+            "{logged}"
+        );
+
+        let events =
+            CheckError::Database(Source::TradeEventsIndex, sqlx::Error::PoolTimedOut.into())
+                .into_response(super::super::readers::index_read_error);
+        assert_eq!(
+            status_and_json(events).await,
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                json!({
+                    "error": "Service Unavailable",
+                    "source": "trade-events-index",
+                    "configure": "MARKETPLACE_TRADE_EVENTS_INDEX_ENABLED",
+                    "message": "the trade-events index state cannot be read",
+                })
+            )
+        );
+        let logged = logs.take();
+        assert_eq!(logged.lines().count(), 1, "{logged}");
+        assert!(
+            logged.contains(&format!(
+                "cannot read shop.chain_cursor; treating the trade-events index as not current error={POOL}"
+            )),
+            "{logged}"
+        );
+
+        let marker = CheckError::Database(Source::TradesMirror, sqlx::Error::PoolTimedOut.into())
+            .into_response(super::super::readers::index_read_error);
+        assert_eq!(
+            status_and_json(marker).await,
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "ok": false, "message": "database error" })
+            )
+        );
+        let logged = logs.take();
+        assert_eq!(logged.lines().count(), 1, "{logged}");
+        assert!(
+            logged.contains(&format!("marketplace query failed error={POOL}")),
+            "{logged}"
+        );
+    }
+
+    /// A pass marker read that a lock holds past the bound is cut once: the
+    /// request that leads the cached read counts the cut under
+    /// `statement_bound` as `trades.pass`, and the request that waited on it
+    /// takes that cut, counted under `shared` with the leader's request id,
+    /// instead of a cut of its own.
+    #[tokio::test]
+    async fn a_cut_pass_marker_read_is_counted_once_and_shared_with_its_waiter() {
+        use crate::db::read_scope::{self, ReadScope};
+        use crate::market::tests::support::Logs;
+        use std::time::{Duration, Instant};
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "tradespass",
+            crate::db::scratch::Schema::Full,
+            4,
+        )
+        .await
+        else {
+            return;
+        };
+        let state = MarketplaceState::new(
+            db.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::market::Settings {
+                trades_sync_upstream_url: Some("https://node.example/v1/trades".into()),
+                ..crate::market::Settings::for_tests()
+            },
+        );
+        let logs = Logs::capture();
+        let mut locker = db.pool.acquire().await.unwrap().detach();
+        let mut tx = sqlx::Connection::begin(&mut locker).await.unwrap();
+        sqlx::query("SET LOCAL idle_in_transaction_session_timeout = 0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("LOCK TABLE shop.trades_mirror IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let request = |id: &str| ReadScope::new("/test/trades", id, Some(Duration::from_secs(1)));
+        let (one, two) = (request("one"), request("two"));
+        let started = Instant::now();
+        let (a, b) = tokio::join!(
+            read_scope::scope(one.clone(), ready(&state)),
+            read_scope::scope(two.clone(), ready(&state)),
+        );
+        let both = started.elapsed();
+        tx.rollback().await.unwrap();
+        drop(locker);
+        assert!(a.is_err() && b.is_err(), "a held marker is not ready");
+        assert!(
+            both < Duration::from_millis(1800),
+            "one bound, not two: {both:?}"
+        );
+        assert!(one.cut() && two.cut(), "both requests are cut");
+
+        let text = logs.take();
+        let cuts: Vec<_> = text
+            .lines()
+            .filter(|l| l.contains("read statement cancelled"))
+            .collect();
+        assert_eq!(cuts.len(), 2, "one cut line per request:\n{text}");
+        let led: Vec<_> = cuts
+            .iter()
+            .filter(|l| l.contains("reason=\"statement_bound\""))
+            .collect();
+        assert_eq!(led.len(), 1, "one request ran the read:\n{text}");
+        let waited: Vec<_> = cuts
+            .iter()
+            .filter(|l| l.contains("reason=\"shared\""))
+            .collect();
+        assert_eq!(waited.len(), 1, "the other took its cut:\n{text}");
+        let (leader, waiter) = if led[0].contains("request_id=one") {
+            ("one", "two")
+        } else {
+            ("two", "one")
+        };
+        assert!(led[0].contains(&format!("request_id={leader}")), "{text}");
+        assert!(led[0].contains("statement=\"trades.pass\""), "{text}");
+        for field in [
+            format!("request_id={waiter}"),
+            format!("shared_from={leader}"),
+            "statement=\"trades.pass\"".to_owned(),
+        ] {
+            assert!(waited[0].contains(&field), "{field}:\n{text}");
+        }
+        assert!(!waited[0].contains("bound_ms="), "{text}");
+        db.drop().await;
+    }
 
     #[tokio::test]
     async fn trades_page_and_exact_total_match_windowed_results() {

@@ -1,5 +1,6 @@
-import { ShopNameCard, ShopCardPrice, ChromeLink } from "@dcl/one-ui";
+import { ChromeLink, ShopCard, ShopCardPrice, ShopNameCardArt } from "@dcl/one-ui";
 import { manaText } from "../land/format";
+import "./names.css";
 
 export type NameCardProps = {
   name: string;
@@ -10,17 +11,22 @@ export type NameCardProps = {
   onClick?: () => void;
 };
 
+/** A NAME on resale in the web grid: the design system's shop-card with the NAME's art, priced in MANA on Ethereum. */
 export default function NameCard({ name, priceWei, price, href, onClick }: NameCardProps) {
   const shown = priceWei != null ? manaText(priceWei) : price != null ? String(price) : null;
   return (
-    <ShopNameCard
-      name={name}
-      networkLabel="Ethereum"
-      linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`}
+    <ShopCard
+      variant="catalogue"
+      data-testid="name-card"
+      name={`${name}.dcl.eth`}
+      artwork={<ShopNameCardArt name={name} />}
+      subtitle={<span className="shop-name-card__kind">Decentraland Name</span>}
       price={shown === null ? undefined : <ShopCardPrice kind="mana" network="ethereum" amount={shown} />}
+      priceAlign="start"
       href={href}
-      onSelect={onClick}
+      linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`}
       linkComponent={ChromeLink}
+      onSelect={href ? undefined : onClick}
     />
   );
 }

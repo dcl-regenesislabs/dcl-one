@@ -8,20 +8,18 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
-use anyhow::Context;
 use sqlx::PgPool;
 use tokio::sync::{RwLock, watch};
 
 use crate::batch_deployer::{BatchDeployer, BatchDeployerConfig};
-use crate::bloom_filter::BloomFilter;
 use crate::config::Config;
 use crate::failed_deployments_store::LiveFailedDeploymentsStore;
 use crate::jobs::{JobContext, Jobs};
 use crate::storage::Storage;
 use crate::sync::dao::{self, DaoSource};
+use crate::sync::deleter_drain::{self, DeleterDrain};
 use crate::sync::orchestrator::{SyncControl, SyncDependencies, run_sync_job};
 use crate::sync::retry_failed::run_prune_loop;
 use crate::sync::snapshots::SnapshotScheduling;
@@ -83,7 +81,6 @@ pub struct SyncSettings {
     pub snapshot_concurrency: usize,
     pub snapshot_scheduling: SnapshotScheduling,
     pub flush_concurrency: usize,
-    pub bloom_expected_elements: usize,
     pub profile_max_age_ms: i64,
     pub retry_failed_enabled: bool,
     pub max_retries: u32,
@@ -106,14 +103,7 @@ impl SyncSettings {
                  readiness itself, and the override would forge it while bootstrapping"
             );
         }
-        let own_urls: Vec<String> = [
-            config.node.public_url.clone(),
-            config.node.content_url.clone(),
-            Some(format!("http://{}", config.node.bind_addr())),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let own_urls = own_urls(config);
         let peers = parse_sync_sources(&config.content.sync_source, &own_urls)?;
         let dao = dao_source(config, own_urls)?;
         let entity_types = parse_entity_types(&config.content.sync_entity_types)?;
@@ -174,7 +164,6 @@ impl SyncSettings {
                 scene_concurrency: config.content.sync_scene_concurrency,
             },
             flush_concurrency: config.content.sync_flush_concurrency,
-            bloom_expected_elements: config.content.bloom_filter_expected_elements,
             profile_max_age_ms: match config.content.sync_profile_max_age_days {
                 0 => i64::MAX,
                 days => i64::from(days) * 86_400_000,
@@ -188,21 +177,34 @@ impl SyncSettings {
     }
 }
 
+/// This node's URLs (`PUBLIC_URL`, `CONTENT_URL`, the bind address), which
+/// no peer list may name.
+pub fn own_urls(config: &Config) -> Vec<String> {
+    [
+        config.node.public_url.clone(),
+        config.node.content_url.clone(),
+        Some(format!("http://{}", config.node.bind_addr())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// `SYNC_FROM_DAO` resolved: `None` when off, or when there is no registry
 /// to read (no `ETH_RPC_URL`, an `ETH_NETWORK` without one), which leaves
 /// `SYNC_SOURCE` as the only list.
-fn dao_source(config: &Config, own_urls: Vec<String>) -> anyhow::Result<Option<DaoSource>> {
+pub fn dao_source(config: &Config, own_urls: Vec<String>) -> anyhow::Result<Option<DaoSource>> {
     if !config.content.sync_from_dao {
         return Ok(None);
     }
     let Some(rpc_url) = config.content.eth_rpc_url()? else {
-        tracing::warn!("SYNC_FROM_DAO=true without ETH_RPC_URL: syncing from SYNC_SOURCE only");
+        tracing::warn!("SYNC_FROM_DAO=true without ETH_RPC_URL: SYNC_SOURCE is the only peer list");
         return Ok(None);
     };
     let Some(registry) = dao::registry_address(&config.node.eth_network) else {
         tracing::warn!(
             eth_network = %config.node.eth_network,
-            "SYNC_FROM_DAO=true on a network with no catalyst registry: syncing from SYNC_SOURCE only"
+            "SYNC_FROM_DAO=true on a network with no catalyst registry: SYNC_SOURCE is the only peer list"
         );
         return Ok(None);
     };
@@ -335,91 +337,96 @@ pub async fn start(
     Ok(SyncHandles { control })
 }
 
-/// Without a sync worker in this process: the deleter repair the sync leader
-/// runs at its bootstrap, as job `deleter-repair`, once per database and repair
-/// version. It runs under the `sync` lease so it never overlaps a leader's
-/// flushes; while another process holds that lease the leader's own bootstrap
-/// repair covers the database. Losing the lease rolls the repair back.
-fn repair_outcome(result: Result<(), crate::sync::SyncError>) -> anyhow::Result<bool> {
-    result
-        .map(|()| true)
-        .map_err(|e| anyhow::anyhow!("deleter repair: {e}"))
+/// Without a sync worker in this process: the deleter drain a sync leader runs
+/// ([`deleter_drain`]), as job `deleter-drain`, for a fleet where no process
+/// syncs (local deploys alone, or every syncing process down). Each
+/// [`deleter_drain::TICK`] it takes the `sync` lease if it is free, works for
+/// at most [`UNSYNCED_PASS_BUDGET`] and lets the lease go, so a syncing
+/// process that starts waits at most one pass for it. While a sync leader
+/// holds the lease, it does nothing. Its first pass is one tick after start.
+pub fn spawn_deleter_drain(jobs: &Arc<Jobs>, pool: PgPool) {
+    spawn_deleter_drain_with(jobs, pool, deleter_drain::LoopSettings::default());
 }
 
-/// Cancels the statement the repair's backend runs, so its locks go with the rollback
-/// rather than when the statement would have finished.
-async fn cancel_backend(pool: &PgPool, pid: i32) {
-    if pid == 0 {
-        return;
-    }
-    if let Err(e) = sqlx::query("SELECT pg_cancel_backend($1)")
-        .bind(pid)
-        .execute(pool)
-        .await
-    {
-        tracing::warn!(error = %e, pid, "could not cancel the deleter repair's statement");
-    }
-}
-
-pub fn spawn_startup_repair(jobs: &Arc<Jobs>, pool: PgPool) {
+/// [`spawn_deleter_drain`] on its own schedule (the tests run it on a short tick).
+pub(crate) fn spawn_deleter_drain_with(
+    jobs: &Arc<Jobs>,
+    pool: PgPool,
+    settings: deleter_drain::LoopSettings,
+) {
     let leases = jobs.leases().cloned();
-    jobs.spawn_leased("deleter-repair", move |ctx| {
-        let (leases, pool) = (leases.clone(), pool.clone());
-        async move {
-            let repo = LiveDeploymentRepository::new(pool.clone(), Arc::new(SyncStatus::default()));
-            if repo.deleter_repair_done().await? {
-                ctx.progress("skipped: this database already had this repair");
-                return Ok(());
+    jobs.spawn("deleter-drain", move |ctx| async move {
+        let drain = DeleterDrain::new(pool);
+        let mut schedule = deleter_drain::Schedule::new(&settings);
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(settings.tick) => {}
+                () = ctx.cancel.cancelled() => break,
             }
             let guard = match &leases {
-                Some(leases) => match leases.try_acquire("sync").await? {
-                    Some(guard) => Some(guard),
-                    None => {
+                Some(leases) => match leases.try_acquire("sync").await {
+                    Ok(Some(guard)) => Some(guard),
+                    Ok(None) => {
+                        deleter_drain::forget_queue();
                         ctx.progress("skipped: a sync leader holds the sync lease");
-                        return Ok(());
+                        continue;
+                    }
+                    Err(e) => {
+                        ctx.error(format!("deleter drain: taking the sync lease: {e}"));
+                        continue;
                     }
                 },
                 None => None,
             };
-            let lost = guard
-                .as_ref()
-                .map(|g| g.lost().clone())
-                .unwrap_or_default();
-            let result = if repo.deleter_repair_done().await? {
-                Ok(false)
-            } else {
-                let backend = AtomicI32::new(0);
-                let repair = repo.resolve_deleter_deployments_reporting(Some(&backend));
-                tokio::pin!(repair);
-                // Stopped before the repair future drops, while its connection is still checked out.
-                let stopped = tokio::select! {
-                    result = &mut repair => repair_outcome(result),
-                    _ = lost.cancelled() => Err(anyhow::anyhow!("deleter repair: the sync lease was lost")),
-                    _ = ctx.cancel.cancelled() => Err(anyhow::anyhow!("deleter repair: cancelled")),
-                };
-                if stopped.is_err() {
-                    cancel_backend(&pool, backend.load(Ordering::SeqCst)).await;
-                }
-                stopped
-            };
+            deleter_drain::report_queue(&drain).await;
+            let pass =
+                deleter_drain::drain_pass(&ctx, &drain, &mut schedule, Some(UNSYNCED_PASS_BUDGET))
+                    .await;
+            deleter_drain::report_queue(&drain).await;
             if let Some(guard) = guard {
                 guard.release().await;
             }
-            let repaired = result?;
-            ctx.progress(if repaired {
-                "done"
-            } else {
-                "skipped: this database already had this repair"
-            });
-            Ok(())
+            match pass {
+                Ok(false) => break,
+                Ok(true) => {
+                    ctx.progress("drained while no sync leader held the sync lease");
+                    ctx.pass_done();
+                }
+                Err(e) => ctx.error(format!("deleter drain: {e}")),
+            }
         }
+        deleter_drain::forget_queue();
+        Ok(())
+    });
+}
+
+/// The most work one pass of [`spawn_deleter_drain`] does while it holds the
+/// `sync` lease.
+const UNSYNCED_PASS_BUDGET: Duration = Duration::from_secs(10);
+
+/// The sync leader's deleter drain, a helper of its leased job: from the end
+/// of the leader's bootstrap (the node `Syncing`), whatever that bootstrap
+/// inserted included, then every [`deleter_drain::TICK`]. Steady-state sync
+/// never waits for it: the drain is correct beside the flushes.
+pub(crate) fn spawn_leader_deleter_drain(
+    jobs: &Arc<Jobs>,
+    ctx: &JobContext,
+    pool: PgPool,
+    bootstrapped: watch::Receiver<bool>,
+    settings: deleter_drain::LoopSettings,
+) {
+    jobs.spawn_scoped(ctx, "deleter-drain", move |job| async move {
+        wait_to_start(&job, "deleter-drain", Some(bootstrapped), None).await;
+        if !job.is_cancelled() {
+            deleter_drain::run(&job, DeleterDrain::new(pool), settings).await;
+        }
+        Ok(())
     });
 }
 
 /// Everything the process holding the `sync` lease builds and runs: the
-/// deployer and its flush ticker, the bloom filter over the deployed entity
-/// ids, the orchestrator, the failed-deployments retry and prune loops and
-/// the status publisher. Built afresh each time the lease is taken and ended
+/// deployer and its flush ticker, the orchestrator, the failed-deployments
+/// retry and prune loops and the status publisher. Built afresh each time the lease is taken and ended
 /// together when it is lost or the process stops: the helpers are scoped to
 /// the leased job ([`Jobs::spawn_scoped`]). While it runs, this process is
 /// the [`SyncStatus`] authority; every other process mirrors what the
@@ -465,20 +472,6 @@ impl Leader {
             self.status.clone(),
         ));
 
-        let mut bloom = BloomFilter::with_capacity(settings.bloom_expected_elements);
-        let seeding = std::time::Instant::now();
-        let count = repo
-            .seed_deployed_entity_ids(&mut bloom)
-            .await
-            .context("loading deployed entity ids into the bloom filter")?;
-        tracing::info!(
-            count,
-            elapsed_ms = crate::shared::casts::millis(seeding.elapsed()),
-            pool_size = self.pool.size(),
-            pool_idle = self.pool.num_idle(),
-            "Bloom filter populated"
-        );
-
         let batch = Arc::new(BatchDeployer::new(
             BatchDeployerConfig {
                 content_download_concurrency: settings.content_download_concurrency,
@@ -490,7 +483,6 @@ impl Leader {
             self.pool.clone(),
             deployer.clone(),
             failed.clone(),
-            bloom,
         ));
         let orchestrator = Arc::new(SyncOrchestrator::new(
             SyncOrchestratorConfig {
@@ -531,6 +523,13 @@ impl Leader {
         }
         let retry_peers = Arc::new(RwLock::new(initial));
         let (bootstrapped_tx, bootstrapped) = watch::channel(false);
+        spawn_leader_deleter_drain(
+            &self.jobs,
+            &ctx,
+            self.pool.clone(),
+            bootstrapped.clone(),
+            deleter_drain::LoopSettings::default(),
+        );
         spawn_failed_deployment_jobs(
             &self.jobs,
             &ctx,

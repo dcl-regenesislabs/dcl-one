@@ -1,4 +1,4 @@
-SCENE_COMPILED_JS_SIZE_PROD=298.7k bytes
+SCENE_COMPILED_JS_SIZE_PROD=315k bytes
 (start empty vm 0.21.0-3680274614.commit-1808aa1)
   OPCODES ~= 0k
   MALLOC_COUNT = 1005
@@ -6,13 +6,14 @@ SCENE_COMPILED_JS_SIZE_PROD=298.7k bytes
 EVAL test/snapshots/production-bundles/with-main-function.js
   REQUIRE: ~system/EngineApi
   REQUIRE: ~system/EngineApi
+  REQUIRE: ~system/EngineApi
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
-  OPCODES ~= 84k
-  MALLOC_COUNT = 16591
-  ALIVE_OBJS_DELTA ~= 3.69k
+  OPCODES ~= 88k
+  MALLOC_COUNT = 19075
+  ALIVE_OBJS_DELTA ~= 4.19k
 CALL onStart()
-  OPCODES ~= 0k
+  OPCODES ~= 1k
   MALLOC_COUNT = -14
   ALIVE_OBJS_DELTA ~= 0.00k
 CALL onUpdate(0)
@@ -20,22 +21,22 @@ CALL onUpdate(0)
   Scene: PUT_COMPONENT e=0x201 c=1041 t=1 data={"src":"test.glb"}
   Scene: PUT_COMPONENT e=0x200 c=1018 t=1 data={"mesh":{"$case":"box","box":{"uvs":[]}}}
   Scene: PUT_COMPONENT e=0x0 c=1218 t=1 data={"touchInputs":[{"inputAction":2,"hide":true},{"inputAction":10,"hide":true},{"inputAction":11,"hide":true},{"inputAction":12,"hide":true},{"inputAction":13,"hide":true}],"hideJoystick":false,"hideCrosshair":false}
-  OPCODES ~= 12k
-  MALLOC_COUNT = 93
-  ALIVE_OBJS_DELTA ~= 0.03k
+  OPCODES ~= 15k
+  MALLOC_COUNT = 158
+  ALIVE_OBJS_DELTA ~= 0.05k
 CALL onUpdate(0.1)
   Scene: PUT_COMPONENT e=0x202 c=1041 t=1 data={"src":"test.glb"}
-  OPCODES ~= 5k
+  OPCODES ~= 7k
   MALLOC_COUNT = 13
   ALIVE_OBJS_DELTA ~= 0.00k
 CALL onUpdate(0.1)
   Scene: PUT_COMPONENT e=0x203 c=1041 t=1 data={"src":"test.glb"}
-  OPCODES ~= 5k
+  OPCODES ~= 7k
   MALLOC_COUNT = 13
   ALIVE_OBJS_DELTA ~= 0.00k
 CALL onUpdate(0.1)
   Scene: PUT_COMPONENT e=0x204 c=1041 t=1 data={"src":"test.glb"}
-  OPCODES ~= 5k
+  OPCODES ~= 7k
   MALLOC_COUNT = 13
   ALIVE_OBJS_DELTA ~= 0.00k
-  MEMORY_USAGE_COUNT ~= 1215.17k bytes
+  MEMORY_USAGE_COUNT ~= 1318.92k bytes

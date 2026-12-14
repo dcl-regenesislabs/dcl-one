@@ -1,5 +1,7 @@
-// from: shop@2d3bf62:app/src/components/SaleTag/SaleTag.tsx, app/src/components/SaleTag/SaleTag.styles.ts
+// A sale's cut, drawn as the design system's discount-badge (`ShopDiscountBadge`): on a card, where the old
+// shop's SaleTag stood; beside an item's name; in the store's lists.
 import { t } from '../../../shop/discovery/intl'
+import { ShopDiscountBadge } from '../../components/ShopCard/ShopCard'
 import styles from './ShopSaleTag.module.css'
 
 export function ShopSaleTag({
@@ -12,11 +14,11 @@ export function ShopSaleTag({
   testId?: string
 }) {
   return (
-    <span className={`${styles.root} shop-saletag`} data-size={size} data-testid={testId}>
-      <span aria-hidden>🔥</span>
-      <b className={styles.percent}>
-        {pct > 0 ? t('assetCard.saleTagPct', { pct }) : t('assetCard.sale')}
-      </b>
-    </span>
+    <ShopDiscountBadge
+      label={pct > 0 ? t('assetCard.saleTagPct', { pct }) : t('assetCard.sale')}
+      size={size}
+      className={`${styles.root} shop-saletag`}
+      testId={testId}
+    />
   )
 }

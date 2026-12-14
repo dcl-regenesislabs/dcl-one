@@ -29,15 +29,6 @@ const TYPES = {
 }
 const TIMEOUT = 20_000
 
-const BROWSERS = [
-  process.env.BROWSER_PATH,
-  process.env.CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser'
-]
-
 function normalizePrefix(prefix) {
   if (!prefix.startsWith('/') || prefix.includes('..') || prefix.includes('\\'))
     throw new Error('--prefix must be an absolute URL path such as /nested/prefix/')
@@ -155,7 +146,7 @@ async function checkBuild({
   let summary
   let failure
   try {
-    session = await open(browser ?? (await findBrowser(BROWSERS)))
+    session = await open(browser ?? (await findBrowser()))
 
     // Keep the existing exception only for Chromium's automatic favicon lookup, not page-initiated assets.
     const automaticFavicon = (request) => {

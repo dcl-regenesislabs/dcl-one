@@ -19,7 +19,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -33,10 +34,10 @@ use crate::content::Denylist;
 use crate::content::queries::non_denylisted;
 
 use super::catalog::escape_like;
-use super::catalogue::{self, Access, CatalogueRead, Purpose};
+use super::catalogue::{self, CatalogueRead, Purpose};
 use super::items::{self, CreditCatalogItem};
 use super::mirrors::Mirror;
-use super::readers::{RefreshClaim, Ttl, memoized_holding};
+use super::readers::{Ttl, memoized_holding};
 use super::wire::{ApiError, Params};
 use super::{MarketplaceState, SharedState};
 
@@ -179,93 +180,198 @@ pub struct CreatorProfile {
     pub claimed: bool,
 }
 
-/// How long a feed waits for a creator directory this node has not read yet.
-const DIRECTORY_WAIT: Duration = Duration::from_millis(500);
-/// How old a kept directory a feed still serves while it is refreshed (a failed refresh keeps
-/// the copy).
-const DIRECTORY_STALE_FOR: Duration = Duration::from_secs(3600);
-/// The longest a feed-started directory read may take before it ends as failed.
-#[cfg(not(test))]
-const DIRECTORY_READ_LIMIT: Duration = Duration::from_secs(60);
-/// Every test's cold read runs under this limit, so it leaves a loaded runner room for a read
-/// that starts behind a held lock, and still ends inside the hung-read test's 20 s poll.
-#[cfg(test)]
-const DIRECTORY_READ_LIMIT: Duration = Duration::from_secs(10);
-/// How long after a failed directory read the next one waits, so a failing database sees one
-/// directory read per this period rather than one per feed.
-const DIRECTORY_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// The bounded seek of a page's profiles ([`ranked_profiles`]).
+const RANKED_PROFILES_SQL: &str = include_str!("ranked_profiles.sql");
 
-/// The creator directory for a feed, which it never holds up: the fresh copy; else the last good
-/// one (kept up to [`DIRECTORY_STALE_FOR`]) while one background read refreshes it; else, with
-/// none yet, that read for at most [`DIRECTORY_WAIT`], and only by the feed that started it.
-/// `None` answers without inline profiles, and the cards ask for them. Only one read runs at a
-/// time, and a failed one is retried after [`DIRECTORY_RETRY_AFTER`]. `sources` is what the
-/// feed's own catalogue read saw ([`CatalogueRead::sources`]): a directory read from another
-/// source (before an ownership change) is never served.
-pub async fn directory_snapshot(state: &SharedState, sources: &str) -> Option<Arc<Value>> {
-    let readers = &state.readers;
-    let key = directory_key(sources);
-    if let Some(fresh) = readers.fresh(Ttl::M15, &key) {
-        return Some(fresh);
+/// How long a page's profile seek waits for its page ([`ranked_profiles`]).
+const DIRECTORY_WAIT: Duration = Duration::from_millis(500);
+/// How old a kept directory a page still serves when its profile seek fails.
+const DIRECTORY_STALE_FOR: Duration = Duration::from_secs(3600);
+
+/// [`ranked_profiles`]' answers, by `caller` ([`Caller`]) and by what
+/// answered: `directory` (the fresh directory), `seek` (the bounded seek, or
+/// the same page another caller's seek just read), `kept` (the kept
+/// directory) or `none` (the page answers without inline profiles).
+const RANKED_PROFILES: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_ranked_profiles_total",
+    "Creator profile reads for a ranked or feed page, by caller and by what answered.",
+    Some(dcl_metrics::Unit::Count),
+    &["caller", "answer"],
+);
+/// The seeks of [`ranked_profiles`] that did not answer, by `caller` and
+/// `reason` ([`SeekFailure`]).
+const RANKED_PROFILE_SEEK_FAILURES: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_ranked_profile_seek_failures_total",
+    "Creator profile seeks that did not answer, by caller and reason.",
+    Some(dcl_metrics::Unit::Count),
+    &["caller", "reason"],
+);
+/// [`creator_directory`]'s answers, by what answered: `fresh` (the memo), `kept` (the kept
+/// directory, while one background refresh reads it anew) or `computed` (none kept within
+/// [`DIRECTORY_STALE_FOR`]: this request read it, or waited on the request that did).
+const CREATOR_DIRECTORY: dcl_metrics::CounterFamily<1> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_creator_directory_total",
+    "Creator directory reads for creator search and suggest, by what answered.",
+    Some(dcl_metrics::Unit::Count),
+    &["answer"],
+);
+/// Background directory refreshes, from the claim to their end, by [`RefreshOutcome`].
+const DIRECTORY_REFRESH_SECONDS: dcl_metrics::HistogramFamily<1> =
+    dcl_metrics::HistogramFamily::new(
+        "catalyst_shop_creator_directory_refresh_seconds",
+        "Duration of a background creator directory refresh, by outcome.",
+        Some(dcl_metrics::Unit::Seconds),
+        &["outcome"],
+        &[0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0],
+    );
+/// The serve process's creator profile and directory series.
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
+    RANKED_PROFILES.descriptor,
+    RANKED_PROFILE_SEEK_FAILURES.descriptor,
+    CREATOR_DIRECTORY.descriptor,
+    DIRECTORY_REFRESH_SECONDS.descriptor,
+];
+
+/// Who asks [`ranked_profiles`] for a page's profiles: its series' `caller`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Caller {
+    /// The top-creators rail.
+    Creators,
+    /// The grouped unified feed.
+    Unified,
+    /// The trending rail.
+    Trending,
+}
+
+impl Caller {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Creators => "creators",
+            Self::Unified => "unified",
+            Self::Trending => "trending",
+        }
     }
-    let refresh = readers
-        .begin_refresh(&key, DIRECTORY_RETRY_AFTER)
-        .map(|id| {
-            // Released however the read ends, a panic included, and even when the task never
-            // runs (a runtime shutting down drops it).
-            let mut claim = RefreshClaim::new(Arc::clone(state), key.clone(), id);
-            let state = Arc::clone(state);
-            let sources = sources.to_string();
-            tokio::spawn(async move {
-                // A read that hangs (a stuck connection, a lock) ends as failed at the limit, so
-                // the claim falls to the backoff instead of being held until a restart.
-                let read = tokio::time::timeout(DIRECTORY_READ_LIMIT, async {
-                    let read = catalogue::begin(
-                        &state,
-                        Purpose::Describe,
-                        &[Mirror::Items],
-                        None,
-                        Access::ReadOnly,
-                    )
-                    .await
-                    .map_err(|_| ApiError::Internal("the catalogue cannot be read".into()))?;
-                    let read_sources = read.sources();
-                    let directory = directory_value(&state, &mut Some(read))
-                        .await?
-                        .ok_or_else(|| ApiError::Internal("the directory read failed".into()))?;
-                    // Read after an ownership change: filed under its own sources, and not
-                    // this claim's.
-                    if read_sources != sources {
-                        return Err(ApiError::Internal(
-                            "the catalogue's sources changed during the directory read".into(),
-                        ));
-                    }
-                    Ok(directory)
-                })
-                .await
-                .unwrap_or_else(|_| {
-                    Err(ApiError::Internal(format!(
-                        "the creator directory read took over {DIRECTORY_READ_LIMIT:?}"
-                    )))
-                });
-                match &read {
-                    Ok(_) => claim.succeeded(),
-                    Err(e) => tracing::warn!(error = ?e, "creator directory unavailable; feeds answer without creator profiles"),
-                }
-                read.ok()
-            })
-        });
-    if let Some(kept) = readers.kept_within(&key, DIRECTORY_STALE_FOR) {
-        return Some(kept);
+}
+
+/// Why a page's profile seek did not answer: its series' `reason`.
+#[derive(Debug)]
+enum SeekFailure {
+    /// Its [`DIRECTORY_WAIT`] ran out in a phase ([`Phase`]).
+    Deadline(Phase),
+    /// The catalogue's sources changed since the page was read: a handover.
+    SourcesChanged,
+    /// The catalogue refuses a profile read
+    /// ([`catalogue::ProfileCatalogueUnavailable`]).
+    Unavailable,
+    /// Anything else, with its cause.
+    Error(anyhow::Error),
+}
+
+impl SeekFailure {
+    /// The failure behind `error`, by its type, never by its text.
+    /// A deadline in the query phase is the read request's cut, counted
+    /// ([`crate::db::read_scope`]): either the statement bound
+    /// (`limit_statement_to`) cancelled the query, or the client-side
+    /// deadline at the same instant fired first.
+    fn of(error: anyhow::Error) -> Self {
+        if let Some(SeekDeadline(phase)) = error.downcast_ref() {
+            if *phase == Phase::Query {
+                crate::db::read_scope::count_cut();
+            }
+            Self::Deadline(*phase)
+        } else if error
+            .downcast_ref::<sqlx::Error>()
+            .is_some_and(crate::db::read_scope::observe)
+        {
+            // Only the exchange sets a statement timeout.
+            Self::Deadline(Phase::Query)
+        } else if error.is::<SourcesChanged>() {
+            Self::SourcesChanged
+        } else if error.is::<catalogue::ProfileCatalogueUnavailable>() {
+            Self::Unavailable
+        } else {
+            Self::Error(error)
+        }
     }
-    // With no copy yet, a feed that did not start the read answers without profiles rather than
-    // leading a read of its own, which its wait would cancel.
-    let read = refresh?;
-    tokio::time::timeout(DIRECTORY_WAIT, read)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
+
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::Deadline(Phase::ReaderWait) => "reader_wait",
+            Self::Deadline(Phase::Pool) => "pool",
+            Self::Deadline(Phase::Query) => "query",
+            Self::SourcesChanged => "sources_changed",
+            Self::Unavailable => "unavailable",
+            Self::Error(_) => "error",
+        }
+    }
+
+    /// Counts it. Only an unexpected error is logged as a warning: the
+    /// others are what load and handovers do, and the counter carries them.
+    fn record(&self, caller: Caller) {
+        RANKED_PROFILE_SEEK_FAILURES
+            .handle([caller.label(), self.reason()])
+            .increment(1);
+        match self {
+            Self::Error(error) => tracing::warn!(
+                caller = caller.label(),
+                error = %format!("{error:#}"),
+                "ranked creator profiles unavailable"
+            ),
+            other => tracing::debug!(
+                caller = caller.label(),
+                reason = other.reason(),
+                "ranked creator profiles unavailable"
+            ),
+        }
+    }
+}
+
+/// Where a seek's [`DIRECTORY_WAIT`] ran out. Each points to its own fix:
+/// a reader of the feeds' own for the first, a larger pool for the second,
+/// the query or its plan for the third.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// Waiting for the node's single profile reader, behind other pages.
+    ReaderWait,
+    /// Waiting for a pool connection.
+    Pool,
+    /// The exchange: admission, the statement timeout, the query and its
+    /// rollback.
+    Query,
+}
+
+/// The seek ran out of its [`DIRECTORY_WAIT`] in its [`Phase`].
+#[derive(Debug, thiserror::Error)]
+#[error("profile seek deadline expired: {0:?}")]
+struct SeekDeadline(Phase);
+
+/// The catalogue's sources are no longer the page's.
+#[derive(Debug, thiserror::Error)]
+#[error("catalogue sources changed")]
+struct SourcesChanged;
+
+/// The inline profiles of `rows` ([`inline_profile`]), with their faces warmed.
+fn profiles_of(
+    state: &MarketplaceState,
+    rows: &[RankedProfile],
+) -> HashMap<String, CreatorProfile> {
+    let mut profiles = HashMap::with_capacity(rows.len());
+    let mut entities = Vec::new();
+    for row in rows {
+        let profile = inline_profile(
+            &row.entity_id,
+            &state.denylist,
+            row.name.as_deref(),
+            || {
+                entities.push(row.entity_id.clone());
+                face_url(state, &row.entity_id, row.face.as_deref())
+            },
+            row.claimed,
+        );
+        profiles.insert(row.address.clone(), profile);
+    }
+    state.warm_faces(entities);
+    profiles
 }
 
 /// The profile of each of `addresses` (lowercase) the directory holds with an active profile,
@@ -277,6 +383,9 @@ pub fn creator_profiles(
     addresses: &HashSet<String>,
     denylist: &Denylist,
 ) -> HashMap<String, CreatorProfile> {
+    if addresses.is_empty() {
+        return HashMap::new();
+    }
     directory
         .as_array()
         .into_iter()
@@ -287,17 +396,202 @@ pub fn creator_profiles(
                 .is_some_and(|a| addresses.contains(a))
         })
         .filter_map(|e| CreatorEntry::deserialize(e).ok())
-        .filter(|c| c.entity_id.is_some())
-        .map(|c| {
-            let c = c.without_denylisted_profile(denylist);
-            let profile = CreatorProfile {
-                name: c.name.unwrap_or_default(),
-                face: c.face,
-                claimed: c.claimed,
-            };
-            (c.address, profile)
+        .filter_map(|c| {
+            let profile = inline_profile(
+                c.entity_id.as_deref()?,
+                denylist,
+                c.name.as_deref(),
+                || c.face,
+                c.claimed,
+            );
+            Some((c.address, profile))
         })
         .collect()
+}
+
+/// A denied profile stays present with empty display fields. Resolve its face
+/// only when it may be shown, including for rows reused from either cache.
+fn inline_profile(
+    entity: &str,
+    denylist: &Denylist,
+    name: Option<&str>,
+    face: impl FnOnce() -> Option<String>,
+    claimed: bool,
+) -> CreatorProfile {
+    if non_denylisted(entity, denylist) {
+        CreatorProfile {
+            name: name.unwrap_or_default().into(),
+            face: face(),
+            claimed,
+        }
+    } else {
+        CreatorProfile {
+            name: String::new(),
+            face: None,
+            claimed: false,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct RankedProfile {
+    address: String,
+    entity_id: String,
+    name: Option<String>,
+    face: Option<String>,
+    claimed: bool,
+}
+
+pub(super) struct RankedProfilePage {
+    rows: Vec<RankedProfile>,
+    stamp: catalogue::Stamp,
+}
+
+pub(super) type RankedProfilePages =
+    crate::shared::cache::TtlMap<(String, Vec<String>), Arc<RankedProfilePage>>;
+
+/// Profiles for the addresses of a page: the creators ranking's, or the
+/// creators of a feed's rows. The fresh directory when creator search filled
+/// it; else one bounded seek of the page (`ranked_profiles.sql`, at most
+/// [`DIRECTORY_WAIT`], one reader per node, a stalled connection discarded);
+/// else the kept directory; else `None`, and the page answers without inline
+/// profiles. Concurrent reads of the same source and page share the raw rows.
+/// Apply the denylist on every response, even when the previous caller filled
+/// the page. Each answer for a nonempty page counts once in
+/// `catalyst_shop_ranked_profiles_total`, by `caller` and what answered, and a
+/// seek that did not answer in `catalyst_shop_ranked_profile_seek_failures_total`.
+pub(super) async fn ranked_profiles(
+    state: &SharedState,
+    caller: Caller,
+    sources: &str,
+    addresses: &[String],
+) -> Option<HashMap<String, CreatorProfile>> {
+    if addresses.is_empty() {
+        return Some(HashMap::new());
+    }
+    let answered = |answer: &'static str| {
+        RANKED_PROFILES
+            .handle([caller.label(), answer])
+            .increment(1);
+    };
+    let key = directory_key(sources);
+    let from_directory = |directory: Arc<Value>| {
+        let wanted = addresses.iter().cloned().collect();
+        creator_profiles(&directory, &wanted, &state.denylist)
+    };
+    if let Some(directory) = state.readers.fresh(Ttl::M15, &key) {
+        answered("directory");
+        return Some(from_directory(directory));
+    }
+    match seek_ranked_page(state, sources, addresses).await {
+        Ok(page) => {
+            page.stamp.note(state);
+            answered("seek");
+            return Some(profiles_of(state, &page.rows));
+        }
+        Err(error) => SeekFailure::of(error).record(caller),
+    }
+    let kept = state
+        .readers
+        .kept_within(&key, DIRECTORY_STALE_FOR)
+        .map(from_directory);
+    answered(if kept.is_some() { "kept" } else { "none" });
+    kept
+}
+
+async fn seek_ranked_page(
+    state: &SharedState,
+    sources: &str,
+    addresses: &[String],
+) -> anyhow::Result<Arc<RankedProfilePage>> {
+    let deadline = tokio::time::Instant::now() + DIRECTORY_WAIT;
+    let key = (sources.to_owned(), addresses.to_vec());
+    let mut ready = state.readers.ranked_profile_ready.subscribe();
+    let cached = || state.readers.ranked_profiles.get_fresh(&key);
+    // Keep our place in the reader queue while other pages publish. If our
+    // own page appears, use it immediately even while another reader runs.
+    let wait_for_page = async {
+        loop {
+            if let Some(page) = cached() {
+                return page;
+            }
+            ready.changed().await.expect("the state owns the sender");
+        }
+    };
+    let reader = tokio::select! {
+        biased;
+        page = wait_for_page => return Ok(page),
+        () = tokio::time::sleep_until(deadline) => {
+            return Err(SeekDeadline(Phase::ReaderWait).into());
+        }
+        reader = Arc::clone(&state.readers.ranked_profile_reader).lock_owned() => reader,
+    };
+    if let Some(page) = cached() {
+        return Ok(page);
+    }
+    let state = Arc::clone(state);
+    // Whether the task holds its connection yet. The wait on the task below
+    // can expire at the same instant as the task's own waits; it then counts
+    // in the phase the task reached.
+    let connected = Arc::new(AtomicBool::new(false));
+    let in_query = Arc::clone(&connected);
+    let task = crate::db::read_scope::spawn(async move {
+        let _reader = reader;
+        let mut connection = match tokio::time::timeout_at(deadline, state.pool.acquire()).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => {
+                return Err(SeekDeadline(Phase::Pool).into());
+            }
+            Ok(Err(error)) => return Err(error.into()),
+        };
+        in_query.store(true, Ordering::Relaxed);
+        let exchange = async {
+            use sqlx::Connection;
+            let mut tx = connection
+                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                .await?;
+            let (sources, stamp) = catalogue::profile_preflight(&state, &mut tx, deadline).await?;
+            anyhow::ensure!(sources == key.0, SourcesChanged);
+            catalogue::limit_statement_to(&mut tx, deadline).await?;
+            let rows = sqlx::query_as(RANKED_PROFILES_SQL)
+                .bind(&key.1)
+                .fetch_all(&mut *tx)
+                .await?;
+            let page = Arc::new(RankedProfilePage { rows, stamp });
+            tx.rollback().await?;
+            anyhow::ensure!(
+                tokio::time::Instant::now() < deadline,
+                SeekDeadline(Phase::Query)
+            );
+            Ok::<_, anyhow::Error>(page)
+        };
+        let exchanged = tokio::time::timeout_at(deadline, exchange)
+            .await
+            .unwrap_or_else(|_| Err(SeekDeadline(Phase::Query).into()));
+        let page = match exchanged {
+            Ok(page) => page,
+            Err(error) => {
+                // A server-side timeout cannot end a stalled network reply.
+                // Discard the socket and free its pool slot without awaiting cleanup.
+                drop(connection.detach());
+                return Err(error);
+            }
+        };
+        state.readers.ranked_profiles.insert(key, Arc::clone(&page));
+        state.readers.ranked_profile_ready.send_replace(());
+        Ok::<_, anyhow::Error>(page)
+    });
+    match tokio::time::timeout_at(deadline, task).await {
+        Ok(joined) => joined?,
+        Err(_) => {
+            let phase = if connected.load(Ordering::Relaxed) {
+                Phase::Query
+            } else {
+                Phase::Pool
+            };
+            Err(SeekDeadline(phase).into())
+        }
+    }
 }
 
 /// A creator the dropdown can offer.
@@ -313,20 +607,35 @@ pub struct CreatorSearchHit {
     pub collections: i64,
 }
 
+/// Every approved creator with its catalogue counts, active profile and
+/// NAMEs. Each creator's two NAME probes (`claimed`, `names`) read
+/// `nft_named_owner_idx`, the holder's NAMEs only, not every NFT it holds:
+/// both repeat that index's `ens_subdomain IS NOT NULL`. `claimed` compares
+/// the profile name as deployed, untrimmed, as `/lambdas/profiles` does.
+///
+/// `content.deployments.entity_metadata` is `json`, kept as text: each `->`
+/// on it detoasts and parses the whole document again (a few KB per profile,
+/// and some far larger). The lateral `p` takes the first avatar once per row,
+/// and its `OFFSET 0` keeps the planner from pulling the subquery up, which
+/// would inline `p.avatar` back into each of its three uses. The rows are the
+/// ones the statement gave when each use read `entity_metadata` itself
+/// (asserted against that statement in `directory_refresh_tests`, which also
+/// pins the plan's one read per row).
 const CREATOR_DIRECTORY_SQL: &str = "WITH creators AS ( \
        SELECT lower(creator) AS address, count(*)::int8 AS items, count(DISTINCT contract_address)::int8 AS collections \
        FROM shop.items WHERE search_is_collection_approved = true AND creator IS NOT NULL GROUP BY 1 \
      ) \
      SELECT c.address, c.items, c.collections, d.entity_id, \
-            NULLIF(trim(d.entity_metadata->'v'->'avatars'->0->>'name'), '') AS name, \
-            d.entity_metadata->'v'->'avatars'->0->'avatar'->'snapshots'->>'face256' AS face, \
-            EXISTS (SELECT 1 FROM shop.nft n WHERE n.owner = c.address \
-                    AND n.ens_subdomain = d.entity_metadata->'v'->'avatars'->0->>'name') AS claimed, \
+            NULLIF(trim(p.avatar->>'name'), '') AS name, \
+            p.avatar->'avatar'->'snapshots'->>'face256' AS face, \
+            EXISTS (SELECT 1 FROM shop.nft n WHERE n.owner = c.address AND n.ens_subdomain IS NOT NULL \
+                    AND n.ens_subdomain = p.avatar->>'name') AS claimed, \
             COALESCE((SELECT array_agg(n.ens_subdomain ORDER BY n.minted_block, n.ens_subdomain) FROM shop.nft n \
                       WHERE n.owner = c.address AND n.ens_subdomain IS NOT NULL), '{}') AS names \
      FROM creators c \
      LEFT JOIN content.active_pointers ap ON ap.pointer = c.address \
-     LEFT JOIN content.deployments d ON d.entity_id = ap.entity_id";
+     LEFT JOIN content.deployments d ON d.entity_id = ap.entity_id \
+     LEFT JOIN LATERAL (SELECT d.entity_metadata->'v'->'avatars'->0 AS avatar OFFSET 0) p ON true";
 
 /// The creator's face: the CDN's or this node's `/profile-images` for the
 /// active profile; one it never uploaded only where something derives it.
@@ -348,9 +657,9 @@ fn face_url(state: &MarketplaceState, entity_id: &str, face: Option<&str>) -> Op
         .map(str::to_string)
 }
 
-/// The cached directory, read in `read`'s snapshot, after the content denylist.
+/// The cached directory ([`directory_value`]), after the content denylist.
 pub async fn creator_directory(
-    state: &MarketplaceState,
+    state: &SharedState,
     held: &mut Option<CatalogueRead>,
 ) -> Result<Option<Vec<CreatorEntry>>, ApiError> {
     let Some(value) = directory_value(state, held).await? else {
@@ -378,25 +687,71 @@ pub(crate) fn directory_key(sources: &str) -> String {
     format!("{CREATOR_DIRECTORY_KEY}:{sources}")
 }
 
-/// The directory memo holds the read only in the request that computes it:
-/// one that waits on another's computation drops it first (`held` becomes
-/// `None`). `Ok(None)`: that computation failed, and the caller opens a new
-/// read and asks again.
+/// How long a directory key whose background refresh did not fill it waits
+/// before another starts: a refresh that keeps failing does not run the
+/// query again on every request for the rest of the hour.
+const DIRECTORY_REFRESH_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// The route of a background directory refresh's read scope: its statements
+/// are bounded by [`crate::db::read_scope::STATEMENT_BOUND`], as a read
+/// route's are, and a cut counts under this route.
+pub(crate) const DIRECTORY_REFRESH_ROUTE: &str = "creator-directory refresh";
+
+/// The directory filed under the sources of the request's read:
+/// - fresh ([`Ttl::M15`]): the memo answers;
+/// - past that, but kept less than [`DIRECTORY_STALE_FOR`] ago: the kept
+///   directory answers at once, the request keeps its read, and one
+///   background refresh reads the directory anew ([`refresh_in_background`]);
+/// - else this request reads it, as [`compute_directory`] says.
+///
+/// Each answer counts once in `catalyst_shop_creator_directory_total`.
 async fn directory_value(
-    state: &MarketplaceState,
+    state: &SharedState,
     held: &mut Option<CatalogueRead>,
 ) -> Result<Option<Arc<Value>>, ApiError> {
     let key = directory_key(&held.as_ref().expect("a request holds its read").sources());
+    let answered = |answer: &'static str| CREATOR_DIRECTORY.handle([answer]).increment(1);
+    if let Some(directory) = state.readers.fresh(Ttl::M15, &key) {
+        answered("fresh");
+        return Ok(Some(directory));
+    }
+    if let Some(directory) = state.readers.kept_within(&key, DIRECTORY_STALE_FOR) {
+        refresh_in_background(state, &key);
+        answered("kept");
+        return Ok(Some(directory));
+    }
+    let directory = compute_directory(state, &key, held)
+        .await
+        .map_err(ApiError::Internal)?;
+    if directory.is_some() {
+        answered("computed");
+    }
+    Ok(directory)
+}
+
+/// Reads the directory under `key` through the memo, and keeps it. The memo
+/// holds the read only in the caller that computes it: one that waits on
+/// another's computation drops it first (`held` becomes `None`), and
+/// receives that computation's failure. `Ok(None)`: that computation ended
+/// with no outcome (its caller went away), and the caller opens a new read
+/// and asks again.
+async fn compute_directory(
+    state: &MarketplaceState,
+    key: &str,
+    held: &mut Option<CatalogueRead>,
+) -> Result<Option<Arc<Value>>, String> {
     memoized_holding(
         state,
         Ttl::M15,
-        key.clone(),
+        key.to_owned(),
         held,
         async |read: &mut CatalogueRead| {
-            let rows = sqlx::query(CREATOR_DIRECTORY_SQL)
-                .fetch_all(&mut *read.tx)
-                .await
-                .map_err(|e| e.to_string())?;
+            let rows = crate::db::read_scope::named(
+                "search.creator_directory",
+                sqlx::query(CREATOR_DIRECTORY_SQL).fetch_all(&mut *read.tx),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
             let entries: Vec<CreatorEntry> = rows
                 .iter()
                 .map(|r| {
@@ -426,12 +781,142 @@ async fn directory_value(
         },
     )
     .await
-    .map_err(ApiError::Internal)
     .inspect(|directory| {
         if let Some(directory) = directory {
-            state.readers.keep(&key, Arc::clone(directory));
+            state.readers.keep(key, Arc::clone(directory));
         }
     })
+}
+
+/// Starts one background refresh of the directory `key`, unless one runs or
+/// the key cools down ([`DIRECTORY_REFRESH_COOLDOWN`]). The refresh outlives
+/// the request and inherits nothing from it: it opens a catalogue read of its
+/// own, holds it only for the fetch, and runs in a read scope of its own
+/// ([`DIRECTORY_REFRESH_ROUTE`]) with no deadline, so each of its statements
+/// gets the whole [`crate::db::read_scope::STATEMENT_BOUND`], however long
+/// the pool or the gate took before it. The request id goes to its log lines
+/// only.
+fn refresh_in_background(state: &SharedState, key: &str) {
+    if !state.readers.claim_refresh(key, DIRECTORY_REFRESH_COOLDOWN) {
+        return;
+    }
+    let claim = RefreshClaim {
+        state: Arc::clone(state),
+        key: key.to_owned(),
+        started: Instant::now(),
+        outcome: None,
+    };
+    let request_id = crate::db::read_scope::current()
+        .map(|scope| scope.request_id().to_owned())
+        .unwrap_or_default();
+    let scope = crate::db::read_scope::ReadScope::new(DIRECTORY_REFRESH_ROUTE, request_id, None);
+    tokio::spawn(crate::db::read_scope::scope(scope, claim.run()));
+}
+
+/// How a background directory refresh ended: its
+/// `catalyst_shop_creator_directory_refresh_seconds` `outcome`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefreshOutcome {
+    /// It filled the key that started it.
+    Filled,
+    /// Its read reported other sources: it filed the directory under theirs.
+    Elsewhere,
+    /// The catalogue gate refused a source of its read.
+    Refused,
+    /// Its read could not be opened (a pool acquire, `BEGIN`, a failed or cut
+    /// gate statement), its query failed, or the computation it waited on
+    /// ended with no outcome.
+    Failed,
+    /// It ended with no outcome: it panicked, or its task was cancelled.
+    Aborted,
+}
+
+impl RefreshOutcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Filled => "filled",
+            Self::Elsewhere => "elsewhere",
+            Self::Refused => "refused",
+            Self::Failed => "failed",
+            Self::Aborted => "aborted",
+        }
+    }
+
+    /// The outcome of a read the catalogue did not open: [`Self::Refused`]
+    /// when its gate refused a source, [`Self::Failed`] when the read itself
+    /// failed (`refused: None`). On a route those answer 503 and 500 today;
+    /// the outcome follows the refusal, not the status a route makes of it.
+    fn of_refusal(refusal: &catalogue::Refusal) -> Self {
+        if refusal.refused.is_some() {
+            Self::Refused
+        } else {
+            Self::Failed
+        }
+    }
+}
+
+/// A claimed background refresh of one directory key
+/// ([`super::readers::Caches::claim_refresh`]). Dropping it ends the refresh
+/// on every path, a panic or a cancelled task included: only
+/// [`RefreshOutcome::Filled`] frees the key, any other outcome starts its
+/// cooldown. Each refresh counts once, with its duration, by outcome.
+struct RefreshClaim {
+    state: SharedState,
+    key: String,
+    started: Instant,
+    outcome: Option<RefreshOutcome>,
+}
+
+impl RefreshClaim {
+    async fn run(mut self) {
+        self.outcome = Some(self.refresh().await);
+    }
+
+    async fn refresh(&self) -> RefreshOutcome {
+        let read = match catalogue::preflight_checked(
+            &self.state,
+            Purpose::Describe,
+            &[Mirror::Items],
+            None,
+        )
+        .await
+        {
+            Ok(read) => read,
+            Err(refusal) => {
+                let outcome = RefreshOutcome::of_refusal(&refusal);
+                tracing::warn!(
+                    key = %self.key,
+                    outcome = outcome.label(),
+                    refused = ?refusal.refused,
+                    "creator directory refresh could not open its read"
+                );
+                return outcome;
+            }
+        };
+        let key = directory_key(&read.sources());
+        let mut held = Some(read);
+        match compute_directory(&self.state, &key, &mut held).await {
+            Ok(Some(_)) if key == self.key => RefreshOutcome::Filled,
+            Ok(Some(_)) => RefreshOutcome::Elsewhere,
+            Ok(None) => RefreshOutcome::Failed,
+            Err(error) => {
+                tracing::warn!(key = %self.key, %error, "creator directory refresh failed");
+                RefreshOutcome::Failed
+            }
+        }
+    }
+}
+
+impl Drop for RefreshClaim {
+    fn drop(&mut self) {
+        let outcome = self.outcome.unwrap_or(RefreshOutcome::Aborted);
+        DIRECTORY_REFRESH_SECONDS
+            .handle([outcome.label()])
+            .record(self.started.elapsed().as_secs_f64());
+        self.state
+            .readers
+            .end_refresh(&self.key, outcome == RefreshOutcome::Filled);
+    }
 }
 
 /// Creators whose profile name or a NAME matches every term, best first:
@@ -874,6 +1359,13 @@ pub async fn get_search_suggest(
 }
 
 #[cfg(test)]
+mod directory_refresh_tests;
+#[cfg(test)]
+mod directory_tests;
+#[cfg(test)]
+mod ranked_profile_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -888,159 +1380,6 @@ mod tests {
             items,
             collections: 1,
         }
-    }
-
-    /// A feed never waits long on the creator directory. With none read yet and that read held up
-    /// (the items table locked), it answers without profiles within `DIRECTORY_WAIT` while the
-    /// read carries on and fills the directory; once expired, the old copy answers at once while
-    /// one background read makes it fresh again.
-    #[tokio::test]
-    async fn a_feed_never_waits_long_on_the_creator_directory() {
-        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
-            return;
-        };
-        let state =
-            crate::market::tests::support::state_with_empty_readers(Some(pool.clone())).await;
-        // The background read passes the catalogue gate: the mirrors' passes.
-        sqlx::query(
-            "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at) \
-             SELECT m, n, 'test', timezone('UTC', now()) \
-             FROM unnest(ARRAY['collections', 'items']) m CROSS JOIN unnest(ARRAY['ethereum', 'matic']) n",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let until_fresh = |state: SharedState| async move {
-            tokio::time::timeout(Duration::from_secs(20), async {
-                while !state.readers.holds(Ttl::M15, &directory_key("mirror")) {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .expect("the background read fills the directory");
-        };
-
-        let mut lock = pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE shop.items IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut *lock)
-            .await
-            .unwrap();
-        let asked = std::time::Instant::now();
-        let held = tokio::time::timeout(
-            Duration::from_secs(10),
-            directory_snapshot(&state, "mirror"),
-        )
-        .await
-        .expect("the feed is not held up by the directory's read");
-        assert!(held.is_none());
-        assert!(
-            asked.elapsed() < DIRECTORY_WAIT + Duration::from_secs(5),
-            "{:?}",
-            asked.elapsed()
-        );
-        // Another feed while that read is still held up does not lead a read of its own: it
-        // answers without profiles at once.
-        let follower = std::time::Instant::now();
-        assert!(directory_snapshot(&state, "mirror").await.is_none());
-        assert!(
-            follower.elapsed() < DIRECTORY_WAIT,
-            "{:?}",
-            follower.elapsed()
-        );
-        assert!(!state.readers.holds(Ttl::M15, &directory_key("mirror")));
-        lock.rollback().await.unwrap();
-        until_fresh(state.clone()).await;
-        let read = directory_snapshot(&state, "mirror")
-            .await
-            .expect("the fresh directory");
-
-        state.readers.forget(Ttl::M15, &directory_key("mirror"));
-        assert!(!state.readers.holds(Ttl::M15, &directory_key("mirror")));
-        let mut lock = pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE shop.items IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut *lock)
-            .await
-            .unwrap();
-        assert_eq!(
-            directory_snapshot(&state, "mirror").await,
-            Some(read),
-            "the expired copy answers while its refresh is held up"
-        );
-        lock.rollback().await.unwrap();
-        until_fresh(state.clone()).await;
-
-        // The kept copy serves for an hour from its read, and no longer: past it, with the cache
-        // entry expired and the refresh held up, a feed answers without profiles.
-        state.readers.forget(Ttl::M15, &directory_key("mirror"));
-        state.readers.backdate_kept(
-            &directory_key("mirror"),
-            DIRECTORY_STALE_FOR + Duration::from_secs(1),
-        );
-        let mut lock = pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE shop.items IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut *lock)
-            .await
-            .unwrap();
-        let held = tokio::time::timeout(
-            Duration::from_secs(10),
-            directory_snapshot(&state, "mirror"),
-        )
-        .await
-        .expect("the feed is not held up by the directory's read");
-        assert!(held.is_none(), "a copy older than the hour is not served");
-        lock.rollback().await.unwrap();
-        until_fresh(state.clone()).await;
-    }
-
-    /// A feed-started directory read that hangs ends as failed at its limit and releases its claim
-    /// to the backoff: a stuck read never holds the refresh until a restart.
-    #[tokio::test]
-    async fn a_hung_directory_read_releases_its_claim() {
-        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
-            return;
-        };
-        let state =
-            crate::market::tests::support::state_with_empty_readers(Some(pool.clone())).await;
-        // The background read passes the catalogue gate: the mirrors' passes.
-        sqlx::query(
-            "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at) \
-             SELECT m, n, 'test', timezone('UTC', now()) \
-             FROM unnest(ARRAY['collections', 'items']) m CROSS JOIN unnest(ARRAY['ethereum', 'matic']) n",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let mut lock = pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE shop.items IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut *lock)
-            .await
-            .unwrap();
-        let started = std::time::Instant::now();
-        assert!(directory_snapshot(&state, "mirror").await.is_none());
-        // With the table still locked the read cannot succeed, so a claim this test can take
-        // means the read ended as failed and released it.
-        let claim = tokio::time::timeout(Duration::from_secs(20), async {
-            loop {
-                if let Some(claim) = state
-                    .readers
-                    .begin_refresh(&directory_key("mirror"), Duration::ZERO)
-                {
-                    break claim;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .expect("the hung read releases its claim");
-        assert!(
-            started.elapsed() >= DIRECTORY_READ_LIMIT,
-            "{:?}",
-            started.elapsed()
-        );
-        state
-            .readers
-            .end_refresh(&directory_key("mirror"), claim, true);
-        lock.rollback().await.unwrap();
     }
 
     #[test]
@@ -1248,7 +1587,7 @@ mod tests {
             ),
             (Some("Quackmaster"), 1, 1, true)
         );
-        let snapshot = directory_snapshot(&state, "mirror").await.unwrap();
+        let snapshot = serde_json::to_value(&directory).unwrap();
         let wanted = HashSet::from([creator.clone()]);
         let profiles = creator_profiles(&snapshot, &wanted, &state.denylist);
         assert_eq!(profiles[&creator].name, "Quackmaster");
@@ -1260,6 +1599,18 @@ mod tests {
                 .is_some_and(|f| f.ends_with(&format!("profile-images/entities/{entity}/face.png"))),
             "{entry:?}"
         );
+        let page_addresses = [creator.clone(), contract.clone()];
+        let page = sqlx::query(RANKED_PROFILES_SQL)
+            .bind(&page_addresses[..])
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].get::<String, _>("address"), entry.address);
+        assert_eq!(page[0].get::<Option<String>, _>("name"), entry.name);
+        assert_eq!(page[0].get::<bool, _>("claimed"), entry.claimed);
+        assert_eq!(page[0].get::<String, _>("entity_id"), entity);
+        assert_eq!(face_url(&state, &entity, page[0].get("face")), entry.face);
         let hits = rank_creators(&directory, "quackmas", 4);
         assert_eq!(
             hits.first().map(|h| h.address.as_str()),
@@ -1290,6 +1641,22 @@ mod tests {
                 face: None,
                 claimed: false
             }
+        );
+        sqlx::query(
+            "UPDATE shop.items SET search_is_collection_approved=false WHERE lower(creator)=$1",
+        )
+        .bind(&creator)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let withdrawn = sqlx::query(RANKED_PROFILES_SQL)
+            .bind(std::slice::from_ref(&creator))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            withdrawn.is_empty(),
+            "a withdrawn creator has no directory profile"
         );
         state.denylist.set_remote(listed, Vec::<String>::new());
         sqlx::query("DELETE FROM shop.nft WHERE contract_address = $1")

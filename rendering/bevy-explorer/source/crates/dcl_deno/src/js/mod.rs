@@ -415,7 +415,7 @@ fn web_extensions() -> [Extension; 3] {
 }
 
 // main scene processing thread - constructs an isolate and runs the scene
-pub(crate) fn scene_thread(
+pub fn scene_thread(
     initial_crdt_store: CrdtStore,
     scene_context: CrdtContext,
     storage_root: String,
@@ -594,7 +594,7 @@ pub(crate) fn scene_thread(
             let array_buffer_bytes = guard
                 .try_borrow::<std::sync::Arc<array_buffers::ArrayBufferBudget>>()
                 .map_or(0, |budget| budget.used() as u64);
-            let outstanding = fetch::outstanding_calls(&guard);
+            let outstanding = fetch::outstanding_calls(&*guard);
             let open = websocket::open_sockets(&guard);
             let counters = guard.borrow_mut::<SceneResourceCounters>();
             counters.heap_used = heap.used_heap_size() as u64;
@@ -678,7 +678,7 @@ pub(crate) fn scene_thread(
 /// tick), so wall time would count idle waiting as script time; thread CPU time
 /// only advances while JS actually executes. Non-unix targets fall back to wall
 /// time.
-fn thread_cpu_us() -> u64 {
+pub(crate) fn thread_cpu_us() -> u64 {
     #[cfg(unix)]
     {
         let mut ts = libc::timespec {
@@ -1014,10 +1014,13 @@ mod tests {
                 Some(hash) => serde_json::json!({ "hashPayload": hash }),
                 None => serde_json::json!({}),
             };
-            request.response.send(Ok(vec![(
-                "x-identity-metadata".into(),
-                metadata.to_string(),
-            )]));
+            assert!(!request.takes_performed);
+            request
+                .response
+                .send(Ok(common::rpc::SignReply::Headers(vec![(
+                    "x-identity-metadata".into(),
+                    metadata.to_string(),
+                )])));
         }
         rt.block_on(runtime.run_event_loop(Default::default()))
             .unwrap();

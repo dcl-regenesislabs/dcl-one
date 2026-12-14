@@ -13,9 +13,6 @@ pub const HEADER: &str = "Decentraland scene listener grant";
 pub const LIFETIME: chrono::Duration = chrono::Duration::minutes(55);
 /// Pulse's `MAX_GRANT_PAYLOAD_BYTES`.
 pub const MAX_PAYLOAD_BYTES: usize = 1536;
-/// What Pulse charges each realm of a listener's announcement against
-/// `PULSE_SCENE_LISTENER_MAX_PARCELS`, on top of its parcels (`SCENE_LISTENER_REALM_BUDGET_COST`).
-pub const REALM_BUDGET_COST: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Grant {
@@ -52,9 +49,10 @@ pub fn session_address(raw: &str) -> Option<String> {
     (hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(lower)
 }
 
-/// Pulse's `listener_grant::decompose` (#2797 at 88206d3c3f): inclusive, non-overlapping rects
-/// sorted by `(x1, y1)`. From each parcel not yet covered, in `(x, y)` order, grow along y
-/// while parcels remain, then along x a whole column at a time.
+/// The grant's `Rects` encoding (`docs/comms/multiplayer-channels.md`): inclusive,
+/// non-overlapping rects sorted by `(x1, y1)`. From each parcel not yet covered, in `(x, y)`
+/// order, grow along y while parcels remain, then along x a whole column at a time. The engine
+/// splits a scene's parcels the same way, so its AoI is the grant's rects.
 pub fn decompose(parcels: &BTreeSet<(i32, i32)>) -> Vec<Rect> {
     let mut remaining: HashSet<(i32, i32)> = parcels.iter().copied().collect();
     let mut rects = Vec::new();
@@ -290,10 +288,10 @@ mod tests {
         assert!(!grant.payload.ends_with('\n'));
     }
 
-    /// Pulse's verifier (`comms::pulse::listener_grant::{verify, parse, parse_rects}` at #2797,
-    /// commit 88206d3c3f), copied here until it is on main: the payload limit, the signer, the
+    /// A copy of Pulse's verifier (`comms::pulse::listener_grant::{verify, parse, parse_rects}`),
+    /// kept in step with it: the payload limit, the signer, the
     /// seven lines in order, the realm compared exactly, a lowercase session, rects strictly
-    /// ascending and non-overlapping within the parcel budget, and an expiration within the
+    /// ascending and non-overlapping (their area is not priced), and an expiration within the
     /// lifetime plus skew. It leaves out the map bounds of Pulse's `ParcelEncoder`. Answers
     /// the realm, scene and parcel count.
     fn pulse_verify(
@@ -302,7 +300,6 @@ mod tests {
         signer: &str,
         session: &str,
         now_ms: i64,
-        max_parcels: usize,
     ) -> Result<(String, String, usize), &'static str> {
         const SKEW_MS: i64 = 30_000;
         const MAX_LIFETIME_MS: i64 = 60 * 60 * 1000;
@@ -343,7 +340,6 @@ mod tests {
         let expires = DateTime::parse_from_rfc3339(&expiration)
             .map_err(|_| "malformed")?
             .timestamp_millis();
-        let mut total = 0i64;
         let mut last: Option<(i32, i32)> = None;
         let mut covered = HashSet::new();
         for item in rects.split(';') {
@@ -358,10 +354,6 @@ mod tests {
                 return Err("malformed");
             }
             last = Some((x1, y1));
-            total += (i64::from(x2) - i64::from(x1) + 1) * (i64::from(y2) - i64::from(y1) + 1);
-            if total > i64::try_from(max_parcels).unwrap() {
-                return Err("malformed");
-            }
             for x in x1..=x2 {
                 for y in y1..=y2 {
                     if !covered.insert((x, y)) {
@@ -396,32 +388,54 @@ mod tests {
         .unwrap();
         let now_ms = now.timestamp_millis();
         let lower = session.to_lowercase();
-        let check = |now_ms, session: &str, max_parcels| {
+        let check = |now_ms, session: &str| {
             pulse_verify(
                 &grant.payload,
                 &grant.signature,
                 &key.address(),
                 session,
                 now_ms,
-                max_parcels,
             )
         };
         assert_eq!(
-            check(now_ms, &lower, 300),
+            check(now_ms, &lower),
             Ok(("Boedo.dcl.eth".into(), "bafkreiscene".into(), 2))
         );
         // Pulse's clock up to 5 minutes behind the controller's still accepts the grant.
         let behind = |minutes: i64| now_ms - minutes * 60 * 1000;
-        assert!(check(behind(5), &lower, 300).is_ok());
-        assert_eq!(check(behind(6), &lower, 300), Err("expired"));
+        assert!(check(behind(5), &lower).is_ok());
+        assert_eq!(check(behind(6), &lower), Err("expired"));
         assert_eq!(
-            check(now_ms, "0x0000000000000000000000000000000000000001", 300),
+            check(now_ms, "0x0000000000000000000000000000000000000001"),
             Err("session")
         );
+    }
+
+    /// A square scene of 10,000 parcels, over Pulse's default parcel budget, is one rect: its
+    /// grant is small, and Pulse reads back every parcel.
+    #[test]
+    fn pulse_s_verifier_accepts_a_square_over_the_parcel_budget() {
+        let key = dcl_auth::Wallet::from_hex(KEY).unwrap();
+        let session = "0x0000000000000000000000000000000000000001";
+        let parcels: Vec<_> = (-150..-50)
+            .flat_map(|x| (-150..-50).map(move |y| p(x, y)))
+            .collect();
+        assert!(fits("main", "bafkreiscene", &parcels));
+        let grant = sign(&key, "main", "bafkreiscene", session, &parcels, at()).unwrap();
+        assert!(
+            grant.payload.contains("\nRects: -150,-150,-51,-51\n"),
+            "{}",
+            grant.payload
+        );
         assert_eq!(
-            check(now_ms, &lower, 1),
-            Err("malformed"),
-            "over PULSE_SCENE_LISTENER_MAX_PARCELS"
+            pulse_verify(
+                &grant.payload,
+                &grant.signature,
+                &key.address(),
+                session,
+                at().timestamp_millis(),
+            ),
+            Ok(("main".into(), "bafkreiscene".into(), 10_000))
         );
     }
 
@@ -463,7 +477,6 @@ mod tests {
                 &key.address(),
                 "0x0000000000000000000000000000000000000001",
                 at().timestamp_millis(),
-                4096,
             ),
             Ok(("main".into(), "bafkreiscene".into(), expected.len()))
         );

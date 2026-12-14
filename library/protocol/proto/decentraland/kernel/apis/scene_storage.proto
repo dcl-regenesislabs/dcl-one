@@ -1,0 +1,48 @@
+syntax = "proto3";
+package decentraland.kernel.apis;
+
+// Why the host gave no storage answer.
+enum SceneStorageError {
+    // Scene storage is not available here: the host is not the scene's
+    // authoritative server, or it holds no storage delegation for the scene.
+    SSE_UNAVAILABLE = 0;
+    // The method or path is not a storage route, or the query, body or
+    // content type is malformed or too large.
+    SSE_INVALID_REQUEST = 1;
+    // Too many of this scene's storage requests are in flight. Retry shortly.
+    SSE_RATE_LIMITED = 2;
+    // The storage service could not be reached, did not answer in time, or
+    // answered with more than the host accepts. The request may have been
+    // processed.
+    SSE_NETWORK = 3;
+}
+
+message SceneStorageRequest {
+    // GET, PUT, POST or DELETE, in any case.
+    string method = 1;
+    // A storage route path: "/values...", "/players..." or "/env...", with
+    // each segment percent-encoded as in a URL path. No empty, "." or ".."
+    // segments, and never a URL.
+    string path = 2;
+    // The query, without the leading "?", percent-encoded as in a URL.
+    optional string query = 3;
+    optional bytes body = 4;
+    optional string content_type = 5;
+}
+
+message SceneStorageResponse {
+    // The storage service's HTTP status. Not set when error is.
+    optional uint32 status = 1;
+    optional bytes body = 2;
+    optional string content_type = 3;
+    // Set instead of status when the host got no answer.
+    optional SceneStorageError error = 4;
+}
+
+service SceneStorageService {
+    // Sends a request to the scene's world storage service, signed for the
+    // scene. The scene names no host: its authoritative server sends the
+    // request to the storage service it is configured with. In an explorer
+    // the call always resolves with SSE_UNAVAILABLE.
+    rpc Request(SceneStorageRequest) returns (SceneStorageResponse) {}
+}

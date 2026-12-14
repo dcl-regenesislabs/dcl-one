@@ -3,8 +3,8 @@
 //! Polygon collection transfer that is neither a mint, a burn nor part of a
 //! sale tells its receiver. The source is the `nft` index's `transfer` rows
 //! on `matic`; a sale is a legacy `OrderSuccessful` (`nft_event`) or an
-//! off-chain `Traded` naming the token (`trade_event`) in the same block, a
-//! hop through the ERC721Bid contract, or a leg through a broker escrow.
+//! off-chain `Traded` naming the token (`trade_event`) in the same block,
+//! or a hop through the ERC721Bid contract.
 //! The log keeps no tx hash, so the same-block match stands in for the old
 //! same-transaction one: a sale's Transfer and its event share a block.
 //! Reads stop at the lower published block of the two indexes, read by
@@ -81,22 +81,14 @@ fn metadata(row: &TransferRow, chain_id: i64) -> Value {
     Value::Object(m)
 }
 
-/// The addresses whose transfers are a sale's legs: the ERC721Bid contract
-/// and every broker escrow.
-async fn sale_hops(pool: &PgPool, chain_id: i64) -> sqlx::Result<Vec<String>> {
-    let mut hops: Vec<String> = sqlx::query_scalar(
-        "SELECT lower(escrow_address) FROM shop.broker_purchases \
-         UNION SELECT lower(escrow_address) FROM shop.escrow_actions WHERE escrow_address IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await?;
-    if let Some(c) = u64::try_from(chain_id)
+/// The addresses whose transfers are a sale's legs: the ERC721Bid contract.
+fn sale_hops(chain_id: i64) -> Vec<String> {
+    u64::try_from(chain_id)
         .ok()
         .and_then(DclContracts::for_chain)
-    {
-        hops.push(format!("{:#x}", c.bid_v2));
-    }
-    Ok(hops)
+        .map(|c| format!("{:#x}", c.bid_v2))
+        .into_iter()
+        .collect()
 }
 
 /// One pass over the published transfers after the cursor, a page at a time.
@@ -188,7 +180,7 @@ fn rows_sql() -> String {
 /// The pages after the cursor, each under its own published bound.
 async fn pages(pool: &PgPool, chain_id: i64) -> anyhow::Result<Pass> {
     let network = ChainNet::Matic.db_name();
-    let hops = sale_hops(pool, chain_id).await?;
+    let hops = sale_hops(chain_id);
     let mut emitted = 0;
     loop {
         let mut txn = pool.begin().await?;

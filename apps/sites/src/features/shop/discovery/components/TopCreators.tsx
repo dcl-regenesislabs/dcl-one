@@ -11,9 +11,7 @@ import { fetchShopTopCreators } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { avatarBackgroundColor, selectTopCreators, type CreatorProfile, type TopCreator } from "../lib/topCreators";
-import { useShopQuery } from "@dcl/one-ui";
-import navChevronLeft from "../icons/nav-chevron-left.svg?url";
-import navChevronRight from "../icons/nav-chevron-right.svg?url";
+import { NavArrow, PaginationDots, useShopQuery } from "@dcl/one-ui";
 import "./rail.css";
 import "./topcreators.css";
 import { shopReads } from "@/data/lib/shop/reads";
@@ -33,7 +31,13 @@ export async function loadTopCreators(signal?: AbortSignal): Promise<TopCreator[
   const ranked = await fetchShopTopCreators(CANDIDATES, DAYS, shopReads(signal));
   // Only the creators whose profile the ranking does not carry are asked for.
   const missing = ranked.filter((c) => !c.profile).map((c) => c.id);
-  const raw = missing.length ? await fetchCommunityProfiles(missing, { signal }) : {};
+  // A failed name read costs those cards their names, never the rail.
+  const raw: Awaited<ReturnType<typeof fetchCommunityProfiles>> = missing.length
+    ? await fetchCommunityProfiles(missing, { signal }).catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        return {};
+      })
+    : {};
   const profiles = new Map<string, CreatorProfile>();
   for (const { id, profile } of ranked) {
     if (profile) profiles.set(id.toLowerCase(), { name: profile.name, hasClaimedName: profile.claimed, face: profile.face ? sameOriginContentUrl(profile.face) : undefined });
@@ -150,33 +154,25 @@ export default function TopCreators() {
       </header>
       <div className="shop-rail__viewport shop-creators__viewport">
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={navChevronLeft} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="left" direction="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")} />
         ) : null}
         <div className="shop-creators__track" ref={trackRef} aria-busy={isLoading || undefined}>
           {isLoading ? Array.from({ length: CARDS }, (_, i) => <SkeletonCard key={i} />) : creators.map((c) => <CreatorCard key={c.address} creator={c} />)}
         </div>
         {showControls ? (
-          <button type="button" className="shop-rail__arrow" data-side="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={navChevronRight} alt="" width={32} height={32} />
-          </button>
+          <NavArrow className="shop-rail__arrow" data-side="right" direction="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")} />
         ) : null}
       </div>
       {showControls ? (
-        <div className="shop-rail__dots" role="group" data-testid="top-creators-dots" aria-label={t("overview.carouselPages", { title })}>
-          {Array.from({ length: pageCount }, (_, i) => (
-            <button
-              key={i}
-              type="button"
-              className="shop-rail__dot"
-              data-active={i === page || undefined}
-              onClick={() => scrollToPage(i)}
-              aria-label={t("overview.goToPage", { page: i + 1 })}
-              aria-current={i === page ? "true" : undefined}
-            />
-          ))}
-        </div>
+        <PaginationDots
+          className="shop-rail__dots"
+          data-testid="top-creators-dots"
+          count={pageCount}
+          current={page}
+          onSelect={scrollToPage}
+          label={t("overview.carouselPages", { title })}
+          pageLabel={(n) => t("overview.goToPage", { page: n })}
+        />
       ) : (
         <div className="shop-rail__dots" aria-hidden data-testid="rail-dots-reserved" />
       )}

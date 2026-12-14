@@ -26,6 +26,14 @@
   gap: var(--dcl-space-8);
 }
 
+/* The network's name, with the card's action (Buy MANA) at the end of its row. */
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dcl-space-8);
+}
+
 .network {
   composes: text626f64792f736d from '../../../foundations/typography/text-styles.module.css';
   display: flex;

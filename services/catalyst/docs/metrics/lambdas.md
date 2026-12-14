@@ -36,8 +36,12 @@ lamb2 merged three packages' declarations into its registry.
 | `http_request_size_bytes` | histogram `method`, `handler`, `code` | replaced by `dcl_http_request_declared_size_bytes` | as above | Observed only for requests with a valid `Content-Length`, in byte-sized buckets. |
 | `wkc_logger_logs_total` | counter `logger`, `level` | not applicable | none | `@well-known-components/logger` 3.1.3. In serve this family belongs to Social's RPC, which counts its own logger names. A process-wide count of `tracing` events under the same name would mix in every other area's logs and double-count Social's. |
 | `subgraph_ok_total` | counter `url` | emitted | `chain_index::graph::graph_query_classified`, the one function every subgraph query goes through | `@dcl/thegraph-component` 0.1.2. Counts each valid answer. |
-| `subgraph_errors_total` | counter `url`, `kind` | emitted | as above | Counts each failed attempt (`kind="timeout"` when the request timed out, `unknown` otherwise), and each answer with an `errors` key, even `[]` (`invalid_block`, `syntax_error` or `unknown`, as the old component classified it), or whose `data` is missing, `null` or empty (`unknown`). Such an answer fails the query, as it did in the old component. The node does not retry GraphQL errors; the old component did. An attempt its caller stops waiting for counts no error. |
+| `subgraph_errors_total` | counter `url`, `kind` | emitted | as above | Counts each failed attempt (`kind="timeout"` when the request timed out, `rate_limited` when the subgraph answered HTTP 429, `unknown` otherwise), and each answer with an `errors` key, even `[]` (`invalid_block`, `syntax_error` or `unknown`, as the old component classified it), or whose `data` is missing, `null` or empty (`unknown`). Such an answer fails the query, as it did in the old component. The node does not retry GraphQL errors; the old component did. An attempt its caller stops waiting for counts no error. |
 | `subgraph_query_duration_seconds` | histogram `url` | emitted | as above | Each attempt's duration, including an attempt its caller stops waiting for, buckets 0.1, 0.3, 0.5, 1, 2, 5, 10, 20, 30, 60. |
+
+`dcl_subgraph_requests_in_flight` (gauge `url`) counts the attempts awaiting
+their answer at the same point, under the same `url` label. An attempt its
+caller stops waiting for leaves the gauge with that caller.
 
 The `subgraph_*` series also cover serve's other subgraph readers (builder,
 rentals, social), as the old services' registries covered theirs. The

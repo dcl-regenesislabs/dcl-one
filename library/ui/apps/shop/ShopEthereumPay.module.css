@@ -1,0 +1,149 @@
+/* An account paying on Ethereum from its own address (ShopEthereumChecks, ShopEthereumReview, ShopEthereumSend). On the
+   web modal with its title bar, in the Buy MANA dialog's look (ShopBuyManaDialog.module.css: the column, the lead, the
+   box, the action), with what that dialog has no part for: a check row with its status at the end, a figure with a
+   note under it, and the steps a purchase sends. */
+@layer dcl.components {
+  /* A row of the box: an icon, a label over a detail, and at the end its status (Ready, or the button that fixes it). */
+  .check {
+    display: flex;
+    gap: var(--dcl-space-12);
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .checkInfo {
+    display: flex;
+    gap: var(--dcl-space-12);
+    align-items: center;
+    min-width: 0;
+  }
+
+  .checkInfo > svg {
+    flex: none;
+  }
+
+  .checkText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .checkLabel {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-primary);
+  }
+
+  .checkDetail {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    color: var(--dcl-text-secondary-on-brand);
+  }
+
+  .checkDetail[data-state='short'],
+  .checkDetail[data-state='unknown'] {
+    color: var(--dcl-feedback-warning);
+  }
+
+  .checkDetail > svg {
+    flex: none;
+  }
+
+  .checkStatus {
+    flex: none;
+  }
+
+  .ready {
+    composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    color: var(--dcl-feedback-success);
+  }
+
+  /* A figure of the review, with an optional note under it, end-aligned. */
+  .value {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-end;
+    margin: 0;
+  }
+
+  .valueNote {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary-on-brand);
+  }
+
+  /* About what a figure is in USD, beside it. */
+  .usd {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    margin-inline-start: var(--dcl-space-4);
+    color: var(--dcl-text-secondary-on-brand);
+  }
+
+  .struck {
+    text-decoration: line-through;
+    opacity: 0.6;
+  }
+
+  /* The item: its 72px picture, its name over what it is. */
+  .item {
+    display: flex;
+    gap: var(--dcl-space-16);
+    align-items: center;
+  }
+
+  .itemText {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    min-width: 0;
+  }
+
+  .itemName {
+    composes: text68656164696e672f35 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-primary);
+  }
+
+  .itemKind {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary-on-brand);
+  }
+
+  .steps {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    padding-inline-start: 20px;
+    color: var(--dcl-text-secondary-on-brand);
+    line-height: 22px;
+  }
+
+  /* A step of a purchase being sent (a check row): its icon, its name, and at the end what it cost. */
+  .stepIcon[data-state='confirmed'] {
+    color: var(--dcl-feedback-success);
+  }
+
+  .stepIcon[data-state='failed'] {
+    color: var(--dcl-feedback-warning);
+  }
+
+  .stepCost {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    flex: none;
+    color: var(--dcl-text-secondary-on-brand);
+  }
+
+  /* A link to the transaction on the block explorer, with the external-link icon after it. */
+  .link {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    color: var(--dcl-text-primary);
+    text-decoration: underline;
+  }
+}

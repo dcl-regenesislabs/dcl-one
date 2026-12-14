@@ -4,11 +4,8 @@ import { z } from "zod";
 import type { AuthorizeCreditOut } from "@catalyst-api/credits/AuthorizeCreditOut";
 import type { AuthorizedCreditOut } from "@catalyst-api/credits/AuthorizedCreditOut";
 import type { BalanceOut } from "@catalyst-api/credits/BalanceOut";
-import type { CartLineOut } from "@catalyst-api/credits/CartLineOut";
-import type { CartOut } from "@catalyst-api/credits/CartOut";
-import type { CheckoutOut } from "@catalyst-api/credits/CheckoutOut";
+import type { CardAccess } from "@catalyst-api/credits/CardAccess";
 import type { CheckoutSessionOut } from "@catalyst-api/credits/CheckoutSessionOut";
-import type { CheckoutStartOut } from "@catalyst-api/credits/CheckoutStartOut";
 import type { ClaimCreditsResponse } from "@catalyst-api/credits/ClaimCreditsResponse";
 import type { CreditFlagReason } from "@catalyst-api/credits/CreditFlagReason";
 import type { CreditsData } from "@catalyst-api/credits/CreditsData";
@@ -33,7 +30,6 @@ import type { PackOut } from "@catalyst-api/credits/PackOut";
 import type { PriceQuotesOut } from "@catalyst-api/credits/PriceQuotesOut";
 import type { ProgressSeason } from "@catalyst-api/credits/ProgressSeason";
 import type { ProgressWeek } from "@catalyst-api/credits/ProgressWeek";
-import type { PurchaseIntentIn } from "@catalyst-api/credits/PurchaseIntentIn";
 import type { SeasonData } from "@catalyst-api/credits/SeasonData";
 import type { SeasonsData } from "@catalyst-api/credits/SeasonsData";
 import type { SeasonSummary } from "@catalyst-api/credits/SeasonSummary";
@@ -75,37 +71,11 @@ export const BalanceOutSchema = z.object({
   available: z.string(),
 });
 
-export const CartLineOutSchema = z.object({
-  itemId: z.string(),
-  collection: z.string(),
-  urn: z.string(),
-  category: z.string(),
-  qty: z.number(),
-  unitPriceCredits: z.string(),
-});
-
-export const CartOutSchema = z.object({
-  address: z.string(),
-  items: z.array(CartLineOutSchema),
-  totalCredits: z.string(),
-});
-
-export const CheckoutOutSchema = z.object({
-  id: z.number(),
-  address: z.string(),
-  totalCredits: z.string(),
-  status: z.string(),
-});
+export const CardAccessSchema = z.enum(["open", "paused"]);
 
 export const CheckoutSessionOutSchema = z.object({
   orderId: z.string(),
   url: z.string(),
-});
-
-export const CheckoutStartOutSchema = z.object({
-  id: z.number(),
-  status: z.string(),
-  replayed: z.boolean(),
 });
 
 export const ClaimCreditsResponseSchema = z.object({
@@ -284,15 +254,6 @@ export const PriceQuotesOutSchema = z.object({
   amounts: z.array(z.string().nullable()),
 });
 
-export const PurchaseIntentInSchema = z.object({
-  buyer: z.string(),
-  items: z.string(),
-  totalCredits: z.string(),
-  currency: z.string(),
-  nonce: z.string(),
-  expiresAt: z.number(),
-});
-
 export const SeasonSummarySchema = z.object({
   id: z.number(),
   name: z.string(),
@@ -350,6 +311,7 @@ export const UserCreditsResponseSchema = z.object({
   totalCredits: z.number(),
   totals: CreditsTotalsSchema,
   usd: UsdCreditsSchema,
+  cardPurchases: CardAccessSchema,
 });
 
 type AssignableTo<Sub, Sup> = Sub extends Sup ? true : false;
@@ -359,11 +321,8 @@ type Assert<T extends true> = T;
 export type _AssertAuthorizeCreditOut = Assert<Mutual<AuthorizeCreditOut, z.infer<typeof AuthorizeCreditOutSchema>>>;
 export type _AssertAuthorizedCreditOut = Assert<Mutual<AuthorizedCreditOut, z.infer<typeof AuthorizedCreditOutSchema>>>;
 export type _AssertBalanceOut = Assert<Mutual<BalanceOut, z.infer<typeof BalanceOutSchema>>>;
-export type _AssertCartLineOut = Assert<Mutual<CartLineOut, z.infer<typeof CartLineOutSchema>>>;
-export type _AssertCartOut = Assert<Mutual<CartOut, z.infer<typeof CartOutSchema>>>;
-export type _AssertCheckoutOut = Assert<Mutual<CheckoutOut, z.infer<typeof CheckoutOutSchema>>>;
+export type _AssertCardAccess = Assert<Mutual<CardAccess, z.infer<typeof CardAccessSchema>>>;
 export type _AssertCheckoutSessionOut = Assert<Mutual<CheckoutSessionOut, z.infer<typeof CheckoutSessionOutSchema>>>;
-export type _AssertCheckoutStartOut = Assert<Mutual<CheckoutStartOut, z.infer<typeof CheckoutStartOutSchema>>>;
 export type _AssertClaimCreditsResponse = Assert<Mutual<ClaimCreditsResponse, z.infer<typeof ClaimCreditsResponseSchema>>>;
 export type _AssertCreditFlagReason = Assert<Mutual<CreditFlagReason, z.infer<typeof CreditFlagReasonSchema>>>;
 export type _AssertCreditsData = Assert<Mutual<CreditsData, z.infer<typeof CreditsDataSchema>>>;
@@ -388,7 +347,6 @@ export type _AssertPackOut = Assert<Mutual<PackOut, z.infer<typeof PackOutSchema
 export type _AssertPriceQuotesOut = Assert<Mutual<PriceQuotesOut, z.infer<typeof PriceQuotesOutSchema>>>;
 export type _AssertProgressSeason = Assert<Mutual<ProgressSeason, z.infer<typeof ProgressSeasonSchema>>>;
 export type _AssertProgressWeek = Assert<Mutual<ProgressWeek, z.infer<typeof ProgressWeekSchema>>>;
-export type _AssertPurchaseIntentIn = Assert<Mutual<PurchaseIntentIn, z.infer<typeof PurchaseIntentInSchema>>>;
 export type _AssertSeasonData = Assert<Mutual<SeasonData, z.infer<typeof SeasonDataSchema>>>;
 export type _AssertSeasonsData = Assert<Mutual<SeasonsData, z.infer<typeof SeasonsDataSchema>>>;
 export type _AssertSeasonSummary = Assert<Mutual<SeasonSummary, z.infer<typeof SeasonSummarySchema>>>;

@@ -244,7 +244,7 @@ export function useDisableCollection(session: Session | null) {
       const txHash = await sendContractTransaction(session, buildSetApprovedCall(chainId, collection, false))
       onSigned?.()
       if (!(await waitForTransaction(chainId, txHash))) throw new Error(`Disable ${txHash} reverted`)
-      // Like the approval, done means builder-server's lagging subgraph reads it too, so a refetch can't bring back
+      // Like the approval, done means the builder's lagging chain copy reads it too, so a refetch can't bring back
       // `is_approved: true`; past the timeout the cache carries the on-chain result.
       const indexed = await waitForIndexer(
         () => fetchCollection(session.address, collection.id),

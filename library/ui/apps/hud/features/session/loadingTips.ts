@@ -2,6 +2,7 @@
 // action pill. The `alfa-audience-loading-screen-tips` rollout flag can choose the tips for each
 // audience; these lists are what shows when it lists none this client has.
 
+import { flagJsonPayload } from '@explorer-core/engine/featureFlags'
 import type { FeatureFlag } from '@explorer-core/engine/protocol'
 import type { IconName } from '../../design'
 import addFriends from '../../assets/loading-tips/add-friends.webp'
@@ -41,15 +42,7 @@ export interface LoadingTipAudiences {
  *  `{ newUsers?: { displayed?: string[] }, returningUsers?: … }`, lists none. As in unity-explorer,
  *  the payload is read whole: one malformed audience drops both. */
 export function flaggedTips(flag: FeatureFlag | undefined): LoadingTipAudiences | null {
-  const variant = flag?.variant
-  const payload = variant?.enabled === true && variant.name === TIPS_VARIANT ? variant.payload : null
-  if (payload == null || payload.type.toLowerCase() !== 'json' || payload.value === '') return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(payload.value)
-  } catch {
-    return null
-  }
+  const parsed = flagJsonPayload(flag, TIPS_VARIANT)
   if (!isRecord(parsed)) return null
   const newUsers = displayed(parsed.newUsers)
   const returningUsers = displayed(parsed.returningUsers)

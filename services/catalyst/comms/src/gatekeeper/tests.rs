@@ -4542,28 +4542,103 @@ async fn participant_resolution_preserves_raw_lookup_misses_and_route_statuses()
     );
 }
 
+/// A room no node hosts answers `ListParticipants` 503 only after the psrpc timeout, and LiveKit
+/// lists every occupied room: the live rosters share one `ListRooms` and read only listed rooms,
+/// whatever count the listing reports. A roster LiveKit cannot give is unknown, never empty.
+#[tokio::test(flavor = "current_thread")]
+async fn live_rosters_read_only_listed_rooms_and_are_unknown_without_an_answer() {
+    use crate::shared::livekit::test_support::FakeLivekit;
+    let (logs, _capture) = crate::test_logs::LogBuffer::capture(tracing::Level::WARN);
+    let wallet =
+        serde_json::json!({"identity":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sid":"PA_1"});
+    let livekit = Arc::new(FakeLivekit::default());
+    livekit.host("world-busy.eth", vec![wallet.clone()]);
+    // Joined before the stored count followed.
+    livekit.host("world-joined.eth", vec![wallet]);
+    livekit.list("world-joined.eth", 0);
+    // Listed, but no node answers for it.
+    livekit.list("world-orphaned.eth", 1);
+    let (api_url, server) = livekit.serve().await;
+    let mut state = comms_state(lazy_pool(), Settings::for_tests());
+    state.livekit.configured = true;
+    state.livekit.api_url = api_url;
+    let state = Arc::new(state);
+    let (busy, joined, absent, orphaned) = tokio::join!(
+        state.live_participants(true, "busy.eth"),
+        state.live_participants(true, "joined.eth"),
+        state.live_participants(true, "absent.eth"),
+        state.live_participants(true, "orphaned.eth"),
+    );
+    let expected = Some(vec![
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+    ]);
+    assert_eq!(busy, expected);
+    assert_eq!(joined, expected);
+    assert_eq!(absent, Some(Vec::new()));
+    assert_eq!(orphaned, None);
+    assert_eq!(livekit.rooms_asked("ListRooms").len(), 1);
+    let mut read = livekit.rooms_asked("ListParticipants");
+    read.sort();
+    assert_eq!(
+        read,
+        vec!["world-busy.eth", "world-joined.eth", "world-orphaned.eth"]
+    );
+    // A failed listing is unknown, without a participant read, and kept for the TTL.
+    *livekit.list_reply.lock() = Some((500, r#"{"code":"internal"}"#.into()));
+    state.listed_rooms.clear();
+    assert_eq!(state.live_participants(true, "busy.eth").await, None);
+    assert_eq!(state.live_participants(true, "joined.eth").await, None);
+    assert_eq!(livekit.rooms_asked("ListRooms").len(), 2);
+    // A 200 without the `rooms` array is no listing either.
+    *livekit.list_reply.lock() = Some((200, "{}".into()));
+    state.listed_rooms.clear();
+    assert_eq!(state.live_participants(true, "busy.eth").await, None);
+    assert_eq!(livekit.rooms_asked("ListRooms").len(), 3);
+    assert_eq!(livekit.rooms_asked("ListParticipants").len(), 3);
+    *livekit.list_reply.lock() = None;
+    state.listed_rooms.clear();
+    assert_eq!(state.live_participants(true, "busy.eth").await, expected);
+    // A room that closed after it was listed is empty, not unknown.
+    *livekit.participants_reply.lock() = Some((
+        404,
+        r#"{"code":"not_found","msg":"requested room does not exist"}"#.into(),
+    ));
+    assert_eq!(
+        state.live_participants(true, "busy.eth").await,
+        Some(Vec::new())
+    );
+    let logged = logs.text();
+    assert_eq!(
+        logged.matches("ListRooms failed").count(),
+        1,
+        "one warning per failure streak: {logged}"
+    );
+    assert!(
+        logged.contains("no node answered its participant read"),
+        "{logged}"
+    );
+    server.abort();
+}
+
 #[tokio::test]
 async fn participant_consumers_share_room_spelling_addresses_and_livekit_failure() {
-    let observed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
-    let capture = observed.clone();
-    let fixture = axum::Router::new().route(
-        "/twirp/livekit.RoomService/ListParticipants",
-        axum::routing::post(move |Json(body): Json<serde_json::Value>| {
-            let capture = capture.clone();
-            async move {
-                capture
-                    .lock()
-                    .push(body["room"].as_str().unwrap().to_string());
-                Json(serde_json::json!({"participants":[
-                    {"identity":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-                    {"identity":"authoritative-server"}, {"identity":"not-a-wallet"}
-                ]}))
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let api_url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    let livekit = Arc::new(crate::shared::livekit::test_support::FakeLivekit::default());
+    for room in [
+        "w1:7:foo.ethSignedScene",
+        "scene:LocalPreview:SignedScene",
+        "world-foo.eth",
+        "scene:main:SignedScene",
+    ] {
+        livekit.host(
+            room,
+            vec![
+                serde_json::json!({"identity":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sid":"PA_1"}),
+                serde_json::json!({"identity":"authoritative-server","sid":"PA_2"}),
+                serde_json::json!({"identity":"not-a-wallet","sid":"PA_3"}),
+            ],
+        );
+    }
+    let (api_url, server) = livekit.serve().await;
     let mut state = comms_state(lazy_pool(), Settings::for_tests());
     state.livekit.configured = true;
     state.livekit.api_url = api_url;
@@ -4631,7 +4706,7 @@ async fn participant_consumers_share_room_spelling_addresses_and_livekit_failure
         Some(expected)
     );
     assert_eq!(
-        *observed.lock(),
+        livekit.rooms_asked("ListParticipants"),
         vec![
             "w1:7:foo.ethSignedScene",
             "scene:LocalPreview:SignedScene",

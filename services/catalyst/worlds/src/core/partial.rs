@@ -842,11 +842,11 @@ async fn stage_batch_on(
 
     for file in &to_store {
         if let Err(e) = state.storage.store_file(&file.hash, &file.path).await {
-            return Err(internal(format!(
-                "partial upload: failed to persist deployment content {}: {e}",
-                file.hash
-            ))
-            .into_response());
+            return Err(super::deploy::store_failed(
+                "partial upload: failed to persist deployment content",
+                &file.hash,
+                e,
+            ));
         }
     }
     let hashes: Vec<String> = to_store.iter().map(|f| f.hash.clone()).collect();
@@ -1657,16 +1657,17 @@ async fn run_cleanup(
     Ok(report)
 }
 
-/// Whether the stored file at `key` is at least `floor` old.
+/// Whether the stored file at `key` is at least `floor` old: absent, withheld, without a
+/// modification time or modified in the future is not. One stat through the store's handle.
 async fn aged(
     state: &CoreState,
     key: &str,
     floor: Duration,
     conn: Option<&mut PgConnection>,
 ) -> Result<bool, ReclaimError> {
-    let path = match conn {
-        Some(conn) => state.storage.file_path_on(conn, key).await,
-        None => state.storage.file_path(key).await,
+    let info = match conn {
+        Some(conn) => state.storage.file_info_on(conn, key).await,
+        None => state.storage.file_info(key).await,
     }
     .map_err(|e| match e {
         catalyst_storage::StorageError::Authority(error) => {
@@ -1674,17 +1675,19 @@ async fn aged(
         }
         other => ReclaimError::Failed(other.to_string()),
     })?;
-    let Some(path) = path else { return Ok(false) };
-    Ok(tokio::fs::metadata(&path)
-        .await
-        .ok()
-        .and_then(|m| m.modified().ok())
+    Ok(is_aged(info.and_then(|info| info.modified), floor))
+}
+
+fn is_aged(modified: Option<SystemTime>, floor: Duration) -> bool {
+    modified
         .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|age| age >= floor))
+        .is_some_and(|age| age >= floor)
 }
 
 /// A batch of expired uploads under one store lock: `(reclaimed, failed)`, an upload failing
-/// when a file it stored could not be unlinked (left to the collector).
+/// when a file it stored could not be unlinked (left to the collector). The hold ends as a
+/// collector hold does ([`catalyst_storage::gc::hold_spent`]); an upload with a file it did not
+/// reach keeps its row for the next run.
 async fn reclaim(
     state: &CoreState,
     limits: &PartialUploadLimits,
@@ -1719,28 +1722,44 @@ async fn reclaim(
         Err(catalyst_storage::gc::GcError::LockTimeout) => return Err(ReclaimError::Deferred),
         Err(e) => return Err(failed(&e)),
     };
+    let started = Instant::now();
+    let delete = |ids: Vec<String>| {
+        sqlx::query_scalar::<_, String>(
+            "DELETE FROM worlds.pending_scenes WHERE entity_id = ANY($1::text[]) \
+               AND created_at <= timezone('UTC', now()) - make_interval(secs => $2::float8 / 1000) \
+             RETURNING entity_id",
+        )
+        .bind(ids)
+        .bind(limits.pending_deployment_ttl_ms.approx_f64())
+    };
+    sqlx::query("SAVEPOINT reclaim")
+        .execute(&mut *lock)
+        .await
+        .map_err(|e| failed(&e))?;
     // Deleted first, in the lock's transaction, so the reference check below no longer counts them.
-    let gone: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM worlds.pending_scenes WHERE entity_id = ANY($1::text[]) \
-           AND created_at <= timezone('UTC', now()) - make_interval(secs => $2::float8 / 1000) \
-         RETURNING entity_id",
-    )
-    .bind(entity_ids)
-    .bind(limits.pending_deployment_ttl_ms.approx_f64())
-    .fetch_all(&mut *lock)
-    .await
-    .map_err(|e| failed(&e))?;
+    let gone: Vec<String> = delete(entity_ids.to_vec())
+        .fetch_all(&mut *lock)
+        .await
+        .map_err(|e| failed(&e))?;
     let gone: HashSet<String> = gone.into_iter().collect();
     candidates.retain(|(entity_id, _)| gone.contains(entity_id));
     let mut keys: Vec<String> = candidates.iter().map(|(_, k)| k.clone()).collect();
     keys.sort();
     keys.dedup();
-    let referenced = catalyst_storage::gc::referenced_rows_among_on(&mut lock, &keys)
-        .await
-        .map_err(|e| failed(&e))?;
+    // Only the references to this tree's copies keep them: an item-files row names its own copy.
+    let referenced =
+        catalyst_storage::gc::referenced_rows_among_in(&mut lock, state.storage.namespace(), &keys)
+            .await
+            .map_err(|e| failed(&e))?;
     let mut unlinked: HashMap<String, bool> = HashMap::new();
     let mut broken: HashSet<String> = HashSet::new();
+    let mut unreached: HashSet<String> = HashSet::new();
     for (entity_id, key) in &candidates {
+        if !unlinked.contains_key(key) && catalyst_storage::gc::hold_spent(started, unlinked.len())
+        {
+            unreached.insert(entity_id.clone());
+            continue;
+        }
         if referenced.contains(key) {
             continue;
         }
@@ -1771,9 +1790,28 @@ async fn reclaim(
             broken.insert(entity_id.clone());
         }
     }
+    unreached.retain(|id| !broken.contains(id));
+    if !unreached.is_empty() {
+        sqlx::query("ROLLBACK TO SAVEPOINT reclaim")
+            .execute(&mut *lock)
+            .await
+            .map_err(|e| failed(&e))?;
+        let reached: Vec<String> = gone
+            .iter()
+            .filter(|id| !unreached.contains(*id))
+            .cloned()
+            .collect();
+        delete(reached)
+            .fetch_all(&mut *lock)
+            .await
+            .map_err(|e| failed(&e))?;
+    }
     lock.commit().await.map_err(|e| failed(&e))?;
     let failed_count = broken.len() as u64;
-    Ok((gone.len() as u64 - failed_count, failed_count))
+    Ok((
+        gone.len() as u64 - failed_count - unreached.len() as u64,
+        failed_count,
+    ))
 }
 
 /// Prunes completion receipts and rate windows and refreshes the staging gauges.
@@ -1821,6 +1859,18 @@ mod tests {
         assert!(query_declares_partial(&uri("/entities?a=1&partial=true")));
         assert!(!query_declares_partial(&uri("/entities?partial=false")));
         assert!(!query_declares_partial(&uri("/entities")));
+    }
+
+    /// The reclaim's age check reads the stored file's time from the store's handle: absent,
+    /// timeless or future is never old enough to unlink.
+    #[test]
+    fn only_a_file_modified_at_least_the_floor_ago_is_aged() {
+        let floor = Duration::from_secs(3600);
+        let now = SystemTime::now();
+        assert!(is_aged(Some(now - 2 * floor), floor));
+        assert!(!is_aged(Some(now), floor));
+        assert!(!is_aged(Some(now + floor), floor), "a future time is young");
+        assert!(!is_aged(None, floor), "absent or without a time");
     }
 
     #[test]

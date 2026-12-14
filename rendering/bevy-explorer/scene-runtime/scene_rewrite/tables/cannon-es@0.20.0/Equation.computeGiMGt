@@ -1,0 +1,1 @@
+E(){let L0=this.jacobianElementA,L1=this.jacobianElementB,L2=this.bi,L3=this.bj,L4=L2.invMassSolve,L5=L3.invMassSolve,L6=L2.invInertiaWorldSolve,L7=L3.invInertiaWorldSolve,L8=L4+L5;return L6.vmult(L0.rotational,F0),L8+=F0.dot(L0.rotational),L7.vmult(L1.rotational,F0),L8+=F0.dot(L1.rotational),L8}

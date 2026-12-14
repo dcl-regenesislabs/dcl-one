@@ -1,0 +1,7 @@
+/* A LAND card's map: the whole thumbnail, cropped to its square, under the card's rim and pin. */
+.landMap {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}

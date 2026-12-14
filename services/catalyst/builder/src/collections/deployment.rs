@@ -1,5 +1,5 @@
 //! Whether a standard collection's contract is on the node's Polygon chain
-//! ([`crate::network`]), asked of `BUILDER_POLYGON_RPC_URL` once it answers
+//! ([`crate::network`]), asked of `RPC_ENDPOINT_POLYGON` once it answers
 //! that chain, at the address the collection's row holds:
 //! `eth_getCode` there and the contract's `itemsCount()`, both at the
 //! `finalized` block. The address is the CREATE2 address of the collection

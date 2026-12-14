@@ -36,3 +36,34 @@
   position: absolute;
   display: flex;
 }
+
+/* Selection mode: the shared Photo inside the checkbox's label. The box sits where the options button
+   does, on the other side, on a dark plate so it reads on a bright photo; a picked tile keeps the
+   outline that hover gives. */
+.pickTile {
+  position: relative;
+  display: block;
+  flex: none;
+  cursor: pointer;
+}
+.pickTile::after {
+  position: absolute;
+  inset: 0;
+  border: var(--dcl-space-4) solid transparent;
+  border-image: var(--dcl-gradient-cerise) 1;
+  opacity: 0;
+  pointer-events: none;
+  content: '';
+}
+.picked::after {
+  opacity: 1;
+}
+.pick {
+  position: absolute;
+  top: calc(var(--dcl-space-8) + 10px);
+  left: calc(var(--dcl-space-8) + 10px);
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: var(--r-xs);
+  background: var(--black-60);
+}

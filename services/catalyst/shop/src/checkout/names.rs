@@ -507,7 +507,7 @@ async fn resume_transfer(
                 Some((true, false, status)) if status == "pending" => format!(
                     "name transfer {key:?} is pending from before claims recorded their \
                      transaction first; it may have been sent and needs manual reconciliation \
-                     (see DATABASE.md, \"Recorded escrow actions and NAME transfers\")"
+                     (see DATABASE.md, \"Recorded NAME transfers\")"
                 ),
                 Some((true, _, status)) if status == "error" => format!(
                     "name transfer {key:?} was re-armed by another request; retry once it settles"

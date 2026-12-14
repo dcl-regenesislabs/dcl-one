@@ -5,6 +5,8 @@
 //    buyer's balance and what each pays, and a cart adds its total under them. One option is picked at a time (the
 //    design's checkboxes also allow both, which isn't offered yet).
 //  - Insufficient Funds: what is missing, BUY CREDITS; where MANA is offered, both options shown off, as neither pays.
+//    One item's card (the Preview layout) over payment options leaves the balance and the price to them: the header
+//    has no balance line and the card no price, so neither is said twice.
 //  - Confirm in your wallet: while the buyer's own wallet asks them to sign.
 //  - Processing, Purchase successful (what was bought, NEW), and the Error modal ("Oops! Something went wrong": what
 //    happened, CANCEL and TRY AGAIN when it may be tried again, else CLOSE; or CANCEL and SWITCH TO <network> AND RETRY
@@ -28,7 +30,7 @@
 import { useRef, useState } from 'react'
 import { formatCreditsFull } from '@shop/checkout/lib/currency'
 import { formatMana, formatManaPrice, type ManaWei } from '@shop/model/money'
-import { Button, GeneralDecentralandColor, GeneralPolygonMana, ScrollThumb, Spinner } from '@dcl/one-ui'
+import { Button, GeneralDecentralandColor, GeneralPolygonMana, ScrollThumb, ShopManaMark, Spinner } from '@dcl/one-ui'
 import { ArmedButton } from '@hud/design'
 import balanceCredit from '../assets/modal/balance-credit-small.svg'
 import creditsCoin from '../assets/modal/credits-coin.svg'
@@ -38,7 +40,6 @@ import illustrationSign from '../assets/modal/illustration-sign.png'
 import illustrationSuccess from '../assets/modal/illustration-success.png'
 import paymentCheck from '../assets/modal/payment-check.svg'
 import priceCredit from '../assets/modal/price-credit.svg'
-import { InWorldManaMark } from './InWorldManaMark'
 import { ShopItemCard } from './ShopItemCard'
 import { ShopNameTile } from './ShopNameTile'
 import { ShopModal, ShopModalHeader } from './ShopModal'
@@ -61,6 +62,8 @@ export interface ShopPurchaseItem {
   credits: number
   /** The item's identity (its cart line): the units of one item share it, and only they count as one card. */
   key?: string
+  /** The item's urn, for the host's avatar to wear it or play it (display only). */
+  urn?: string
 }
 
 /** A simulated NAME purchase's step: nothing is bought (see the header). */
@@ -201,6 +204,11 @@ export interface ShopPurchaseDialogProps {
   onAuthorize?: () => void
   /** CHECK AGAIN on a purchase still being confirmed. */
   onCheckAgain?: () => void
+  /**
+   * The avatar beside one item's card (the Preview layout of Buy Item, its payment options and Insufficient Funds): the
+   * host's window, where it shows the buyer's avatar wearing the item or playing the emote. Absent: the card alone.
+   */
+  avatar?: React.ReactNode
 }
 
 /** Rows the list shows before it scrolls, and the rows of cards Purchase successful shows before it scrolls. */
@@ -219,6 +227,8 @@ const simulationDone = (items: readonly ShopPurchaseItem[]): string =>
   isName(items) ? `This was a simulation: no Credits were spent, and ${items[0].name} wasn’t registered or reserved.` : SIMULATION_DONE
 /** Whether a step's rows are a NAME. */
 const isName = (items: readonly ShopPurchaseItem[]): boolean => items.length === 1 && items[0].kind === 'name'
+/** The one item a step's Preview layout shows beside the avatar: a single unit of a wearable or an emote, never a NAME. */
+const previewed = (items: readonly ShopPurchaseItem[]): ShopPurchaseItem | null => (items.length === 1 && items[0].kind !== 'name' ? items[0] : null)
 /** "this item", "this Name", "these items". */
 const what = (items: readonly ShopPurchaseItem[]): string => (isName(items) ? 'this Name' : items.length === 1 ? 'this item' : 'these items')
 
@@ -257,7 +267,8 @@ export function ShopPurchaseDialog({
   onSignIn,
   onPay,
   onAuthorize,
-  onCheckAgain
+  onCheckAgain,
+  avatar
 }: ShopPurchaseDialogProps): React.JSX.Element {
   const cancel = (
     <Button appearance="hud" variant="dark" size="dialog" onClick={onClose}>
@@ -350,11 +361,13 @@ export function ShopPurchaseDialog({
     case 'confirm': {
       const count = view.items.length
       const name = isName(view.items)
+      const one = previewed(view.items)
       // BUY ITEM answers only once it has been up a moment (ArmedButton): it appears where the loading step's
       // disabled button was, and a click meant for that, or for the card behind, must not spend a credit.
       return (
         <ShopModal
           label={buyTitle(count, name)}
+          {...(one ? { size: 'preview' as const, onClose } : {})}
           actions={
             <>
               {cancel}
@@ -368,16 +381,18 @@ export function ShopPurchaseDialog({
             <h2 className={styles.title}>{buyTitle(count, name)}</h2>
             <Balance credits={view.balance} />
           </ShopModalHeader>
-          <ItemList items={view.items} />
+          {one ? <ItemPreview item={one} avatar={avatar} /> : <ItemList items={view.items} />}
           <SimulationNote shown={view.simulation} />
         </ShopModal>
       )
     }
     case 'insufficient': {
       const { mana } = view
+      const one = previewed(view.items)
       return (
         <ShopModal
           label="Insufficient Funds"
+          {...(one ? { size: 'preview' as const, onClose } : {})}
           actions={
             <>
               {cancel}
@@ -390,7 +405,7 @@ export function ShopPurchaseDialog({
           <ShopModalHeader>
             <Illustration kind="credits" />
             <h2 className={styles.title}>Insufficient Funds</h2>
-            <Balance credits={view.balance} mana={mana?.balance} />
+            {!(one && mana) && <Balance credits={view.balance} mana={mana?.balance} />}
           </ShopModalHeader>
           <p className={styles.text}>
             {mana ? (
@@ -401,7 +416,7 @@ export function ShopPurchaseDialog({
               </>
             )}
           </p>
-          <ItemList items={view.items} />
+          {one ? <ItemPreview item={one} avatar={avatar} priced={!mana} /> : <ItemList items={view.items} />}
           {mana && (
             <PaymentOptions
               credits={{ price: view.balance + view.need, balance: view.balance, pays: false }}
@@ -470,7 +485,7 @@ export function ShopPurchaseDialog({
       )
     }
     case 'method':
-      return <MethodStep view={view} cancel={cancel} onPay={onPay} />
+      return <MethodStep view={view} cancel={cancel} onPay={onPay} onClose={onClose} avatar={avatar} />
     case 'authorize': {
       const waiting = view.state === 'waiting'
       return (
@@ -655,7 +670,7 @@ function Balance({ credits, mana, network }: { credits: number | null; mana?: bi
       </span>
       {mana != null && (
         <>
-          <InWorldManaMark size={16} network={network ?? 'polygon'} />
+          <ShopManaMark size={16} network={network ?? 'polygon'} />
           <span className={styles.balanceAmount} title={`${formatMana(mana as ManaWei, { group: true })} MANA`}>
             {formatMana(mana as ManaWei, { group: true, decimals: 2 })}
           </span>
@@ -822,6 +837,56 @@ function ItemRow({ item }: { item: ShopPurchaseItem }): React.JSX.Element {
   )
 }
 
+/**
+ * The Preview layout's panel (the Shop file's Buy Item with the avatar): the host's avatar window (`avatar`), then the
+ * item's card on its rarity's glow, the picture over its category, name and rarity, its creator and its Credits price.
+ * `priced` false: no price, where the payment options under the card say what each way pays. Without an avatar the card
+ * stands alone.
+ */
+function ItemPreview({ item, avatar, priced = true }: { item: ShopPurchaseItem; avatar?: React.ReactNode; priced?: boolean }): React.JSX.Element {
+  return (
+    <div className={styles.preview}>
+      {avatar != null && <div className={styles.previewAvatar}>{avatar}</div>}
+      <div className={styles.previewCard} data-rarity={item.rarity || 'base'} role="group" aria-label={item.name}>
+        <span className={styles.previewGlow} aria-hidden="true" />
+        <span className={styles.previewLight} aria-hidden="true" />
+        <span className={styles.previewImage}>{item.thumbnail && <img src={item.thumbnail} alt="" />}</span>
+        <div className={styles.previewInfo}>
+          <span className={styles.previewName}>
+            {item.categoryIcon != null && (
+              <span className={styles.previewIcon} aria-hidden="true">
+                {item.categoryIcon}
+              </span>
+            )}
+            <span className={styles.previewNameText} title={item.name}>
+              {item.name}
+            </span>
+          </span>
+          <span className={styles.previewRarity}>{item.rarity || 'base'}</span>
+          <div className={styles.previewSection}>
+            <span className={styles.previewLabel}>Creator</span>
+            <span className={styles.previewCreator}>
+              <span className={styles.previewFace} aria-hidden="true">
+                {item.creatorFace && <img src={item.creatorFace} alt="" />}
+              </span>
+              <span className={styles.previewCreatorName}>{item.creator}</span>
+            </span>
+          </div>
+          {priced && item.credits > 0 && (
+            <div className={styles.previewSection}>
+              <span className={styles.previewLabel}>Price</span>
+              <span className={styles.previewPrice} title={`${formatCreditsFull(item.credits)} Credits`}>
+                <img src={creditsCoin} alt="" aria-hidden="true" width={24} height={24} />
+                {formatCreditsFull(item.credits)}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** Where the item would be: the spinner, while the price is read or the purchase confirms. `size="small"`: under text. */
 function Working({ label, size }: { label: string; size?: 'small' }): React.JSX.Element {
   return (
@@ -843,11 +908,15 @@ function Working({ label, size }: { label: string; size?: 'small' }): React.JSX.
 function MethodStep({
   view,
   cancel,
-  onPay
+  onPay,
+  onClose,
+  avatar
 }: {
   view: Extract<ShopPurchaseStep, { step: 'method' }>
   cancel: React.ReactNode
   onPay?: (method: ShopPaymentMethod) => void
+  onClose: () => void
+  avatar?: React.ReactNode
 }): React.JSX.Element {
   const { credits, mana, split } = view
   const pays = (method: ShopPaymentMethod): boolean => (method === 'credits' ? credits.pays : method === 'mana' ? mana.pays : split != null)
@@ -868,9 +937,11 @@ function MethodStep({
   const name = isName(view.items)
   // A NAME's: the design's Choose your payment method, its CTA BUY NAME.
   const title = name ? 'Choose your payment method' : buyTitle(count)
+  const one = previewed(view.items)
   return (
     <ShopModal
       label={title}
+      {...(one ? { size: 'preview' as const, onClose } : {})}
       actions={
         <>
           {cancel}
@@ -883,9 +954,9 @@ function MethodStep({
     >
       <ShopModalHeader>
         <h2 className={styles.title}>{title}</h2>
-        <Balance credits={credits.balance} mana={mana.balance} network={mana.network} />
+        {!one && <Balance credits={credits.balance} mana={mana.balance} network={mana.network} />}
       </ShopModalHeader>
-      <ItemList items={view.items} />
+      {one ? <ItemPreview item={one} avatar={avatar} priced={false} /> : <ItemList items={view.items} />}
       {view.notice && (
         <p className={styles.message} role="status">
           {view.notice}
@@ -982,14 +1053,14 @@ function PaymentOptions({
         balance={
           <>
             MANA Balance:
-            <InWorldManaMark size={12} network={network} />
+            <ShopManaMark size={12} network={network} />
             <span title={`${formatMana(mana.balance as ManaWei, { group: true })} MANA`}>{formatMana(mana.balance as ManaWei, { group: true, decimals: 2 })}</span>
           </>
         }
         price={
           <>
             <span className={styles.optionAmount} title={`${formatMana(manaFigure as ManaWei, { group: true })} MANA`}>
-              <InWorldManaMark size={20} network={network} />
+              <ShopManaMark size={20} network={network} />
               <span className={styles.optionFigure}>{formatManaPrice(manaFigure as ManaWei)}</span>
             </span>
             {rate != null && <span className={styles.optionRate}>1 Credit = {rate} MANA</span>}

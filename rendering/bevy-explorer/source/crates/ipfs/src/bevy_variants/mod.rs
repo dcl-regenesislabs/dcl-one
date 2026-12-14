@@ -238,6 +238,7 @@ pub(crate) const VARIANT_FETCH: FetchPolicy = FetchPolicy {
     headers_timeout: Duration::from_secs(5),
     idle_timeout: Duration::from_secs(5),
     max_attempts: 1,
+    max_body: None,
 };
 /// Consecutive transport failures (manifest or variant) after which the service is treated as
 /// down for the rest of the session, so a dead host costs a few requests, not one per file.

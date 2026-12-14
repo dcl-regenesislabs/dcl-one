@@ -1,0 +1,271 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .dropdown {
+    position: relative;
+    display: inline-block;
+  }
+
+  .trigger,
+  .picker {
+    background: var(--dcl-bg-surface-raised);
+    color: var(--dcl-text-primary);
+  }
+
+  [data-theme='light'] > .trigger,
+  .picker[data-theme='light'] {
+    background: var(--dcl-neutrals-snow);
+    color: var(--dcl-neutrals-charcoal);
+  }
+
+  .trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    min-height: 50px;
+    min-width: 214px;
+    padding-inline: var(--dcl-space-24);
+    border: 1px solid var(--dcl-border-default);
+    border-radius: var(--dcl-radius-full);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .trigger > svg {
+    flex: none;
+  }
+
+  .triggerChevron {
+    margin-inline-start: auto;
+  }
+
+  @media (max-width: 767px) {
+    .trigger[data-icon-on-mobile] {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding-inline: var(--dcl-space-8);
+    }
+
+    .trigger[data-icon-on-mobile] .triggerChevron {
+      display: none;
+    }
+
+    .trigger[data-icon-on-mobile] > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
+  .trigger:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  .popover {
+    position: absolute;
+    /* The Dropdown list's layer: above the page's positioned content, such as card actions below the trigger. */
+    z-index: 10;
+    /* The shift, set on open, moves the picker back inside the viewport when the trigger is too close to an edge
+       for it. An offset rather than a transform, so that the page's scrollable width follows the moved box. */
+    inset: calc(100% + var(--dcl-space-8)) auto auto var(--date-range-shift, 0px);
+  }
+
+  .picker {
+    --range-accent: var(--dcl-action-primary);
+    --range-fill: var(--dcl-action-primary-subtle);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: min(1034px, calc(100vw - var(--dcl-space-32)));
+    border-radius: var(--dcl-radius-md);
+    box-shadow: 0 8px 24px var(--dcl-transparencies-black-40);
+    overflow: hidden;
+  }
+
+  .picker[data-theme='light'] {
+    --range-accent: var(--dcl-action-secondary);
+    --range-fill: var(--dcl-action-secondary-subtle);
+  }
+
+  .picker:has(.presets) {
+    grid-template-columns: min(26%, 266px) minmax(0, 1fr);
+  }
+
+  .picker[data-compact] {
+    grid-template-columns: 1fr;
+    width: min(358px, calc(100vw - var(--dcl-space-32)));
+  }
+
+  .presets {
+    display: grid;
+    align-content: start;
+    gap: var(--dcl-space-4);
+    padding: var(--dcl-space-24) var(--dcl-space-16);
+  }
+
+  .preset,
+  .day,
+  .previous,
+  .next {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .preset {
+    min-height: 48px;
+    padding-inline: var(--dcl-space-24);
+    border-radius: var(--dcl-radius-sm);
+    color: var(--range-accent, var(--dcl-action-primary));
+    text-align: start;
+  }
+
+  .calendar {
+    position: relative;
+    display: flex;
+    grid-column: -2 / -1;
+  }
+
+  .month {
+    min-width: 0;
+    flex: 1;
+    padding: var(--dcl-space-16) var(--dcl-space-24) var(--dcl-space-24);
+    border-inline-start: 1px solid var(--dcl-border-subtle);
+  }
+
+  .picker[data-compact] .month {
+    padding-inline: var(--dcl-space-16);
+    border-inline-start: 0;
+  }
+
+  .monthName {
+    margin: 0 var(--dcl-space-32) var(--dcl-space-8);
+    min-height: var(--dcl-space-24);
+    text-align: center;
+    font-size: var(--dcl-font-size-heading-5);
+    font-weight: 600;
+  }
+
+  .days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    row-gap: var(--dcl-space-8);
+  }
+
+  /* The grid's rows and cells are for assistive technology; the days stay the grid's items. */
+  .week,
+  .cell {
+    display: contents;
+  }
+
+  .weekday {
+    display: grid;
+    min-height: var(--dcl-space-32);
+    place-items: center;
+    color: var(--dcl-text-secondary);
+    font-size: var(--dcl-font-size-body-sm);
+  }
+
+  .day {
+    min-height: 44px;
+  }
+
+  .day[data-endpoint='start'] {
+    border-start-start-radius: var(--dcl-radius-sm);
+    border-end-start-radius: var(--dcl-radius-sm);
+  }
+
+  .day[data-endpoint='end'] {
+    border-start-end-radius: var(--dcl-radius-sm);
+    border-end-end-radius: var(--dcl-radius-sm);
+  }
+
+  .day[data-endpoint='both'] {
+    border-radius: var(--dcl-radius-sm);
+  }
+
+  .day[data-in-range] {
+    background: var(--range-fill);
+  }
+
+  .preset[aria-pressed='true'],
+  .day[aria-pressed='true'] {
+    background: var(--range-accent);
+    color: var(--dcl-neutrals-snow);
+  }
+
+  .day:disabled,
+  .previous:disabled,
+  .next:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .previous,
+  .next {
+    position: absolute;
+    inset-block-start: var(--dcl-space-8);
+    width: 44px;
+    height: 40px;
+    color: var(--range-accent);
+    font-size: var(--dcl-font-size-heading-4);
+  }
+
+  .previous {
+    inset-inline-start: var(--dcl-space-4);
+  }
+
+  .next {
+    inset-inline-end: var(--dcl-space-4);
+  }
+
+  .footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dcl-space-12);
+    grid-column: 1 / -1;
+    padding: var(--dcl-space-16) var(--dcl-space-24);
+    border-top: 1px solid var(--dcl-border-subtle);
+  }
+
+  .footer > span {
+    flex: 1;
+  }
+
+  .picker[data-compact] .footer > span {
+    flex-basis: 100%;
+  }
+
+  .picker[data-compact] .footer {
+    padding-inline: var(--dcl-space-16);
+  }
+
+  .picker[data-compact] .footer > button {
+    flex: 1;
+  }
+
+  /* The two-month picker on a phone-wide screen, where a host shows it instead of the compact one: presets above
+     the calendar and one month under the other, so no day squeezes into its neighbour. */
+  @media (max-width: 640px) {
+    .picker:has(.presets) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .calendar {
+      flex-direction: column;
+      grid-column: 1 / -1;
+    }
+
+    .month + .month {
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--dcl-border-subtle);
+    }
+  }
+}

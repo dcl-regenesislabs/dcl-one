@@ -41,7 +41,7 @@ const OWNER_SYNC_RETRIES = OWNER_SYNC_WINDOW_MS / OWNER_SYNC_DELAY_MS
 
 /**
  * Asks the node for the collection's owner until it reports the new one, for at most the node's lag bound on the
- * chain copy (three mirror passes plus the subgraph's own lag). A failed request is retried as well, except a
+ * chain copy (three mirror passes plus the lag of whatever fills that copy). A failed request is retried as well, except a
  * refusal (4xx), which no amount of waiting fixes.
  */
 export async function waitForOwnerSync(

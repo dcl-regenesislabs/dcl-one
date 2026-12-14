@@ -157,7 +157,7 @@ export function StoreListFoot({
   if (!summary && pages <= 1) return null
   return (
     <div className={styles.listFoot}>
-      <span>{summary}</span>
+      {summary ? <span>{summary}</span> : null}
       <Pager
         page={page}
         count={pages}

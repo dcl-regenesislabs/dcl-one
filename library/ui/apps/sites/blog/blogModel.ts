@@ -55,10 +55,7 @@ export const BLOG_SEARCH_SUGGESTIONS_API = '/api/blog/search'
 export const BLOG_SEARCH_SUGGESTIONS_LIMIT = 4
 
 /** One dropdown row: a post's card fields plus the URL it opens. */
-export type BlogSearchSuggestion = Pick<
-  BlogCard,
-  'slug' | 'title' | 'description' | 'image' | 'hue'
-> & {
+export type BlogSearchSuggestion = Pick<BlogCard, 'slug' | 'title' | 'description' | 'image'> & {
   href: string
 }
 

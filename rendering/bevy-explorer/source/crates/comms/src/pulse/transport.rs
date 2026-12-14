@@ -309,6 +309,9 @@ impl PulseDriverHandle {
     }
 }
 
+// R14 exception: the join is short and ordered on purpose. `PulseSession` drops the link before
+// this handle, which ends the driver's loop; the driver then sends its graceful disconnect and
+// exits, so the old peer is gone before the next dial.
 impl Drop for PulseDriverHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);

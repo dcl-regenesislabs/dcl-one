@@ -20,7 +20,13 @@ vi.mock("./auth-deeplink", async (original) => ({
   ...(await original<typeof import("./auth-deeplink")>()),
   launchDeepLink: launch,
 }));
+const attribute = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/data/lib/catalyst/social/referrals", async (original) => ({
+  ...(await original<typeof import("@/data/lib/catalyst/social/referrals")>()),
+  attributeInvitedSignIn: attribute,
+}));
 
+import { storeReferrer } from "@/core/lib/referrer";
 import { MobileHandoff } from "./auth-mobile-handoff";
 
 const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
@@ -66,6 +72,8 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.clearAllMocks();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
 });
 
 describe("handing the mobile sign-in to the app", () => {
@@ -224,5 +232,15 @@ describe("handing the mobile sign-in to the app", () => {
       vi.advanceTimersByTime(10_000);
     });
     expect(onHandedOff).toHaveBeenCalledTimes(1);
+  });
+
+  it("attributes a stored invite referrer after handing off the mobile session", async () => {
+    const inviter = "0xabcdef0123456789abcdef0123456789abcdef01";
+    storeReferrer(inviter);
+    await act(async () => {
+      show();
+    });
+    await confirm();
+    expect(attribute).toHaveBeenCalledWith(IDENTITY, inviter);
   });
 });

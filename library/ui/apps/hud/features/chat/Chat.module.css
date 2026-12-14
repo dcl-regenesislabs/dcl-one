@@ -5,7 +5,8 @@
 .root {
   position: fixed;
   left: calc(56px * var(--ui-scale));
-  bottom: calc(5px * var(--ui-scale));
+  /* 12px off the screen's bottom, as unity-explorer's main UI places the chat */
+  bottom: calc(12px * var(--ui-scale));
   z-index: var(--z-hud);
   display: flex;
   flex-direction: column;
@@ -34,9 +35,10 @@
 }
 
 .open {
-  /* The 738px shared area less the voice chat panel above it (46px by default; the panel
-     publishes its height as --voice-dock, VoiceChatPanel.tsx) and a 3px gap. */
-  height: calc(735px - var(--voice-dock, 46px));
+  /* The 643px shared area less the voice chat panel above it (46px by default; the panel
+     publishes its height as --voice-dock, VoiceChatPanel.tsx) and a 3px gap. Its top stays under
+     the minimap's Night/Day footer on a 1080px-tall screen, as unity-explorer's. */
+  height: calc(640px - var(--voice-dock, 46px));
 }
 /* With DM tabs the conversation rail sits on the panel's right, inside its outline: the column
    keeps its width and place, so the collapsed input does not move, and squares its corners
@@ -99,6 +101,75 @@
   width: 1px;
   height: 30px;
   background: var(--chat-divider);
+}
+/* Nearby and the tabs: the rail's height under its head, down to the heart button's place. It
+   scrolls when it holds more than fits, with no scrollbar: the rail is too narrow for one, and
+   the fading edges and arrows below say where more tabs wait. scrollbar-width is the standard
+   property: a ::-webkit-scrollbar is painted on the main thread, which the engine keeps busy. */
+.railScroll {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  /* ConversationRail.tsx keeps the shown tab this far inside the list's edges (EDGE_FADE) */
+  --rail-fade: 25px;
+  --rail-arrow-inset: 5px;
+}
+/* A list that scrolls one way cuts the other. It is 2px wider than the rail on each side, so the
+   marks that hang off a tab's corners (its close button, its mention mark's ring) are drawn as
+   far as they were, and the list has nothing to scroll sideways. */
+.railList {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: calc(100% + 4px);
+  height: 100%;
+  margin: 0 -2px;
+  padding: 0 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+/* An edge with tabs past it fades; an edge the list ends at does not, so a tab at rest is never
+   dimmed. */
+.railScroll[data-more-up] .railList {
+  mask-image: linear-gradient(transparent, var(--black) var(--rail-fade));
+}
+.railScroll[data-more-down] .railList {
+  mask-image: linear-gradient(var(--black) calc(100% - var(--rail-fade)), transparent);
+}
+.railScroll[data-more-up][data-more-down] .railList {
+  mask-image: linear-gradient(transparent, var(--black) var(--rail-fade), var(--black) calc(100% - var(--rail-fade)), transparent);
+}
+/* The arrow at an edge with tabs past it, centred on the rail and shown while the pointer is on
+   it. Both draw the chat's left arrow, turned. */
+.railScrollBtn {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  width: fit-content;
+  margin-inline: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--chat-dur-chrome) var(--ease-outquad);
+}
+.rail:hover .railScrollBtn {
+  opacity: 1;
+  pointer-events: auto;
+}
+.railScrollUp {
+  top: var(--rail-arrow-inset);
+  transform: rotate(90deg);
+}
+.railScrollDown {
+  bottom: var(--rail-arrow-inset);
+  transform: rotate(-90deg);
+}
+/* A tab's name is drawn on the page's body, over the chat. */
+.railTip {
+  --z-overlay: calc(var(--z-hud) + 1);
 }
 .railTab {
   position: relative;
@@ -569,6 +640,47 @@ button.translationMark {
 .translationLit {
   color: var(--white);
 }
+.translationHover {
+  opacity: 0;
+}
+.translationHover:hover {
+  color: var(--white);
+}
+.entry:hover .translationHover,
+.translationHover:focus-visible {
+  opacity: 1;
+}
+
+/* A message's options, in the bubble's top right corner. */
+.optionsBtn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 27.5px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-xs);
+  background: var(--black-40);
+  color: var(--white);
+  cursor: pointer;
+  opacity: 0;
+}
+.optionsBtn:hover {
+  background: var(--chat-pressed);
+}
+.optionsBtn[aria-expanded='true'] {
+  background: var(--chat-hover);
+}
+.entry:hover .optionsBtn,
+.optionsBtn:focus-visible,
+.optionsBtn[aria-expanded='true'] {
+  opacity: 1;
+}
 
 /* A message that @-mentions you: purple bubble inside a 3px ruby→purple rim. */
 .mentionMe {
@@ -632,29 +744,6 @@ button.translationMark {
   background: url('../../assets/chat/emoji-idle.png') center / contain no-repeat;
   visibility: hidden;
 }
-/* Translate by hand: beside the reaction button, shown on hover. */
-.translateBtn {
-  align-self: center;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  margin: 0 0 0 4px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--ink-6);
-  cursor: pointer;
-  visibility: hidden;
-}
-.translateBtn:hover {
-  color: var(--white);
-}
-.entry:hover .translateBtn {
-  visibility: visible;
-}
 .entry:hover .reactBtn,
 .reactBtnOn {
   visibility: visible;
@@ -667,23 +756,15 @@ button.translationMark {
   background-image: url('../../assets/chat/emoji-selected.png');
 }
 
-/* A reaction pill's tooltip: over the panel, its bottom just above the pill. */
+/* The tip of a reaction pill or a translation icon: the HUD panel's 14px type, over the chat. */
 .pillTip {
-  position: absolute;
-  z-index: 3;
-  max-width: 300px;
-  padding: 8px 12px;
+  --tooltip-pad: 8px 12px;
+  --tooltip-radius: var(--r-md);
+  --tooltip-size: var(--type-14);
+  --tooltip-weight: var(--fw-semibold);
+  --tooltip-line-height: 17px;
   box-sizing: border-box;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  box-shadow: var(--shadow-panel);
-  color: var(--text);
-  font-size: var(--type-14);
-  font-weight: var(--fw-semibold);
-  line-height: 17px;
-  overflow-wrap: anywhere;
-  transform: translateY(-100%);
-  pointer-events: none;
+  --z-overlay: calc(var(--z-hud) + 1);
 }
 
 /* The reaction bar, over the panel just above the react button that opened it. */

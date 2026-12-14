@@ -82,6 +82,10 @@ export type AppSettings = {
   // `/upload-assets` can be tested before merge. The toggle is shown and honored ONLY in
   // non-production builds (`!import.meta.env.PROD`); a production release ignores it entirely.
   useDevAssetCatalog?: boolean;
+  // Run the app against dcl.dev (the `dcl-one` environment) instead of production, as
+  // `--env=dcl-one` does. Read once at startup (`applyEnvSetting`), so a change needs a restart;
+  // an `--env` launch argument wins over it. Not in DEFAULT_CONFIG: absent reads as off.
+  useDclOneEnv?: boolean;
   // Opt-in sharing of AI assistant conversations, per wallet. Deliberately NOT in
   // DEFAULT_CONFIG: a wallet with no entry was never asked, which is what shows the consent card.
   aiDataSharing?: AiSharingConsentByWallet;

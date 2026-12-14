@@ -253,9 +253,13 @@ controller signs: realm, parcels, the engine's session address and an expiry.
 Pulse verifies the grant against the authoritative address, requires the
 handshake to be signed by the granted session address, limits the listener to
 the granted parcels on every update and ends the session when the grant expires;
-the engine reconnects with a renewed one. The authoritative address signs grants
-and still listens itself, unscoped, as the shared scene host; a pod's engine
-signs with its own guest wallet and is admitted only by its grant.
+the engine reconnects with a renewed one. Because the authoritative key signed
+the grant, Pulse does not price a granted listener against its parcel budget,
+exactly as it does not price the authoritative host: the grant's area bounds the
+listener's work, so the largest scene hosted is the controller's own limit. The
+authoritative address signs grants and still listens itself, unscoped, as the
+shared scene host; a pod's engine signs with its own guest wallet and is
+admitted only by its grant.
 
 **Telemetry.** Only the collector can write to the telemetry store, and it
 overwrites the scene labels on every record from the sending pod's identity, so

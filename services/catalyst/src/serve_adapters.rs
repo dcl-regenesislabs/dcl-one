@@ -125,6 +125,103 @@ fn land_market_error(
     }
 }
 
+/// Shop's LAND market rows as the map's.
+fn market_snapshot(m: shop::market::land_map::LandMarket) -> explore::api::map::LandMarketSnapshot {
+    use explore::api::map::build;
+    use shop::market::land_map;
+    // Every field named on both sides: one added to either fails to build.
+    let land_map::LandMarket {
+        orders,
+        trades,
+        rentals,
+        data,
+    } = m;
+    build::LandMarketSnapshot {
+        orders: orders
+            .into_iter()
+            .map(|o| {
+                let land_map::LandOrder {
+                    contract_address,
+                    token_id,
+                    open,
+                    seller,
+                    price,
+                    expires_at_ms,
+                    created_at,
+                    updated_at,
+                } = o;
+                build::LandOrder {
+                    contract_address,
+                    token_id,
+                    open,
+                    seller,
+                    price,
+                    expires_at_ms,
+                    created_at,
+                    updated_at,
+                }
+            })
+            .collect(),
+        trades: trades
+            .into_iter()
+            .map(|t| {
+                let land_map::LandTrade {
+                    id,
+                    contract_address,
+                    token_id,
+                    signer,
+                    price,
+                    created_at_ms,
+                } = t;
+                build::LandTrade {
+                    id,
+                    contract_address,
+                    token_id,
+                    signer,
+                    price,
+                    created_at_ms,
+                }
+            })
+            .collect(),
+        rentals: rentals
+            .into_iter()
+            .map(|r| {
+                let land_map::LandRental {
+                    contract_address,
+                    token_id,
+                    expiration_ms,
+                    updated_at_ms,
+                    periods,
+                } = r;
+                build::LandRental {
+                    contract_address,
+                    token_id,
+                    expiration_ms,
+                    updated_at_ms,
+                    periods,
+                }
+            })
+            .collect(),
+        data: data
+            .into_iter()
+            .map(|d| {
+                let land_map::LandData {
+                    contract_address,
+                    token_id,
+                    name,
+                    updated_at,
+                } = d;
+                build::LandData {
+                    contract_address,
+                    token_id,
+                    name,
+                    updated_at,
+                }
+            })
+            .collect(),
+    }
+}
+
 /// Shop's LAND and Estate orders, trades, names and rentals as the map
 /// grid's [`explore::api::map::LandMarket`].
 pub(super) struct ShopLandMarket(pub(super) Arc<shop::market::MarketplaceState>);
@@ -141,102 +238,70 @@ impl explore::api::map::LandMarket for ShopLandMarket {
         'a,
         Result<explore::api::map::LandMarketSnapshot, explore::api::map::LandMarketError>,
     > {
+        use shop::market::land_map;
+        Box::pin(async move {
+            land_map::land_market(&self.0, conn, chain_id, land, estate, now)
+                .await
+                .map(market_snapshot)
+                .map_err(land_market_error)
+        })
+    }
+
+    fn snapshot_since<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        chain_id: i64,
+        land: &'a str,
+        estate: &'a str,
+        now: chrono::DateTime<chrono::Utc>,
+        held: Option<explore::api::map::build::MarketGeneration>,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<explore::api::map::build::LandMarketRead, explore::api::map::LandMarketError>,
+    > {
         use explore::api::map::build;
         use shop::market::land_map;
         Box::pin(async move {
-            let m = land_map::land_market(&self.0, conn, chain_id, land, estate, now)
-                .await
-                .map_err(land_market_error)?;
-            // Every field named on both sides: one added to either fails to build.
-            let land_map::LandMarket {
+            let held = held.map(|g| {
+                let build::MarketGeneration {
+                    rewrites,
+                    orders,
+                    data,
+                } = g;
+                land_map::LandMarketGeneration {
+                    rewrites,
+                    orders,
+                    data,
+                }
+            });
+            let land_map::LandMarketDelta {
+                complete,
+                rows,
+                generation,
+            } = land_map::land_market_since(
+                &self.0,
+                conn,
+                chain_id,
+                land,
+                estate,
+                now,
+                held.as_ref(),
+            )
+            .await
+            .map_err(land_market_error)?;
+            let land_map::LandMarketGeneration {
+                rewrites,
                 orders,
-                trades,
-                rentals,
                 data,
-            } = m;
-            Ok(build::LandMarketSnapshot {
-                orders: orders
-                    .into_iter()
-                    .map(|o| {
-                        let land_map::LandOrder {
-                            contract_address,
-                            token_id,
-                            open,
-                            seller,
-                            price,
-                            expires_at_ms,
-                            created_at,
-                            updated_at,
-                        } = o;
-                        build::LandOrder {
-                            contract_address,
-                            token_id,
-                            open,
-                            seller,
-                            price,
-                            expires_at_ms,
-                            created_at,
-                            updated_at,
-                        }
-                    })
-                    .collect(),
-                trades: trades
-                    .into_iter()
-                    .map(|t| {
-                        let land_map::LandTrade {
-                            id,
-                            contract_address,
-                            token_id,
-                            signer,
-                            price,
-                            created_at_ms,
-                        } = t;
-                        build::LandTrade {
-                            id,
-                            contract_address,
-                            token_id,
-                            signer,
-                            price,
-                            created_at_ms,
-                        }
-                    })
-                    .collect(),
-                rentals: rentals
-                    .into_iter()
-                    .map(|r| {
-                        let land_map::LandRental {
-                            contract_address,
-                            token_id,
-                            expiration_ms,
-                            updated_at_ms,
-                            periods,
-                        } = r;
-                        build::LandRental {
-                            contract_address,
-                            token_id,
-                            expiration_ms,
-                            updated_at_ms,
-                            periods,
-                        }
-                    })
-                    .collect(),
-                data: data
-                    .into_iter()
-                    .map(|d| {
-                        let land_map::LandData {
-                            contract_address,
-                            token_id,
-                            name,
-                            updated_at,
-                        } = d;
-                        build::LandData {
-                            contract_address,
-                            token_id,
-                            name,
-                            updated_at,
-                        }
-                    })
-                    .collect(),
+            } = generation;
+            Ok(build::LandMarketRead {
+                complete,
+                rows: market_snapshot(rows),
+                generation: Some(build::MarketGeneration {
+                    rewrites,
+                    orders,
+                    data,
+                }),
             })
         })
     }
@@ -330,7 +395,7 @@ pub(super) struct ShopProfileFaces(pub(super) social::profile_images::SharedStat
 
 impl shop::market::ProfileFaces for ShopProfileFaces {
     fn derives_faces(&self) -> bool {
-        self.0.origin.is_some() || self.0.render_queue.is_some()
+        self.0.settings.derives_faces()
     }
 
     fn warm(&self, entities: Vec<String>) {
@@ -345,6 +410,154 @@ pub(super) struct ShopNameOwners(pub(super) Arc<shop::market::MarketplaceState>)
 impl comms::interfaces::NameOwnerReader for ShopNameOwners {
     async fn name_owner(&self, name: &str) -> Result<Option<Address>, String> {
         self.0.name_owner(name).await
+    }
+}
+
+/// The worlds core, Genesis City content, the LAND index and the NAME
+/// authority as what a scene reward is judged on
+/// (`shop::credits::scene_rewards`). Each read runs on the grant's own
+/// connection; an index that cannot answer is evidence unknown, never a
+/// grant or a refusal.
+pub(super) struct SceneRewardEvidence {
+    pub(super) land: Arc<crate::land_authz::LandAuthzState>,
+    pub(super) names: Option<Arc<dyn crate::chain_index::names::NameAuthority>>,
+    pub(super) world_names: Arc<worlds::core::names::NameDenyList>,
+    pub(super) denylist: Arc<content::Denylist>,
+}
+
+impl SceneRewardEvidence {
+    fn names(
+        &self,
+    ) -> Result<
+        &dyn crate::chain_index::names::NameAuthority,
+        shop::credits::scene_rewards::EvidenceUnknown,
+    > {
+        self.names.as_deref().ok_or_else(|| {
+            shop::credits::scene_rewards::EvidenceUnknown("no NAME authority is selected".into())
+        })
+    }
+}
+
+fn evidence_unknown(e: impl std::fmt::Display) -> shop::credits::scene_rewards::EvidenceUnknown {
+    shop::credits::scene_rewards::EvidenceUnknown(e.to_string())
+}
+
+#[async_trait::async_trait]
+impl shop::credits::scene_rewards::SceneEvidence for SceneRewardEvidence {
+    async fn world_scene(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        world: &str,
+        parcel: &str,
+    ) -> Result<
+        Option<shop::credits::scene_rewards::SceneSeen>,
+        shop::credits::scene_rewards::EvidenceUnknown,
+    > {
+        let scene = worlds::core::rewards::active_scene_on(
+            conn,
+            world,
+            parcel,
+            &self.world_names,
+            &self.denylist,
+        )
+        .await
+        .map_err(evidence_unknown)?;
+        Ok(scene.map(|s| shop::credits::scene_rewards::SceneSeen {
+            scene_id: s.entity_id,
+            deployer: s.deployer,
+            base: s.base,
+            parcels: s.parcels,
+            local: s.local,
+        }))
+    }
+
+    async fn genesis_scene(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        parcel: &str,
+    ) -> Result<
+        Option<shop::credits::scene_rewards::SceneSeen>,
+        shop::credits::scene_rewards::EvidenceUnknown,
+    > {
+        let scene = content::queries::reward_scene_on(conn, parcel)
+            .await
+            .map_err(evidence_unknown)?;
+        Ok(scene.map(|s| shop::credits::scene_rewards::SceneSeen {
+            scene_id: s.entity_id,
+            deployer: s.deployer,
+            base: s.base,
+            parcels: s.pointers,
+            local: true,
+        }))
+    }
+
+    async fn world_role(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        world: &str,
+        wallet: &str,
+    ) -> Result<bool, shop::credits::scene_rewards::EvidenceUnknown> {
+        if worlds::core::rewards::holds_role_on(conn, world, wallet)
+            .await
+            .map_err(evidence_unknown)?
+        {
+            return Ok(true);
+        }
+        let label = world.strip_suffix(".dcl.eth").unwrap_or(world);
+        let names = self.names()?;
+        names
+            .hold_publication_on(conn)
+            .await
+            .map_err(evidence_unknown)?;
+        let holder = names
+            .name_owner_on(conn, label, crate::chain_index::names::Purpose::Authorize)
+            .await
+            .map_err(evidence_unknown)?;
+        Ok(holder.value.is_some_and(|h| h.eq_ignore_ascii_case(wallet)))
+    }
+
+    async fn land_role(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        parcels: &[(i32, i32)],
+        wallet: &str,
+        lookback: chrono::Duration,
+    ) -> Result<bool, shop::credits::scene_rewards::EvidenceUnknown> {
+        self.land
+            .holds_role_on(conn, parcels, wallet, lookback)
+            .await
+            .map_err(evidence_unknown)?
+            .ok_or_else(|| evidence_unknown("the LAND index cannot answer now"))
+    }
+
+    async fn held_names(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        wallet: &str,
+    ) -> Result<
+        shop::credits::scene_rewards::HeldNames,
+        shop::credits::scene_rewards::EvidenceUnknown,
+    > {
+        let names = self.names()?;
+        names
+            .hold_publication_on(conn)
+            .await
+            .map_err(evidence_unknown)?;
+        let owned = names
+            .owned_names_on(conn, wallet, crate::chain_index::names::Purpose::Authorize)
+            .await
+            .map_err(evidence_unknown)?;
+        Ok(shop::credits::scene_rewards::HeldNames {
+            tokens: owned
+                .value
+                .iter()
+                .map(|n| shop::credits::scene_rewards::NameToken {
+                    contract: n.contract_address.to_ascii_lowercase(),
+                    token_id: n.token_id.clone(),
+                })
+                .collect(),
+            observed_block: owned.observation.map(|o| o.folded_block),
+        })
     }
 }
 
@@ -1040,5 +1253,403 @@ mod shop_buyable_items_tests {
                 ItemLookupError::Transient(_)
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod scene_reward_evidence_tests {
+    use super::SceneRewardEvidence;
+    use crate::shop::credits::scene_rewards::SceneEvidence;
+    use std::sync::Arc;
+
+    use crate::chain_index::names::{
+        Answer, NameAuthority, NamesError, Observation, OwnedName, Purpose,
+    };
+    use crate::shop::credits::scene_rewards::{
+        GrantAsk, GrantRefusal, Prepare, apply_status, parse_new_program,
+    };
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    /// This fixture's world NAME has no holder. All scene and moderation
+    /// reads still go through the production adapter and owner APIs.
+    struct UnownedName;
+
+    #[async_trait::async_trait]
+    impl NameAuthority for UnownedName {
+        async fn owned_names(
+            &self,
+            _: &str,
+            _: Purpose,
+        ) -> Result<Answer<Arc<Vec<OwnedName>>>, NamesError> {
+            Ok(Answer {
+                value: Arc::default(),
+                observation: None,
+            })
+        }
+
+        async fn name_owner(
+            &self,
+            _: &str,
+            _: Purpose,
+        ) -> Result<Answer<Option<String>>, NamesError> {
+            Ok(Answer {
+                value: None,
+                observation: None,
+            })
+        }
+
+        async fn name_owners(
+            &self,
+            _: &[String],
+            _: Purpose,
+        ) -> Result<Answer<HashMap<String, Option<String>>>, NamesError> {
+            Ok(Answer {
+                value: HashMap::new(),
+                observation: None,
+            })
+        }
+
+        async fn still_current(&self, _: &Observation, _: Purpose) -> Result<bool, NamesError> {
+            Ok(true)
+        }
+
+        fn observes(&self) -> bool {
+            false
+        }
+    }
+
+    fn reward_credits(
+        pool: &sqlx::PgPool,
+        blocked_name: &str,
+        denylist: Arc<crate::content::Denylist>,
+    ) -> crate::shop::credits::Credits {
+        let credits = crate::shop::credits::Credits::new(pool.clone());
+        credits.attach_scene_evidence(Arc::new(SceneRewardEvidence {
+            land: Arc::new(crate::land_authz::LandAuthzState::new(
+                pool.clone(),
+                crate::http::Outbound::for_tests(),
+                crate::land_authz::Settings::for_tests(),
+            )),
+            names: Some(Arc::new(UnownedName)),
+            world_names: Arc::new(crate::worlds::core::names::NameDenyList::new(blocked_name)),
+            denylist,
+        }));
+        credits
+    }
+
+    async fn reward_totals(
+        pool: &sqlx::PgPool,
+        studio: &str,
+        program: &str,
+    ) -> (i64, i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM credits.ledger l JOIN ops.admin_audit a ON a.id = l.admin_audit_id WHERE a.actor = 'scene-reward:' || $2), \
+                    (SELECT coalesce(sum(usd_cents), 0)::bigint FROM credits.studio_budget_entries WHERE studio_id = $1::uuid), \
+                    issued_cents, \
+                    (SELECT count(*) FROM credits.scene_reward_receipts WHERE program_id = $2::uuid) \
+             FROM credits.scene_reward_programs WHERE id = $2::uuid",
+        )
+        .bind(studio)
+        .bind(program)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Moderation must stop a retained scene both before preparation and
+    /// after preparation, at payment. Neither refusal changes accounting;
+    /// the receipt for a reward paid before moderation remains replayable.
+    #[tokio::test]
+    async fn world_moderation_refuses_new_rewards_without_spending_and_preserves_receipts() {
+        const DEPLOYER: &str = "0x00000000000000000000000000000000000000d1";
+        const PLAYER: &str = "0x00000000000000000000000000000000000000b1";
+        for moderation in [
+            "world",
+            "configured-name",
+            "stored-name",
+            "entity",
+            "remote-entity",
+        ] {
+            // One session also proves the evidence never needs a second checkout.
+            let Some(pool) = crate::db::scratch::pool(1).await else {
+                return;
+            };
+            let world = format!(
+                "r{}.dcl.eth",
+                &uuid::Uuid::new_v4().simple().to_string()[..12]
+            );
+            let entity = format!("bafkrewardmoderation{}", uuid::Uuid::new_v4().simple());
+            sqlx::query("INSERT INTO worlds.worlds (name) VALUES ($1)")
+                .bind(&world)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO worlds.world_scenes (world_name, entity_id, deployment_auth_chain, entity, deployer, parcels, size) \
+                 VALUES ($1, $2, '[]', $3, $4, ARRAY['0,0'], 1)",
+            )
+            .bind(&world).bind(&entity)
+            .bind(json!({"metadata":{"scene":{"base":"0,0","parcels":["0,0"]}}}))
+            .bind(DEPLOYER).execute(&pool).await.unwrap();
+            let studio: String = sqlx::query_scalar(
+                "INSERT INTO credits.studios (name, created_by) VALUES ($1, 'test') RETURNING id::text",
+            ).bind(&world).fetch_one(&pool).await.unwrap();
+            sqlx::query(
+                "INSERT INTO credits.studio_budget_entries (studio_id, usd_cents, kind, created_by) \
+                 VALUES ($1::uuid, 1000, 'deposit', 'test')",
+            ).bind(&studio).execute(&pool).await.unwrap();
+            let denylist = Arc::new(crate::content::Denylist::default());
+            denylist.bind_authority(pool.clone());
+            let credits = reward_credits(&pool, "", denylist.clone());
+            let body = json!({
+                "studioId": studio, "name":"Quest", "world":world, "parcel":"0,0", "deployers":[DEPLOYER],
+                "creditsPerReward":1, "ceilingCredits":100, "requiresName":false, "playerDailyLimit":5,
+            });
+            let program = parse_new_program(body.as_object().unwrap(), "admin").unwrap();
+            let program = credits.create_scene_reward_program(&program).await.unwrap();
+            credits
+                .change_scene_reward_program(&program.id, "admin", |p| {
+                    apply_status(
+                        p,
+                        json!({"status":"active", "expectedRevision":1})
+                            .as_object()
+                            .unwrap(),
+                    )
+                })
+                .await
+                .unwrap();
+            let ask = |outcome: &str| GrantAsk {
+                program_id: program.id.clone(),
+                claim: crate::shared::authoritative_delegation::DelegationScope {
+                    world: world.clone(),
+                    scene_id: entity.clone(),
+                    parcel: "0,0".into(),
+                },
+                recipient: PLAYER.into(),
+                outcome_id: outcome.into(),
+                recipient_connected: true,
+            };
+            let Prepare::Ready(first) = credits
+                .prepare_scene_reward(ask("paid"), true, chrono::Utc::now())
+                .await
+                .unwrap()
+            else {
+                panic!("first reward must be ready")
+            };
+            let paid = credits.pay_scene_reward(&first).await.unwrap();
+            assert!(!paid.replayed);
+            let Prepare::Ready(pending) = credits
+                .prepare_scene_reward(ask("pending"), true, chrono::Utc::now())
+                .await
+                .unwrap()
+            else {
+                panic!("second reward must be ready before moderation")
+            };
+            let before = reward_totals(&pool, &studio, &program.id).await;
+            assert_eq!(before, (1, 990, 10, 1));
+            let mut configured = "";
+            match moderation {
+                "world" => {
+                    sqlx::query("UPDATE worlds.worlds SET blocked_since = timezone('UTC', now()) WHERE name = $1")
+                        .bind(&world).execute(&pool).await.unwrap();
+                }
+                "configured-name" => configured = &world,
+                "stored-name" => {
+                    crate::explore::api::lists::set_local(
+                        &pool,
+                        "banned-names",
+                        world.strip_suffix(".dcl.eth").unwrap(),
+                        true,
+                    )
+                    .await
+                    .unwrap();
+                }
+                "entity" => {
+                    crate::content::denylist::add(&pool, &entity, "test")
+                        .await
+                        .unwrap();
+                }
+                "remote-entity" => denylist.set_remote("test", [entity.clone()]),
+                _ => unreachable!(),
+            }
+            // A fresh adapter represents the authorities in effect after the
+            // name policy's normal refresh (or a configuration restart).
+            let moderated = reward_credits(&pool, configured, denylist);
+            assert_eq!(
+                moderated.pay_scene_reward(&pending).await,
+                Err(GrantRefusal::Unavailable),
+                "{moderation}"
+            );
+            assert!(
+                matches!(
+                    moderated
+                        .prepare_scene_reward(ask("new"), true, chrono::Utc::now())
+                        .await,
+                    Err(GrantRefusal::NotAvailable)
+                ),
+                "{moderation}"
+            );
+            let Prepare::Answered(replayed) = moderated
+                .prepare_scene_reward(ask("paid"), true, chrono::Utc::now())
+                .await
+                .unwrap()
+            else {
+                panic!("a paid receipt must survive {moderation}")
+            };
+            assert_eq!(replayed.receipt_id, paid.receipt_id);
+            assert!(replayed.replayed);
+            assert_eq!(
+                reward_totals(&pool, &studio, &program.id).await,
+                before,
+                "{moderation}"
+            );
+        }
+    }
+
+    /// The production evidence reads each owner's tables on the grant's
+    /// connection: a world's local scene and its owner and permission
+    /// holders, a Genesis City scene unless denied; a NAME, or a LAND index
+    /// that cannot answer, is unknown, never a refusal or a pass.
+    #[tokio::test]
+    async fn the_scene_reward_evidence_reads_each_owner_and_unknown_is_unknown() {
+        let Some(pool) = crate::db::scratch::pool(2).await else {
+            return;
+        };
+        let evidence = SceneRewardEvidence {
+            land: Arc::new(crate::land_authz::LandAuthzState::new(
+                pool.clone(),
+                crate::http::Outbound::for_tests(),
+                crate::land_authz::Settings::for_tests(),
+            )),
+            names: None,
+            world_names: Arc::default(),
+            denylist: Arc::default(),
+        };
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let world = format!("e{}.dcl.eth", &suffix[..12]);
+        let (owner, streamer, stranger) = (
+            "0x00000000000000000000000000000000000000f1",
+            "0x00000000000000000000000000000000000000f2",
+            "0x00000000000000000000000000000000000000f3",
+        );
+        sqlx::query("INSERT INTO worlds.worlds (name, owner) VALUES ($1, $2)")
+            .bind(&world)
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO worlds.world_permissions (world_name, permission, address) VALUES ($1, 'streaming', $2)",
+        )
+        .bind(&world)
+        .bind(streamer)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO worlds.world_scenes (world_name, entity_id, deployment_auth_chain, entity, deployer, parcels, size) \
+             VALUES ($1, 'bafkevidence', '[]', $2, '0x00000000000000000000000000000000000000D1', ARRAY['0,0','0,1'], 1)",
+        )
+        .bind(&world)
+        .bind(serde_json::json!({ "metadata": { "scene": { "base": "0,0" } } }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let scene = evidence
+            .world_scene(&mut conn, &world, "0,1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                scene.scene_id.as_str(),
+                scene.deployer.as_str(),
+                scene.base.as_deref(),
+                scene.local
+            ),
+            (
+                "bafkevidence",
+                "0x00000000000000000000000000000000000000d1",
+                Some("0,0"),
+                true
+            )
+        );
+        assert_eq!(
+            evidence
+                .world_scene(&mut conn, &world, "5,5")
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(evidence.world_role(&mut conn, &world, owner).await.unwrap());
+        assert!(
+            evidence
+                .world_role(&mut conn, &world, streamer)
+                .await
+                .unwrap()
+        );
+        assert!(
+            evidence
+                .world_role(&mut conn, &world, stranger)
+                .await
+                .is_err(),
+            "the on-chain NAME holder cannot be read without a NAME authority"
+        );
+        assert!(evidence.held_names(&mut conn, stranger).await.is_err());
+        assert!(
+            evidence
+                .land_role(
+                    &mut conn,
+                    &[(i32::MAX, i32::MAX)],
+                    stranger,
+                    chrono::Duration::minutes(5)
+                )
+                .await
+                .is_err()
+        );
+
+        let x = 1000 + i32::from_str_radix(&suffix[..4], 16).unwrap();
+        let pointer = format!("{x},-{x}");
+        let entity = format!("bafkgenesis{}", &suffix[..12]);
+        sqlx::query(
+            "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id, entity_metadata, \
+                 entity_timestamp, entity_pointers, local_timestamp, auth_chain) \
+             VALUES ('0x00000000000000000000000000000000000000D1', 'v3', 'scene', $1, $2, now(), $3, now(), '[]')",
+        )
+        .bind(&entity)
+        .bind(serde_json::json!({ "v": { "scene": { "base": pointer } } }))
+        .bind(vec![pointer.clone()])
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO content.active_pointers (pointer, entity_id, entity_type) VALUES ($1, $2, 'scene')")
+            .bind(&pointer)
+            .bind(&entity)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let genesis = evidence
+            .genesis_scene(&mut conn, &pointer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(genesis.scene_id, entity);
+        assert_eq!(
+            genesis.deployer,
+            "0x00000000000000000000000000000000000000d1"
+        );
+        assert_eq!(genesis.parcels, std::slice::from_ref(&pointer));
+        sqlx::query("INSERT INTO content.denylist (id, added_by) VALUES ($1, 'test')")
+            .bind(&entity)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            evidence.genesis_scene(&mut conn, &pointer).await.unwrap(),
+            None,
+            "a denied scene pays nobody"
+        );
     }
 }

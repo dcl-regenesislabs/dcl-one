@@ -44,23 +44,23 @@ describe('sidebar parity', () => {
   it.each([
     [true, true],
     [false, false]
-  ])('the Communities row carries the live badge when a member community streams (member %s)', async (isMember, shown) => {
+  ])('the Communities row counts the member communities streaming voice (member %s)', async (isMember, shown) => {
     const s = fakeSession()
     s.voiceChat = { ...s.voiceChat, active: [{ communityId: 'c1', communityName: 'C', isMember, positions: [], worlds: [], participantCount: 3, moderatorCount: 1 }] }
     await renderSettled(<Sidebar session={s} />)
     await press('Discover')
     const row = within(screen.getByRole('dialog', { name: 'Discover' })).getByRole('button', { name: 'Communities' })
-    expect(within(row).queryByRole('img', { name: 'A community stream is live' }) != null).toBe(shown)
+    expect(row.textContent).toBe(shown ? 'Communities1' : 'Communities')
   })
 
-  it('the Communities row has no live badge while nothing streams', async () => {
+  it('the Communities row has no count while nothing streams', async () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     await press('Discover')
     const row = within(screen.getByRole('dialog', { name: 'Discover' })).getByRole('button', { name: 'Communities' })
-    expect(within(row).queryByRole('img', { name: 'A community stream is live' })).toBeNull()
+    expect(row.textContent).toBe('Communities')
   })
 
-  it.each(['Map', 'Discover', 'Shop', 'System', 'Notifications', 'Volume', 'Friends', 'Camera', 'Nearby Voice', 'Chat'])(
+  it.each(['Backpack', 'Map', 'Discover', 'Shop', 'System', 'Notifications', 'Volume', 'Friends', 'Camera', 'Nearby Voice', 'Chat'])(
     '%s draws the bar\'s own glyph, not an icon-set glyph',
     async (name) => {
       await renderSettled(<Sidebar session={fakeSession()} />)
@@ -70,7 +70,7 @@ describe('sidebar parity', () => {
     }
   )
 
-  it.each(['Skybox', 'Emotes'])('%s uses the bar\'s mask art, not an icon-set glyph', async (name) => {
+  it.each(['Emotes'])('%s uses the bar\'s mask art, not an icon-set glyph', async (name) => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     const button = barButton(name)
     expect(button.querySelector('svg')).toBeNull()
@@ -81,7 +81,7 @@ describe('sidebar parity', () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     expect(screen.queryByRole('button', { name: 'Help & Support' })).toBeNull()
     await press('System')
-    expect(rowsOf('System')).toEqual(['Settings', 'FAQ', 'Report Bug', 'Contact Support', 'Discord'])
+    expect(rowsOf('System')).toEqual(['Settings', 'Mouse / Key Controls', 'FAQ', 'Report Bug', 'Contact Support', 'Discord'])
   })
 
   it.each([
@@ -113,9 +113,9 @@ describe('sidebar parity', () => {
 // What the bar opens beside itself: one panel at a time, each a dialog named as its button.
 describe('sidebar panels', () => {
   const PANELS: [string, string[]][] = [
-    ['Me', ['Backpack', 'Profile', 'Exit']],
+    ['Me', ['Profile', 'Exit']],
     ['Discover', ['Events', 'Places', 'Communities']],
-    ['System', ['Settings', 'FAQ', 'Report Bug', 'Contact Support', 'Discord']],
+    ['System', ['Settings', 'Mouse / Key Controls', 'FAQ', 'Report Bug', 'Contact Support', 'Discord']],
     ['Camera', ['Take A Shot', 'Gallery']]
   ]
 
@@ -139,7 +139,7 @@ describe('sidebar panels', () => {
     const onViewProfile = vi.fn()
     await renderSettled(<Sidebar session={fakeSession()} onViewProfile={onViewProfile} />)
     await press('Me')
-    expect(rowsOf('Me')).toEqual(['Backpack', 'Profile', 'Badges', 'Exit'])
+    expect(rowsOf('Me')).toEqual(['Profile', 'Badges', 'Exit'])
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Me' })).getByRole('button', { name: 'Badges' }))
     expect(onViewProfile).toHaveBeenLastCalledWith('badges')
     await press('Me')
@@ -269,8 +269,8 @@ describe('sidebar panels', () => {
 })
 
 describe('sidebar volume', () => {
-  const master = (): EngineSession['settings']['list'][number] => ({
-    name: 'Master Volume',
+  const master = (name = 'Master Volume'): EngineSession['settings']['list'][number] => ({
+    name,
     category: 'Audio',
     description: '',
     minValue: 0,
@@ -307,6 +307,23 @@ describe('sidebar volume', () => {
     expect(slider).toHaveValue('70')
     fireEvent.change(slider, { target: { value: '40' } })
     expect(vi.mocked(s.settings.set)).toHaveBeenCalledWith('Master Volume', 40)
+  })
+
+  it('draws unity-explorer\'s four sliders under AUDIO, each over the engine volumes it stands for', async () => {
+    const s = fakeSession()
+    s.settings = { ...s.settings, list: ['Master Volume', 'Scene Volume', 'Streaming Volume', 'System Volume', 'Avatar Volume'].map((n) => master(n)) }
+    await renderSettled(<Sidebar session={s} />)
+    await press('Volume')
+    const audio = within(screen.getByRole('dialog', { name: 'Volume' }))
+    expect(audio.getByRole('heading', { name: 'AUDIO' })).toBeInTheDocument()
+    expect(audio.getAllByRole('slider').map((x) => x.getAttribute('aria-label'))).toEqual(['Master', 'In-World Music & SFX', 'UI SFX', 'Avatar & Emotes SFX'])
+    fireEvent.change(audio.getByRole('slider', { name: 'In-World Music & SFX' }), { target: { value: '30' } })
+    expect(vi.mocked(s.settings.set)).toHaveBeenCalledWith('Scene Volume', 30)
+    expect(vi.mocked(s.settings.set)).toHaveBeenCalledWith('Streaming Volume', 30)
+    fireEvent.change(audio.getByRole('slider', { name: 'UI SFX' }), { target: { value: '20' } })
+    expect(vi.mocked(s.settings.set)).toHaveBeenCalledWith('System Volume', 20)
+    fireEvent.change(audio.getByRole('slider', { name: 'Avatar & Emotes SFX' }), { target: { value: '10' } })
+    expect(vi.mocked(s.settings.set)).toHaveBeenCalledWith('Avatar Volume', 10)
   })
 })
 

@@ -51,6 +51,13 @@ from here ([SDK ADR](2026-10-26-sdk-in-dcl-one.md), follow-up 1).
   `@dcl-regenesislabs/*`, whose trusted publishers name `sdk.yml` and no environment. Any branch
   of this repository can publish anything to those names; nothing should depend on them beyond
   trying a pull request. A fork's pull request is skipped.
+- One exception: the Explorer's bridge scene builds with a preview, because it sets
+  `PostProcessing`, which no release of the SDK exports
+  ([SDK ADR](2026-10-26-sdk-in-dcl-one.md)). Its `package.json` names one exact preview version
+  and its lockfile holds each package's integrity hash, so a later publish to those names cannot
+  change what the scene installs; npm does not let a published version be replaced. Moving the
+  pin to another preview is a reviewed change to that scene. The exception ends when the scene
+  builds from a release of the SDK (SDK ADR, follow-up 3).
 - SDK and Explorer compatibility is by commit, not by a shared protocol version: a scene built
   with `@dcl/sdk` from a commit assumes the components `library/protocol` had there.
 - The Explorer workflows keep their tag prefixes; moving them to `--latest=false` and the image

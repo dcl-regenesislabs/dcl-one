@@ -70,7 +70,8 @@ export function parseLegacyTile(id: string, raw: unknown): LandTile | null {
 }
 
 export function tilesByEstateId(tiles: Tiles): Record<string, LandTile[]> {
-  const out: Record<string, LandTile[]> = {};
+  // No prototype: an estate id such as "constructor" is a key like any other.
+  const out: Record<string, LandTile[]> = Object.create(null);
   for (const tile of Object.values(tiles)) {
     if (!tile.estateId) continue;
     (out[tile.estateId] ??= []).push(tile);

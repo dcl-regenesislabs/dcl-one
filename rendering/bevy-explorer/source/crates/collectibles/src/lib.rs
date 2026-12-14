@@ -181,7 +181,11 @@ pub struct CollectibleManager<'w, 's, T: CollectibleType> {
 pub enum CollectibleError {
     Loading,
     Missing,
-    Failed,
+    /// its file failed to load; `may_pass` when it could not be downloaded for a reason that may
+    /// pass on a retry (`ipfs::may_pass_on_retry`)
+    Failed {
+        may_pass: bool,
+    },
     NoRepresentation,
 }
 
@@ -239,10 +243,12 @@ impl<T: CollectibleType> CollectibleManager<'_, '_, T> {
                         Some(collectible) => Ok(collectible),
                         None => Err(CollectibleError::NoRepresentation),
                     }
-                } else if let bevy::asset::LoadState::Failed(_) =
+                } else if let bevy::asset::LoadState::Failed(error) =
                     self.ipfas.asset_server().load_state(handle.id())
                 {
-                    Err(CollectibleError::Failed)
+                    Err(CollectibleError::Failed {
+                        may_pass: ipfs::may_pass_on_retry(&error),
+                    })
                 } else {
                     Err(CollectibleError::Loading)
                 }
@@ -293,10 +299,12 @@ impl<T: CollectibleType> CollectibleManager<'_, '_, T> {
 
                 if let Some(reps) = self.datas.get(handle.id()) {
                     Ok(reps)
-                } else if let bevy::asset::LoadState::Failed(_) =
+                } else if let bevy::asset::LoadState::Failed(error) =
                     self.ipfas.asset_server().load_state(handle.id())
                 {
-                    Err(CollectibleError::Failed)
+                    Err(CollectibleError::Failed {
+                        may_pass: ipfs::may_pass_on_retry(&error),
+                    })
                 } else {
                     Err(CollectibleError::Loading)
                 }

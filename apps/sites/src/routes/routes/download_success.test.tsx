@@ -2,9 +2,10 @@
 import { StrictMode, type ComponentProps } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, RouterProvider, useLoaderData } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DownloadSuccessRoute from "./download_success";
+import { parseReferrer, readStoredReferrer, storeReferrer } from "@/core/lib/referrer";
 import { installerSelection } from "@/features/download/installers";
 
 vi.hoisted(() =>
@@ -25,6 +26,7 @@ function data(search = "") {
         ? ("es" as const)
         : ("en" as const),
     year: 2026,
+    queryReferrer: parseReferrer(new URLSearchParams(search).get("referrer")),
   };
 }
 function show(search = "") {
@@ -35,9 +37,9 @@ function show(search = "") {
         id: "success",
         path: "*",
         loader: ({ request }) => data(new URL(request.url).search),
-        element: (
+        Component: () => (
           <DownloadSuccessRoute
-            {...({ loaderData } as ComponentProps<typeof DownloadSuccessRoute>)}
+            {...({ loaderData: useLoaderData() } as ComponentProps<typeof DownloadSuccessRoute>)}
           />
         ),
       },
@@ -67,6 +69,9 @@ describe("Download success", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/download_success");
   });
 
   describe("when opening the macOS install page", () => {
@@ -105,10 +110,14 @@ describe("Download success", () => {
       const user = userEvent.setup();
       show();
       await user.click(
-        screen.getByRole("button", { name: "Change language: English" }),
+        screen.getByRole("combobox", { name: "Change language: English" }),
       );
       await user.click(screen.getByRole("option", { name: "Español" }));
-      await screen.findByRole("button", { name: "Change language: Español" });
+      await screen.findByRole("combobox", { name: "Cambiar idioma: Español" });
+      expect(screen.getByRole("link", { name: "Política de privacidad" }).getAttribute("href")).toBe("/privacy");
+      expect(screen.getByRole("link", { name: "Términos de uso" }).getAttribute("href")).toBe("/terms");
+      expect(screen.getByRole("link", { name: "Política de contenido" }).getAttribute("href")).toBe("/content");
+      expect(screen.getByRole("link", { name: "Código de ética" }).getAttribute("href")).toBe("/ethics");
       expect(requests).toHaveLength(1);
     });
   });
@@ -126,6 +135,28 @@ describe("Download success", () => {
       show("?os=https://evil.test&arch=invalid&url=https://evil.test");
       expect(requests).toEqual([
         "https://explorer-artifacts.decentraland.org/launcher-rust/Decentraland_installer.dmg",
+      ]);
+    });
+  });
+
+  describe("when an invite referrer is present", () => {
+    const inviter = "0xabcdef0123456789abcdef0123456789abcdef01";
+
+    it("appends referrer to the installer download and retry link, clearing only sessionStorage", () => {
+      storeReferrer(inviter);
+      show("?os=macos");
+      const expected = `https://explorer-artifacts.decentraland.org/launcher-rust/Decentraland_installer.dmg?referrer=${inviter}`;
+      expect(requests).toEqual([expected]);
+      expect(screen.getByRole("link", { name: "Try again" }).getAttribute("href")).toBe(expected);
+      expect(window.sessionStorage.length).toBe(0);
+      expect(readStoredReferrer()).toBe(inviter);
+    });
+
+    it("uses the query referrer on the installer URL when supplied", () => {
+      window.history.replaceState(null, "", `/download_success?os=macos&referrer=${inviter}`);
+      show(`?os=macos&referrer=${inviter}`);
+      expect(requests).toEqual([
+        `https://explorer-artifacts.decentraland.org/launcher-rust/Decentraland_installer.dmg?referrer=${inviter}`,
       ]);
     });
   });

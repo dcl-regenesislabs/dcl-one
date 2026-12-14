@@ -1,0 +1,21 @@
+/* A full-viewport sheet one layer of snow is drawn on, sized by Snowfall from the window. Inside the Shop chrome's
+   stacking context, the back layer paints over the page field and under the content, seen through its gaps; the front
+   layer over the content and under the bar, so no flake ever crosses a tab label or the search field. */
+.canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* Under the bar, which the web Shop's frame raises to 40. */
+.canvas[data-depth='front'] {
+  z-index: 35;
+}
+
+/* In its parent's box, the sheet stacks where the host places that box, under or over the page. */
+.canvas[data-area='parent'] {
+  position: absolute;
+  z-index: auto;
+}

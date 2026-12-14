@@ -592,8 +592,7 @@ fn missing_values(
     } else {
         let covered: HashSet<String> = docs
             .iter()
-            .filter_map(EntityDoc::to_value)
-            .flat_map(|doc| entity_pointers(&doc))
+            .flat_map(|doc| doc.pointers.iter().map(|p| p.to_lowercase()))
             .collect();
         let mut seen = HashSet::new();
         values

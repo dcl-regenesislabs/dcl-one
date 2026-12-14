@@ -10,7 +10,7 @@ library/explorer-core/** -text
 library/ui/apps/hud/** -text
 library/vendor/rusty_enet/** -text -whitespace
 rendering/bevy-explorer/patches/** -text -whitespace
-rendering/bevy-explorer/source/vendor/basisu/** -text -whitespace
+library/vendor/basisu/** -text -whitespace
 rendering/bevy-explorer/vendor/bevy_dui/** -text -whitespace
 rendering/bevy-explorer/vendor/rpc-rust/** -text -whitespace
 

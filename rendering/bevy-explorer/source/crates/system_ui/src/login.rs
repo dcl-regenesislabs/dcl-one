@@ -40,13 +40,16 @@ use wallet::{
 };
 
 #[path = "client_login.rs"]
-mod client_login;
+pub(crate) mod client_login;
 
 pub struct LoginPlugin;
 
 impl Plugin for LoginPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(client_login::ClientLoginPlugin);
+        app.add_plugins((
+            client_login::ClientLoginPlugin,
+            crate::referral::ReferralPlugin,
+        ));
         app.add_event::<LoginType>().add_systems(
             Update,
             (
@@ -354,7 +357,6 @@ fn parse_auth_identity(payload: &str) -> Result<(Address, EphemeralKey, Vec<Chai
 async fn get_profile_with_retry(
     address: Address,
     ipfs: std::sync::Arc<IpfsIo>,
-    default_on_error: bool,
 ) -> Result<Option<UserProfile>, String> {
     const ATTEMPTS: u32 = 5;
     let mut last_error = String::default();
@@ -367,10 +369,6 @@ async fn get_profile_with_retry(
             Err(e) => last_error = e.to_string(),
         }
     }
-    if default_on_error {
-        warn!("continuing with default profile after fetch failure: {last_error}");
-        return Ok(None);
-    }
     Err(format!("{PROFILE_FETCH_FAILED}: {last_error}"))
 }
 
@@ -379,7 +377,12 @@ enum LoginProfile {
     /// On the server.
     Deployed(UserProfile),
     /// Built here for an account with none; deployed on entry, or by the welcome page.
-    New(UserProfile),
+    /// `confirmed_new` is false if the profile read failed (`default_on_error`), the check was
+    /// skipped (a guest) or the catalyst could not confirm the account has no active entity.
+    New {
+        profile: UserProfile,
+        confirmed_new: bool,
+    },
 }
 
 async fn login_profile(
@@ -387,13 +390,29 @@ async fn login_profile(
     ipfs: std::sync::Arc<IpfsIo>,
     default_on_error: bool,
     pick: Option<NewAccountPick>,
+    confirm_absent: bool,
 ) -> Result<LoginProfile, String> {
-    match get_profile_with_retry(root_address, ipfs.clone(), default_on_error).await? {
-        Some(profile) => Ok(LoginProfile::Deployed(profile)),
-        None => Ok(LoginProfile::New(
-            new_account_profile(root_address, ipfs, pick).await,
-        )),
-    }
+    let absent = match get_profile_with_retry(root_address, ipfs.clone()).await {
+        Ok(Some(profile)) => return Ok(LoginProfile::Deployed(profile)),
+        Ok(None) => true,
+        Err(error) if default_on_error => {
+            warn!("continuing with default profile after fetch failure: {error}");
+            false
+        }
+        Err(error) => return Err(error),
+    };
+    let address = format!("{root_address:#x}");
+    let confirmed =
+        async { absent && confirm_absent && crate::referral::confirm_new(&address).await };
+    let (profile, confirmed_new) = bevy::tasks::futures_lite::future::zip(
+        new_account_profile(root_address, ipfs, pick),
+        confirmed,
+    )
+    .await;
+    Ok(LoginProfile::New {
+        profile,
+        confirmed_new,
+    })
 }
 
 /// Records in the profile whether the account is a guest's, whatever an earlier deploy said: a
@@ -607,6 +626,10 @@ fn process_login_bridge(
     world_hold: Option<Res<WorldHold>>,
     preview: Res<PreviewMode>,
     autopilot: Option<Res<Autopilot>>,
+    (mut referral, launch_referrer): (
+        ResMut<crate::referral::ReferralRegistration>,
+        Res<crate::referral::LaunchReferrer>,
+    ),
 ) {
     for ev in e.read().cloned() {
         match ev {
@@ -679,14 +702,22 @@ fn process_login_bridge(
                         guest_account,
                     } = previous_login;
 
-                    let profile =
-                        match login_profile(root_address, ipfs, default_on_error, None).await {
-                            Ok(profile) => profile,
-                            Err(e) => {
-                                rpc_result_sender.send(Err(e));
-                                return Err(());
-                            }
-                        };
+                    let confirm_absent = !guest_account;
+                    let profile = match login_profile(
+                        root_address,
+                        ipfs,
+                        default_on_error,
+                        None,
+                        confirm_absent,
+                    )
+                    .await
+                    {
+                        Ok(profile) => profile,
+                        Err(e) => {
+                            rpc_result_sender.send(Err(e));
+                            return Err(());
+                        }
+                    };
 
                     // the stored key must be exactly 32 bytes
                     let local_wallet = match B256::try_from(ephemeral_key.as_slice())
@@ -714,6 +745,7 @@ fn process_login_bridge(
             }
             SystemApi::LoginNew(default_on_error, code_sender, result_sender) => {
                 let ipfs = ipfas.ipfs().clone();
+                let confirm_absent = true;
                 *login_task = Some(IoTaskPool::get().spawn_compat(async move {
                     let req = init_remote_ephemeral_request().await;
                     let req = match req {
@@ -738,14 +770,21 @@ fn process_login_bridge(
                             }
                         };
 
-                    let profile =
-                        match login_profile(root_address, ipfs, default_on_error, None).await {
-                            Ok(profile) => profile,
-                            Err(e) => {
-                                result_sender.send(Err(e));
-                                return Err(());
-                            }
-                        };
+                    let profile = match login_profile(
+                        root_address,
+                        ipfs,
+                        default_on_error,
+                        None,
+                        confirm_absent,
+                    )
+                    .await
+                    {
+                        Ok(profile) => profile,
+                        Err(e) => {
+                            result_sender.send(Err(e));
+                            return Err(());
+                        }
+                    };
 
                     Ok((
                         root_address,
@@ -768,6 +807,7 @@ fn process_login_bridge(
                 // produced by whatever sign-in method the user used) — finalize the wallet
                 // from it directly, no auth-server request/poll. Mirrors LoginPrevious.
                 let ipfs = ipfas.ipfs().clone();
+                let confirm_absent = !guest_account;
                 *login_task = Some(IoTaskPool::get().spawn_compat(async move {
                     let (root_address, ephemeral_key, auth) = match parse_auth_identity(&payload) {
                         Ok(parts) => parts,
@@ -777,14 +817,21 @@ fn process_login_bridge(
                         }
                     };
 
-                    let profile =
-                        match login_profile(root_address, ipfs, default_on_error, pick).await {
-                            Ok(profile) => profile,
-                            Err(e) => {
-                                rpc_result_sender.send(Err(e));
-                                return Err(());
-                            }
-                        };
+                    let profile = match login_profile(
+                        root_address,
+                        ipfs,
+                        default_on_error,
+                        pick,
+                        confirm_absent,
+                    )
+                    .await
+                    {
+                        Ok(profile) => profile,
+                        Err(e) => {
+                            rpc_result_sender.send(Err(e));
+                            return Err(());
+                        }
+                    };
 
                     Ok((
                         root_address,
@@ -824,7 +871,8 @@ fn process_login_bridge(
                             return Err(());
                         }
                     };
-                    let profile = match login_profile(root_address, ipfs, false, None).await {
+                    let profile = match login_profile(root_address, ipfs, false, None, false).await
+                    {
                         Ok(profile) => profile,
                         Err(e) => {
                             rpc_result_sender.send(Err(e));
@@ -844,6 +892,7 @@ fn process_login_bridge(
             SystemApi::LoginGuest => {
                 *login_task = None;
                 login_events.pause();
+                referral.reset();
                 wallet.finalize_as_guest();
                 segment_config.update_identity(
                     format!("{:#x}", wallet.address().unwrap()),
@@ -869,6 +918,7 @@ fn process_login_bridge(
             SystemApi::Logout => {
                 *login_task = None;
                 login_events.pause();
+                referral.reset();
                 wallet.disconnect();
                 segment_config.reset_identity(&avatar_reports);
                 current_profile.profile = None;
@@ -920,10 +970,14 @@ fn process_login_bridge(
                     guest_account,
                     &avatar_reports,
                 );
-                let (mut profile, deployed) = match profile {
-                    LoginProfile::Deployed(profile) => (profile, true),
-                    LoginProfile::New(profile) => (profile, false),
+                let (mut profile, deployed, confirmed_new) = match profile {
+                    LoginProfile::Deployed(profile) => (profile, true, false),
+                    LoginProfile::New {
+                        profile,
+                        confirmed_new,
+                    } => (profile, false, confirmed_new),
                 };
+                referral.login_completed(&wallet, guest_account, confirmed_new, &launch_referrer);
                 let resave = mark_account(&mut profile, guest_account);
                 current_profile.profile = Some(profile);
                 current_profile.is_deployed = deployed;
@@ -942,6 +996,7 @@ fn process_login_bridge(
             None => *login_task = Some(task),
         }
     }
+    login_events.hold(referral.holds_login_report());
     login_events.drive(&wallet);
 }
 

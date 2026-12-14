@@ -9,6 +9,7 @@ import {
 } from '/shared/types/recording';
 import { handle, handleSync } from './handle';
 import * as electron from './electron';
+import { relaunch } from './app-args-handle';
 import * as updater from './updater';
 import * as inspector from './inspector';
 import * as bevyRealm from './bevy-realm';
@@ -51,6 +52,7 @@ interface InitIpcOptions {
 export function initIpc({ beforeQuitCleanup }: InitIpcOptions) {
   // electron
   handleSync('electron.getEnvOverride', () => electron.getEnvOverride());
+  handleSync('electron.isEnvFromArgument', () => electron.isEnvFromArgument());
   handle('electron.getAppVersion', () => electron.getAppVersion());
   handle('electron.getUserDataPath', () => electron.getUserDataPath());
   handle('electron.getDefaultScenesPath', () => electron.getDefaultScenesPathForUser());
@@ -60,6 +62,7 @@ export function initIpc({ beforeQuitCleanup }: InitIpcOptions) {
   handle('electron.showOpenDialog', (_event, opts) => electron.showOpenDialog(opts));
   handle('electron.showSaveDialog', (_event, opts) => electron.showSaveDialog(opts));
   handle('electron.openExternal', (_event, url) => electron.openExternal(url));
+  handle('electron.relaunch', () => relaunch());
   handle('electron.fetchAuthIdentity', (_event, url, id, verifier) =>
     electron.fetchAuthIdentity(url, id, verifier),
   );

@@ -146,6 +146,159 @@ describe('in-world shop lands', () => {
     expect(Object.fromEntries(nfts.searchParams)).toMatchObject({ isLand: 'true', isOnSale: 'true', sortBy: 'recently_listed', first: '24', skip: '0' })
   })
 
+  it('searches the LAND on sale from the Shop\'s search, and has its own Filters but no Sort, which is the catalogue\'s', async () => {
+    const f = serve({
+      flags: MARKETPLACE_ON,
+      pages: () => ({ data: [], total: 0 })
+    })
+    renderShop()
+    await openLands()
+    expect(await screen.findByText('No LAND on sale right now', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Sort by/ })).toBeNull()
+    await userEvent.type(screen.getByPlaceholderText('Search LAND'), 'Genesis')
+    // the LAND browse is asked again with the search, and the section stays Lands
+    await waitFor(() => {
+      const searched = f.mock.calls.map(([input]) => new URL(String(input), location.href)).filter((u) => u.pathname.endsWith('/v1/nfts') && u.searchParams.get('search') === 'genesis')
+      expect(searched.length).toBeGreaterThan(0)
+    })
+    expect(screen.getByRole('tab', { name: 'Lands' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('No LAND on sale matches “genesis”')).toBeInTheDocument()
+  })
+
+  it('filters the LAND by the web browse\'s own filters, each change asking again from the first page', async () => {
+    const f = serve({ flags: MARKETPLACE_ON })
+    renderShop()
+    await openLands()
+    await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })
+    const lastAsk = (): URLSearchParams => {
+      const asks = f.mock.calls.map(([input]) => new URL(String(input instanceof Request ? input.url : input), location.href)).filter((u) => u.pathname.endsWith('/v1/nfts'))
+      return asks[asks.length - 1]!.searchParams
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    // the web browse's Land type and Status, not the catalogue's rarities
+    expect(within(menu).queryByText('Rarity')).toBeNull()
+    expect(within(menu).getByRole('radio', { name: 'On Sale' })).toHaveAttribute('aria-checked', 'true')
+
+    expect(lastAsk().get('sortBy')).toBe('recently_listed')
+    await userEvent.click(within(menu).getByRole('checkbox', { name: 'Estates' }))
+    await waitFor(() => expect(lastAsk().get('category')).toBe('estate'))
+    expect(lastAsk().get('isLand')).toBeNull()
+    expect(lastAsk().get('skip')).toBe('0')
+
+    await userEvent.click(within(menu).getByRole('checkbox', { name: 'Adjacent to road' }))
+    await waitFor(() => expect(lastAsk().get('adjacentToRoad')).toBe('true'))
+
+    await userEvent.click(within(menu).getByRole('checkbox', { name: 'Near a plaza' }))
+    await waitFor(() => expect(lastAsk().get('maxDistanceToPlaza')).toBe('10'))
+    expect(lastAsk().get('minDistanceToPlaza')).toBe('1')
+    expect(within(menu).getByRole('group', { name: 'Distance from a plaza (parcels)' })).toBeInTheDocument()
+
+    const min = within(menu).getByRole('textbox', { name: 'Minimum price' })
+    await userEvent.type(min, '1500{Enter}')
+    await waitFor(() => expect(lastAsk().get('minPrice')).not.toBeNull())
+
+    // For Rent has no price (the index's bounds read the sale order, not the daily rate): the typed minimum is not sent
+    await userEvent.click(within(menu).getByRole('radio', { name: 'For Rent' }))
+    expect(within(menu).queryByRole('textbox', { name: 'Minimum price' })).toBeNull()
+    await waitFor(() => expect(lastAsk().get('isOnRent')).toBe('true'))
+    expect(lastAsk().get('minPrice')).toBeNull()
+    // each status's own first order, as the web browse's
+    expect(lastAsk().get('sortBy')).toBe('rental_listing_date')
+    // the hidden price is dropped, not kept for later: back on On Sale it is not reapplied
+    // (that page is the one read before the minimum was typed, answered from the cache: no new read to inspect)
+    await userEvent.click(within(menu).getByRole('radio', { name: 'On Sale' }))
+    expect(within(menu).getByRole('textbox', { name: 'Minimum price' })).toHaveValue('')
+    const asks = (): URLSearchParams[] => f.mock.calls.map(([input]) => new URL(String(input instanceof Request ? input.url : input), location.href)).filter((u) => u.pathname.endsWith('/v1/nfts')).map((u) => u.searchParams)
+    const before = asks().length
+    // Not for Sale has no price at all either, and asks for LAND with no open order
+    await userEvent.click(within(menu).getByRole('radio', { name: 'Not for Sale' }))
+    expect(within(menu).queryByRole('textbox', { name: 'Minimum price' })).toBeNull()
+    await waitFor(() => expect(lastAsk().get('isOnSale')).toBe('false'))
+    expect(lastAsk().get('minPrice')).toBeNull()
+    expect(lastAsk().get('sortBy')).toBe('newest')
+    // no read since On Sale carried the dropped minimum
+    expect(asks().slice(before).some((q) => q.get('minPrice') != null)).toBe(false)
+
+    // Parcels alone have no estate size to pick
+    expect(within(menu).getByText('Estate size (parcels)')).toBeInTheDocument()
+    await userEvent.click(within(menu).getByRole('checkbox', { name: 'Parcels' }))
+    expect(within(menu).queryByText('Estate size (parcels)')).toBeNull()
+    await waitFor(() => expect(lastAsk().get('category')).toBe('parcel'))
+  })
+
+  it('keeps a typed estate size range from inverting: a minimum past the maximum clears it', async () => {
+    const f = serve({ flags: MARKETPLACE_ON })
+    renderShop()
+    await openLands()
+    await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })
+    const lastAsk = (): URLSearchParams => {
+      const asks = f.mock.calls.map(([input]) => new URL(String(input instanceof Request ? input.url : input), location.href)).filter((u) => u.pathname.endsWith('/v1/nfts'))
+      return asks[asks.length - 1]!.searchParams
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const menu = screen.getByRole('dialog', { name: 'Filters' })
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Maximum estate size' }), '4{Enter}')
+    await waitFor(() => expect(lastAsk().get('maxEstateSize')).toBe('4'))
+    await userEvent.type(within(menu).getByRole('textbox', { name: 'Minimum estate size' }), '9{Enter}')
+    await waitFor(() => expect(lastAsk().get('minEstateSize')).toBe('9'))
+    expect(lastAsk().get('maxEstateSize')).toBeNull()
+    expect(within(menu).getByRole('textbox', { name: 'Maximum estate size' })).toHaveValue('')
+  })
+
+  it('applies a bound still being typed when a press outside closes the popover', async () => {
+    const f = serve({ flags: MARKETPLACE_ON })
+    renderShop()
+    await openLands()
+    await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    await userEvent.type(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('textbox', { name: 'Maximum price' }), '314')
+    await userEvent.click(screen.getByPlaceholderText('Search LAND'))
+    expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull()
+    await waitFor(() => {
+      const asks = f.mock.calls.map(([input]) => new URL(String(input instanceof Request ? input.url : input), location.href)).filter((u) => u.pathname.endsWith('/v1/nfts'))
+      expect(asks.at(-1)!.searchParams.get('maxPrice')).not.toBeNull()
+    })
+  })
+
+  it('shows no sale price on the LAND listed For Rent', async () => {
+    serve({ flags: MARKETPLACE_ON, lands: [parcelRow({ price: '12500000000000000000000' })] })
+    renderShop()
+    await openLands()
+    const card = (await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).closest('article') as HTMLElement
+    expect(within(card).getByText('12,500')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('radio', { name: 'For Rent' }))
+    await waitFor(() => expect(within(screen.getByText('Parcel 23,-14').closest('article') as HTMLElement).queryByText('12,500')).toBeNull())
+  })
+
+  it('says the filters, not the market, left the list empty, a search included', async () => {
+    serve({ flags: MARKETPLACE_ON, pages: () => ({ data: [], total: 0 }) })
+    renderShop()
+    await openLands()
+    expect(await screen.findByText('No LAND on sale right now', {}, { timeout: 5000 })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('radio', { name: 'For Rent' }))
+    expect(await screen.findByText('No LAND matches these filters')).toBeInTheDocument()
+    await userEvent.type(screen.getByPlaceholderText('Search LAND'), 'Genesis')
+    expect(await screen.findByText('No LAND matches “genesis” with these filters')).toBeInTheDocument()
+  })
+
+  it('keeps a section the player picks while a search typed in Lands is still on its way', async () => {
+    serve({ flags: MARKETPLACE_ON, pages: () => ({ data: [], total: 0 }) })
+    renderShop()
+    await openLands()
+    expect(await screen.findByText('No LAND on sale right now', {}, { timeout: 5000 })).toBeInTheDocument()
+    await userEvent.type(screen.getByPlaceholderText('Search LAND'), 'gen')
+    // All, before the search's debounce runs out: the search typed in Lands takes nobody anywhere once it lands
+    await userEvent.click(screen.getByRole('tab', { name: 'All' }))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    })
+    expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('sends a LAND to its page on the web Shop once the player agrees to leave', async () => {
     serve({ flags: MARKETPLACE_ON })
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
@@ -168,6 +321,85 @@ describe('in-world shop lands', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Parcel 23,-14' }, { timeout: 5000 }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'CANCEL' }))
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it('JUMP IN takes the player to the LAND, an estate to its first parcel, and closes the Shop behind them', async () => {
+    serve({ flags: MARKETPLACE_ON, lands: [parcelRow(), estateRow({ name: 'Genesis Plaza', size: 2, tokenId: '7' })] })
+    const jumpIn = vi.fn(() => 'sent' as const)
+    const toggle = vi.fn()
+    renderShop({ jumpIn, shop: { open: true, toggle } })
+    await openLands()
+    const parcel = (await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).closest('[data-rarity]') as HTMLElement
+    await userEvent.click(within(parcel).getByRole('button', { name: 'JUMP IN' }))
+    expect(jumpIn).toHaveBeenLastCalledWith(23, -14)
+    expect(toggle).toHaveBeenCalledTimes(1)
+    const estate = screen.getByText('Genesis Plaza').closest('[data-rarity]') as HTMLElement
+    await userEvent.click(within(estate).getByRole('button', { name: 'JUMP IN' }))
+    expect(jumpIn).toHaveBeenLastCalledWith(0, 0)
+  })
+
+  it('leaves the Shop to the lobby when the lobby takes the jump, and open when the jump is refused', async () => {
+    serve({ flags: MARKETPLACE_ON })
+    const jumpIn = vi.fn<(x: number, y: number) => 'sent' | 'lobby' | 'refused'>(() => 'lobby')
+    const toggle = vi.fn()
+    renderShop({ jumpIn, shop: { open: true, toggle } })
+    await openLands()
+    const card = (await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).closest('[data-rarity]') as HTMLElement
+    await userEvent.click(within(card).getByRole('button', { name: 'JUMP IN' }))
+    jumpIn.mockReturnValue('refused')
+    await userEvent.click(within(card).getByRole('button', { name: 'JUMP IN' }))
+    expect(jumpIn).toHaveBeenCalledTimes(2)
+    expect(toggle).not.toHaveBeenCalled()
+  })
+
+  it('offers no JUMP IN without a way to travel, and BUY asks before leaving for the LAND\'s page', async () => {
+    serve({ flags: MARKETPLACE_ON })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderShop()
+    await openLands()
+    const card = (await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).closest('[data-rarity]') as HTMLElement
+    expect(within(card).queryByRole('button', { name: 'JUMP IN' })).toBeNull()
+    await userEvent.click(within(card).getByRole('button', { name: 'BUY' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('LAND purchases require MANA and can only be completed in the web Shop.')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'CONTINUE' }))
+    expect(open).toHaveBeenCalledWith(webTokenUrl(LAND, '42'), '_blank', 'noopener')
+  })
+
+  it('asks in the Explorer modal, which a click inside keeps and a click outside dismisses', async () => {
+    serve({ flags: MARKETPLACE_ON })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderShop()
+    await openLands()
+    await userEvent.click(await screen.findByRole('button', { name: 'Parcel 23,-14' }, { timeout: 5000 }))
+    const dialog = await screen.findByRole('dialog', { name: 'You’ll Be Redirected to Your Browser' })
+    expect(within(dialog).getByRole('heading', { name: 'You’ll Be Redirected to Your Browser' })).toBeInTheDocument()
+    // No close button: the design's two-button modal has none
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull()
+    await userEvent.click(within(dialog).getByText('LAND purchases require MANA and can only be completed in the web Shop.'))
+    expect(screen.getByRole('dialog', { name: 'You’ll Be Redirected to Your Browser' })).toBeInTheDocument()
+    // The popup layer's scrim, around the card
+    await userEvent.click(dialog.parentElement!.parentElement!)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'You’ll Be Redirected to Your Browser' })).toBeNull())
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('offers no JUMP IN on an estate with no parcels listed', async () => {
+    serve({ flags: MARKETPLACE_ON, lands: [estateRow({ name: 'Empty Estate', size: 0, tokenId: '11' })] })
+    renderShop({ jumpIn: vi.fn(() => 'sent' as const) })
+    await openLands()
+    const card = (await screen.findByText('Empty Estate', {}, { timeout: 5000 })).closest('[data-rarity]') as HTMLElement
+    expect(within(card).queryByRole('button', { name: 'JUMP IN' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'BUY' })).toBeInTheDocument()
+  })
+
+  it('offers VIEW in place of BUY on a LAND with no open order', async () => {
+    serve({ flags: MARKETPLACE_ON, lands: [{ ...parcelRow(), order: null }] })
+    renderShop()
+    await openLands()
+    const card = (await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).closest('[data-rarity]') as HTMLElement
+    expect(within(card).queryByRole('button', { name: 'BUY' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'VIEW' })).toBeInTheDocument()
   })
 
   it('goes back to the last page there is when the one opened has sold out meanwhile', async () => {
@@ -203,10 +435,12 @@ describe('in-world shop lands', () => {
     expect(avatarRegion()).not.toBeNull()
     await openLands()
     expect(await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).toBeInTheDocument()
-    // The engine's avatar region is cleared: it draws no avatar over the LAND.
+    // The engine's avatar region is cleared: it draws no avatar over the LAND, and the backdrop has no stage for one.
     expect(avatarRegion()).toBeNull()
+    expect(document.querySelector('[class*="landBackdrop"]')).not.toBeNull()
     await userEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
     expect(avatarRegion()).not.toBeNull()
+    expect(document.querySelector('[class*="landBackdrop"]')).toBeNull()
     // The engine framed what is under the Shop meanwhile: the catalogue's stage is told again, after the window is back.
     const reopened = setEngineViewport.mock.invocationCallOrder[setEngineViewport.mock.calls.lastIndexOf(avatarReports().at(-1)!)]!
     const restaged = stage.mock.invocationCallOrder.filter((order) => order > reopened)
@@ -255,6 +489,12 @@ describe('in-world shop lands', () => {
     const unpriced = (await screen.findByText('Parcel 23,-14', {}, { timeout: 5000 })).closest('[data-rarity]') as HTMLElement
     expect(unpriced.querySelector('[data-network]')).toBeNull()
     expect(within(unpriced).queryByText('12,500')).toBeNull()
+    // one with no open sale order is only viewed on the web Shop, not bought there
+    await userEvent.click(screen.getByRole('button', { name: 'Parcel 23,-14' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('This LAND opens on its page in the web Shop.')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/LAND purchases require MANA/)).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: /cancel/i }))
     const onPolygon = screen.getByText('Parcel 1,2').closest('[data-rarity]') as HTMLElement
     expect(within(onPolygon).getByText('3,000')).toBeInTheDocument()
     expect(onPolygon.querySelector('[data-network]')?.getAttribute('data-network')).toBe('polygon')

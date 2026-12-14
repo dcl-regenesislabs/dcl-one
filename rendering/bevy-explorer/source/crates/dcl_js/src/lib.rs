@@ -32,10 +32,29 @@ pub mod comms_api;
 pub mod ethereum_controller;
 pub mod events;
 pub mod fetch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fetch_transport;
+pub mod guest_api;
+/// The messages of the scene host's own services (`proto/`), which a guest's runtime calls and
+/// a scene does not.
+pub mod host_proto {
+    include!(concat!(env!("OUT_DIR"), "/explorer.scene_host.rs"));
+}
+pub mod http;
+pub mod intl;
+pub mod local_storage;
 pub mod player;
+pub mod profile;
+pub mod request_policy;
 pub mod scene_credits;
+pub mod scene_storage;
+pub mod socket_policy;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod socket_transport;
+mod source_places;
 pub mod system_api;
 pub mod testing;
+pub mod web_socket;
 
 // signal that the scene should exit. set cooperatively by the ops (renderer channel
 // closed, contract-breach policy kills) or externally by the scene host (watchdog
@@ -139,9 +158,9 @@ pub trait State {
     fn try_take<T: 'static>(&mut self) -> Option<T>;
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "deno", not(target_arch = "wasm32")))]
 use std::ops::{Deref, DerefMut};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "deno", not(target_arch = "wasm32")))]
 impl State for deno_core::OpState {
     fn borrow<T: 'static>(&self) -> &T {
         self.deref().borrow()
@@ -709,7 +728,9 @@ mod scene_log_budget_tests {
             .expect("subscribe asks the engine for topic messages");
         let mut payload = 1u16.to_le_bytes().to_vec();
         payload.extend(b"thello");
-        inbox.send(("0x1".to_owned(), payload)).unwrap();
+        inbox
+            .send(common::rpc::PeerMessage::new("0x1", payload))
+            .unwrap();
 
         super::engine::crdt_send_to_renderer(state.clone(), &[]);
 

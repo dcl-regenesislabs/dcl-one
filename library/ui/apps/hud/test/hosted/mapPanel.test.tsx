@@ -58,7 +58,7 @@ describe('map panel', () => {
     const collapse = panel.getByRole('button', { name: 'Collapse minimap' })
     const title = panel.getByText('Genesis Plaza')
     const menu = panel.getByRole('button', { name: 'Minimap settings' })
-    const parcel = panel.getByText('0,0')
+    const parcel = panel.getByText('0, 0')
     const map = panel.getByRole('button', { name: 'Open map' })
     const zoom = panel.getByRole('group', { name: 'Minimap zoom' })
 
@@ -78,7 +78,7 @@ describe('map panel', () => {
     fireEvent.click(collapse)
     expect(panel.getByRole('button', { name: 'Expand minimap' })).toBeInTheDocument()
     expect(panel.getByText('Genesis Plaza')).toBeInTheDocument()
-    expect(panel.getByText('0,0')).toBeInTheDocument()
+    expect(panel.getByText('0, 0')).toBeInTheDocument()
     expect(panel.getByRole('button', { name: 'Minimap settings' })).toBeInTheDocument()
     expect(panel.queryByRole('button', { name: 'Open map' })).toBeNull()
     expect(panel.queryByRole('group', { name: 'Minimap zoom' })).toBeNull()

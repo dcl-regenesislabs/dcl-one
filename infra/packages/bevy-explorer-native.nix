@@ -14,7 +14,14 @@ let
   binary = args: pkgs.fetchurl (args // { meta.sourceProvenance = [ lib.sourceTypes.binaryNativeCode ]; });
   v8 = pkgs.callPackage ./librusty-v8.nix {
     v8Version = lockVersion "v8";
-    v8Hashes.x86_64-linux = "sha256-WGn9twcbHyHyAKl86X0gElh34PMc2ALtmd4sU/SIsGw=";
+    # deno_core and serde_v8 depend on deno_v8 with `simdutf`, so Cargo links the archive that
+    # carries simdutf; the plain one leaves its symbols undefined (dcl_deno_ipc fails to link).
+    v8Features = "_simdutf";
+    v8Hashes = {
+      x86_64-linux = "sha256-9IdiyhDR8fxgWkQcWuQw7Izh6egPFNePvELLh4wwtHY=";
+      # For the avatar renderer's ARM64 build (avatar-render.nix); CEF has no ARM64 archive here.
+      aarch64-linux = "sha256-U54oOBWjlqV5bzKFi0LlF7hY66rqqtBdAykO6MhkpSc=";
+    };
   };
   # The cef-dll-sys version is <crate version>+<CEF version>; the archive name
   # adds the commit and the Chromium version of that CEF build.

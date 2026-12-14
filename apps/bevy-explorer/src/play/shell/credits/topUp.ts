@@ -7,12 +7,16 @@
 // The payment happens in the other tab, so the watch is what tells this page how it went: every 1.5 s for a
 // minute, then every 10 s for ten more. Closing the dialog stops nothing: an order paid after it was closed is
 // still granted by the node, and the app is still told, so its balance is read again.
+//
+// The node's card switch (`dapps-shop-credits-card`, its credits read's `cardPurchases`) decides whether anyone may buy:
+// off, the app is told Buy Credits is unavailable, and a dialog opened from this page says why instead of listing packs.
+// A read that fails leaves it to the node, which refuses the order itself.
 
 import type { ReviewToken } from '@shop/model/review'
 import { isShopApiError } from '@shop/api/client'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
 import type { ShopSigner } from '@shop/api/signer'
-import { getUsdBalance } from '@shop/credits/credits'
+import { CARD_CLOSED, CARD_READ_BOUND_MS, cardRefusal, getUsdBalance, type CardPurchases, type UsdBalance } from '@shop/credits/credits'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
 import { ShellError } from '@explorer-core/lib/shellReply'
 import {
@@ -28,7 +32,7 @@ import {
 import { bestEffortCommerceAnalytics, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import type { CreditsTopUpHandlers, CreditsTopUpView, TopUpPack } from '@hud/features/credits/topUpTypes'
 import { hostApiOptions } from '../../shop/api/host'
-import { fetchCreditPacks, type CreditPack } from '@shop/credits/packs'
+import { fetchCreditPacks, recommendedPackId, type CreditPack } from '@shop/credits/packs'
 import { createPackCheckout, pollCreditGrant, type CheckoutSession, type OrderStatus } from '@dcl/one-ui/apps/shop/credits/payments'
 import { loginSigner } from '../loginSigner'
 import { isSafeImageUrl } from '../safeDisplay'
@@ -59,8 +63,8 @@ export interface ShellTopUpUi {
 export interface ShellTopUpServices {
   client(signer: () => ShopSigner | null): ShopClient
   packs(client: ShopClient): Promise<CreditPack[]>
-  /** The account's whole Credits. */
-  balance(account: string, client: ShopClient): Promise<number>
+  /** The account's Credits read: its whole Credits, and the node's card switch for it. */
+  account(account: string, client: ShopClient, signal?: AbortSignal): Promise<UsdBalance>
   /** `review`: the top-up still open (`@shop/model/review`), read before the order is created and once it is. */
   checkout(packId: string, client: ShopClient, review: ReviewToken): Promise<CheckoutSession>
   poll(orderId: string, opts: { intervalMs: number; timeoutMs: number; onPaymentConfirmed: () => void }, client: ShopClient): Promise<OrderStatus>
@@ -94,7 +98,7 @@ export interface ShellTopUp {
 const LIVE: ShellTopUpServices = {
   client: (signer) => createShopClient(hostApiOptions({ signer })),
   packs: (client) => fetchCreditPacks(client),
-  balance: async (account, client) => (await getUsdBalance(account, client)).credits,
+  account: (account, client, signal) => getUsdBalance(account, client, signal),
   checkout: (packId, client, review) => createPackCheckout(packId, review, client, 'client'),
   poll: (orderId, opts, client) => pollCreditGrant(orderId, opts, client),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -112,13 +116,18 @@ export function payable(url: string | undefined): url is string {
   }
 }
 
-/** The pack as the panel may draw it: an `https:` picture only. */
-function shownPack(pack: CreditPack): TopUpPack {
-  return { id: pack.id, usd: pack.usd, credits: pack.credits, ...(pack.bestValue ? { bestValue: true } : {}), ...(isSafeImageUrl(pack.artUrl) ? { artUrl: pack.artUrl } : {}) }
+/**
+ * The pack as the panel may draw it: an `https:` picture only, and marked Recommended by the web Shop's Buy Credits rule
+ * (the catalogue's flagged pack, else the second), since the node's catalogue flags none.
+ */
+function shownPack(pack: CreditPack, recommended: string | null): TopUpPack {
+  return { id: pack.id, usd: pack.usd, credits: pack.credits, ...(pack.id === recommended ? { bestValue: true } : {}), ...(isSafeImageUrl(pack.artUrl) ? { artUrl: pack.artUrl } : {}) }
 }
 
 /** What to say when the node would not start the payment, and whether trying again can help. */
 function checkoutFailure(e: unknown): { message: string; retry: boolean } {
+  const refused = cardRefusal(e)
+  if (refused) return { message: CARD_CLOSED[refused], retry: false }
   const status = isShopApiError(e) ? e.status : null
   if (status === 404) return { message: NOT_AVAILABLE, retry: false }
   if (status === 503) return { message: UNAVAILABLE_NOW, retry: true }
@@ -151,11 +160,42 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
       return login && rootAddress(login.identity).toLowerCase() === buyer ? loginSigner(login) : null
     })
 
-  function capabilities(): CreditsCapabilities {
+  /** Whether this login can buy at all, before the node is asked. */
+  function loginCapabilities(): CreditsCapabilities {
     const login = deps.login()
     if (!login || loginExpired(login)) return { v: CREDITS_PROTOCOL, available: false, reason: 'signedOut' }
     if (login.guest || buyerNow() == null) return { v: CREDITS_PROTOCOL, available: false, reason: 'guest' }
     return { v: CREDITS_PROTOCOL, available: true }
+  }
+
+  /** The app's question: the login's own answer, then the node's card switch for it. */
+  async function capabilities(): Promise<CreditsCapabilities> {
+    const caps = loginCapabilities()
+    const buyer = buyerNow()
+    if (!caps.available || buyer == null) return caps
+    const card = await cardFor(buyer)
+    if (card === 'open') return caps
+    return { v: CREDITS_PROTOCOL, available: false, reason: 'paused' }
+  }
+
+  /** The card switch for the app's question, given up after {@link CARD_READ_BOUND_MS}: a read that fails or is slow
+   *  answers `open`, and the node refuses a payment itself while the switch is off. */
+  async function cardFor(buyer: string): Promise<CardPurchases> {
+    const stop = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const gaveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        stop.abort()
+        reject(new Error('the card switch read took too long'))
+      }, CARD_READ_BOUND_MS)
+    })
+    try {
+      return (await Promise.race([svc.account(buyer, client(buyer), stop.signal), gaveUp])).cardPurchases
+    } catch {
+      return 'open'
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   const live = (s: Session): boolean => session === s
@@ -176,14 +216,22 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     const closing: CreditsTopUpHandlers = { onClose: () => close(s) }
     show(s, { step: 'loading' }, closing)
     const c = client(s.buyer)
-    const [packs, balance] = await Promise.all([svc.packs(c).catch(() => null), svc.balance(s.buyer, c).catch(() => null)])
+    // One read of the account gives both its Credits and the card switch; a failed one leaves the node to refuse.
+    const [packs, account] = await Promise.all([svc.packs(c).catch(() => null), svc.account(s.buyer, c).catch(() => null)])
     if (!live(s)) return
+    const balance = account?.credits ?? null
+    const card = account?.cardPurchases ?? 'open'
+    if (card !== 'open') {
+      show(s, { step: 'failed', message: CARD_CLOSED[card], retry: false }, closing)
+      return
+    }
     if (!packs || packs.length === 0) {
       report(s.buyer, 'credits_topup_packs_load_failed', { reason: packs ? 'empty_response' : 'request_failed' })
       show(s, { step: 'packsFailed' }, { ...closing, onRetry: retryOnce(s) })
       return
     }
-    const shown = packs.map(shownPack)
+    const recommended = recommendedPackId(packs)
+    const shown = packs.map((pack) => shownPack(pack, recommended))
     show(
       s,
       { step: 'packs', packs: shown, balance },
@@ -291,7 +339,7 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
         })
         deps.post({ type: CREDITS_EVENT, v: CREDITS_PROTOCOL, state: 'credited' })
         if (!live(s)) return
-        const balance = Number.isFinite(status.newBalance) ? (status.newBalance as number) : await svc.balance(s.buyer, c).catch(() => null)
+        const balance = Number.isFinite(status.newBalance) ? (status.newBalance as number) : ((await svc.account(s.buyer, c).catch(() => null))?.credits ?? null)
         show(s, { step: 'credited', credits: status.creditsGranted ?? pack.credits, balance, ...(pack.artUrl ? { artUrl: pack.artUrl } : {}) }, { onClose: () => close(s) })
         return
       }
@@ -336,10 +384,11 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     async request(method, params) {
       switch (method) {
         case CREDITS_METHODS.capabilities:
-          return capabilities()
+          return await capabilities()
         case CREDITS_METHODS.open: {
           const req = parseCreditsOpen(params)
-          const caps = capabilities()
+          // The login alone: a dialog opened while the switch is off says why itself.
+          const caps = loginCapabilities()
           if (!caps.available) throw new ShellError(CREDITS_UNAVAILABLE, `Buy Credits is unavailable (${caps.reason ?? 'unknown'})`)
           if (!begin(req.input)) throw new ShellError(CREDITS_BUSY, 'a dialog is already open')
           return { v: CREDITS_PROTOCOL }

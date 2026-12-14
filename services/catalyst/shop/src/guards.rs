@@ -28,7 +28,7 @@ use super::policy_entry::{self, ItemFacts, item_facts_from_mirror, manager_route
 use super::types::{
     AssetId, ChainId, ContractRef, ContractRole, CustomEffect, EvmAddress, ExternalCall,
     ItemRecord, Lookup, ManaWei, NameLabel, Offer, PaymentMethod, Session, SettlementOperation,
-    SignedTrade, StoreItem, TokenRecord, TradeAssetType, TradeCoupon, UsdCents,
+    SignedTrade, TokenRecord, TradeAssetType, TradeCoupon, UsdCents,
 };
 
 /// The `error` code of every rule refusal.
@@ -203,20 +203,6 @@ pub fn signed_session(account: EvmAddress) -> Session {
     Session::Web2 { account }
 }
 
-/// The exact cents a whole-credit charge debits (`"13"` credits are 130
-/// cents); a fractional or malformed charge is not a debit the rule reads.
-pub fn charge_cents(unit_price_credits: &str) -> Option<UsdCents> {
-    let text = unit_price_credits.trim();
-    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
-    if whole.is_empty()
-        || !whole.bytes().all(|b| b.is_ascii_digit())
-        || !frac.bytes().all(|b| b == b'0')
-    {
-        return None;
-    }
-    UsdCents::from_credits(whole.parse::<i64>().ok()?)
-}
-
 fn item_record(facts: &ItemFacts) -> Lookup<ItemRecord> {
     facts.item.clone()
 }
@@ -250,8 +236,7 @@ fn trade_subject(trade: &SignedTrade) -> Option<(TradeAssetType, EvmAddress, U25
 }
 
 pub mod credits {
-    //! The credits ledger lanes: the cart, the checkout, the fulfilment
-    //! outbox and the quote, over the items mirror's `ItemInfo`.
+    //! The credits quote, over the items mirror's `ItemInfo`.
 
     use super::*;
     use crate::checkout::trade::TradeIn;
@@ -269,11 +254,10 @@ pub mod credits {
         Trade { trade: Value },
     }
 
-    /// One credits line: what the rule judged and the call the broker makes.
+    /// One credits line: what the rule judged.
     #[derive(Debug, Clone)]
     pub struct Line {
         pub line: Authoritative,
-        pub call: ExternalCall,
     }
 
     fn parse_item(info: &ItemInfo) -> Result<(EvmAddress, U256, EvmAddress), ApiError> {
@@ -296,8 +280,7 @@ pub mod credits {
     }
 
     /// The line a charge basis is, from the mirror's item and the basis'
-    /// source; the trade's venue is the one it names (the broker accepts
-    /// the Polygon off-chain marketplace only, and says so itself).
+    /// source; the trade's venue is the one it names.
     pub fn line(
         session: Session,
         info: &ItemInfo,
@@ -311,7 +294,7 @@ pub mod credits {
         let (collection, item_id, creator) = parse_item(info)?;
         let facts = item_facts_from_mirror(chain_id, collection, item_id, &info.category, creator);
         let price = wei("basis", basis_wei)?;
-        let (facts, call) = match kind {
+        let facts = match kind {
             Kind::Mint => {
                 let venue = ContractRef {
                     chain_id,
@@ -323,15 +306,7 @@ pub mod credits {
                     item_id,
                     price,
                 };
-                let call = ExternalCall::CollectionStoreBuy {
-                    venue,
-                    items: vec![StoreItem {
-                        collection,
-                        item_id,
-                        price,
-                    }],
-                };
-                (mint_facts(session, offer, &facts), call)
+                mint_facts(session, offer, &facts)
             }
             Kind::LegacyListing { token_id } => {
                 let venue = ContractRef {
@@ -346,13 +321,7 @@ pub mod credits {
                     token_id,
                     price,
                 };
-                let call = ExternalCall::LegacyExecuteOrder {
-                    venue,
-                    nft: collection,
-                    token_id,
-                    price,
-                };
-                (existing_facts(session, offer, facts.contract.clone()), call)
+                existing_facts(session, offer, facts.contract.clone())
             }
             Kind::Trade { trade } => {
                 let trade: TradeIn = serde_json::from_value(trade).map_err(|e| {
@@ -370,26 +339,20 @@ pub mod credits {
                 };
                 let signed = policy_entry::signed_trade_from_trade_in(&trade, venue)
                     .map_err(|e| ApiError::unprocessable(e.to_string()))?;
-                let call = ExternalCall::MarketplaceAccept {
-                    venue,
-                    trades: vec![signed.clone()],
-                    coupons: Vec::new(),
-                };
                 let offer = Offer::Trade {
                     trade: signed.clone(),
                     coupon: None,
                 };
-                let facts = match trade_subject(&signed) {
+                match trade_subject(&signed) {
                     Some((TradeAssetType::CollectionItem, _, _)) => {
                         mint_facts(session, offer, &facts)
                     }
                     _ => existing_facts(session, offer, facts.contract),
-                };
-                (facts, call)
+                }
             }
         };
         let line = Authoritative::derive(facts).map_err(Refused)?;
-        Ok(Line { line, call })
+        Ok(Line { line })
     }
 
     impl Line {
@@ -397,28 +360,15 @@ pub mod credits {
         pub fn guard_quote(&self) -> Result<(), Refused> {
             guard_method(&self.line, PaymentMethod::Credits).map_err(Refused)
         }
-
-        /// A debit of `debit` cents funding this line's broker buy.
-        pub fn guard_spend(&self, debit: UsdCents) -> Result<(), Refused> {
-            guard_group_credit_spend(
-                std::slice::from_ref(&self.line),
-                &SettlementOperation::LedgerBroker {
-                    debit,
-                    call: self.call.clone(),
-                },
-            )
-            .map_err(Refused)
-        }
     }
 }
 
 pub mod broker {
-    //! The legacy broker: a buy the relayer settles with treasury MANA that a
-    //! credits debit paid for, so every buy is a credit spend.
+    //! The NAME broker: a NAME buy the relayer settles with its own MANA
+    //! that a credits debit paid for, so every buy is a credit spend.
 
     use super::*;
     use crate::checkout::calls::PurchaseMode;
-    use crate::checkout::trade::ValidatedTrade;
     use crate::evm::errors::ApiError;
 
     /// A buy without its exact charge is still credit-funded: the guard
@@ -433,128 +383,6 @@ pub mod broker {
                 "chargeCents must be a positive integer, got {c}"
             ))),
         }
-    }
-
-    pub struct BuyFacts<'a> {
-        pub chain_id: u64,
-        pub buyer: Address,
-        pub collection: Address,
-        pub mode: PurchaseMode,
-        pub item_id: Option<U256>,
-        pub token_id: Option<U256>,
-        pub price_wei: U256,
-        pub trade: Option<&'a ValidatedTrade>,
-        pub charge_cents: Option<i64>,
-    }
-
-    /// `POST /v1/broker/buy`: the line from the mode's own source (the
-    /// store, the order book, the validated trade) and the registry.
-    pub async fn guard_buy(pool: &sqlx::PgPool, facts: BuyFacts<'_>) -> Result<(), ApiError> {
-        let chain_id = ChainId(facts.chain_id);
-        let routes = manager_routes(chain_id).ok_or_else(|| {
-            ApiError::InvalidTransaction(format!("credits do not settle on chain {chain_id}"))
-        })?;
-        let session = signed_session(EvmAddress::new(facts.buyer));
-        let collection = EvmAddress::new(facts.collection);
-        let debit = debit(facts.charge_cents)?;
-        let (line_facts, call) = match facts.mode {
-            PurchaseMode::Primary => {
-                let item_id = facts.item_id.ok_or_else(|| {
-                    ApiError::InvalidTransaction("primary buy requires `itemId`".into())
-                })?;
-                let registry =
-                    policy_entry::item_facts(pool, chain_id, collection, item_id).await?;
-                let venue = ContractRef {
-                    chain_id,
-                    contract: EvmAddress::new(routes.collection_store),
-                };
-                let price = ManaWei::new(facts.price_wei);
-                let offer = Offer::StoreMint {
-                    venue,
-                    collection,
-                    item_id,
-                    price,
-                };
-                let call = ExternalCall::CollectionStoreBuy {
-                    venue,
-                    items: vec![StoreItem {
-                        collection,
-                        item_id,
-                        price,
-                    }],
-                };
-                (mint_facts(session, offer, &registry), call)
-            }
-            PurchaseMode::Secondary => {
-                let token_id = facts.token_id.ok_or_else(|| {
-                    ApiError::InvalidTransaction("secondary buy requires `tokenId`".into())
-                })?;
-                let contract = policy_entry::contract_role(pool, chain_id, collection).await?;
-                let venue = ContractRef {
-                    chain_id,
-                    contract: EvmAddress::new(routes.legacy_marketplace),
-                };
-                let price = ManaWei::new(facts.price_wei);
-                let offer = Offer::LegacyOrder {
-                    venue,
-                    nft: collection,
-                    token_id,
-                    price,
-                };
-                let call = ExternalCall::LegacyExecuteOrder {
-                    venue,
-                    nft: collection,
-                    token_id,
-                    price,
-                };
-                (existing_facts(session, offer, contract), call)
-            }
-            PurchaseMode::Trade => {
-                let validated = facts.trade.ok_or_else(|| {
-                    ApiError::Internal("a trade buy without its validated trade".into())
-                })?;
-                let venue = ContractRef {
-                    chain_id,
-                    contract: EvmAddress::new(crate::checkout::trade::OFFCHAIN_MARKETPLACE_POLYGON),
-                };
-                let signed = policy_entry::signed_trade_from_sol(&validated.onchain, venue);
-                let call = ExternalCall::MarketplaceAccept {
-                    venue,
-                    trades: vec![signed.clone()],
-                    coupons: Vec::new(),
-                };
-                let offer = Offer::Trade {
-                    trade: signed.clone(),
-                    coupon: None,
-                };
-                let line_facts = match trade_subject(&signed) {
-                    Some((TradeAssetType::CollectionItem, contract, item_id)) => mint_facts(
-                        session,
-                        offer,
-                        &policy_entry::item_facts(pool, chain_id, contract, item_id).await?,
-                    ),
-                    Some((_, contract, _)) => existing_facts(
-                        session,
-                        offer,
-                        policy_entry::contract_role(pool, chain_id, contract).await?,
-                    ),
-                    None => existing_facts(session, offer, Lookup::Unknown),
-                };
-                (line_facts, call)
-            }
-            PurchaseMode::NameMint | PurchaseMode::NameSecondary => {
-                return Err(ApiError::InvalidTransaction(
-                    "a NAME buy goes through /v1/broker/names/buy".into(),
-                ));
-            }
-        };
-        let line = Authoritative::derive(line_facts).map_err(Refused)?;
-        guard_group_credit_spend(
-            std::slice::from_ref(&line),
-            &SettlementOperation::LedgerBroker { debit, call },
-        )
-        .map_err(Refused)?;
-        Ok(())
     }
 
     mod registrar_abi {
@@ -697,11 +525,6 @@ pub mod broker {
                     },
                     call,
                 )
-            }
-            _ => {
-                return Err(ApiError::InvalidTransaction(
-                    "a wearable buy goes through /v1/broker/buy".into(),
-                ));
             }
         };
         let line = Authoritative::derive(line_facts).map_err(Refused)?;
@@ -939,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn a_store_mint_spends_credits_a_legacy_listing_and_an_nft_trade_do_not() {
+    fn a_store_mint_quotes_credits_a_legacy_listing_and_an_nft_trade_do_not() {
         let session = signed_session(BUYER);
         let mint = credits::line(
             session,
@@ -949,7 +772,6 @@ mod tests {
         )
         .unwrap();
         mint.guard_quote().unwrap();
-        mint.guard_spend(UsdCents::new(130)).unwrap();
 
         let listing = credits::line(
             session,
@@ -960,25 +782,14 @@ mod tests {
             },
         )
         .unwrap();
-        let refused = listing.guard_spend(UsdCents::new(50)).unwrap_err();
+        let refused = listing.guard_quote().unwrap_err();
         assert!(
-            matches!(
-                refused.0,
-                Refusal::CreditsNotAllowed {
-                    sale: super::super::types::SaleKind::Secondary,
-                    ..
-                }
-            ),
+            matches!(refused.0, Refusal::MethodNotAllowed { .. }),
             "{refused}"
         );
         assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(refused.body()["error"], ERROR_CODE);
-        assert_eq!(refused.body()["refusal"]["code"], "creditsNotAllowed");
-        assert_eq!(refused.body()["refusal"]["allowed"], json!(["mana"]));
-        assert!(matches!(
-            listing.guard_quote().unwrap_err().0,
-            Refusal::MethodNotAllowed { .. }
-        ));
+        assert_eq!(refused.body()["refusal"]["code"], "methodNotAllowed");
 
         let resale = credits::line(
             session,
@@ -990,8 +801,8 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            resale.guard_spend(UsdCents::new(500)).unwrap_err().0,
-            Refusal::CreditsNotAllowed { .. }
+            resale.guard_quote().unwrap_err().0,
+            Refusal::MethodNotAllowed { .. }
         ));
 
         let creator_order = credits::line(
@@ -1003,7 +814,7 @@ mod tests {
             },
         )
         .unwrap();
-        creator_order.guard_spend(UsdCents::new(500)).unwrap();
+        creator_order.guard_quote().unwrap();
 
         let signed_out = credits::line(
             Session::SignedOut,
@@ -1013,22 +824,10 @@ mod tests {
         )
         .unwrap();
         signed_out.guard_quote().unwrap();
-        assert_eq!(
-            signed_out
-                .guard_spend(UsdCents::new(130))
-                .unwrap_err()
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
     }
 
     #[test]
-    fn charge_cents_reads_whole_credits_only() {
-        assert_eq!(charge_cents("13"), Some(UsdCents::new(130)));
-        assert_eq!(charge_cents(" 2.0 "), Some(UsdCents::new(20)));
-        assert_eq!(charge_cents("1.5"), None);
-        assert_eq!(charge_cents(""), None);
-        assert_eq!(charge_cents("1e3"), None);
+    fn a_name_buy_debit_is_positive_or_credit_funded() {
         assert_eq!(broker::debit(None).unwrap(), broker::CREDIT_FUNDED);
         assert!(broker::debit(Some(0)).is_err());
     }

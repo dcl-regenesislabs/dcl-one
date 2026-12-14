@@ -7,14 +7,20 @@
   pointer-events: none;
 }
 /* The design's stage (base glow, spotlight, dust, floor and the DCL floor logo), flattened from the Figma
-   ShopLayout background into one 1920×1080 image. Its top 70px sit under the top bar. The engine draws the
-   same image behind the avatar (setStage), so the avatar's window shows no seam. Past 1920px it continues
-   mirrored, which meets it without a seam. */
+   ShopLayout background into one 1920×1080 image, its foot on the canvas's foot: at 16:9 its top 70px sit under the
+   top bar. The engine draws the same image behind the avatar (setStage), so the avatar's window shows no seam. Past
+   1920px it continues mirrored, which meets it without a seam. */
 .backdrop {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--lava-4) url('./assets/stage.jpg') 0 -70px / 1920px 1080px no-repeat;
+  /* On a canvas taller than the design's (a screen narrower than 16:9 scales the HUD by its width), the floor stays on
+     the canvas's foot, under the avatar, and the image starts lower than the top bar. The second layer is the same
+     image stretched a hundredfold down and placed so its first rows fill the 600px over it: the stage goes on up to the
+     bar with no edge (the engine draws the first layer's image behind the avatar, so that one keeps its size). */
+  background:
+    url('./assets/stage.jpg') 0 100% / 1920px 1080px no-repeat,
+    url('./assets/stage.jpg') 0 calc(100% + 108000px - 1080px - 600px) / 1920px 108000px no-repeat var(--lava-4);
 }
 .backdrop::after {
   content: '';
@@ -26,11 +32,42 @@
   background: inherit;
   transform: scaleX(-1);
 }
-/* With an engine drawing the avatar, its 573×942 window (the design's Avatar slot) is cut out. */
+/* The holiday campaign's night stage: the same stage in the web Shop's night navy, with moonlight banked up from the
+   floor and a warm glow under the lights. The engine draws the same file behind the avatar (previewStage's `theme`).
+   Both of the backdrop's layers take it, so a tall canvas's stage goes on up to the bar; past them, the image's last
+   row (its own night, which no token covers). */
+.page[data-theme='holidays'] .backdrop {
+  background-image: url('./assets/stage-holidays.jpg'), url('./assets/stage-holidays.jpg');
+  background-color: #3b456a;
+}
+/* The holiday snow's two sheets: the back one over the stage and under everything on it, the front one over the
+   stage's content and under the bar, its menus and the toast. Both fall in front of the engine's avatar: cut out as the
+   backdrop is, the back one would leave the avatar's window bare of snow. */
+.snow {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.snowFront {
+  z-index: 4;
+}
+/* The lights hang 44px into the stage, glow included, so the content starts under them instead of at its usual 24px. */
+.page[data-theme='holidays'] .content {
+  padding-top: 44px;
+}
+/* Lands has no avatar, so no stage to stand it on: the design's ShopLand frame keeps the glow and drops the spotlight,
+   the floor and its logo (assets/land-stage.jpg, flattened from it like stage.jpg), continued up the same way. */
+.landBackdrop {
+  background:
+    url('./assets/land-stage.jpg') 0 100% / 1920px 1080px no-repeat,
+    url('./assets/land-stage.jpg') 0 calc(100% + 108000px - 1080px - 600px) / 1920px 108000px no-repeat var(--lava-4);
+}
+/* With an engine drawing the avatar, its 573×942 window (the design's Avatar slot, on the canvas's foot) is cut out. */
 .cutout {
   mask:
     linear-gradient(var(--black), var(--black)) 0 0 / 100% 100% no-repeat,
-    linear-gradient(var(--black), var(--black)) 0 68px / 573px 942px no-repeat;
+    linear-gradient(var(--black), var(--black)) 0 100% / 573px 942px no-repeat;
   mask-composite: exclude;
   -webkit-mask-composite: xor;
 }
@@ -49,17 +86,13 @@
   pointer-events: auto;
 }
 /* In the lobby's modal (BackpackModal, `wide`): the page stacks on its own, so the modal's Close draws and takes
-   the pointer over the header, which leaves room for it (42px, 20px in). Under the header, the stage fills the
-   frame's height, and the avatar's window with it. */
+   the pointer over the header, which leaves room for it (42px, 20px in). Under the header, the avatar's window fills
+   the frame's height, as the stage does. */
 .inModal {
   isolation: isolate;
 }
 .inModal .head {
   padding-right: 82px;
-}
-.inModal .stage {
-  bottom: 0;
-  height: auto;
 }
 .inModal .preview {
   height: 100%;
@@ -67,6 +100,9 @@
 /* The engine draws the avatar's stage only inside the frame short of its rounded corners (`.engineClip`): the strip
    under the avatar's window that it leaves is the page's own backdrop, so no square corner shows through. */
 .inModal .cutout {
+  mask-position:
+    0 0,
+    0 68px;
   mask-size:
     100% 100%,
     573px calc(100% - 68px - var(--r-xl));
@@ -78,10 +114,6 @@
 }
 .inModal .avatarLoading {
   top: 50%;
-}
-/* The same 78px from the stage's foot as in the 942px slot (864px down), whatever the frame's height. */
-.inModal .emoteControls {
-  top: calc(100% - 78px);
 }
 .title {
   margin: 0;
@@ -99,6 +131,25 @@
 }
 .menuWrap {
   position: relative;
+}
+/* A running campaign's scope, as the design's JOLLYDAYS toggle draws it: its name in 16px semibold capitals, 8px
+   before a 40×24 switch. The holiday campaign's name is green and glows. */
+.campaignToggle {
+  --toggle-w: 40px;
+  --toggle-h: 24px;
+  --toggle-pad: 2px;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text);
+}
+.campaignToggleHolidays {
+  color: var(--dcl-system-green);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--dcl-system-green) 30%, transparent);
 }
 .toolBtn {
   width: 150px;
@@ -119,6 +170,7 @@
 /* The search gives way first where the header is short of room (a narrower frame, more tabs or balances), so the
    balances, the cart and the modal's Close always show. */
 .searchWrap {
+  position: relative;
   flex: 0 1 396px;
   min-width: 180px;
 }
@@ -167,26 +219,30 @@
   z-index: 6;
 }
 
+/* Under the title bar to the canvas's foot: the design's 942px at 16:9, taller on a screen narrower than that (the HUD
+   then scales by its width, so the canvas is taller than 1080), where the catalogue goes on down rather than stopping at
+   942px over the backdrop. The avatar's window keeps the design's 942px on the stage's foot, so the avatar always stands
+   on the window's floor: the room a taller canvas adds is over its head (the engine draws the stage image behind it). */
 .stage {
   position: absolute;
   top: 68px;
   left: 0;
   right: 0;
-  height: 942px;
+  bottom: 0;
 }
 .preview {
   position: absolute;
   left: 0;
-  top: 0;
+  bottom: 0;
   width: 573px;
   height: 942px;
 }
-/* Over the avatar while the Shop's first page loads, where the preview avatar will stand. */
+/* Over the avatar while the Shop's first page loads, where the preview avatar will stand: its window's middle. */
 .avatarLoading {
   position: absolute;
   display: flex;
   left: 287px;
-  top: 471px;
+  top: calc(100% - 471px);
   transform: translate(-50%, -50%);
 }
 
@@ -212,6 +268,15 @@
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
+  /* Scrolling across clips the row on every side: room for a focused chip's ring (2px out, 2px wide), taken back
+     outside so the chips sit where they did. */
+  padding: 4px;
+  margin: -4px;
+}
+.categories {
+  display: flex;
+  flex: none;
+  gap: 6px;
 }
 .results {
   display: flex;
@@ -222,15 +287,18 @@
   font-weight: var(--fw-semibold);
   color: var(--text);
 }
+/* Exit search: the design system's filled section button (DS close-button style=filled, 15785:43183), 40px on Black 40
+   with a 10px radius, its glyph 80% of it. */
 .back {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-control);
   background: var(--black-40);
   color: var(--text);
   cursor: pointer;
@@ -256,10 +324,24 @@
   color: var(--silver);
 }
 .body {
+  /* The scroller's gutter for the thumb, past the columns (below), which the closed width leaves out too. */
+  --scroller-end: 13px;
+  position: relative;
   display: flex;
   flex: 1;
   gap: 20px;
   min-height: 0;
+}
+/* The width the scroller's columns have with no item panel open, whether one is open or not: the body's width less the
+   thumb's gutter (the scroller bleeds 12px left and takes it back in padding). The grids size their columns by it
+   (cardColumns.ts), so a grid first shown beside an open panel has the columns it keeps once the panel closes. */
+.closedWidth {
+  position: absolute;
+  left: 0;
+  right: var(--scroller-end);
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .scrollWrap {
   position: relative;
@@ -284,45 +366,53 @@
      taken back in padding so the grid starts where the design's does. */
   margin: -8px 0 0 -12px;
   /* The columns and their gaps fill what is left beside the thumb's gutter. */
-  padding: 12px 13px 20px 12px;
+  padding: 12px var(--scroller-end) 20px 12px;
+  /* A home rail's arrows sit over its cards' edges: the scroller clips what stands past them, and the thumb is there. */
+  --paged-rail-arrow-outset: 0px;
 }
-/* The design system's 203px cards, never stretched, as many as fit: six at the design's 1920 width, the
-   row's spare width spread between them. The columns keep their width when the item panel opens, so no
-   card resizes: only fewer fit. */
+/* The design's Shop grid (Shop | DCL-1 Explorer 2.0, the Shop frames, 1:10790 and 1:12690): explorer-shop-card at Fill,
+   six to the row beside the avatar, 16px apart, each card keeping 8px around its visible card for its ring. So the
+   visible cards stand 32px apart both ways, at every screen width: as many columns as fit at least 187px wide (the
+   design's 191px in a row that starts 22px further left, under the chips' edge), stretched to fill the row. Once the
+   row's width is measured (cardColumns.ts), the columns take the width they have with no item panel open and keep it
+   while one is, so no card resizes and the columns the panel leaves stay where they were: only fewer fit. */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, 203px);
-  justify-content: space-between;
-  gap: 20px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(187px, 1fr));
+  gap: 32px;
   align-content: start;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 .stale {
   opacity: 0.5;
 }
-/* RESALE NAME: the NAMEs variant's 197px cards, six to the design's 1282px row, 20px apart both ways there. As the
-   catalogue's, the columns may close to 12px on a row a little short of it, so six still fit rather than five spread wide. */
-.nameGrid {
+/* Lands: the design system's shop-grid at full width (no avatar beside it): six columns at the design's 1920 (more on a
+   wider canvas), each card stretching to its column, 20px apart both ways as the catalogue's rows. */
+.landGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, 197px);
-  justify-content: space-between;
-  gap: 20px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 20px;
   align-content: start;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
-/* With the item panel open, the same 203px columns beside it (four at the design's 1920, 872px: the spread
-   leaves them 20px apart there), the thumb 9px past them and the panel 23px after that, 8px in from the right. */
+/* RESALE NAME: the NAMEs variant's cards, six to the design's 1282px row at 197px, 20px apart both ways at every width:
+   as the catalogue's, as many columns as fit at least 197px wide, stretched to fill the row. */
+.nameGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(197px, 1fr));
+  gap: 20px;
+  align-content: start;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+/* With the item panel open, the same 187px columns beside it (four at the design's 1920, as its shop-grid has next to the
+   info panel), the thumb 9px past them and the panel 23px after that, 8px in from the right. The panel takes the row's
+   whole height, on the home as in the catalogue (ShopItemPanel). */
 .withPanel .scroller {
   padding-right: 10px;
 }
 .withPanel > aside {
-  margin: 0 8px 0 3px;
-}
-/* Over the home the panel starts lower, level with the carousel's top band, and is that much shorter at most, so its
-   actions stay in the row. */
-.homeBody.withPanel > aside {
-  margin-top: 48px;
-  max-height: calc(100% - 48px);
+  margin-right: 8px;
+  margin-left: 3px;
 }
 /* A NAME's art in the item panel: the dialogs' 150px tile drawn at the panel's 302px image. */
 .resaleArt {
@@ -339,10 +429,11 @@
   overflow-wrap: anywhere;
 }
 
-/* The EMOTE controls sit on the avatar (its 573px slot), 864px down. */
+/* The EMOTE controls sit on the avatar (its 573px slot), 78px over the stage's foot (864px down the 942px window), in
+   the lobby's modal too, whatever its frame's height. */
 .emoteControls {
   position: absolute;
   left: 60px;
-  top: 864px;
+  top: calc(100% - 78px);
   pointer-events: auto;
 }

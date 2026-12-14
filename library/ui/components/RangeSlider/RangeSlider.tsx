@@ -29,6 +29,9 @@ export type RangeSliderProps = {
  * Each handle is a native range input over the same track, so the keyboard and assistive tech move it as any
  * slider.
  */
+/** The keys a range input moves its value with. */
+const MOVE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+
 export function RangeSlider({
   low,
   high,
@@ -65,7 +68,10 @@ export function RangeSlider({
         onChange(which, which === 'low' ? Math.min(value, high) : Math.max(value, low))
       }}
       onPointerUp={onCommit}
-      onKeyUp={onCommit}
+      // Only a key that moves the handle commits: a Tab released on a handle it just reached moves nothing.
+      onKeyUp={(event) => {
+        if (MOVE_KEYS.has(event.key)) onCommit?.()
+      }}
       onBlur={onCommit}
     />
   )

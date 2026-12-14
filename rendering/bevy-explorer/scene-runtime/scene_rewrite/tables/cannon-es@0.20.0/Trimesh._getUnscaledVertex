@@ -1,0 +1,1 @@
+E(L0,L1){let L2=L0*3,L3=this.vertices;return L1.set(L3[L2],L3[L2+1],L3[L2+2])}

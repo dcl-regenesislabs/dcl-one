@@ -36,12 +36,12 @@
 //! frame of a standing idle clip (`BoothInstance::frozen`), so two runs of one payload
 //! frame the same silhouette. The in-world idle shifts its weight to one leg and is not used.
 //!
-//! Lighting is the Backpack preview's, not the photo booth's: no directional or spot
-//! light, no sky, no fog; the cameras carry the flat ambient light the Backpack's
-//! camera layer sets (`ambientBrightnessOverride: 5`, as `texture_camera` turns it into an
-//! `AmbientLight`) and the texture camera's own tonemapping and grading. The toon shader
-//! then draws the body in its base colour, flat, with a faint rim light and a shade only
-//! on surfaces turning down and away from the camera; the eyes, eyebrows and mouth take
+//! Lighting is flat, as the Backpack preview's is, not the photo booth's: no directional or
+//! spot light, no sky, no fog; the cameras carry a flat ambient light (the brightness
+//! `texture_camera` gives a scene's camera layer with an ambient override of 5) and the
+//! engine's tonemapping, grading and bloom, which the Backpack's camera leaves out. The toon
+//! shader then draws the body in its base colour, flat, with a faint rim light and a shade
+//! only on surfaces turning down and away from the camera; the eyes, eyebrows and mouth take
 //! the shader's fixed facial ambient (see `toon.wgsl`).
 //!
 //! The realm defaults to `DCL_PEER_BASE`, else `baseUrl` without its `/content`; the content
@@ -54,11 +54,11 @@
 //! or a mask that failed. Each of these is a failure here, for a wearable of the profile and
 //! for a default wearable alike, for a texture of a mesh the avatar shows (the textures of a
 //! mesh another wearable hides are not looked at; the face's textures and masks, those of the
-//! eyes, eyebrows and mouth, are, even when a wearable hides the head). It is one also when a second run would pass, and when
-//! another wearable would hide the failed one or take its category (a profile wearable whose
-//! fetch failed does not give its category, and defaults are fetched before the merge). A
-//! wearable that the content server does not hold, or that has no model for the body, is left
-//! out and is not a failure.
+//! eyes, eyebrows and mouth, are, even when a wearable hides the head). It is one also when a
+//! second run may pass (the exit says so, below), and when another wearable would hide the
+//! failed one or take its category (a profile wearable whose fetch failed does not give its
+//! category, and defaults are fetched before the merge). A wearable that the content server
+//! does not hold, or that has no model for the body, is left out and is not a failure.
 //!
 //! The pictures are taken `--settle-frames` frames after the first frame at which every
 //! avatar is built, a build being done once its models and the textures of their materials
@@ -66,11 +66,29 @@
 //! starts (the later of `--max-frames` and 30 frames after the pictures were requested). Exits
 //! 0 once every file is written, and:
 //! - 3 ([`EXIT_INCOMPLETE_AVATAR`]), writing no file, when an avatar could not be drawn
-//!   complete: a failure listed above (stderr names the entity and what failed). The run ends
-//!   at once, before a screenshot is requested, and it ends for every entry: one failed avatar
-//!   in a batch payload leaves the whole batch without pictures. The node sends one entity to
-//!   a process, so it is not affected. This is the only exit that says the avatar, not the
-//!   run, is the problem.
+//!   complete for a reason a retry cannot fix: a failure listed above that is not one of exit
+//!   4's (stderr names the entity and what failed). Among them: a status that `ipfs`'s
+//!   `failed_remotes::is_definitive` counts as definitive for a file, a file that downloaded to
+//!   its end and does not hash to its name or does not parse, a model with no scene, a body with
+//!   no bones. A body cut short on a response that gives neither its length nor chunks reads to
+//!   an end, so it is one of these.
+//! - 4 ([`EXIT_DOWNLOAD_FAILED`]), writing no file, when an avatar could not be drawn complete
+//!   and every failure is a file that could not be downloaded for a reason that may pass on a
+//!   later run: a connection error, a timeout or stall, a body that could not be read, any other
+//!   status (a 5xx, a 429). Stderr names them as for 3, with "could not be downloaded". Before a
+//!   download counts as failed the engine asks again, up to four attempts in all, for a body or
+//!   connection that broke mid-transfer, a 502 to 504 or 520 to 524, a timeout or a stall. A file
+//!   a glTF loader reads for itself (an external buffer) reports 3 whatever failed, since the
+//!   loader's error hides the download's.
+//!
+//!   For 3 and 4 the run ends at the first frame at which an avatar has failed, before a
+//!   screenshot is requested, and it ends for every entry: one failed avatar in a payload of
+//!   several leaves them all without pictures, and stderr names each avatar that failed by then.
+//!   When one of those failures is one a retry cannot fix, the run exits 3, whichever avatar it
+//!   is: a later run would fail again. A run that exits 4 may not have seen a failure that came
+//!   later; the next run reports it. These are the only exits that say an avatar, not the run,
+//!   is the problem; the exit does not say which avatar, so a caller with several tells them
+//!   apart by running each alone.
 //! - 1 ([`EXIT_FAILED`]) when the avatars never finish loading within `--max-frames` (no file
 //!   is written), when the standing idle clip cannot be loaded (no file is written: the build
 //!   is at fault, not the avatar), when the pictures were not all read back in time (stderr
@@ -82,9 +100,13 @@
 #[path = "avatar_render/picture.rs"]
 mod picture;
 
-/// The exit code of a run that ends because an avatar could not be drawn complete (see the
-/// module doc). The node reads it: do not renumber.
+/// The exit code of a run that ends because an avatar could not be drawn complete, for a reason
+/// a retry cannot fix (see the module doc). The node reads it: do not renumber.
 const EXIT_INCOMPLETE_AVATAR: u8 = 3;
+/// The exit code of a run that ends because an avatar could not be drawn complete, where every
+/// failure is a file that could not be downloaded for a reason that may pass on a retry (see the
+/// module doc). The node reads it: do not renumber.
+const EXIT_DOWNLOAD_FAILED: u8 = 4;
 /// The exit code of every other failure of a run: avatars that never finish loading, a clip
 /// that cannot be loaded, pictures not read back, a picture that cannot be saved.
 const EXIT_FAILED: u8 = 1;
@@ -244,11 +266,10 @@ fn ortho(height: f32, distance: f32) -> Projection {
     .into()
 }
 
-/// The ambient brightness override the Backpack preview's camera layer sets
-/// (`avatarPreview.tsx`: `ambientBrightnessOverride: 5`). Turned into a brightness as
-/// `texture_camera` does, it is far above one light unit, so the toon shader lights the avatar
-/// flat.
-const BACKPACK_AMBIENT_OVERRIDE: f32 = 5.0;
+/// The pictures' flat ambient light, as a camera layer's ambient brightness override. Turned
+/// into a brightness as `texture_camera` does for a scene's layer, it is far above one light
+/// unit, so the toon shader lights the avatar flat.
+const AMBIENT_OVERRIDE: f32 = 5.0;
 
 /// The size of a picture as the payload gives it, else `default`.
 fn picture_size(
@@ -304,6 +325,22 @@ fn target_image(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<I
     images.add(image)
 }
 
+/// The exit of a frame in which the avatars of `failed` failed, each given as whether one of its
+/// failures is one a retry cannot fix: none when no avatar failed, [`EXIT_INCOMPLETE_AVATAR`]
+/// when one avatar has such a failure, whichever it is, else [`EXIT_DOWNLOAD_FAILED`].
+fn failure_exit(failed: impl IntoIterator<Item = bool>) -> Option<u8> {
+    failed
+        .into_iter()
+        .reduce(|one, other| one || other)
+        .map(|definitive| {
+            if definitive {
+                EXIT_INCOMPLETE_AVATAR
+            } else {
+                EXIT_DOWNLOAD_FAILED
+            }
+        })
+}
+
 fn usage(message: &str) -> AppExit {
     eprintln!("avatar_render: {message}");
     AppExit::from_code(EXIT_BAD_ARGUMENTS)
@@ -343,7 +380,10 @@ fn main() -> AppExit {
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| root.clone());
 
-    init_runtime().unwrap();
+    if let Err(error) = init_runtime() {
+        eprintln!("avatar_render: failed to start the scene runtime: {error:#}");
+        return AppExit::from_code(EXIT_FAILED);
+    }
 
     let base_config: AppConfig = serialized_app_config();
     let final_config = AppConfig {
@@ -502,24 +542,24 @@ fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, config: Res<AppConfig>, mut com
             commands.spawn((
                 Camera3d::default(),
                 Camera {
-                    // as the Backpack's texture camera
+                    // as a texture camera
                     hdr: true,
                     clear_color: ClearColorConfig::Custom(Color::NONE),
                     target: RenderTarget::Image(shot.target.clone().into()),
                     ..default()
                 },
                 shot.projection.clone(),
-                // the Backpack's lighting: the texture camera's tonemapping and grading, and
-                // the flat ambient its layer sets; no light is spawned
+                // the engine's tonemapping, grading and bloom, and a flat ambient; no light is
+                // spawned
                 default_camera_components(),
-                // the colour is the global ambient colour, which the Backpack's layer takes and which
-                // is white unless a scene tints it. At this brightness the toon and mask shaders
+                // the colour is the global ambient colour, which a layer with no colour override
+                // takes and which is white unless a scene tints it. At this brightness the toon and mask shaders
                 // light every channel at one (`toon_light` saturates the ambient times 4 once a
                 // channel is above 0.05), so the colour does not change the picture
                 AmbientLight {
                     color: Color::WHITE,
                     brightness: texture_camera::layer_ambient_brightness(
-                        Some(BACKPACK_AMBIENT_OVERRIDE),
+                        Some(AMBIENT_OVERRIDE),
                         1.0,
                         config.graphics.ambient_brightness,
                     ),
@@ -597,38 +637,58 @@ fn drive_capture(
     // complete. The node serves any two pictures of a plausible size, whatever the exit code: a
     // failure exits here, before a screenshot is requested.
     let mut complete = 0;
+    // for each avatar that failed, whether one of its failures is one a retry cannot fix
+    let mut failed = Vec::new();
     for live in &booths.live {
         let avatar = *live.booth.avatar;
         let built = builds
             .iter()
             .any(|(parent, processed, _)| parent.parent() == avatar && processed);
         // the body and the wearables whose model failed, and the wearables whose fetch failed
-        let files = failures.get(avatar).ok().map(AvatarLoadFailures::sorted);
+        let files = failures.get(avatar).ok();
         // the images that failed, face textures and masks and textures of materials: a build
         // says so when it starts and when it is done
-        let images = builds
+        let images: Vec<&AvatarFailedImages> = builds
             .iter()
             .filter(|(parent, ..)| parent.parent() == avatar)
-            .flat_map(|(_, _, images)| images);
-        let failed: Vec<&str> = files
+            .flat_map(|(_, _, images)| images)
+            .collect();
+        let names = files.map(AvatarLoadFailures::sorted);
+        let failed_files: Vec<&str> = names
             .iter()
             .flatten()
             .flatten()
             .map(String::as_str)
-            .chain(images.flat_map(|images| &images.0).map(String::as_str))
+            .chain(
+                images
+                    .iter()
+                    .flat_map(|images| &images.paths)
+                    .map(String::as_str),
+            )
             .collect();
-        if !failed.is_empty() {
+        if !failed_files.is_empty() {
+            let definitive = files.is_some_and(AvatarLoadFailures::definitive)
+                || images.iter().any(|images| images.definitive);
             eprintln!(
-                "avatar_render: {}: {} failed to load",
+                "avatar_render: {}: {} failed to load{}",
                 live.entity,
-                failed.join(", ")
+                failed_files.join(", "),
+                if definitive {
+                    ""
+                } else {
+                    " (could not be downloaded; a later run may pass)"
+                }
             );
-            exit.write(AppExit::from_code(EXIT_INCOMPLETE_AVATAR));
-            return;
+            failed.push(definitive);
+            continue;
         }
         if built {
             complete += 1;
         }
+    }
+    if let Some(code) = failure_exit(failed) {
+        exit.write(AppExit::from_code(code));
+        return;
     }
 
     if frame.0 >= jobs.max_frames {
@@ -681,5 +741,24 @@ fn drive_capture(
                     written.lock_ignore_poison().push(result);
                 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The node reads these numbers; a failure a retry cannot fix wins over failed downloads,
+    /// whichever avatar of the frame it belongs to.
+    #[test]
+    fn a_failed_avatar_exits_3_unless_every_failure_may_pass_on_a_retry() {
+        assert_eq!(EXIT_INCOMPLETE_AVATAR, 3);
+        assert_eq!(EXIT_DOWNLOAD_FAILED, 4);
+        assert_eq!(failure_exit([]), None);
+        assert_eq!(failure_exit([false]), Some(4));
+        assert_eq!(failure_exit([false, false]), Some(4));
+        assert_eq!(failure_exit([true]), Some(3));
+        assert_eq!(failure_exit([false, true, false]), Some(3));
+        assert_eq!(failure_exit([true, false]), Some(3));
     }
 }

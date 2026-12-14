@@ -1,0 +1,1918 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -895,7 +895,22 @@
+     int pc2line_len;
+     uint8_t *pc2line_buf;
+     char *source;
++    uint32_t jit_calls;
++    uint32_t jit_tick;
++    int32_t jit_fn;
++    int32_t jit_fast_fn;
++    uint32_t jit_frame_bytes;
++    uint16_t jit_deopts;
++    uint8_t jit_hot_ticks;
++    uint8_t jit_from_jit;
++    void *jit_ics;
++    struct JSShape **jit_shapes;
++    uint32_t jit_shape_count;
+ } JSFunctionBytecode;
++typedef struct JitState JitState;
++typedef int32_t (*JitFn)(JSContext *ctx, JitState *js);
++extern int32_t dcl_jit_compile_fn(JSContext *ctx, JSFunctionBytecode *b);
++extern void dcl_jit_on_free_bytecode(JSFunctionBytecode *b);
+ 
+ typedef struct JSBoundFunction {
+     JSValue func_obj;
+@@ -1112,6 +1127,21 @@
+     JSAtom atom; /* JS_ATOM_NULL = free property entry */
+ } JSShapeProperty;
+ 
++static uint64_t jit_next_shape_id = 1;
++static uint32_t jit_proto_epoch = 1;
++#define JIT_DEFAULT_STACK_LIMIT  (768 * 1024)
++#define JIT_ORDINARY_FRAME_BYTES 1060
++#define JIT_HELPER_FRAME_BYTES   384
++#define JIT_FAST_FRAME_CAP       8192
++#define JIT_DEFAULT_THRESHOLD    200
++#define JIT_LOOP_WEIGHT          8
++#define JIT_CALLEE_WEIGHT        7
++#define JIT_MAX_DEOPTS           4
++static uint32_t jit_stack_limit = JIT_DEFAULT_STACK_LIMIT;
++static uint32_t jit_stack_rem = JIT_DEFAULT_STACK_LIMIT;
++static uint32_t jit_ordinary_bytes = 0;
++static uint32_t jit_compile_threshold = JIT_DEFAULT_THRESHOLD;
++static uint32_t jit_cur_tick = 0;
+ struct JSShape {
+     /* hash table of size hash_mask + 1 before the start of the
+        structure (see prop_hash_end()). */
+@@ -1126,6 +1156,7 @@
+     int deleted_prop_count;
+     JSShape *shape_hash_next; /* in JSRuntime.shape_hash[h] list */
+     JSObject *proto;
++    uint64_t jit_id;
+     uint32_t hash_table[]; /* prop_hash_mask + 1 elements, then prop[prop_size] */
+ };
+ 
+@@ -1142,6 +1173,7 @@
+     uint8_t is_uncatchable_error : 1; /* if true, error is not catchable */
+     uint8_t tmp_mark : 1; /* used in JS_WriteObjectRec() */
+     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
++    uint8_t jit_marked : 1;
+     uint16_t class_id; /* see JS_CLASS_x */
+     /* byte offsets: 16/24 */
+     JSShape *shape; /* prototype and property names + flag */
+@@ -2449,7 +2481,20 @@
+ {
+     uintptr_t sp;
+     sp = js_get_stack_pointer() - alloca_size;
+-    return unlikely(sp < rt->stack_limit);
++    if (unlikely(sp < rt->stack_limit))
++        return true;
++    if (likely(rt->stack_size != 0)) {
++        uint32_t used = jit_stack_limit - jit_stack_rem;
++        if (unlikely(used > jit_ordinary_bytes)) {
++            uint32_t compiled_only = used - jit_ordinary_bytes;
++            if (compiled_only >= jit_stack_limit)
++                return true;
++            if (rt->stack_top > sp &&
++                (rt->stack_top - sp) > ((jit_stack_limit - compiled_only) >> 2))
++                return true;
++        }
++    }
++    return false;
+ }
+ 
+ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
+@@ -5844,6 +5889,7 @@
+     sh->prop_count = 0;
+     sh->deleted_prop_count = 0;
+     sh->is_hashed = false;
++    sh->jit_id = ++jit_next_shape_id;
+     return sh;
+ }
+ 
+@@ -5931,6 +5977,7 @@
+     JS_REF_COUNT(sh) = 1;
+     add_gc_object(ctx->rt, &sh->header, JS_GC_OBJ_TYPE_SHAPE);
+     sh->is_hashed = false;
++    sh->jit_id = ++jit_next_shape_id;
+     if (sh->proto) {
+         js_dup(JS_MKPTR(JS_TAG_OBJECT, sh->proto));
+     }
+@@ -6119,6 +6166,7 @@
+     sh->deleted_prop_count = 0;
+     sh->prop_count = j;
+ 
++    sh->jit_id = ++jit_next_shape_id;
+     p->shape = sh;
+     js_free(ctx, get_alloc_from_shape(old_sh));
+ 
+@@ -6164,6 +6212,7 @@
+     pr = &prop[sh->prop_count++];
+     pr->atom = JS_DupAtom(ctx, atom);
+     pr->flags = prop_flags;
++    sh->jit_id = ++jit_next_shape_id;
+     /* add in hash table */
+     hash_mask = sh->prop_hash_mask;
+     h = hash_atom(atom, hash_mask);
+@@ -6291,6 +6340,7 @@
+     p->tmp_mark = 0;
+     p->is_HTMLDDA = 0;
+     p->is_prototype = 0;
++    p->jit_marked = 0;
+     p->first_weak_ref = NULL;
+     p->u.opaque = NULL;
+     p->shape = sh;
+@@ -10325,6 +10375,7 @@
+ {
+     JSShape *sh, *new_sh;
+ 
++    if (unlikely(p->jit_marked)) jit_proto_epoch++;
+     if (unlikely(p->is_prototype)) {
+         /* track addition of small integer properties to
+            Array.prototype and Object.prototype */
+@@ -10428,6 +10479,7 @@
+     uint32_t lpr_idx;
+     intptr_t h, h1;
+ 
++    if (unlikely(p->jit_marked)) jit_proto_epoch++;
+  redo:
+     sh = p->shape;
+     h1 = hash_atom(atom, sh->prop_hash_mask);
+@@ -10455,6 +10507,7 @@
+                 prop_hash_end(sh)[-h1 - 1] = pr->hash_next;
+             }
+             sh->deleted_prop_count++;
++    sh->jit_id = ++jit_next_shape_id;
+             /* free the entry */
+             pr1 = &p->prop[h - 1];
+             free_property(ctx->rt, pr1, pr->flags);
+@@ -10768,6 +10821,7 @@
+         if (likely((prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
+                                   JS_PROP_LENGTH)) == JS_PROP_WRITABLE)) {
+             /* fast case */
++            if (unlikely(p1->jit_marked)) jit_proto_epoch++;
+             set_value(ctx, &pr->u.value, val);
+             return true;
+         } else if (prs->flags & JS_PROP_LENGTH) {
+@@ -11360,6 +11414,7 @@
+ {
+     JSShape *sh;
+     uint32_t idx = 0;    /* prevent warning */
++    if (unlikely(p->jit_marked)) jit_proto_epoch++;
+ 
+     sh = p->shape;
+     if (sh->is_hashed) {
+@@ -11379,6 +11434,7 @@
+             sh->is_hashed = false;
+         }
+     }
++    p->shape->jit_id = ++jit_next_shape_id;
+     return 0;
+ }
+ 
+@@ -11417,6 +11473,7 @@
+         return -1;
+     }
+     p = JS_VALUE_GET_OBJ(this_obj);
++    if (unlikely(p->jit_marked)) jit_proto_epoch++;
+ 
+  redo_prop_update:
+     prs = find_own_property(&pr, p, prop);
+@@ -12059,6 +12116,7 @@
+                 return JS_ThrowTypeErrorReadOnly(ctx, JS_PROP_THROW, prop);
+             }
+         }
++        if (unlikely(p->jit_marked)) jit_proto_epoch++;
+         set_value(ctx, &pr->u.value, val);
+         return 0;
+     }
+@@ -12069,6 +12127,7 @@
+         if (likely((prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
+                                   JS_PROP_LENGTH)) == JS_PROP_WRITABLE)) {
+             /* fast path */
++            if (unlikely(p->jit_marked)) jit_proto_epoch++;
+             set_value(ctx, &pr->u.value, val);
+             return 0;
+         }
+@@ -18231,6 +18290,55 @@
+ }
+ 
+ /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
++struct JitState {
++    JSStackFrame *sf;
++    JSFunctionBytecode *b;
++    JSValue *var_buf;
++    JSValue *arg_buf;
++    JSValue *stack_buf;
++    JSVarRef **var_refs;
++    JSContext *caller_ctx;
++    uint8_t *out_pc;
++    JSValue *out_sp;
++    JSValue out_val;
++    JSValueConst this_obj;
++    JSValueConst new_target;
++    JSValueConst func_obj;
++    JSValueConst *argv;
++    int32_t argc;
++};
++static uint32_t jit_stat_compiled, jit_stat_refused, jit_stat_entries, jit_stat_deopts;
++static uint32_t jit_deopt_ops[256];
++typedef JSValue (*JitFast0)(JSContext *, JSValue, JSValue);
++typedef JSValue (*JitFast1)(JSContext *, JSValue, JSValue, JSValue);
++typedef JSValue (*JitFast2)(JSContext *, JSValue, JSValue, JSValue, JSValue);
++typedef JSValue (*JitFast3)(JSContext *, JSValue, JSValue, JSValue, JSValue, JSValue);
++typedef JSValue (*JitFast4)(JSContext *, JSValue, JSValue, JSValue, JSValue, JSValue, JSValue);
++static inline JSValue jit_invoke_fast(JSFunctionBytecode *b, JSValueConst func_obj,
++                                      JSValueConst this_obj, int argc,
++                                      JSValueConst *argv, int flags)
++{
++    JSValue a[4] = { JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED };
++    int n = argc < b->arg_count ? argc : b->arg_count;
++    if (flags & JS_CALL_FLAG_COPY_ARGV) {
++        for (int i = 0; i < n; i++)
++            a[i] = js_dup(argv[i]);
++    } else {
++        JSValue *mut_argv = (JSValue *)argv;
++        for (int i = 0; i < n; i++) {
++            a[i] = mut_argv[i];
++            mut_argv[i] = JS_UNDEFINED;
++        }
++    }
++    uintptr_t fn = (uintptr_t)b->jit_fast_fn;
++    switch (b->arg_count) {
++    case 0: return ((JitFast0)fn)(b->realm, func_obj, this_obj);
++    case 1: return ((JitFast1)fn)(b->realm, func_obj, this_obj, a[0]);
++    case 2: return ((JitFast2)fn)(b->realm, func_obj, this_obj, a[0], a[1]);
++    case 3: return ((JitFast3)fn)(b->realm, func_obj, this_obj, a[0], a[1], a[2]);
++    default: return ((JitFast4)fn)(b->realm, func_obj, this_obj, a[0], a[1], a[2], a[3]);
++    }
++}
+ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
+                                JSValueConst this_obj, JSValueConst new_target,
+                                int argc, JSValueConst *argv, int flags)
+@@ -18273,6 +18381,10 @@
+ 
+     if (js_poll_interrupts(caller_ctx))
+         return JS_EXCEPTION;
++    if (unlikely(jit_stack_rem < JIT_ORDINARY_FRAME_BYTES))
++        return JS_ThrowStackOverflow(caller_ctx);
++    jit_stack_rem -= JIT_ORDINARY_FRAME_BYTES;
++    jit_ordinary_bytes += JIT_ORDINARY_FRAME_BYTES;
+     if (unlikely(JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)) {
+         if (flags & JS_CALL_FLAG_GENERATOR) {
+             JSAsyncFunctionState *s = JS_VALUE_GET_PTR(func_obj);
+@@ -18305,13 +18417,25 @@
+         call_func = rt->class_array[p->class_id].call;
+         if (!call_func) {
+         not_a_function:
++            jit_stack_rem += JIT_ORDINARY_FRAME_BYTES;
++            jit_ordinary_bytes -= JIT_ORDINARY_FRAME_BYTES;
+             return JS_ThrowTypeErrorNotAFunction(caller_ctx);
+         }
+-        return js_native_returned(caller_ctx,
+-                                  call_func(caller_ctx, func_obj, this_obj, argc,
+-                                            argv, flags));
++        ret_val = js_native_returned(caller_ctx,
++                                     call_func(caller_ctx, func_obj, this_obj, argc,
++                                               argv, flags));
++        jit_stack_rem += JIT_ORDINARY_FRAME_BYTES;
++        jit_ordinary_bytes -= JIT_ORDINARY_FRAME_BYTES;
++        return ret_val;
+     }
+     b = p->u.func.function_bytecode;
++    if (b->jit_fast_fn > 0 && !(flags & JS_CALL_FLAG_CONSTRUCTOR)) {
++        jit_stat_entries++;
++        ret_val = jit_invoke_fast(b, func_obj, this_obj, argc, argv, flags);
++        jit_stack_rem += JIT_ORDINARY_FRAME_BYTES;
++        jit_ordinary_bytes -= JIT_ORDINARY_FRAME_BYTES;
++        return ret_val;
++    }
+ 
+     if (unlikely(argc < b->arg_count || (flags & JS_CALL_FLAG_COPY_ARGV))) {
+         arg_allocated_size = b->arg_count;
+@@ -18322,8 +18446,11 @@
+     alloca_size = sizeof(JSValue) * (arg_allocated_size + b->var_count +
+                                      b->stack_size) +
+         sizeof(JSVarRef *) * b->var_ref_count;
+-    if (js_check_stack_overflow(rt, alloca_size))
++    if (js_check_stack_overflow(rt, alloca_size)) {
++        jit_stack_rem += JIT_ORDINARY_FRAME_BYTES;
++        jit_ordinary_bytes -= JIT_ORDINARY_FRAME_BYTES;
+         return JS_ThrowStackOverflow(caller_ctx);
++    }
+ 
+     sf->is_strict_mode = b->is_strict_mode;
+     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
+@@ -18369,6 +18496,103 @@
+         print_func_name(b);
+ #endif
+ 
++
++    if (unlikely(b->jit_fn == 0 && b->func_kind == JS_FUNC_NORMAL &&
++                 jit_compile_threshold > 0)) {
++        int _do_compile = 0;
++        if (likely(jit_compile_threshold >= 24)) {
++            if (likely(jit_cur_tick > 0)) {
++                uint32_t _dt = jit_cur_tick - b->jit_tick;
++                if (unlikely(_dt != 0)) {
++                    uint32_t _prev_tick = b->jit_tick;
++                    b->jit_tick = jit_cur_tick;
++                    if (_prev_tick == 0 || b->jit_calls >= 0x80000000u || _dt >= 16)
++                        b->jit_calls = 0;
++                    else
++                        b->jit_calls >>= _dt;
++                    if (_dt > 8 && b->jit_hot_ticks > 0)
++                        b->jit_hot_ticks = 0;
++                }
++                if (likely(b->jit_calls < 0x80000000u) &&
++                    ++b->jit_calls >= jit_compile_threshold) {
++                    if (++b->jit_hot_ticks >= 2) {
++                        _do_compile = 1;
++                    } else {
++                        /* First hot tick: require a second sustained hot tick so one-shot
++                           init / tick-1 bursts never pollute steady-state compiled code. */
++                        b->jit_calls = 0x80000000u;
++                    }
++                }
++            }
++        } else if (++b->jit_calls >= jit_compile_threshold) {
++            _do_compile = 1;
++        }
++        if (unlikely(_do_compile)) {
++            int32_t _jidx = dcl_jit_compile_fn(ctx, b);
++            if (_jidx > 0) {
++                b->jit_fn = _jidx;
++                jit_stat_compiled++;
++                b->jit_calls = 0;
++                b->jit_deopts = 0;
++            } else if (_jidx == 0) {
++                b->jit_fn = -2; /* queued for batched combined-module flush */
++            } else {
++                b->jit_fn = -1;
++                jit_stat_refused++;
++            }
++        }
++    }
++    if (b->jit_fn > 0 && b->func_kind == JS_FUNC_NORMAL && !(flags & JS_CALL_FLAG_GENERATOR)) {
++        JitState _js;
++        _js.sf = sf;
++        _js.b = b;
++        _js.var_buf = var_buf;
++        _js.arg_buf = arg_buf;
++        _js.stack_buf = stack_buf;
++        _js.var_refs = var_refs;
++        _js.caller_ctx = caller_ctx;
++        _js.out_pc = NULL;
++        _js.out_sp = stack_buf;
++        _js.out_val = JS_UNDEFINED;
++        _js.this_obj = this_obj;
++        _js.new_target = new_target;
++        _js.func_obj = func_obj;
++        _js.argv = argv;
++        _js.argc = argc;
++        jit_stat_entries++;
++        if (unlikely(++b->jit_calls >= 64)) {
++            b->jit_calls >>= 1;
++            b->jit_deopts >>= 1;
++        }
++        uint32_t _jfb = b->jit_frame_bytes;
++        if (unlikely(jit_stack_rem < _jfb)) {
++            JS_ThrowStackOverflow(caller_ctx);
++            goto exception;
++        }
++        jit_stack_rem -= _jfb;
++        int32_t _jres = ((JitFn)(uintptr_t)b->jit_fn)(ctx, &_js);
++        jit_stack_rem += _jfb;
++        if (likely(_jres == 0)) {
++            ret_val = _js.out_val;
++            sp = _js.out_sp;
++            goto done;
++        } else if (_jres == 1) {
++            pc = _js.out_pc;
++            sp = _js.out_sp;
++            goto exception;
++        } else {
++            jit_stat_deopts++;
++            if (_js.out_pc) jit_deopt_ops[*_js.out_pc]++;
++            if (++b->jit_deopts >= JIT_MAX_DEOPTS &&
++                (uint32_t)b->jit_deopts * 4 >= b->jit_calls) {
++                b->jit_fn = -1;
++                b->jit_fast_fn = -1;
++            }
++            pc = _js.out_pc;
++            sp = _js.out_sp;
++            goto restart;
++        }
++    }
+  restart:
+     for(;;) {
+         int call_argc;
+@@ -19350,17 +19574,35 @@
+             BREAK;
+ 
+         CASE(OP_goto):
+-            pc += (int32_t)get_u32(pc);
++            {
++                int32_t diff = (int32_t)get_u32(pc);
++                pc += diff;
++                if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                             b->jit_calls < (jit_compile_threshold << 1)))
++                    b->jit_calls += JIT_LOOP_WEIGHT;
++            }
+             if (unlikely(js_poll_interrupts(ctx)))
+                 goto exception;
+             BREAK;
+         CASE(OP_goto16):
+-            pc += (int16_t)get_u16(pc);
++            {
++                int16_t diff = (int16_t)get_u16(pc);
++                pc += diff;
++                if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                             b->jit_calls < (jit_compile_threshold << 1)))
++                    b->jit_calls += JIT_LOOP_WEIGHT;
++            }
+             if (unlikely(js_poll_interrupts(ctx)))
+                 goto exception;
+             BREAK;
+         CASE(OP_goto8):
+-            pc += (int8_t)pc[0];
++            {
++                int8_t diff = (int8_t)pc[0];
++                pc += diff;
++                if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                             b->jit_calls < (jit_compile_threshold << 1)))
++                    b->jit_calls += JIT_LOOP_WEIGHT;
++            }
+             if (unlikely(js_poll_interrupts(ctx)))
+                 goto exception;
+             BREAK;
+@@ -19378,7 +19620,11 @@
+                 }
+                 sp--;
+                 if (res) {
+-                    pc += (int32_t)get_u32(pc - 4) - 4;
++                    int32_t diff = (int32_t)get_u32(pc - 4);
++                    pc += diff - 4;
++                    if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                                 b->jit_calls < (jit_compile_threshold << 1)))
++                        b->jit_calls += JIT_LOOP_WEIGHT;
+                 }
+                 if (unlikely(js_poll_interrupts(ctx)))
+                     goto exception;
+@@ -19398,7 +19644,11 @@
+                 }
+                 sp--;
+                 if (!res) {
+-                    pc += (int32_t)get_u32(pc - 4) - 4;
++                    int32_t diff = (int32_t)get_u32(pc - 4);
++                    pc += diff - 4;
++                    if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                                 b->jit_calls < (jit_compile_threshold << 1)))
++                        b->jit_calls += JIT_LOOP_WEIGHT;
+                 }
+                 if (unlikely(js_poll_interrupts(ctx)))
+                     goto exception;
+@@ -19418,7 +19668,11 @@
+                 }
+                 sp--;
+                 if (res) {
+-                    pc += (int8_t)pc[-1] - 1;
++                    int8_t diff = (int8_t)pc[-1];
++                    pc += diff - 1;
++                    if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                                 b->jit_calls < (jit_compile_threshold << 1)))
++                        b->jit_calls += JIT_LOOP_WEIGHT;
+                 }
+                 if (unlikely(js_poll_interrupts(ctx)))
+                     goto exception;
+@@ -19438,7 +19692,11 @@
+                 }
+                 sp--;
+                 if (!res) {
+-                    pc += (int8_t)pc[-1] - 1;
++                    int8_t diff = (int8_t)pc[-1];
++                    pc += diff - 1;
++                    if (unlikely(diff < 0 && b->jit_fn == 0 &&
++                                 b->jit_calls < (jit_compile_threshold << 1)))
++                        b->jit_calls += JIT_LOOP_WEIGHT;
+                 }
+                 if (unlikely(js_poll_interrupts(ctx)))
+                     goto exception;
+@@ -19856,6 +20114,7 @@
+                     if (likely((prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
+                                               JS_PROP_LENGTH)) == JS_PROP_WRITABLE)) {
+                         /* fast path */
++                        if (unlikely(p->jit_marked)) jit_proto_epoch++;
+                         set_value(ctx, &pr->u.value, sp[-1]);
+                     } else {
+                         goto put_field_slow_path;
+@@ -21172,6 +21431,8 @@
+         }
+     }
+     rt->current_stack_frame = sf->prev_frame;
++    jit_stack_rem += JIT_ORDINARY_FRAME_BYTES;
++    jit_ordinary_bytes -= JIT_ORDINARY_FRAME_BYTES;
+     return ret_val;
+ }
+ 
+@@ -37399,6 +37660,14 @@
+     JS_FreeAtomRT(rt, b->filename);
+     js_free_rt(rt, b->pc2line_buf);
+     js_free_rt(rt, b->source);
++    if (unlikely(b->jit_fn > 0 || b->jit_fn == -2))
++        dcl_jit_on_free_bytecode(b);
++    js_free_rt(rt, b->jit_ics);
++    if (b->jit_shapes) {
++        for (uint32_t ji = 0; ji < b->jit_shape_count; ji++)
++            js_free_shape(rt, b->jit_shapes[ji]);
++        js_free_rt(rt, b->jit_shapes);
++    }
+ 
+     remove_gc_object(&b->header);
+     if (rt->gc_phase == JS_GC_PHASE_REMOVE_CYCLES && JS_REF_COUNT(b) != 0) {
+@@ -65784,6 +66053,7 @@
+     tag = JS_VALUE_GET_NORM_TAG(*pv);
+     if (tag != JS_TAG_INT && tag != JS_TAG_FLOAT64)
+         return false;
++    if (unlikely(JS_VALUE_GET_OBJ(obj)->jit_marked)) jit_proto_epoch++;
+     *pv = js_float64(number);
+     return true;
+ }
+@@ -65952,8 +66222,1376 @@
+             return js_dup(p->prop[slot].u.value);
+     }
+     return JS_GetProperty(ctx, obj, atom);
++}
++
++/* Runtime Micro-JIT C support included into quickjs.c right before `#undef malloc`.
++ * Provides exact layout offsets, inline-cache miss handlers, fast paths for common
++ * operations (startsWith(a+b), Math.*, dense-array for..of), and safe exact fallbacks.
++ */
++
++
++
++typedef struct JitFieldIC {
++    uint64_t shape_id;    /* offset 0: cached JSShape.jit_id (0 = empty) */
++    uint32_t prop_idx;    /* offset 8: own property slot index */
++    uint32_t epoch;       /* offset 12: jit_proto_epoch for proto/string hits */
++    uint32_t kind;        /* offset 16: 0=empty, 1=own_data, 2=proto_val, 3=string_proto_val */
++    uint32_t pad;         /* offset 20 */
++    JSValue cached_val;   /* offset 24: unowned cached proto value (guarded by epoch) */
++} JitFieldIC;
++
++_Static_assert(sizeof(JSProperty) == 8, "JSProperty must be 8 bytes on wasm32");
++_Static_assert(sizeof(JSValue) == 8, "JSValue must be 8 bytes on wasm32");
++_Static_assert(sizeof(JitFieldIC) == 32, "JitFieldIC must be 32 bytes");
++_Static_assert(offsetof(JitFieldIC, shape_id) == 0, "ic.shape_id");
++_Static_assert(offsetof(JitFieldIC, prop_idx) == 8, "ic.prop_idx");
++_Static_assert(offsetof(JitFieldIC, epoch) == 12, "ic.epoch");
++_Static_assert(offsetof(JitFieldIC, kind) == 16, "ic.kind");
++_Static_assert(offsetof(JitFieldIC, cached_val) == 24, "ic.cached_val");
++_Static_assert(offsetof(JSMallocBlockHeader, ref_count) -
++               offsetof(JSMallocBlockHeader, user_data) == -4, "ref_count at -4");
++
++typedef struct JitFastFrame {
++    JSStackFrame sf;
++    JSValue scratch[8];
++} JitFastFrame;
++
++static JitFastFrame jit_fast_frames[JIT_FAST_FRAME_CAP];
++static uint32_t jit_fast_top = 0;
++static uint32_t jit_stat_fast_fns = 0;
++static uint32_t jit_stat_fast_calls = 0;
++
++static uint32_t jit_arr_iter_ok_epoch = 0;
++static uint32_t jit_arr_iter_ctx = 0;
++static uint32_t jit_arr_iter_proto = 0;
++
++typedef struct JitLayout {
++    uint32_t off_obj_shape;
++    uint32_t off_obj_prop;
++    uint32_t off_obj_class_id;
++    uint32_t off_obj_flags_byte;
++    uint32_t fast_array_mask;
++    uint32_t off_obj_marked_byte;
++    uint32_t jit_marked_mask;
++    uint32_t off_obj_arr_count;
++    uint32_t off_obj_arr_values;
++    uint32_t class_id_array;
++    uint32_t off_obj_func_b;
++    uint32_t off_obj_func_var_refs;
++    uint32_t class_id_bytecode_func;
++    uint32_t off_b_jit_fast_fn;
++    uint32_t off_b_arg_count;
++    uint32_t off_shape_jit_id;
++    uint32_t off_shape_proto;
++    uint32_t off_shape_prop_count;
++    uint32_t off_str_len;
++    uint32_t off_str_u8;
++    uint32_t off_str_kind_byte;
++    uint32_t str_kind_mask;
++    uint32_t off_obj_cfunc_fn;
++    uint32_t off_obj_cfunc_cproto;
++    uint32_t off_obj_cfunc_magic;
++    uint32_t class_id_c_function;
++    uint32_t cproto_generic_magic;
++    uint32_t js_string_includes_fn;
++    uint32_t arr_iter_ok_epoch_addr;
++    uint32_t arr_iter_ctx_addr;
++    uint32_t arr_iter_proto_addr;
++    uint32_t off_ctx_interrupt_counter;
++    uint32_t off_ctx_rt;
++    uint32_t off_rt_cur_sf;
++    uint32_t proto_epoch_addr;
++    uint32_t off_sf_cur_pc;
++    uint32_t off_sf_prev;
++    uint32_t off_sf_cur_func;
++    uint32_t off_sf_is_strict;
++    uint32_t fast_frames_addr;
++    uint32_t fast_top_addr;
++    uint32_t fast_frame_size;
++    uint32_t fast_frame_cap;
++    uint32_t stack_rem_addr;
++    uint32_t off_fast_scratch;
++    uint32_t fast_calls_addr;
++    uint32_t off_js_sf;
++    uint32_t off_js_b;
++    uint32_t off_js_var_buf;
++    uint32_t off_js_arg_buf;
++    uint32_t off_js_stack_buf;
++    uint32_t off_js_var_refs;
++    uint32_t off_js_out_pc;
++    uint32_t off_js_out_sp;
++    uint32_t off_js_out_val;
++    uint32_t off_js_this_obj;
++    uint32_t off_js_new_target;
++    uint32_t off_js_func_obj;
++    uint32_t off_js_argv;
++    uint32_t off_js_argc;
++    uint32_t off_vr_pvalue;
++    uint32_t cproto_f_f;
++    uint32_t cproto_f_f_f;
++    uint32_t fn_math_sqrt;
++    uint32_t fn_math_fabs;
++    uint32_t fn_math_floor;
++    uint32_t fn_math_ceil;
++    uint32_t fn_math_trunc;
++    uint32_t fn_math_min_max;
++} JitLayout;
++
++typedef struct JitFnInfo {
++    const uint8_t *bc_buf;
++    uint32_t bc_len;
++    const JSValue *cpool;
++    uint32_t cpool_count;
++    uint32_t arg_count;
++    uint32_t var_count;
++    uint32_t stack_size;
++    uint32_t var_ref_count;
++    uint32_t func_kind;
++    uint32_t is_strict_mode;
++    uint32_t from_jit;
++} JitFnInfo;
++
++typedef int32_t (*JitFn)(JSContext *ctx, JitState *js);
++
++/* Implemented in Rust (js-guest/src/jit.rs). Returns >0 table index, or -1 if refused. */
++extern int32_t dcl_jit_compile_fn(JSContext *ctx, JSFunctionBytecode *b);
++extern void dcl_jit_on_free_bytecode(JSFunctionBytecode *b);
++
++void qjs_jit_layout(JitLayout *out)
++{
++    JSObject probe;
++    memset(&probe, 0, sizeof(probe));
++    probe.fast_array = 1;
++    uint32_t fa_byte = 0, fa_mask = 0;
++    for (uint32_t i = 0; i < sizeof(probe); i++) {
++        uint8_t byte = ((uint8_t *)&probe)[i];
++        if (byte) { fa_byte = i; fa_mask = byte; break; }
++    }
++    memset(&probe, 0, sizeof(probe));
++    probe.jit_marked = 1;
++    uint32_t mk_byte = 0, mk_mask = 0;
++    for (uint32_t i = 0; i < sizeof(probe); i++) {
++        uint8_t byte = ((uint8_t *)&probe)[i];
++        if (byte) { mk_byte = i; mk_mask = byte; break; }
++    }
++
++    JSString sprobe;
++    memset(&sprobe, 0, sizeof(sprobe));
++    sprobe.kind = 3;
++    uint32_t sk_byte = 0, sk_mask = 0;
++    for (uint32_t i = 0; i < sizeof(sprobe); i++) {
++        uint8_t byte = ((uint8_t *)&sprobe)[i];
++        if (byte) { sk_byte = i; sk_mask = byte; break; }
++    }
++
++    out->off_obj_shape = (uint32_t)offsetof(JSObject, shape);
++    out->off_obj_prop = (uint32_t)offsetof(JSObject, prop);
++    out->off_obj_class_id = (uint32_t)offsetof(JSObject, class_id);
++    out->off_obj_flags_byte = fa_byte;
++    out->fast_array_mask = fa_mask;
++    out->off_obj_marked_byte = mk_byte;
++    out->jit_marked_mask = mk_mask;
++    out->off_obj_arr_count = (uint32_t)offsetof(JSObject, u.array.count);
++    out->off_obj_arr_values = (uint32_t)offsetof(JSObject, u.array.u.values);
++    out->class_id_array = (uint32_t)JS_CLASS_ARRAY;
++    out->off_obj_func_b = (uint32_t)offsetof(JSObject, u.func.function_bytecode);
++    out->off_obj_func_var_refs = (uint32_t)offsetof(JSObject, u.func.var_refs);
++    out->class_id_bytecode_func = (uint32_t)JS_CLASS_BYTECODE_FUNCTION;
++    out->off_b_jit_fast_fn = (uint32_t)offsetof(JSFunctionBytecode, jit_fast_fn);
++    out->off_b_arg_count = (uint32_t)offsetof(JSFunctionBytecode, arg_count);
++    out->off_shape_jit_id = (uint32_t)offsetof(JSShape, jit_id);
++    out->off_shape_proto = (uint32_t)offsetof(JSShape, proto);
++    out->off_shape_prop_count = (uint32_t)offsetof(JSShape, prop_count);
++    out->off_str_len = 0; /* JSString first u32 has len in low 31 bits */
++    out->off_str_u8 = (uint32_t)sizeof(JSString);
++    out->off_str_kind_byte = sk_byte;
++    out->str_kind_mask = sk_mask;
++    out->off_obj_cfunc_fn = (uint32_t)offsetof(JSObject, u.cfunc.c_function);
++    out->off_obj_cfunc_cproto = (uint32_t)offsetof(JSObject, u.cfunc.cproto);
++    out->off_obj_cfunc_magic = (uint32_t)offsetof(JSObject, u.cfunc.magic);
++    out->class_id_c_function = (uint32_t)JS_CLASS_C_FUNCTION;
++    out->cproto_generic_magic = (uint32_t)JS_CFUNC_generic_magic;
++    out->js_string_includes_fn = (uint32_t)(uintptr_t)js_string_includes;
++    out->arr_iter_ok_epoch_addr = (uint32_t)(uintptr_t)&jit_arr_iter_ok_epoch;
++    out->arr_iter_ctx_addr = (uint32_t)(uintptr_t)&jit_arr_iter_ctx;
++    out->arr_iter_proto_addr = (uint32_t)(uintptr_t)&jit_arr_iter_proto;
++    out->off_ctx_interrupt_counter = (uint32_t)offsetof(JSContext, interrupt_counter);
++    out->off_ctx_rt = (uint32_t)offsetof(JSContext, rt);
++    out->off_rt_cur_sf = (uint32_t)offsetof(JSRuntime, current_stack_frame);
++    out->proto_epoch_addr = (uint32_t)(uintptr_t)&jit_proto_epoch;
++    out->off_sf_cur_pc = (uint32_t)offsetof(JSStackFrame, cur_pc);
++    out->off_sf_prev = (uint32_t)offsetof(JSStackFrame, prev_frame);
++    out->off_sf_cur_func = (uint32_t)offsetof(JSStackFrame, cur_func);
++    out->off_sf_is_strict = (uint32_t)offsetof(JSStackFrame, is_strict_mode);
++    out->fast_frames_addr = (uint32_t)(uintptr_t)jit_fast_frames;
++    out->fast_top_addr = (uint32_t)(uintptr_t)&jit_fast_top;
++    out->fast_frame_size = (uint32_t)sizeof(JitFastFrame);
++    out->fast_frame_cap = JIT_FAST_FRAME_CAP;
++    out->stack_rem_addr = (uint32_t)(uintptr_t)&jit_stack_rem;
++    out->off_fast_scratch = (uint32_t)offsetof(JitFastFrame, scratch);
++    out->fast_calls_addr = (uint32_t)(uintptr_t)&jit_stat_fast_calls;
++    out->off_js_sf = (uint32_t)offsetof(JitState, sf);
++    out->off_js_b = (uint32_t)offsetof(JitState, b);
++    out->off_js_var_buf = (uint32_t)offsetof(JitState, var_buf);
++    out->off_js_arg_buf = (uint32_t)offsetof(JitState, arg_buf);
++    out->off_js_stack_buf = (uint32_t)offsetof(JitState, stack_buf);
++    out->off_js_var_refs = (uint32_t)offsetof(JitState, var_refs);
++    out->off_js_out_pc = (uint32_t)offsetof(JitState, out_pc);
++    out->off_js_out_sp = (uint32_t)offsetof(JitState, out_sp);
++    out->off_js_out_val = (uint32_t)offsetof(JitState, out_val);
++    out->off_js_this_obj = (uint32_t)offsetof(JitState, this_obj);
++    out->off_js_new_target = (uint32_t)offsetof(JitState, new_target);
++    out->off_js_func_obj = (uint32_t)offsetof(JitState, func_obj);
++    out->off_js_argv = (uint32_t)offsetof(JitState, argv);
++    out->off_js_argc = (uint32_t)offsetof(JitState, argc);
++    out->off_vr_pvalue = (uint32_t)offsetof(JSVarRef, pvalue);
++    out->cproto_f_f = (uint32_t)JS_CFUNC_f_f;
++    out->cproto_f_f_f = (uint32_t)JS_CFUNC_f_f_f;
++    out->fn_math_sqrt = (uint32_t)(uintptr_t)js_math_sqrt;
++    out->fn_math_fabs = (uint32_t)(uintptr_t)js_math_fabs;
++    out->fn_math_floor = (uint32_t)(uintptr_t)js_math_floor;
++    out->fn_math_ceil = (uint32_t)(uintptr_t)js_math_ceil;
++    out->fn_math_trunc = (uint32_t)(uintptr_t)js_math_trunc;
++    out->fn_math_min_max = (uint32_t)(uintptr_t)js_math_min_max;
++}
++
++void qjs_jit_fn_info(JSFunctionBytecode *b, JitFnInfo *out)
++{
++    out->bc_buf = b->byte_code_buf;
++    out->bc_len = (uint32_t)b->byte_code_len;
++    out->cpool = b->cpool;
++    out->cpool_count = (uint32_t)b->cpool_count;
++    out->arg_count = b->arg_count;
++    out->var_count = b->var_count;
++    out->stack_size = b->stack_size;
++    out->var_ref_count = b->var_ref_count;
++    out->func_kind = b->func_kind;
++    out->is_strict_mode = b->is_strict_mode;
++    out->from_jit = b->jit_from_jit;
++}
++
++JitFieldIC *qjs_jit_alloc_ics(JSContext *ctx, JSFunctionBytecode *b, uint32_t count)
++{
++    if (count == 0)
++        return NULL;
++    JitFieldIC *ics = js_mallocz(ctx, sizeof(JitFieldIC) * count);
++    if (!ics)
++        return NULL;
++    if (b->jit_ics)
++        js_free_rt(ctx->rt, b->jit_ics);
++    b->jit_ics = ics;
++    return ics;
++}
++
++void qjs_jit_free_zero(JSContext *ctx, JSValue v)
++{
++    js_free_value_rt(ctx->rt, v);
++}
++
++void qjs_jit_free_val(JSContext *ctx, JSValue v)
++{
++    JS_FreeValue(ctx, v);
++}
++
++static void jit_mark_chain(JSObject *start, JSObject *stop_excl)
++{
++    for (JSObject *q = start; q && q != stop_excl; q = q->shape->proto) {
++        q->jit_marked = 1;
++    }
++}
++
++/* Borrows `obj`, returns owned JSValue (or JS_EXCEPTION). Populates `ic` on cacheable hits. */
++JSValue qjs_jit_get_field_miss(JSContext *ctx, JitFieldIC *ic, JSValueConst obj, uint32_t atom)
++{
++    uint32_t tag = JS_VALUE_GET_TAG(obj);
++    if (likely(tag == JS_TAG_OBJECT)) {
++        JSObject *p0 = JS_VALUE_GET_OBJ(obj);
++        JSObject *p = p0;
++        JSProperty *pr;
++        JSShapeProperty *prs;
++        int depth = 0;
++        for (;;) {
++            prs = find_own_property(&pr, p, atom);
++            if (prs) {
++                if (unlikely(prs->flags & JS_PROP_TMASK))
++                    goto slow;
++                if (depth == 0) {
++                    ic->shape_id = p0->shape->jit_id;
++                    ic->prop_idx = (uint32_t)(pr - p0->prop);
++                    ic->epoch = 0;
++                    ic->kind = 1;
++                } else if (!p0->is_exotic && !(prs->flags & JS_PROP_LENGTH)) {
++                    /* Mark prototypes from p0->proto up to and including holder `p` */
++                    jit_mark_chain(p0->shape->proto, p->shape->proto);
++                    ic->shape_id = p0->shape->jit_id;
++                    ic->prop_idx = 0;
++                    ic->epoch = jit_proto_epoch;
++                    ic->kind = 2;
++                    ic->cached_val = pr->u.value;
++                }
++                return js_dup(pr->u.value);
++            }
++            if (unlikely(p->is_exotic))
++                goto slow;
++            p = p->shape->proto;
++            if (!p)
++                return JS_UNDEFINED;
++            depth++;
++        }
++    } else if (tag == JS_TAG_STRING || tag == JS_TAG_STRING_ROPE) {
++        /* Try String.prototype lookup and cache under kind=3 */
++        if (atom != JS_ATOM_length) {
++            JSObject *proto = JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_STRING]);
++            for (JSObject *p = proto; p; p = p->shape->proto) {
++                JSProperty *pr;
++                JSShapeProperty *prs = find_own_property(&pr, p, atom);
++                if (prs) {
++                    if (unlikely(prs->flags & (JS_PROP_TMASK | JS_PROP_LENGTH)))
++                        goto slow;
++                    jit_mark_chain(proto, p->shape->proto);
++                    ic->shape_id = 0;
++                    ic->prop_idx = 0;
++                    ic->epoch = jit_proto_epoch;
++                    ic->kind = 3;
++                    ic->cached_val = pr->u.value;
++                    return js_dup(pr->u.value);
++                }
++                if (unlikely(p->is_exotic))
++                    goto slow;
++            }
++        }
++    }
++slow:
++    return JS_GetPropertyInternal(ctx, obj, atom, obj, false);
++}
++
++/* Consumes `obj` and `val`. Returns 0 on success, -1 on exception. */
++int32_t qjs_jit_put_field_miss(JSContext *ctx, JitFieldIC *ic, JSValue obj, JSValue val,
++                               uint32_t atom)
++{
++    if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
++        JSObject *p = JS_VALUE_GET_OBJ(obj);
++        JSProperty *pr;
++        JSShapeProperty *prs = find_own_property(&pr, p, atom);
++        if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL &&
++            (prs->flags & JS_PROP_WRITABLE) && !p->is_exotic && !p->jit_marked) {
++            ic->shape_id = p->shape->jit_id;
++            ic->prop_idx = (uint32_t)(pr - p->prop);
++            ic->epoch = 0;
++            ic->kind = 1;
++            set_value(ctx, &pr->u.value, val);
++            JS_FreeValue(ctx, obj);
++            return 0;
++        }
++    }
++    int ret = JS_SetPropertyInternal2(ctx, obj, atom, val, obj, JS_PROP_THROW_STRICT);
++    JS_FreeValue(ctx, obj);
++    return ret < 0 ? -1 : 0;
++}
++
++/* Consumes `obj` and `idx`. Returns owned JSValue or JS_EXCEPTION. */
++JSValue qjs_jit_get_array_el_slow(JSContext *ctx, JSValue obj, JSValue idx)
++{
++    JSValue val = JS_GetPropertyValue(ctx, obj, idx);
++    JS_FreeValue(ctx, obj);
++    return val;
++}
++
++/* Borrows `obj`, consumes `idx` */
++JSValue qjs_jit_get_array_el2_slow(JSContext *ctx, JSValueConst obj, JSValue idx)
++{
++    return JS_GetPropertyValue(ctx, obj, idx);
++}
++
++/* Consumes `obj`, `idx`, `val`. Returns 0 on success, -1 on exception. */
++int32_t qjs_jit_put_array_el_slow(JSContext *ctx, JSValue obj, JSValue idx, JSValue val)
++{
++    int ret = JS_SetPropertyValue(ctx, obj, idx, val, JS_PROP_THROW_STRICT);
++    JS_FreeValue(ctx, obj);
++    return ret < 0 ? -1 : 0;
++}
++
++/* Borrows `obj`. Returns owned JSValue or JS_EXCEPTION. */
++JSValue qjs_jit_get_length_slow(JSContext *ctx, JSValueConst obj)
++{
++    return JS_GetPropertyInternal(ctx, obj, JS_ATOM_length, obj, false);
++}
++
++static inline int jit_is_starts_with(JSValueConst func)
++{
++    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT)
++        return 0;
++    JSObject *p = JS_VALUE_GET_OBJ(func);
++    return p->class_id == JS_CLASS_C_FUNCTION &&
++           p->u.cfunc.cproto == JS_CFUNC_generic_magic &&
++           p->u.cfunc.c_function.generic_magic == js_string_includes &&
++           p->u.cfunc.magic == 1;
++}
++
++/* Fast-path `this_val.startsWith(add_a + add_b)` without allocating a joined JSString.
++ * Consumes all 4 values! Returns owned JSValue or JS_EXCEPTION. */
++JSValue qjs_jit_call_method1_after_add(JSContext *ctx, JSStackFrame *sf, uint8_t *pc,
++                                       JSValue this_val, JSValue func_val,
++                                       JSValue add_a, JSValue add_b)
++{
++    if (likely(jit_is_starts_with(func_val)) &&
++        JS_VALUE_GET_TAG(this_val) == JS_TAG_STRING &&
++        JS_VALUE_GET_TAG(add_a) == JS_TAG_STRING &&
++        JS_VALUE_GET_TAG(add_b) == JS_TAG_STRING) {
++        JSString *s = JS_VALUE_GET_STRING(this_val);
++        JSString *sa = JS_VALUE_GET_STRING(add_a);
++        JSString *sb = JS_VALUE_GET_STRING(add_b);
++        if (likely(!s->is_wide_char && !sa->is_wide_char && !sb->is_wide_char)) {
++            uint32_t la = sa->len, lb = sb->len;
++            int matched = 0;
++            if (la + lb <= s->len) {
++                const uint8_t *ps = (const uint8_t *)strv(s);
++                matched = (la == 0 || memcmp(ps, strv(sa), la) == 0) &&
++                          (lb == 0 || memcmp(ps + la, strv(sb), lb) == 0);
++            }
++            JS_FreeValue(ctx, this_val);
++            JS_FreeValue(ctx, func_val);
++            JS_FreeValue(ctx, add_a);
++            JS_FreeValue(ctx, add_b);
++            return js_bool(matched);
++        }
++    }
++    /* Exact fallback: add(add_a, add_b) then call_method(1) */
++    JSValue tmp[2] = { add_a, add_b };
++    sf->cur_pc = pc;
++    if (js_add_slow(ctx, &tmp[2])) {
++        JS_FreeValue(ctx, this_val);
++        JS_FreeValue(ctx, func_val);
++        return JS_EXCEPTION;
++    }
++    JSValue arg = tmp[0];
++    JSValue ret = JS_CallInternal(ctx, func_val, this_val, JS_UNDEFINED, 1, &arg, 0);
++    JS_FreeValue(ctx, this_val);
++    JS_FreeValue(ctx, func_val);
++    JS_FreeValue(ctx, arg);
++    return ret;
++}
++
++/* Calls `func(argv[0..argc])` with `this_val`. Borrows func/this_val/argv (caller frees). */
++JSValue qjs_jit_call(JSContext *ctx, JSStackFrame *sf, uint8_t *pc,
++                     JSValueConst func, JSValueConst this_val,
++                     int32_t argc, JSValueConst *argv)
++{
++    if (likely(JS_VALUE_GET_TAG(func) == JS_TAG_OBJECT)) {
++        JSObject *pf = JS_VALUE_GET_OBJ(func);
++        if (pf->class_id == JS_CLASS_BYTECODE_FUNCTION) {
++            JSFunctionBytecode *b = pf->u.func.function_bytecode;
++            if (b->jit_fast_fn > 0) {
++                if (unlikely(jit_stack_rem < JIT_HELPER_FRAME_BYTES))
++                    return JS_ThrowStackOverflow(ctx);
++                jit_stack_rem -= JIT_HELPER_FRAME_BYTES;
++                jit_ordinary_bytes += JIT_HELPER_FRAME_BYTES;
++                sf->cur_pc = pc;
++                JSValue ret = jit_invoke_fast(b, func, this_val, argc, argv, 0);
++                jit_stack_rem += JIT_HELPER_FRAME_BYTES;
++                jit_ordinary_bytes -= JIT_HELPER_FRAME_BYTES;
++                return ret;
++            } else if (unlikely(b->jit_fn == 0 && b->func_kind == JS_FUNC_NORMAL &&
++                                jit_compile_threshold > 0)) {
++                b->jit_from_jit = 1;
++                if (likely(jit_compile_threshold >= 24 && jit_cur_tick > 0)) {
++                    uint32_t _dt = jit_cur_tick - b->jit_tick;
++                    if (unlikely(_dt != 0)) {
++                        uint32_t _prev_tick = b->jit_tick;
++                        b->jit_tick = jit_cur_tick;
++                        if (_prev_tick == 0 || b->jit_calls >= 0x80000000u || _dt >= 16)
++                            b->jit_calls = 0;
++                        else
++                            b->jit_calls >>= _dt;
++                        if (_dt > 8 && b->jit_hot_ticks > 0)
++                            b->jit_hot_ticks = 0;
++                    }
++                    if (likely(b->jit_calls < 0x80000000u) &&
++                        b->jit_calls < (jit_compile_threshold << 1)) {
++                        b->jit_calls += JIT_CALLEE_WEIGHT;
++                    }
++                }
++            }
++        } else {
++            if (likely(ctx->rt->interrupt_period == 0 && pf->class_id == JS_CLASS_C_FUNCTION)) {
++            /* Fast path: 1-arg Math.* (JS_CFUNC_f_f) */
++            if (argc == 1 && pf->u.cfunc.cproto == JS_CFUNC_f_f) {
++                uint32_t t = JS_VALUE_GET_TAG(argv[0]);
++                if (t == JS_TAG_INT) {
++                    return __JS_NewFloat64(pf->u.cfunc.c_function.f_f((double)JS_VALUE_GET_INT(argv[0])));
++                } else if (JS_TAG_IS_FLOAT64(t)) {
++                    return __JS_NewFloat64(pf->u.cfunc.c_function.f_f(JS_VALUE_GET_FLOAT64(argv[0])));
++                }
++            }
++            /* Fast path: 1-arg String.prototype.startsWith */
++            if (argc == 1 &&
++                pf->u.cfunc.cproto == JS_CFUNC_generic_magic &&
++                pf->u.cfunc.c_function.generic_magic == js_string_includes &&
++                pf->u.cfunc.magic == 1 &&
++                JS_VALUE_GET_TAG(this_val) == JS_TAG_STRING &&
++                JS_VALUE_GET_TAG(argv[0]) == JS_TAG_STRING) {
++                JSString *s = JS_VALUE_GET_STRING(this_val);
++                JSString *p = JS_VALUE_GET_STRING(argv[0]);
++                if (likely(!s->is_wide_char && !p->is_wide_char)) {
++                    int matched = p->len <= s->len &&
++                                  (p->len == 0 || memcmp(strv(s), strv(p), p->len) == 0);
++                    return js_bool(matched);
++                }
++            }
++            /* Fast path: 2-arg Math.min / Math.max */
++            if (argc == 2 &&
++                pf->u.cfunc.cproto == JS_CFUNC_generic_magic &&
++                pf->u.cfunc.c_function.generic_magic == js_math_min_max) {
++                uint32_t t0 = JS_VALUE_GET_TAG(argv[0]);
++                uint32_t t1 = JS_VALUE_GET_TAG(argv[1]);
++                double a, b;
++                int ok0 = (t0 == JS_TAG_INT) ? (a = (double)JS_VALUE_GET_INT(argv[0]), 1)
++                        : JS_TAG_IS_FLOAT64(t0) ? (a = JS_VALUE_GET_FLOAT64(argv[0]), 1) : 0;
++                int ok1 = (t1 == JS_TAG_INT) ? (b = (double)JS_VALUE_GET_INT(argv[1]), 1)
++                        : JS_TAG_IS_FLOAT64(t1) ? (b = JS_VALUE_GET_FLOAT64(argv[1]), 1) : 0;
++                if (ok0 && ok1 && !isnan(a) && !isnan(b) && !(a == 0.0 && b == 0.0)) {
++                    double r = pf->u.cfunc.magic ? (a > b ? a : b) : (a < b ? a : b);
++                    return __JS_NewFloat64(r);
++                }
++            }
++            /* Fast path: Array.prototype.pop on fast array with count > 0 */
++            if (argc == 0 &&
++                pf->u.cfunc.cproto == JS_CFUNC_generic_magic &&
++                pf->u.cfunc.c_function.generic_magic == js_array_pop &&
++                pf->u.cfunc.magic == 0 &&
++                JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
++                JSObject *pa = JS_VALUE_GET_OBJ(this_val);
++                if (likely(pa->class_id == JS_CLASS_ARRAY && pa->fast_array &&
++                           pa->extensible && pa->u.array.count > 0 &&
++                           pa->shape->proto == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]) &&
++                           ctx->std_array_prototype &&
++                           JS_VALUE_GET_TAG(pa->prop[0].u.value) == JS_TAG_INT &&
++                           (uint32_t)JS_VALUE_GET_INT(pa->prop[0].u.value) == pa->u.array.count &&
++                           (get_shape_prop(pa->shape)[0].flags & JS_PROP_WRITABLE))) {
++                    uint32_t n = --pa->u.array.count;
++                    JSValue v = pa->u.array.u.values[n];
++                    pa->prop[0].u.value = js_int32((int32_t)n);
++                    return v;
++                }
++            }
++            /* Fast path: 1-arg Array.prototype.push on fast array with spare capacity */
++            if (argc == 1 &&
++                pf->u.cfunc.cproto == JS_CFUNC_generic_magic &&
++                pf->u.cfunc.c_function.generic_magic == js_array_push &&
++                pf->u.cfunc.magic == 0 &&
++                JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
++                JSObject *pa = JS_VALUE_GET_OBJ(this_val);
++                if (likely(pa->class_id == JS_CLASS_ARRAY && pa->fast_array &&
++                           pa->extensible && pa->u.array.count < pa->u.array.u1.size &&
++                           pa->u.array.count < (uint32_t)INT32_MAX &&
++                           pa->shape->proto == JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]) &&
++                           ctx->std_array_prototype &&
++                           JS_VALUE_GET_TAG(pa->prop[0].u.value) == JS_TAG_INT &&
++                           (uint32_t)JS_VALUE_GET_INT(pa->prop[0].u.value) == pa->u.array.count &&
++                           (get_shape_prop(pa->shape)[0].flags & JS_PROP_WRITABLE))) {
++                    uint32_t n = pa->u.array.count++;
++                    pa->u.array.u.values[n] = js_dup(argv[0]);
++                    pa->prop[0].u.value = js_int32((int32_t)(n + 1));
++                    return js_int32((int32_t)(n + 1));
++                }
++            }
++            }
++            /* Direct native/C/Rust/bound function dispatch (bypasses JS_CallInternal frame!) */
++            JSClassCall *call_func = ctx->rt->class_array[pf->class_id].call;
++            if (likely(call_func != NULL)) {
++                if (js_poll_interrupts(ctx))
++                    return JS_EXCEPTION;
++                if (unlikely(jit_stack_rem < JIT_HELPER_FRAME_BYTES))
++                    return JS_ThrowStackOverflow(ctx);
++                jit_stack_rem -= JIT_HELPER_FRAME_BYTES;
++                jit_ordinary_bytes += JIT_HELPER_FRAME_BYTES;
++                sf->cur_pc = pc;
++                JSValue ret = js_native_returned(ctx, call_func(ctx, func, this_val, argc, argv, 0));
++                jit_stack_rem += JIT_HELPER_FRAME_BYTES;
++                jit_ordinary_bytes -= JIT_HELPER_FRAME_BYTES;
++                return ret;
++            }
++        }
++    }
++    if (unlikely(jit_stack_rem < JIT_HELPER_FRAME_BYTES))
++        return JS_ThrowStackOverflow(ctx);
++    jit_stack_rem -= JIT_HELPER_FRAME_BYTES;
++    jit_ordinary_bytes += JIT_HELPER_FRAME_BYTES;
++    sf->cur_pc = pc;
++    JSValue ret = JS_CallInternal(ctx, func, this_val, JS_UNDEFINED, argc, argv, 0);
++    jit_stack_rem += JIT_HELPER_FRAME_BYTES;
++    jit_ordinary_bytes -= JIT_HELPER_FRAME_BYTES;
++    return ret;
++}
++
++JSValue qjs_jit_call_ctor(JSContext *ctx, JSStackFrame *sf, uint8_t *pc,
++                          JSValueConst func, JSValueConst new_target,
++                          int32_t argc, JSValueConst *argv)
++{
++    if (unlikely(jit_stack_rem < JIT_HELPER_FRAME_BYTES))
++        return JS_ThrowStackOverflow(ctx);
++    jit_stack_rem -= JIT_HELPER_FRAME_BYTES;
++    jit_ordinary_bytes += JIT_HELPER_FRAME_BYTES;
++    sf->cur_pc = pc;
++    JSValue ret = JS_CallConstructorInternal(ctx, func, new_target, argc, argv, 0);
++    jit_stack_rem += JIT_HELPER_FRAME_BYTES;
++    jit_ordinary_bytes -= JIT_HELPER_FRAME_BYTES;
++    return ret;
++}
++
++/* Consumes a, b. */
++JSValue qjs_jit_add_slow(JSContext *ctx, JSValue a, JSValue b)
++{
++    JSValue tmp[2] = { a, b };
++    if (js_add_slow(ctx, &tmp[2]))
++        return JS_EXCEPTION;
++    return tmp[0];
++}
++
++/* Consumes a, b. op is OP_sub/mul/div/mod/pow/shl/sar/shr/and/or/xor */
++JSValue qjs_jit_arith_slow(JSContext *ctx, JSValue a, JSValue b, int32_t op)
++{
++    JSValue tmp[2] = { a, b };
++    int rc;
++    switch (op) {
++    case OP_sub:
++    case OP_mul:
++    case OP_div:
++    case OP_mod:
++    case OP_pow:
++        rc = js_binary_arith_slow(ctx, &tmp[2], op);
++        break;
++    case OP_shl:
++    case OP_sar:
++    case OP_and:
++    case OP_or:
++    case OP_xor:
++        rc = js_binary_logic_slow(ctx, &tmp[2], op);
++        break;
++    case OP_shr:
++        rc = js_shr_slow(ctx, &tmp[2]);
++        break;
++    default:
++        JS_FreeValue(ctx, a);
++        JS_FreeValue(ctx, b);
++        return JS_ThrowInternalError(ctx, "jit_arith_slow bad op %d", op);
++    }
++    return rc ? JS_EXCEPTION : tmp[0];
++}
++
++/* Consumes a, b. op is OP_lt/lte/gt/gte/eq/neq/strict_eq/strict_neq/in/instanceof */
++JSValue qjs_jit_rel_slow(JSContext *ctx, JSValue a, JSValue b, int32_t op)
++{
++    JSValue tmp[2] = { a, b };
++    int rc;
++    switch (op) {
++    case OP_lt:
++    case OP_lte:
++    case OP_gt:
++    case OP_gte:
++        rc = js_relational_slow(ctx, &tmp[2], op);
++        break;
++    case OP_eq:
++        rc = js_eq_slow(ctx, &tmp[2], 0);
++        break;
++    case OP_neq:
++        rc = js_eq_slow(ctx, &tmp[2], 1);
++        break;
++    case OP_strict_eq:
++        rc = js_strict_eq_slow(ctx, &tmp[2], 0);
++        break;
++    case OP_strict_neq:
++        rc = js_strict_eq_slow(ctx, &tmp[2], 1);
++        break;
++    case OP_in:
++        rc = js_operator_in(ctx, &tmp[2]);
++        break;
++    case OP_instanceof:
++        rc = js_operator_instanceof(ctx, &tmp[2]);
++        break;
++    default:
++        JS_FreeValue(ctx, a);
++        JS_FreeValue(ctx, b);
++        return JS_ThrowInternalError(ctx, "jit_rel_slow bad op %d", op);
++    }
++    return rc ? JS_EXCEPTION : tmp[0];
++}
++
++/* Consumes a. op is OP_neg/plus/inc/dec/not/typeof */
++JSValue qjs_jit_unary_slow(JSContext *ctx, JSValue a, int32_t op)
++{
++    JSValue tmp[2] = { a, JS_UNDEFINED };
++    int rc;
++    switch (op) {
++    case OP_neg:
++    case OP_plus:
++    case OP_inc:
++    case OP_dec:
++        rc = js_unary_arith_slow(ctx, &tmp[1], op);
++        return rc ? JS_EXCEPTION : tmp[0];
++    case OP_not:
++        rc = js_not_slow(ctx, &tmp[1]);
++        return rc ? JS_EXCEPTION : tmp[0];
++    case OP_typeof: {
++        JSAtom atom = js_operator_typeof(ctx, a);
++        JS_FreeValue(ctx, a);
++        return JS_AtomToString(ctx, atom);
++    }
++    default:
++        JS_FreeValue(ctx, a);
++        return JS_ThrowInternalError(ctx, "jit_unary_slow bad op %d", op);
++    }
++}
++
++int32_t qjs_jit_to_bool_free(JSContext *ctx, JSValue v)
++{
++    return JS_ToBoolFree(ctx, v);
++}
++
++JSValue qjs_jit_new_object(JSContext *ctx)
++{
++    return JS_NewObject(ctx);
++}
++
++int32_t qjs_jit_math_hint(JSContext *ctx, uint32_t atom)
++{
++    if (__JS_AtomIsTaggedInt(atom) || atom == JS_ATOM_NULL || atom >= ctx->rt->atom_size)
++        return 0;
++    JSAtomStruct *as = ctx->rt->atom_array[atom];
++    if (!as || as->atom_type != JS_ATOM_TYPE_STRING || as->is_wide_char)
++        return 0;
++    uint32_t len = as->len;
++    if (len < 3 || len > 6)
++        return 0;
++    const char *s = (const char *)str8(as);
++    if (len == 4 && memcmp(s, "sqrt", 4) == 0) return 1;
++    if (len == 3 && memcmp(s, "abs", 3) == 0) return 2;
++    if (len == 5 && memcmp(s, "floor", 5) == 0) return 3;
++    if (len == 4 && memcmp(s, "ceil", 4) == 0) return 4;
++    if (len == 5 && memcmp(s, "trunc", 5) == 0) return 5;
++    if (len == 3 && memcmp(s, "min", 3) == 0) return 6;
++    if (len == 3 && memcmp(s, "max", 3) == 0) return 7;
++    if ((len == 3 && (memcmp(s, "sin", 3) == 0 || memcmp(s, "cos", 3) == 0 ||
++                      memcmp(s, "tan", 3) == 0 || memcmp(s, "log", 3) == 0 ||
++                      memcmp(s, "exp", 3) == 0)) ||
++        (len == 4 && (memcmp(s, "acos", 4) == 0 || memcmp(s, "asin", 4) == 0 ||
++                      memcmp(s, "atan", 4) == 0 || memcmp(s, "sign", 4) == 0 ||
++                      memcmp(s, "cbrt", 4) == 0)) ||
++        (len == 5 && memcmp(s, "round", 5) == 0) ||
++        (len == 6 && memcmp(s, "fround", 6) == 0))
++        return 8;
++    if ((len == 5 && memcmp(s, "atan2", 5) == 0) ||
++        (len == 3 && memcmp(s, "pow", 3) == 0))
++        return 9;
++    return 0;
++}
++
++JSShape *qjs_jit_make_template_shape(JSContext *ctx, JSFunctionBytecode *b,
++                                     const uint32_t *atoms, uint32_t count)
++{
++    if (count == 0 || count > 32)
++        return NULL;
++    JSValue tmp = JS_NewObject(ctx);
++    if (JS_IsException(tmp))
++        return NULL;
++    for (uint32_t i = 0; i < count; i++) {
++        if ((JSAtom)atoms[i] == JS_ATOM___proto__ ||
++            JS_DefinePropertyValue(ctx, tmp, (JSAtom)atoms[i], JS_UNDEFINED,
++                                   JS_PROP_C_W_E | JS_PROP_THROW) < 0) {
++            JS_FreeValue(ctx, tmp);
++            return NULL;
++        }
++    }
++    JSObject *p = JS_VALUE_GET_OBJ(tmp);
++    JSShape *sh = p->shape;
++    if (!sh->is_hashed || (uint32_t)sh->prop_count != count) {
++        JS_FreeValue(ctx, tmp);
++        return NULL;
++    }
++    JSShapeProperty *prs = get_shape_prop(sh);
++    for (uint32_t i = 0; i < count; i++) {
++        if (prs[i].atom != (JSAtom)atoms[i] || prs[i].flags != JS_PROP_C_W_E) {
++            JS_FreeValue(ctx, tmp);
++            return NULL;
++        }
++    }
++    sh = js_dup_shape(sh);
++    JS_FreeValue(ctx, tmp);
++    JSShape **arr = js_realloc(ctx, b->jit_shapes,
++                               sizeof(JSShape *) * (b->jit_shape_count + 1));
++    if (!arr) {
++        js_free_shape(ctx->rt, sh);
++        return NULL;
++    }
++    b->jit_shapes = arr;
++    b->jit_shapes[b->jit_shape_count++] = sh;
++    return sh;
++}
++
++JSValue qjs_jit_new_object_shape(JSContext *ctx, JSShape *sh)
++{
++    JSValue obj = JS_NewObjectFromShape(ctx, js_dup_shape(sh), JS_CLASS_OBJECT, NULL);
++    if (unlikely(JS_IsException(obj)))
++        return JS_EXCEPTION;
++    JSObject *p = JS_VALUE_GET_OBJ(obj);
++    int n = sh->prop_count;
++    for (int i = 0; i < n; i++)
++        p->prop[i].u.value = JS_UNDEFINED;
++    return obj;
++}
++
++/* Consumes argv[0..argc]. */
++JSValue qjs_jit_array_from(JSContext *ctx, int32_t argc, JSValue *argv)
++{
++    return JS_NewArrayFrom(ctx, argc, argv);
++}
++
++JSValue qjs_jit_fclosure(JSContext *ctx, JSFunctionBytecode *b, uint32_t cpool_idx,
++                         JSVarRef **var_refs, JSStackFrame *sf)
++{
++    return js_closure(ctx, js_dup(b->cpool[cpool_idx]), var_refs, sf);
++}
++
++JSValue qjs_jit_get_var(JSContext *ctx, uint32_t atom, int32_t flag)
++{
++    return JS_GetGlobalVar(ctx, atom, (int)flag);
++}
++
++int32_t qjs_jit_put_var(JSContext *ctx, uint32_t atom, JSValue val, uint32_t flag)
++{
++    int ret = JS_SetGlobalVar(ctx, atom, val, (int)flag);
++    return ret < 0 ? -1 : 0;
++}
++
++int32_t qjs_jit_define_field(JSContext *ctx, JSValueConst obj, JSValue val, uint32_t atom)
++{
++    int ret = JS_DefinePropertyValue(ctx, obj, atom, val, JS_PROP_C_W_E | JS_PROP_THROW);
++    return ret < 0 ? -1 : 0;
++}
++
++JSValue qjs_jit_push_this(JSContext *ctx, JSFunctionBytecode *b, JSValueConst this_obj)
++{
++    if (!b->is_strict_mode) {
++        uint32_t tag = JS_VALUE_GET_TAG(this_obj);
++        if (likely(tag == JS_TAG_OBJECT))
++            return js_dup(this_obj);
++        if (tag == JS_TAG_NULL || tag == JS_TAG_UNDEFINED)
++            return js_dup(ctx->global_obj);
++        return JS_ToObject(ctx, this_obj);
++    }
++    return js_dup(this_obj);
++}
++
++JSValue qjs_jit_empty_string(JSContext *ctx)
++{
++    return js_empty_string(ctx->rt);
++}
++
++JSValue qjs_jit_atom_to_value(JSContext *ctx, uint32_t atom)
++{
++    return JS_AtomToValue(ctx, atom);
++}
++
++int32_t qjs_jit_poll_interrupts(JSContext *ctx)
++{
++    return __js_poll_interrupts(ctx);
++}
++
++JSValue qjs_jit_get_var_ref(JSContext *ctx, JSVarRef **var_refs, uint32_t idx, int32_t check)
++{
++    JSValue val = *var_refs[idx]->pvalue;
++    if (check && unlikely(JS_IsUninitialized(val))) {
++        JSFunctionBytecode *b = JS_VALUE_GET_OBJ(ctx->rt->current_stack_frame->cur_func)->u.func.function_bytecode;
++        JS_ThrowReferenceErrorUninitialized(ctx, b->closure_var[idx].var_name);
++        return JS_EXCEPTION;
++    }
++    return js_dup(val);
++}
++
++int32_t qjs_jit_put_var_ref(JSContext *ctx, JSVarRef **var_refs, uint32_t idx, JSValue val,
++                            int32_t check)
++{
++    JSValue *pval = var_refs[idx]->pvalue;
++    if (check && unlikely(JS_IsUninitialized(*pval))) {
++        JS_FreeValue(ctx, val);
++        JSFunctionBytecode *b = JS_VALUE_GET_OBJ(ctx->rt->current_stack_frame->cur_func)->u.func.function_bytecode;
++        JS_ThrowReferenceErrorUninitialized(ctx, b->closure_var[idx].var_name);
++        return -1;
++    }
++    set_value(ctx, pval, val);
++    return 0;
++}
++
++void qjs_jit_close_loc(JSContext *ctx, JSFunctionBytecode *b, JSStackFrame *sf, uint32_t idx)
++{
++    close_lexical_var(ctx, b, sf, (int)idx);
++}
++
++/* Iterator helpers for OP_for_of_start / OP_for_of_next / OP_iterator_close.
++ * Slots layout on stack (identical to QuickJS):
++ *   slots[0] = iter_obj
++ *   slots[1] = next_method
++ *   slots[2] = catch_offset (0)
++ */
++static void jit_refresh_array_iter_ok(JSContext *ctx)
++{
++    if (jit_arr_iter_ok_epoch == jit_proto_epoch &&
++        jit_arr_iter_ctx == (uint32_t)(uintptr_t)ctx)
++        return;
++    if (JS_VALUE_GET_TAG(ctx->class_proto[JS_CLASS_ARRAY]) != JS_TAG_OBJECT ||
++        JS_VALUE_GET_TAG(ctx->class_proto[JS_CLASS_ARRAY_ITERATOR]) != JS_TAG_OBJECT)
++        return;
++    JSObject *arr_proto = JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY]);
++    JSObject *iter_proto = JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ARRAY_ITERATOR]);
++
++    /* 1. Verify Array.prototype[Symbol.iterator] is standard js_create_array_iterator(VALUE) */
++    JSShapeProperty *prs = NULL;
++    JSProperty *pr = NULL;
++    for (JSObject *q = arr_proto; q; q = q->shape->proto) {
++        prs = find_own_property(&pr, q, JS_ATOM_Symbol_iterator);
++        if (prs) break;
++    }
++    if (!prs || (prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL ||
++        JS_VALUE_GET_TAG(pr->u.value) != JS_TAG_OBJECT)
++        return;
++    JSObject *fn_it = JS_VALUE_GET_OBJ(pr->u.value);
++    if (fn_it->class_id != JS_CLASS_C_FUNCTION ||
++        fn_it->u.cfunc.cproto != JS_CFUNC_generic_magic ||
++        fn_it->u.cfunc.c_function.generic_magic != js_create_array_iterator ||
++        fn_it->u.cfunc.magic != JS_ITERATOR_KIND_VALUE)
++        return;
++
++    /* 2. Verify %ArrayIteratorPrototype%.next is js_array_iterator_next */
++    prs = NULL;
++    for (JSObject *q = iter_proto; q; q = q->shape->proto) {
++        prs = find_own_property(&pr, q, JS_ATOM_next);
++        if (prs) break;
++    }
++    if (!prs || (prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL ||
++        JS_VALUE_GET_TAG(pr->u.value) != JS_TAG_OBJECT)
++        return;
++    JSObject *fn_nx = JS_VALUE_GET_OBJ(pr->u.value);
++    if (fn_nx->class_id != JS_CLASS_C_FUNCTION ||
++        fn_nx->u.cfunc.cproto != JS_CFUNC_iterator_next ||
++        fn_nx->u.cfunc.c_function.iterator_next != js_array_iterator_next)
++        return;
++
++    /* 3. Verify %ArrayIteratorPrototype% chain has NO `return` property */
++    for (JSObject *q = iter_proto; q; q = q->shape->proto) {
++        if (find_own_property(&pr, q, JS_ATOM_return))
++            return;
++    }
++
++    /* Mark both prototype chains so any future mutation bumps jit_proto_epoch */
++    jit_mark_chain(arr_proto, NULL);
++    jit_mark_chain(iter_proto, NULL);
++    jit_arr_iter_proto = (uint32_t)(uintptr_t)arr_proto;
++    jit_arr_iter_ctx = (uint32_t)(uintptr_t)ctx;
++    jit_arr_iter_ok_epoch = jit_proto_epoch;
+ }
+ 
++/* Materialize a fast-array (arr, CATCH_OFFSET(idx), 0) sentinel into a real ArrayIterator.
++ * Safe to call if slots[1] is already a real iterator (no-op), and safe while an exception is pending. */
++int32_t qjs_jit_materialize_array_iter(JSContext *ctx, JSValue *slots)
++{
++    if (JS_VALUE_GET_TAG(slots[1]) != JS_TAG_CATCH_OFFSET)
++        return 0;
++    JSRuntime *rt = ctx->rt;
++    JSValue saved_exc = rt->current_exception;
++    int had_exc = !JS_IsUninitialized(saved_exc);
++    if (had_exc)
++        rt->current_exception = JS_UNINITIALIZED;
++    JSValue arr = slots[0];
++    uint32_t idx = (uint32_t)JS_VALUE_GET_INT(slots[1]);
++    JSValue enum_obj = JS_NewObjectClass(ctx, JS_CLASS_ARRAY_ITERATOR);
++    if (JS_IsException(enum_obj)) {
++        if (had_exc) {
++            JS_FreeValue(ctx, rt->current_exception);
++            rt->current_exception = saved_exc;
++        }
++        return -1;
++    }
++    JSArrayIteratorData *it = js_malloc(ctx, sizeof(*it));
++    if (!it) {
++        JS_FreeValue(ctx, enum_obj);
++        if (had_exc) {
++            JS_FreeValue(ctx, rt->current_exception);
++            rt->current_exception = saved_exc;
++        }
++        return -1;
++    }
++    it->obj = arr; /* transfers ownership of arr */
++    it->kind = JS_ITERATOR_KIND_VALUE;
++    it->idx = idx;
++    JS_SetOpaqueInternal(enum_obj, it);
++    JSValue next_fn = JS_GetProperty(ctx, enum_obj, JS_ATOM_next);
++    if (JS_IsException(next_fn)) {
++        JS_FreeValue(ctx, enum_obj); /* also frees it and arr */
++        slots[0] = JS_UNDEFINED;
++        slots[1] = JS_UNDEFINED;
++        if (had_exc) {
++            JS_FreeValue(ctx, rt->current_exception);
++            rt->current_exception = saved_exc;
++        }
++        return -1;
++    }
++    slots[0] = enum_obj;
++    slots[1] = next_fn;
++    if (had_exc) {
++        JS_FreeValue(ctx, rt->current_exception);
++        rt->current_exception = saved_exc;
++    }
++    return 0;
++}
++
++/* Close a live for..of iterator on exception unwind (abrupt completion, preserving pending exception).
++ * Consumes iter and next. Mirrors JS_CallInternal's `exception:` unwinder. */
++void qjs_jit_exc_close_iter(JSContext *ctx, JSStackFrame *sf, uint8_t *pc,
++                            JSValue iter, JSValue next)
++{
++    JSRuntime *rt = ctx->rt;
++    if (needs_backtrace(rt->current_exception) || JS_IsUndefined(ctx->error_back_trace)) {
++        sf->cur_pc = pc;
++        build_backtrace(ctx, rt->current_exception, JS_UNDEFINED, NULL, 0, 0, 0);
++    }
++    if (!JS_IsUncatchableError(rt->current_exception) && !JS_IsUndefined(iter)) {
++        if (JS_VALUE_GET_TAG(next) == JS_TAG_CATCH_OFFSET) {
++            if (jit_arr_iter_ok_epoch != jit_proto_epoch ||
++                jit_arr_iter_ctx != (uint32_t)(uintptr_t)ctx) {
++                JSValue slots[3] = { iter, next, JS_NewCatchOffset(ctx, 0) };
++                if (qjs_jit_materialize_array_iter(ctx, slots) == 0) {
++                    JS_FreeValue(ctx, slots[1]);
++                    JS_IteratorClose(ctx, slots[0], true);
++                    JS_FreeValue(ctx, slots[0]);
++                    return;
++                }
++                JS_FreeValue(ctx, slots[0]);
++                JS_FreeValue(ctx, slots[1]);
++                return;
++            }
++            JS_FreeValue(ctx, iter);
++            return;
++        }
++        JS_FreeValue(ctx, next);
++        JS_IteratorClose(ctx, iter, true);
++        JS_FreeValue(ctx, iter);
++        return;
++    }
++    JS_FreeValue(ctx, next);
++    JS_FreeValue(ctx, iter);
++}
++
++int32_t qjs_jit_for_of_start(JSContext *ctx, JSValue *slots)
++{
++    jit_refresh_array_iter_ok(ctx);
++    /* slots[0] holds the iterable on entry; js_for_of_start expects sp pointing past slots[0] */
++    if (js_for_of_start(ctx, &slots[1], false))
++        return -1;
++    slots[2] = JS_NewCatchOffset(ctx, 0);
++    return 0;
++}
++
++int32_t qjs_jit_for_of_next(JSContext *ctx, JSValue *iter_slots, JSValue *out_val_done)
++{
++    if (JS_VALUE_GET_TAG(iter_slots[1]) == JS_TAG_CATCH_OFFSET) {
++        if (qjs_jit_materialize_array_iter(ctx, iter_slots) < 0)
++            return -1;
++    }
++    /* Fast path: standard ArrayIterator with standard %ArrayIteratorPrototype%.next! */
++    JSValue iter = iter_slots[0];
++    JSValue next_fn = iter_slots[1];
++    if (likely(JS_VALUE_GET_TAG(iter) == JS_TAG_OBJECT &&
++               JS_VALUE_GET_TAG(next_fn) == JS_TAG_OBJECT)) {
++        JSObject *pi = JS_VALUE_GET_OBJ(iter);
++        JSObject *pf = JS_VALUE_GET_OBJ(next_fn);
++        if (likely(pi->class_id == JS_CLASS_ARRAY_ITERATOR &&
++                   pf->class_id == JS_CLASS_C_FUNCTION &&
++                   pf->u.cfunc.cproto == JS_CFUNC_iterator_next &&
++                   pf->u.cfunc.c_function.iterator_next == js_array_iterator_next)) {
++            JSArrayIteratorData *it = pi->u.array_iterator_data;
++            if (likely(it && it->kind == JS_ITERATOR_KIND_VALUE &&
++                       JS_VALUE_GET_TAG(it->obj) == JS_TAG_OBJECT)) {
++                JSObject *arr = JS_VALUE_GET_OBJ(it->obj);
++                if (likely(arr->class_id == JS_CLASS_ARRAY && arr->fast_array)) {
++                    if (it->idx < arr->u.array.count) {
++                        out_val_done[0] = js_dup(arr->u.array.u.values[it->idx++]);
++                        out_val_done[1] = JS_FALSE;
++                        return 0;
++                    } else {
++                        JS_FreeValue(ctx, it->obj);
++                        it->obj = JS_UNDEFINED;
++                        out_val_done[0] = JS_UNDEFINED;
++                        out_val_done[1] = JS_TRUE;
++                        return 0;
++                    }
++                }
++            }
++        }
++    }
++    JSValue tmp[5] = { iter_slots[0], iter_slots[1], iter_slots[2], JS_UNDEFINED, JS_UNDEFINED };
++    if (js_for_of_next(ctx, &tmp[3], -3)) {
++        iter_slots[0] = tmp[0];
++        iter_slots[1] = tmp[1];
++        iter_slots[2] = tmp[2];
++        return -1;
++    }
++    iter_slots[0] = tmp[0];
++    iter_slots[1] = tmp[1];
++    iter_slots[2] = tmp[2];
++    out_val_done[0] = tmp[3];
++    out_val_done[1] = tmp[4];
++    return 0;
++}
++
++int32_t qjs_jit_iter_close(JSContext *ctx, JSValue *iter_slots)
++{
++    if (JS_VALUE_GET_TAG(iter_slots[1]) == JS_TAG_CATCH_OFFSET) {
++        if (qjs_jit_materialize_array_iter(ctx, iter_slots) < 0)
++            return -1;
++    }
++    JS_FreeValue(ctx, iter_slots[2]);
++    JS_FreeValue(ctx, iter_slots[1]);
++    int ret = 0;
++    if (!JS_IsUndefined(iter_slots[0])) {
++        ret = JS_IteratorClose(ctx, iter_slots[0], false);
++        JS_FreeValue(ctx, iter_slots[0]);
++    }
++    return ret < 0 ? -1 : 0;
++}
++
++uint32_t qjs_jit_atom_str(JSContext *ctx, uint32_t atom)
++{
++    if (__JS_AtomIsTaggedInt(atom))
++        return 0;
++    JSRuntime *rt = ctx->rt;
++    if (atom >= (uint32_t)rt->atom_size)
++        return 0;
++    JSAtomStruct *p = rt->atom_array[atom];
++    if (!p || p->atom_type != JS_ATOM_TYPE_STRING)
++        return 0;
++    return (uint32_t)(uintptr_t)p;
++}
++
++void qjs_jit_throw(JSContext *ctx, JSValue val)
++{
++    JS_Throw(ctx, val);
++}
++
++void qjs_jit_throw_ref_err(JSContext *ctx, JSFunctionBytecode *b, uint32_t idx, int32_t kind)
++{
++    if (kind == 1) {
++        JS_ThrowReferenceError(ctx, "'this' can be initialized only once");
++    } else {
++        JS_ThrowReferenceErrorUninitialized2(ctx, b, (int)idx, false);
++    }
++}
++
++/* Consumes val. Writes [old_num, new_num] into out_pair. Returns 0 on ok, -1 on exc. */
++int32_t qjs_jit_post_inc_dec(JSContext *ctx, JSValue val, int32_t is_dec, JSValue *out_pair)
++{
++    JSValue tmp[2] = { val, JS_UNDEFINED };
++    if (js_post_inc_slow(ctx, &tmp[1], is_dec ? OP_post_dec : OP_post_inc)) {
++        JS_FreeValue(ctx, tmp[0]);
++        return -1;
++    }
++    out_pair[0] = tmp[0];
++    out_pair[1] = tmp[1];
++    return 0;
++}
++
++/* Consumes obj, prop */
++JSValue qjs_jit_delete(JSContext *ctx, JSValue obj, JSValue prop)
++{
++    JSValue tmp[2] = { obj, prop };
++    if (js_operator_delete(ctx, &tmp[2]))
++        return JS_EXCEPTION;
++    return tmp[0];
++}
++
++JSValue qjs_jit_to_object(JSContext *ctx, JSValue val)
++{
++    JSValue obj = JS_ToObject(ctx, val);
++    JS_FreeValue(ctx, val);
++    return obj;
++}
++
++JSValue qjs_jit_for_in_start(JSContext *ctx, JSValue obj)
++{
++    JSValue tmp[1] = { obj };
++    if (js_for_in_start(ctx, &tmp[1]))
++        return JS_EXCEPTION;
++    return tmp[0];
++}
++
++int32_t qjs_jit_for_in_next(JSContext *ctx, JSValueConst it, JSValue *out_val_done)
++{
++    JSValue tmp[3] = { it, JS_UNDEFINED, JS_UNDEFINED };
++    if (js_for_in_next(ctx, &tmp[1]))
++        return -1;
++    out_val_done[0] = tmp[1];
++    out_val_done[1] = tmp[2];
++    return 0;
++}
++
++/* Stats counter for diagnostics */
++
++void qjs_jit_stats(uint32_t *out6)
++{
++    out6[0] = jit_stat_compiled;
++    out6[1] = jit_stat_refused;
++    out6[2] = jit_stat_entries;
++    out6[3] = jit_stat_deopts;
++    out6[4] = jit_stat_fast_fns;
++    out6[5] = jit_stat_fast_calls;
++}
++
++void qjs_jit_set_fast_fn(JSFunctionBytecode *b, int32_t idx)
++{
++    b->jit_fast_fn = idx;
++    if (idx > 0)
++        jit_stat_fast_fns++;
++}
++
++void qjs_jit_finish_queued(JSFunctionBytecode *b, int32_t f_slot, int32_t fast_slot,
++                           uint32_t frame_bytes)
++{
++    if (f_slot > 0) {
++        b->jit_fn = f_slot;
++        b->jit_fast_fn = fast_slot;
++        b->jit_frame_bytes = frame_bytes;
++        b->jit_calls = 0;
++        b->jit_deopts = 0;
++        jit_stat_compiled++;
++        if (fast_slot > 0)
++            jit_stat_fast_fns++;
++    } else {
++        b->jit_fn = -1;
++        jit_stat_refused++;
++    }
++}
++
++void qjs_jit_set_frame_bytes(JSFunctionBytecode *b, uint32_t bytes)
++{
++    b->jit_frame_bytes = bytes;
++}
++
++void qjs_jit_set_stack_limit(uint32_t bytes)
++{
++    uint32_t used = jit_stack_limit - jit_stack_rem;
++    jit_stack_limit = bytes;
++    jit_stack_rem = bytes > used ? bytes - used : 0;
++}
++
++void qjs_jit_set_compile_threshold(uint32_t threshold)
++{
++    jit_compile_threshold = threshold > 0x3fffffffu ? 0x3fffffffu : threshold;
++}
++
++void qjs_jit_on_tick(void)
++{
++    jit_cur_tick++;
++}
++
++void qjs_jit_throw_stack_overflow(JSContext *ctx)
++{
++    JS_ThrowStackOverflow(ctx);
++}
++
++void qjs_jit_build_backtrace(JSContext *ctx, JSStackFrame *sf)
++{
++    JSRuntime *rt = ctx->rt;
++    if (needs_backtrace(rt->current_exception) || JS_IsUndefined(ctx->error_back_trace)) {
++        build_backtrace(ctx, rt->current_exception, JS_UNDEFINED, NULL, 0, 0, 0);
++    }
++    (void)sf;
++}
++
++uint32_t qjs_jit_deopt_op_count(uint32_t op)
++{
++    return op < 256 ? jit_deopt_ops[op] : 0;
++}
++
++JSValue qjs_jit_special_object(JSContext *ctx, JitState *js, uint32_t arg)
++{
++    switch (arg) {
++    case OP_SPECIAL_OBJECT_ARGUMENTS:
++        return js_build_arguments(ctx, js->argc, js->argv);
++    case OP_SPECIAL_OBJECT_MAPPED_ARGUMENTS:
++        return js_build_mapped_arguments(ctx, js->argc, js->argv,
++                                         js->sf, min_int(js->argc, js->b->arg_count));
++    case OP_SPECIAL_OBJECT_THIS_FUNC:
++        return js_dup(js->sf->cur_func);
++    case OP_SPECIAL_OBJECT_NEW_TARGET:
++        return js_dup(js->new_target);
++    case OP_SPECIAL_OBJECT_HOME_OBJECT: {
++        JSObject *p = JS_VALUE_GET_OBJ(js->func_obj);
++        JSObject *p1 = p->u.func.home_object;
++        return p1 ? js_dup(JS_MKPTR(JS_TAG_OBJECT, p1)) : JS_UNDEFINED;
++    }
++    case OP_SPECIAL_OBJECT_VAR_OBJECT:
++        return JS_NewObjectProto(ctx, JS_NULL);
++    case OP_SPECIAL_OBJECT_IMPORT_META:
++        return js_import_meta(ctx);
++    case OP_SPECIAL_OBJECT_NULL_PROTO:
++        return JS_NewObjectProtoClass(ctx, JS_NULL, JS_CLASS_OBJECT);
++    default:
++        return JS_UNDEFINED;
++    }
++}
++
++JSValue qjs_jit_rest(JSContext *ctx, JitState *js, uint32_t first)
++{
++    int i = min_int((int)first, js->argc);
++    int n = js->argc - i;
++    return js_create_array(ctx, n, n ? &js->argv[i] : NULL);
++}
++
++/* Consumes val. */
++JSValue qjs_jit_to_propkey(JSContext *ctx, JSValue val)
++{
++    JSValue ret = JS_ToPropertyKey(ctx, val);
++    JS_FreeValue(ctx, val);
++    return ret;
++}
++
++int32_t qjs_jit_check_brand(JSContext *ctx, JSValueConst obj, JSValueConst func)
++{
++    int ret = JS_CheckBrand(ctx, obj, func);
++    if (ret < 0)
++        return -1;
++    if (!ret) {
++        JS_ThrowTypeError(ctx, "invalid brand on object");
++        return -1;
++    }
++    return 0;
++}
++
++int32_t qjs_jit_copy_data_properties(JSContext *ctx, JSValueConst target,
++                                     JSValueConst source, JSValueConst excl)
++{
++    return JS_CopyDataProperties(ctx, target, source, excl, 0) < 0 ? -1 : 0;
++}
++
++/* Consumes func, this_val, args_arr. */
++JSValue qjs_jit_apply(JSContext *ctx, JSStackFrame *sf, uint8_t *pc,
++                      JSValue func, JSValue this_val, JSValue args_arr, uint32_t magic)
++{
++    JSValue pair[2] = { this_val, args_arr };
++    sf->cur_pc = pc;
++    JSValue ret = js_function_apply(ctx, func, 2, vc(pair), (int)magic);
++    JS_FreeValue(ctx, func);
++    JS_FreeValue(ctx, this_val);
++    JS_FreeValue(ctx, args_arr);
++    return ret;
++}
++
++int32_t qjs_jit_typeof_is(JSContext *ctx, JSValue val, int32_t want_func)
++{
++    JSAtom a = js_operator_typeof(ctx, val);
++    JS_FreeValue(ctx, val);
++    return a == (want_func ? JS_ATOM_function : JS_ATOM_undefined);
++}
++
+ #undef malloc
+ #undef free
+ #undef realloc

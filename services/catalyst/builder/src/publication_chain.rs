@@ -1,6 +1,6 @@
 //! The receipt half of a standard publication: the client signs and submits
 //! the collection-manager transaction from its own wallet and reports the
-//! hash; this verifies over the Polygon JSON-RPC (`BUILDER_POLYGON_RPC_URL`,
+//! hash; this verifies over the Polygon JSON-RPC (`RPC_ENDPOINT_POLYGON`,
 //! through the ONE guarded client), once it answers the node's chain
 //! ([`crate::network`]), that the transaction is the reviewed
 //! calldata from the owner's wallet to that chain's manager, records it, and once
@@ -78,7 +78,7 @@ pub fn publication_calldata(p: &PublicationPreparation) -> Result<String, ApiErr
 pub struct PublicationChain<'a> {
     /// The client the RPC is asked through.
     pub http: &'a Outbound,
-    /// `BUILDER_POLYGON_RPC_URL`.
+    /// `RPC_ENDPOINT_POLYGON`.
     pub url: &'a str,
 }
 impl PublicationChain<'_> {

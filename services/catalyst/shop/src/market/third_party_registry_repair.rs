@@ -4,10 +4,11 @@
 use anyhow::ensure;
 use sqlx::PgPool;
 
-use super::{Change, LogSource, Owner, decode, log_group, valid_id};
-use crate::market::chain_walk::{INDEXER_THIRD_PARTY_REGISTRY, log_position};
+use super::{Change, LogSource, Owner, ThirdPartyRegistryIndex, decode, log_group, valid_id};
+use crate::market::chain_walk::{ChainIndex, INDEXER_THIRD_PARTY_REGISTRY, log_position};
 
 pub(super) async fn backfill_reviews(
+    index: ThirdPartyRegistryIndex,
     pool: &PgPool,
     source: &dyn LogSource,
     owner: &Owner,
@@ -36,11 +37,12 @@ pub(super) async fn backfill_reviews(
                )
              ORDER BY e.block_number LIMIT 1
          ) uncovered ON true
-         WHERE c.indexer=$1 AND c.network='matic' AND c.chain_id=137 AND c.full_history
+         WHERE c.indexer=$1 AND c.network='matic' AND c.chain_id=$3 AND c.full_history
            AND c.quarantined_at IS NULL AND c.diverged_at IS NULL AND c.rebuild_requested_at IS NULL",
     )
     .bind(INDEXER_THIRD_PARTY_REGISTRY)
     .bind(i64::try_from(window_span).unwrap_or(i64::MAX))
+    .bind(index.chain_id())
     .fetch_optional(pool)
     .await?
     else {
@@ -60,7 +62,7 @@ pub(super) async fn backfill_reviews(
         before.value.hash == hash,
         "registry review repair anchor changed"
     );
-    let groups = [log_group()];
+    let groups = [log_group(index.contract)];
     let batch = source
         .archive_window(from, to, &groups, &mut 1, remaining - 3)
         .await?;
@@ -89,7 +91,7 @@ pub(super) async fn backfill_reviews(
                     .is_some_and(|hash| hash.eq_ignore_ascii_case(&header.value.hash)),
                 "registry review repair log was not on the canonical branch"
             );
-            let event = decode(log)?;
+            let event = decode(index.contract, log)?;
             if valid_id(&event.id) {
                 blocks.push(event.block);
                 logs.push(event.index);

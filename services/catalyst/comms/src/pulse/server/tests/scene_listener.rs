@@ -822,7 +822,7 @@ async fn authoritative_listener_takeover_waives_the_per_realm_charge() {
         aoi("realm-b", vec![rect(1, 1, 1, 1)]),
     ];
     assert!(srv.build_listener(&realms, true).is_none());
-    assert!(!srv.enforces_listener_budget(1, Some(&checksummed), &realms));
+    assert!(!srv.enforces_listener_budget(1, Some(&checksummed), false, &realms));
     authed(&mut srv, 3, &wallet);
     srv.peers
         .insert(1, PeerState::new(PeerConnectionState::PendingAuth, 0));

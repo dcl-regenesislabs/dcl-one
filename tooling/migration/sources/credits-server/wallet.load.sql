@@ -16,8 +16,8 @@ WHERE w.address IS NULL
    OR l.has_started_program = w.has_started_program
    OR (l.address IS NULL AND NOT w.has_started_program);
 
-INSERT INTO credits.wallets AS w (address, has_started_program, created_at, updated_at)
-SELECT address, has_started_program, created_at AT TIME ZONE 'UTC', updated_at AT TIME ZONE 'UTC'
+INSERT INTO credits.wallets AS w (address, has_started_program, created_at, updated_at, enrolled_at)
+SELECT address, has_started_program, created_at AT TIME ZONE 'UTC', updated_at AT TIME ZONE 'UTC', created_at AT TIME ZONE 'UTC'
 FROM stage
 ON CONFLICT (address) DO UPDATE SET
     has_started_program = CASE
@@ -29,9 +29,11 @@ ON CONFLICT (address) DO UPDATE SET
             THEN EXCLUDED.has_started_program
         ELSE w.has_started_program
     END,
+    enrolled_at = LEAST(w.enrolled_at, EXCLUDED.enrolled_at),
     created_at = LEAST(w.created_at, EXCLUDED.created_at),
     updated_at = GREATEST(w.updated_at, EXCLUDED.updated_at)
-WHERE w.has_started_program IS DISTINCT FROM EXCLUDED.has_started_program
+WHERE w.enrolled_at IS NULL OR EXCLUDED.enrolled_at < w.enrolled_at
+   OR w.has_started_program IS DISTINCT FROM EXCLUDED.has_started_program
    OR EXCLUDED.created_at < w.created_at;
 
 -- Record upstream's flag for the wallets this load owns. An unrecorded `true` is never recorded,

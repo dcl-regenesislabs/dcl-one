@@ -13,8 +13,7 @@ and serves profiles and the Registry's profile batches, the lambdas wearable
 and emote lists, the explorer backpack, `/v1/users`, outfits, the `/v1/orders`
 wearable order guard and the wearable and emote pages of `/v1/nfts`.
 LAND and Estate listing ownership comes from the land-authz fold. Content deployment
-validation keeps its own check, by RPC at the entity's block plus
-`shop.usage_grants`.
+validation keeps its own check, by RPC at the entity's block.
 
 A v2 item is matched by contract and the item id its token id encodes, so the
 profile and orders reads do not wait for the items mirror; a v1 item by its

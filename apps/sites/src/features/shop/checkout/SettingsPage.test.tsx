@@ -10,6 +10,7 @@ import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
 import { relayedApproval } from "@dcl/one-ui/apps/shop/checkout/fakes";
 import { createDemo, DemoShell, type DemoScenario } from "./demo";
 import SettingsPage from "./SettingsPage";
+import { ShopManaHeldContext } from "@dcl/one-ui/apps/shop/capabilities";
 
 function renderSettings(s: Partial<DemoScenario> = {}) {
   const demo = createDemo({
@@ -112,6 +113,19 @@ describe("the settings page (authorizations)", () => {
     await act(async () => fireEvent.click(within(row).getByRole("switch")));
     await waitFor(() => expect(screen.getAllByTestId("authorization").some((r) => /CreditsManager contract/.test(r.textContent ?? ""))).toBe(false));
     expect(demo.relay.posts.map(relayedApproval)).toEqual([{ owner: BOOK.buyer.toLowerCase(), spender: manager, amount: 0n }]);
+  });
+
+  it("a web2 account holding Polygon MANA is offered no bidding or renting grants: those are a web3 wallet's", async () => {
+    const demo = createDemo({ session: "web2", handlers: { nfts: () => ({ data: [{ nft: { contractAddress: BOOK.collection, chainId: 137 } }] }) } });
+    render(
+      <DemoShell demo={demo} path="/shop/settings">
+        <ShopManaHeldContext.Provider value={true}>
+          <SettingsPage />
+        </ShopManaHeldContext.Provider>
+      </DemoShell>,
+    );
+    await waitFor(() => expect(screen.getAllByTestId("authorization").length).toBeGreaterThan(0));
+    for (const g of ["For bidding", "For renting"]) expect(screen.queryByRole("group", { name: g })).toBeNull();
   });
 
   it("a managed wallet sees them read-only", async () => {

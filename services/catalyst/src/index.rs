@@ -24,10 +24,20 @@ pub async fn run(mut config: Config) -> anyhow::Result<()> {
     .await
     .context("connecting index worker to DATABASE_URL")?;
     db::bootstrap(&pool).await?;
+    // The API processes' budget is theirs to report; this one checks its own.
+    if let Ok(admitted) = db::connection_limit(&pool).await
+        && config.node.index_pg_connections() > admitted
+    {
+        tracing::warn!(
+            own = config.node.index_pg_connections(),
+            admitted,
+            "catalyst index can open more PostgreSQL connections than the server admits; lower PG_POOL_SIZE or raise max_connections"
+        );
+    }
     let http = http::Outbound::new(http::HttpClientCfg::serve(
         config.content.connections_max_idle,
     ))?;
-    let jobs = jobs_from_config(&config, &pool)?;
+    let jobs = jobs_from_config(&config, &pool, config.node.fleet_jobs_enabled)?;
     let settings = market_settings(&config, &content::own_hosts(&config))?;
     settings.check_writer_pair()?;
     settings
@@ -81,9 +91,13 @@ fn registry() -> anyhow::Result<dcl_metrics::Registry> {
     dcl_metrics::Registry::new(&[
         crate::jobs::FAMILIES,
         crate::chain_index::portal::FAMILIES,
+        crate::chain_index::rpc::FAMILIES,
         crate::chain_index::graph::FAMILIES,
-        crate::shop::market::SALES_REPAIR_METRICS,
+        crate::shop::market::CHAIN_WALK_METRICS,
+        crate::shop::market::SALES_METRICS,
         crate::shop::market::TRADE_LISTING_METRICS,
+        crate::shop::market::land_listing::FAMILIES,
+        crate::shop::market::item_offer::FAMILIES,
         crate::shop::market::mirrors::FAMILIES,
         crate::shop::market::collections_v1::FAMILIES,
         metrics::FAMILIES,
@@ -140,7 +154,9 @@ pub(crate) mod tests {
         let rendered = recorder.handle().render();
         assert!(
             rendered.contains("# HELP catalyst_trade_listing_drain_seconds ")
-                && rendered.contains("catalyst_trade_listing_drain_seconds_bucket{network=\"matic\",le=\"0.25\"} 1")
+                && rendered.contains(
+                    "catalyst_trade_listing_drain_seconds_bucket{network=\"matic\",le=\"0.25\"} 1"
+                )
                 && rendered.contains("# HELP catalyst_trade_listing_drain_failures_total "),
             "{rendered}"
         );

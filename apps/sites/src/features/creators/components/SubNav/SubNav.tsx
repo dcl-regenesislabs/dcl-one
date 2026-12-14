@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { TabsBar, type TabsBarItem, type TabsBarLinkProps } from '@dcl/one-ui'
+import { SectionSubnav, sectionField, TabsBar, type TabsBarItem, type TabsBarLinkProps } from '@dcl/one-ui'
 import { afterLoadIdle } from '@/data/lib/creators/idle'
 import '../../styles/tokens.css'
 import styles from './SubNav.module.css'
@@ -31,7 +31,7 @@ function RouteLink({ href, ...props }: TabsBarLinkProps) {
 }
 
 type Props = {
-  /** On a page whose top bar overlays its content (the landing): the tabs take their place under it, on the section's violet field. */
+  /** On a page whose top bar overlays its content (the landing): the tabs take their place under it, and the violet field fills only the room of the two bars. */
   landing?: boolean
 }
 
@@ -54,7 +54,7 @@ export function SubNav({ landing = false }: Props) {
   }, [])
 
   const tabs = (
-    <div className={styles.subnav} data-testid="subnav">
+    <SectionSubnav className={styles.subnav} pageField={!landing} data-testid="subnav">
       {idle && (
         <Suspense fallback={null}>
           <CurationAvailability onChange={setIsCurator} />
@@ -68,13 +68,13 @@ export function SubNav({ landing = false }: Props) {
         activeId={activeId}
         LinkComponent={RouteLink}
       />
-    </div>
+    </SectionSubnav>
   )
 
   if (!landing) return tabs
   return (
     <>
-      <div className={styles.field} aria-hidden />
+      <div className={`${styles.field} ${sectionField}`} aria-hidden />
       <div className={styles.topBarSpace} aria-hidden />
       {tabs}
       <div className={styles.heroOffset} aria-hidden />

@@ -14,6 +14,8 @@ config.json
 /deploy/web/sidebar-icons
 /deploy/web/modules
 /deploy/web/engine/pkg
+/deploy/web/engine/pkg-guest
+/deploy/web/engine/pkg-rewrite
 /deploy/web/engine/pkg-scene
 /deploy/web/bridge-scene
 /deploy/web/movement-scene
@@ -26,6 +28,7 @@ config.json
 assets/react-hud/
 /assets/bridge-scene
 /assets/movement-scene
+/assets/scene-runtime
 # ts-rs default export dir, written when the export_bindings tests run without
 # TS_RS_EXPORT_DIR (plain `cargo test`); the real output is scripts/gen-ts-bindings.sh's
 /crates/system_api_types/bindings

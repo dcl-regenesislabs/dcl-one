@@ -19,6 +19,9 @@ message TeleportToRequest {
   // client changes realm (a full reconnect, even to the realm the player is in) and lands on the
   // parcel there. Omitted: the parcel is in the player's current realm.
   optional string realm = 2;
+  // The name (compared in lowercase) of the spawn point to land on in the scene at the parcel.
+  // Omitted, or the scene has none of that name: the scene's default spawn.
+  optional string spawn_point = 3;
 }
 
 message TriggerEmoteRequest {

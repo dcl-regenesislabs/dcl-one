@@ -1,18 +1,18 @@
 // The HUD's full-screen pages (Backpack, Places, Events, Map, Gallery, Settings, Communities):
 // how each opens (key, rail, top-bar tab) and the control that proves it is open. The rail opens a
-// page in two presses: a rail button opens its panel (a dialog named as the button) and a row of
-// the panel opens the page. Names are the HUD's accessible names (library/ui/apps/hud/features);
+// page in two presses, a rail button opening its panel (a dialog named as the button) and a row of
+// the panel opening the page, or in one where the page has a rail button of its own (Backpack). Names are the HUD's accessible names (library/ui/apps/hud/features);
 // the key hints in the top-bar tabs are the engine's default bindings, so a tab is `Places [Z]`:
 // the `[`, the key and the `]` are adjacent text nodes, one run of text as the browser reads it. A panel row's key hint is hidden from the name: the row is
 // `Places`.
 import { until, type Explorer, type Selector } from '../driver/index.ts'
 
-/** A row of the panel a rail button opens beside the rail. */
+/** A row of the panel a rail button opens beside the rail, or a rail button that opens the page itself. */
 export interface RailRow {
   /** The rail button's name, which is also its panel's (a `dialog`). */
   button: string
-  /** The row's name (a `button`). */
-  row: string
+  /** The row's name (a `button`); none where the button opens the page itself. */
+  row?: string
 }
 
 export interface Page {
@@ -29,7 +29,7 @@ export interface Page {
 export type PageName = 'backpack' | 'communities' | 'gallery' | 'settings' | 'places' | 'events' | 'map'
 
 export const PAGES: Record<PageName, Page> = {
-  backpack: { key: 'KeyI', rail: { button: 'Me', row: 'Backpack' }, tab: 'Backpack [I]', marker: { name: 'Backpack', role: 'heading' } },
+  backpack: { key: 'KeyI', rail: { button: 'Backpack' }, tab: 'Backpack [I]', marker: { name: 'Backpack', role: 'heading' } },
   communities: { key: 'KeyO', rail: { button: 'Discover', row: 'Communities' }, tab: 'Communities [O]', marker: { name: 'Communities', role: 'heading' } },
   gallery: { key: 'KeyK', rail: { button: 'Camera', row: 'Gallery' }, tab: 'Gallery [K]', marker: { name: 'Gallery', role: 'heading' } },
   settings: { key: 'KeyP', rail: { button: 'System', row: 'Settings' }, tab: 'Settings [P]', marker: { name: 'Settings', role: 'heading' } },
@@ -71,9 +71,10 @@ export async function openWithKey(explorer: Explorer, page: PageName): Promise<v
 }
 
 /** Press a row of the panel a rail button opens: the button, then the row once its panel has put
- *  it up where a click lands. The row closes the panel. */
+ *  it up where a click lands. The row closes the panel. A rail button with no row is pressed alone. */
 export async function pressRailRow(explorer: Explorer, { button, row }: RailRow): Promise<void> {
   await explorer.hud.click({ name: button, role: 'button' })
+  if (row === undefined) return
   const target: Selector = { name: row, role: 'button' }
   await explorer.hud.wait(target, { state: 'actionable', timeoutMs: RAIL_PANEL_TIMEOUT_MS })
   await explorer.hud.click(target)

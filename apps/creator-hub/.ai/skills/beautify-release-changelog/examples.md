@@ -56,3 +56,22 @@ New actions let you log data and delete entities from your Smart Item logic, giv
 ```
 
 Use the PR body to add context and benefits; keep tone friendly and suitable for release notes or product marketing. The Full Changelog link can be kept at the end if desired.
+
+# Example: merging two draft bullets about one problem
+
+One PR forced the SDK update and stopped the reload loop. The draft split it into two bullets, described new scenes even though `latest` had already moved past 7.35.0, and made an offline claim that no PR body backs.
+
+## Input (draft)
+
+```markdown
+- **SDK 7.35.0:** Scenes on `@dcl/sdk` 7.35.0 are updated to the latest SDK without a prompt when you open them, and new scenes right after they're created. If you're offline, the scene still opens without an install error.
+- **Scene kept reloading:** The Bevy editor no longer reloads the scene again and again. It now restarts the scene only when its dependencies actually change.
+```
+
+## Output
+
+```markdown
+- **Scenes on SDK 7.35.0 stuck reloading:** A dependency issue in `@dcl/sdk` 7.35.0 kept the Bevy editor reloading these scenes in an endless loop. Creator Hub now updates a 7.35.0 scene to the latest SDK automatically when you open it, without a prompt, and the editor restarts a scene only when its dependencies actually change.
+```
+
+Tell the user the offline sentence was dropped because no source backs it, so they can confirm it or leave it out.

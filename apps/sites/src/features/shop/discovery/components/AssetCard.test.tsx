@@ -31,7 +31,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input instanceof Request ? input.url : input);
-      if (url.includes("/lambdas/profiles") && profiles) return new Response(JSON.stringify([profiles()]), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("/shop-api/v1/profiles/faces") && profiles) return new Response(JSON.stringify([profiles()]), { status: 200, headers: { "content-type": "application/json" } });
       return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
     }),
   );
@@ -127,7 +127,7 @@ describe("the card's creator line", () => {
     expect(screen.getByTestId("creator-display")).toHaveTextContent(`${CREATOR.slice(0, 6)}…${CREATOR.slice(-4)}`);
     expect(screen.queryByTestId("creator-ava")).toBeNull();
     await settle();
-    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/lambdas/profiles"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/shop-api/v1/profiles/faces"))).toBe(false);
   });
 
   it("paints a profile the feed carries at once and asks for none", async () => {
@@ -136,7 +136,7 @@ describe("the card's creator line", () => {
     expect(screen.getByTestId("creator-display")).toHaveTextContent("Nacho");
     expect(screen.getByTestId("creator-ava").getAttribute("src")).toBe(FACE);
     await settle();
-    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/lambdas/profiles"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/shop-api/v1/profiles/faces"))).toBe(false);
   });
 
   it("shows a name it is given at once, without waiting for the profile", () => {

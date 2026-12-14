@@ -119,23 +119,7 @@ pub(crate) async fn features_on(
     if state.settings.validator_secret.is_none() {
         return Ok(false);
     }
-    let document: Option<serde_json::Value> =
-        sqlx::query_scalar("SELECT document FROM explore_api.feature_flags WHERE app = $1")
-            .bind(APP)
-            .fetch_optional(&mut *conn)
-            .await?;
-    let overrides: Vec<(String, bool)> = sqlx::query_as(
-        "SELECT name, value FROM explore_api.feature_flags_local WHERE app = $1 ORDER BY name",
-    )
-    .bind(APP)
-    .fetch_all(&mut *conn)
-    .await?;
-    let sourced = document.is_some();
-    let document = feature_flags::apply_local_overrides(
-        document.unwrap_or_else(|| serde_json::json!({ "flags": {}, "variants": {} })),
-        &overrides,
-    );
-    let snapshot = feature_flags::Snapshot::from_document(document, sourced);
+    let snapshot = feature_flags::stored(conn, APP).await?;
     Ok(features
         .iter()
         .all(|feature| snapshot.enabled(APP, feature)))

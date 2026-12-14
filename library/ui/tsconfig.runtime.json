@@ -19,5 +19,5 @@
     "apps/shop/preview.ts",
     "foundations"
   ],
-  "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.figma.ts"]
+  "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.bench.ts", "**/*.figma.ts"]
 }

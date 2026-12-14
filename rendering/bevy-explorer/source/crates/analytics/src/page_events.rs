@@ -1,6 +1,6 @@
 //! `/track <base64>`: the host page's analytics events, queued into the engine's Segment batch
 //! with the common fields. The payload is one base64 token (the console splits on whitespace) of
-//! a JSON array of `{ event, properties, timestamp, messageId, preAuth? }`, stamped by the page when each
+//! a JSON array of `{ event, properties, timestamp, messageId, preAuth?, restored? }`, stamped by the page when each
 //! happened.
 
 use base64::Engine;
@@ -29,7 +29,7 @@ impl Plugin for PageEventsPlugin {
 }
 
 /// Queue analytics events from the host page: base64 of a JSON array of
-/// `{event, properties, timestamp, messageId, preAuth?}`
+/// `{event, properties, timestamp, messageId, preAuth?, restored?}`
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/track")]
 struct TrackCommand {
@@ -47,6 +47,9 @@ struct TrackItem {
     /// The page captured this action before sign-in. This flag stays off the Segment wire.
     #[serde(rename = "preAuth", default)]
     pre_auth: bool,
+    /// A replay from the page's persisted queue cannot establish deployment eligibility.
+    #[serde(default)]
+    restored: bool,
 }
 
 // Always an ok reply: the page takes a failed command as "the engine never got it" and re-sends
@@ -62,7 +65,9 @@ fn track_cmd(
             Ok(items) => {
                 let count = items.len();
                 for item in items {
-                    if old_session(&item, config.common()) && is_client_event(&item.event) {
+                    if old_session(page_session(&item), &config.common().session_id).is_some()
+                        && is_client_event(&item.event)
+                    {
                         // A restored badge action cannot use the delegation of the next login.
                         continue;
                     }
@@ -117,23 +122,27 @@ fn queue_item(
     );
 }
 
-fn old_session(item: &TrackItem, common: &SegmentEventCommonExplorerFields) -> bool {
-    item.properties
-        .get("session_id")
-        .and_then(|v| v.as_str())
-        .is_some_and(|session| session != common.session_id)
+fn page_session(item: &TrackItem) -> Option<&str> {
+    item.properties.get("session_id").and_then(|v| v.as_str())
+}
+
+fn old_session<'a>(session: Option<&'a str>, current: &str) -> Option<&'a str> {
+    session.filter(|session| *session != current)
 }
 
 fn attribute_page_event(item: &TrackItem, common: &mut SegmentEventCommonExplorerFields) {
-    if old_session(item, common) {
+    let session = page_session(item);
+    let previous_session = old_session(session, &common.session_id);
+    if item.restored || session.is_none() || previous_session.is_some() {
+        common.dcl_dev_deployment = false;
+    }
+    if let Some(session) = previous_session {
         common.reset_identity();
         common.campaign_anon_user_id = None;
         common.realm = "no-realm".into();
         common.realm_name = None;
         common.position = "no-position".into();
-        if let Some(session) = item.properties["session_id"].as_str() {
-            common.session_id = session.to_owned();
-        }
+        common.session_id = session.to_owned();
     } else if item.pre_auth {
         // These screens/actions happened before the engine knew who would sign in.
         common.reset_identity();
@@ -165,7 +174,8 @@ mod tests {
             "5420c1a7-6e45-4408-100a-53bd4dcc2e26",
             valid,
         ];
-        let common = SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+        let common =
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None, "dev");
         let mut metrics = SegmentMetricsEvents::default();
         let now = chrono::Utc::now();
         for id in inputs {
@@ -180,6 +190,7 @@ mod tests {
                     timestamp: now.to_rfc3339(),
                     message_id: Some(id.into()),
                     pre_auth: false,
+                    restored: false,
                 },
                 &common,
             );
@@ -211,32 +222,74 @@ mod tests {
             "engine".into(),
             "build".into(),
             Some("campaign".into()),
+            "dev",
         );
         common.dcl_eth_address = "signed-in-later".into();
         common.auth_chain = Some("later-delegation".into());
+        common.dcl_dev_deployment = true;
         let mut item = TrackItem {
             event: "otp_verification_success".into(),
-            properties: Default::default(),
+            properties: serde_json::Map::from_iter([("session_id".into(), "engine".into())]),
             timestamp: String::new(),
             message_id: None,
             pre_auth: true,
+            restored: false,
         };
         let mut otp = common.clone();
         attribute_page_event(&item, &mut otp);
         assert_eq!(otp.dcl_eth_address, crate::data_definition::UNAUTHENTICATED);
         assert!(otp.auth_chain.is_none());
         assert_eq!(otp.session_id, "engine");
+        assert_eq!(otp.deployment(), Some("dcl_dev"));
         item.event = "profile_opened".into();
         item.pre_auth = false;
         item.properties
             .insert("session_id".into(), "previous".into());
-        assert!(old_session(&item, &common));
+        assert_eq!(
+            old_session(page_session(&item), &common.session_id),
+            Some("previous")
+        );
         attribute_page_event(&item, &mut common);
         assert_eq!(common.session_id, "previous");
         assert_eq!(common.realm, "no-realm");
         assert_eq!(common.position, "no-position");
         assert!(common.auth_chain.is_none());
         assert!(common.campaign_anon_user_id.is_none());
+        assert_eq!(common.deployment(), None);
+    }
+
+    #[test]
+    fn restored_or_sessionless_hud_events_stay_out_of_qa() {
+        let payload = base64::engine::general_purpose::STANDARD.encode(
+            r#"[{"event":"places_section_opened","properties":{"session_id":"engine"},"timestamp":"2026-07-02T13:38:08.243Z","restored":true},{"event":"places_section_opened","properties":{},"timestamp":"2026-07-02T13:38:08.243Z"},{"event":"places_section_opened","properties":{"session_id":"engine"},"timestamp":"2026-07-02T13:38:08.243Z"}]"#,
+        );
+        let mut common =
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None, "dev");
+        common.dcl_dev_deployment = true;
+        let items = decode(&payload).unwrap();
+        assert_eq!(items.len(), 3);
+        for (item, expected) in items.into_iter().zip([None, None, Some("dcl_dev")]) {
+            let mut attributed = common.clone();
+            attribute_page_event(&item, &mut attributed);
+            assert_eq!(attributed.deployment(), expected);
+            let event = SegmentEvent::Page {
+                name: item.event,
+                properties: item.properties,
+                timestamp: item.timestamp,
+            };
+            let body = crate::data_definition::build_segment_event_batch_item(
+                "user".into(),
+                &attributed,
+                &event,
+                chrono::Utc::now(),
+                "id".into(),
+            )
+            .unwrap();
+            let wire = serde_json::to_value(body).unwrap();
+            assert_eq!(wire["properties"]["deployment"].as_str(), expected);
+            assert!(wire.get("restored").is_none());
+            assert!(wire["properties"].get("restored").is_none());
+        }
     }
 
     #[test]
@@ -245,7 +298,7 @@ mod tests {
             r#"[{"event":"open_support","preAuth":true,"properties":{"session_id":"engine"},"timestamp":"2026-07-02T13:38:08.243Z"},{"event":"open_support","properties":{"session_id":"engine"},"timestamp":"2026-07-02T13:38:09.243Z"}]"#,
         );
         let mut common =
-            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None, "dev");
         common.dcl_eth_address = "signed-in-later".into();
         common.auth_chain = Some("later-delegation".into());
         let mut metrics = SegmentMetricsEvents::default();
@@ -283,7 +336,7 @@ mod tests {
     #[test]
     fn page_cannot_queue_engine_observed_badge_events() {
         let mut common =
-            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None, "dev");
         common.dcl_eth_address = "signed-in".into();
         common.auth_chain = Some("delegation".into());
         let mut metrics = SegmentMetricsEvents::default();
@@ -302,6 +355,7 @@ mod tests {
                     timestamp: now.to_rfc3339(),
                     message_id: None,
                     pre_auth: false,
+                    restored: false,
                 },
                 &common,
             );
@@ -314,7 +368,8 @@ mod tests {
         let payload = base64::engine::general_purpose::STANDARD.encode(
             r#"[{"event":"Shop Started Purchase","properties":["private"],"timestamp":"2026-07-02T13:38:08.243Z"},{"event":"Shop--Started_PURCHASE ","properties":{"wallet":"private"},"timestamp":"2026-07-02T13:38:08.243Z"},{"event":"donation_ended","properties":{"outcome":"sent","email":"private"},"timestamp":"2026-07-02T13:38:08.243Z"},{"event":"Screen Viewed","properties":{"screen_name":"LOBBY"},"timestamp":"2026-07-02T13:38:08.243Z"}]"#,
         );
-        let common = SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+        let common =
+            SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None, "dev");
         let mut metrics = SegmentMetricsEvents::default();
         for item in decode(&payload).unwrap() {
             queue_item(&mut metrics, item, &common);
@@ -351,6 +406,7 @@ mod tests {
             "engine".into(),
             "1.0.0".into(),
             Some("landing-visitor".into()),
+            "dev",
         );
         let mut metrics = SegmentMetricsEvents::default();
         queue_item(&mut metrics, item, &common);

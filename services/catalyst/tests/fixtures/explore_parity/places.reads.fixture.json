@@ -2819,5 +2819,42 @@
       ]
     },
     "notes": "status() without an extra handler answers `{ok: true, data: {image, version, timestamp}}`; image/version come from the IMAGE env (`events:<ts>` by default) and are not asserted. dcl-one's accepted answer: the router's `status` handler (`explore/src/lib.rs`) adds `catalogue`, `configured_mirrors` and `mirrors`, the node's mirror state (ADR 2026-11-05, 'Supersets kept')."
+  },
+  {
+    "id": "worlds.get_scenes.ok", "area": "places",
+    "request": {"method": "GET", "path": "/api/worlds/{world_id}/scenes"},
+    "expected": {
+      "status": 200, "content_type": "application/json", "body_match": "shape",
+      "shape": {
+        "envelope": ["ok", "data", "total"], "data_type": "array", "item_keys": "places.$defs.place_row",
+        "invariants": [
+          "total == 1", "data.length == 1", "every item.world == true",
+          "every item.world_name == 'harbour.dcl.eth'", "every item.base_position == '0,0'"
+        ]
+      }
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/world_scenes.rs:343-370"]},
+    "notes": "dcl-one-only world scenes discovery route."
+  },
+  {
+    "id": "worlds.get_scenes.missing", "area": "places",
+    "request": {"method": "GET", "path": "/api/worlds/{world_id}/scenes"},
+    "expected": {
+      "status": 404, "content_type": "application/json",
+      "body": {"ok": false, "error": "Not found world \"{world_id}\"", "code": "not_found"},
+      "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/world_scenes.rs:285-300"]},
+    "harness": {"world_id": "missing"}
+  },
+  {
+    "id": "worlds.get_scenes.invalid_limit", "area": "places",
+    "request": {"method": "GET", "path": "/api/worlds/{world_id}/scenes", "query": {"limit": "abc"}},
+    "expected": {
+      "status": 400, "content_type": "application/json",
+      "body": {"ok": false, "error": "Invalid limit: expected an integer", "code": "bad_request"},
+      "body_match": "exact"
+    },
+    "source": {"kind": "accepted", "refs": ["services/catalyst/explore/src/places/world_scenes.rs:351-358"]}
   }
 ]

@@ -12,8 +12,9 @@ pub mod presence;
 pub mod scene_proxy;
 pub use catalyst_db::schema_migrate;
 pub mod index;
+pub mod profile_images;
 pub mod serve;
-mod settings;
+pub mod settings;
 
 pub use catalyst_builder as builder;
 pub use catalyst_camera_reel as camera_reel;

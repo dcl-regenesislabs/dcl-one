@@ -138,6 +138,7 @@ impl Projection {
             feature_flags: String::new(),
             registry: String::new(),
             ab_cdn: String::new(),
+            satellite_maps: String::new(),
         };
         let mut settings = catalyst::explore::api::Settings::for_tests(sources);
         settings.mirrors_enabled = false;
@@ -165,6 +166,7 @@ impl Projection {
             discovery_interval_ms: 100,
             server_name: "projection-pulse".into(),
             commit_hash: "fixture-pin".into(),
+            statistics_only: false,
         });
         world.enable_control_positions("projection-test");
         eprintln!(

@@ -145,6 +145,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      # The preview link's launch options: the deployment a preview opens against.
+      PREVIEW_QUERY: ${{ vars.BEVY_PREVIEW_QUERY }}
       HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
@@ -239,6 +241,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      # The preview link's launch options: the deployment a preview opens against.
+      PREVIEW_QUERY: ${{ vars.BEVY_PREVIEW_QUERY }}
       HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}
@@ -306,6 +310,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+      # The preview link's launch options: the deployment a preview opens against.
+      PREVIEW_QUERY: ${{ vars.BEVY_PREVIEW_QUERY }}
       HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_URL: ${{ github.event.workflow_run.html_url }}

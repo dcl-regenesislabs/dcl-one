@@ -396,7 +396,8 @@ describe('LinkedCollectionView', () => {
       expect(run.deps().isCancelled?.()).toBe(true)
 
       run.fail(new RelinkCancelledError())
-      await waitFor(() => expect(screen.getByTestId('edit-contract-submit')).toBeEnabled())
+      // The form the cancel brought back checks its contract again, after the fields' one-second pause.
+      await waitFor(() => expect(screen.getByTestId('edit-contract-submit')).toBeEnabled(), { timeout: 3000 })
       expect(screen.queryByTestId('edit-contract-error')).not.toBeInTheDocument()
     })
 

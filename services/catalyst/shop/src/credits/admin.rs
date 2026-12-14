@@ -335,20 +335,6 @@ pub fn refuse_studio_name(value: Option<&Value>) -> Result<(), ApiError> {
     }
 }
 
-pub(crate) fn validate_escrow_ref(raw: &str) -> Result<String, ApiError> {
-    let s = raw.trim();
-    if s.is_empty() || s.len() > 200 {
-        return Err(ApiError::bad_request("invalid escrowRef"));
-    }
-    if !s
-        .chars()
-        .all(|c| c.is_ascii_graphic() && c != '/' && c != '\\')
-    {
-        return Err(ApiError::bad_request("invalid escrowRef"));
-    }
-    Ok(s.to_string())
-}
-
 pub(crate) fn validate_price_cents(v: i64) -> Result<i64, ApiError> {
     if v < 0 {
         return Err(ApiError::bad_request("priceCents must be >= 0"));
@@ -509,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_sku_and_escrow_ref_and_price_and_currency() {
+    fn validates_sku_and_price_and_currency() {
         assert_eq!(validate_sku(" pack_100 ").unwrap(), "pack_100");
         assert_eq!(validate_sku(&"x".repeat(100)).unwrap(), "x".repeat(100));
         assert_eq!(validate_sku("pack_!.-@").unwrap(), "pack_!.-@");
@@ -524,10 +510,6 @@ mod tests {
         assert!(validate_sku("a/b").is_err());
         assert!(validate_sku("a\\b").is_err());
         assert!(validate_sku(&"x".repeat(101)).is_err());
-        assert_eq!(validate_escrow_ref(" 0xdeadBEEF ").unwrap(), "0xdeadBEEF");
-        assert!(validate_escrow_ref("").is_err());
-        assert!(validate_escrow_ref("a/b").is_err());
-        assert!(validate_escrow_ref(&"x".repeat(201)).is_err());
         assert_eq!(validate_price_cents(0).unwrap(), 0);
         assert_eq!(validate_price_cents(999).unwrap(), 999);
         assert!(validate_price_cents(-1).is_err());

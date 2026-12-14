@@ -28,7 +28,11 @@ export type RentalListingsQuery = {
   sortBy?: string;
   sortDirection?: "asc" | "desc";
   page?: number;
+  /** Rows to skip: what the rentals service pages by. */
+  offset?: number;
   limit?: number;
+  /** Every rental of each LAND, not only its newest. */
+  history?: boolean;
 };
 
 export async function fetchRentalListings(

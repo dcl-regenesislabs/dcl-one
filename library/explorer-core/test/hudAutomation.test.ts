@@ -210,6 +210,12 @@ describe('describing a control', () => {
     expect(describeControl({ name: 'Conversations', role: 'navigation' })).toMatchObject({ found: true, role: 'navigation' })
   })
 
+  it('gives an aside its implicit complementary role and reads its text', () => {
+    const root = render('<aside aria-label="Item details"><span>Red Hat</span><span>epic</span></aside>')
+    place(root.querySelector('aside')!, 0, 0, 200, 300)
+    expect(describeControl({ name: 'Item details', role: 'complementary' })).toMatchObject({ found: true, role: 'complementary', text: 'Red Hat epic' })
+  })
+
   it('reads values and checked state', () => {
     const root = render('<input type="checkbox" aria-label="Mute" checked><button aria-pressed="true">Mic</button>')
     for (const el of Array.from(root.children)) place(el, 0, 0)
@@ -813,6 +819,7 @@ describe('trusted input from a test runner', () => {
       }
       for (let digit = 0; digit <= 9; digit++) {
         expect(keyDefinition(`Digit${digit}`)).toStrictEqual(key(String(digit), 48 + digit, String(digit)))
+        expect(keyDefinition(`Numpad${digit}`)).toStrictEqual(key(String(digit), 96 + digit, String(digit), 3))
       }
       for (let n = 1; n <= 12; n++) expect(keyDefinition(`F${n}`)).toStrictEqual(key(`F${n}`, 111 + n))
       const named: [string, ReturnType<typeof key>][] = [
@@ -849,7 +856,7 @@ describe('trusted input from a test runner', () => {
         ['Backslash', key('\\', 220, '\\')]
       ]
       for (const [code, definition] of named) expect(keyDefinition(code)).toStrictEqual(definition)
-      for (const unknown of ['Keyb', 'F13', 'F0', 'Digit10', 'Hyper', 'constructor']) expect(keyDefinition(unknown)).toBeNull()
+      for (const unknown of ['Keyb', 'F13', 'F0', 'Digit10', 'Numpad10', 'NumpadA', 'Hyper', 'constructor']) expect(keyDefinition(unknown)).toBeNull()
     })
   })
 
@@ -1047,6 +1054,7 @@ describe("the native bridge's hudAutomation listener", () => {
     }
     vi.stubGlobal('BroadcastChannel', class { postMessage() {} })
     installCefNativeBridge()
+    replies.length = 0 // what the bridge sends as it starts is not a reply
     hear = listeners.get('hudAutomation')!
   })
   afterEach(() => {

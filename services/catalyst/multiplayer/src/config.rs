@@ -191,8 +191,9 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_CREDITS_DELEGATION_TTL_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u64).range(6..=15))]
     pub credits_delegation_ttl_minutes: u64,
 
-    /// Pulse's `PULSE_SCENE_LISTENER_MAX_PARCELS`. Pulse charges a listener's realm 4 parcels
-    /// of it, so a scene of more than this minus 4 parcels gets no pod.
+    /// The most parcels a hosted scene may have; a larger scene gets no pod. Pulse bounds a
+    /// pod's listener by its grant, not by `PULSE_SCENE_LISTENER_MAX_PARCELS`, so this is the
+    /// controller's own limit.
     #[arg(long, env = "MULTIPLAYER_MAX_SCENE_PARCELS", default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
     pub max_scene_parcels: u32,
 

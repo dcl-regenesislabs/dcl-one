@@ -6,10 +6,17 @@ BEGIN
     END IF;
 END $$;
 
+CREATE TEMP TABLE wcs_preserved_worlds AS
+SELECT value AS world_name FROM jsonb_array_elements_text(
+    coalesce(nullif(current_setting('dcl_migration.preserve_worlds', true), ''), '[]')::jsonb
+);
+
 DO $empty$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM stage)
-     AND current_setting('dcl_migration.allow_empty', true) IS DISTINCT FROM 'on' AND EXISTS (SELECT 1 FROM dcl_migration.world_permission_loaded) THEN
+     AND current_setting('dcl_migration.allow_empty', true) IS DISTINCT FROM 'on'
+     AND EXISTS (SELECT 1 FROM dcl_migration.world_permission_loaded l
+                 WHERE NOT EXISTS (SELECT 1 FROM wcs_preserved_worlds p WHERE p.world_name = l.world_name)) THEN
     RAISE EXCEPTION 'worlds-content-server/world_permission: upstream lists no grants but imported ones are recorded; refusing to delete them all (wrong source database? if upstream is really empty, rerun with --allow-empty worlds-content-server/world_permission)';
   END IF;
 END $empty$;
@@ -57,11 +64,13 @@ WHERE t.world_name = l.world_name AND t.permission = l.permission AND t.address 
       WHERE p.world_name = t.world_name AND p.permission = t.permission AND p.address = t.address
       ORDER BY 1))
   AND NOT EXISTS (SELECT 1 FROM stage s
-                  WHERE s.world_name = l.world_name AND s.permission = l.permission AND s.address = l.address);
+                  WHERE s.world_name = l.world_name AND s.permission = l.permission AND s.address = l.address)
+  AND NOT EXISTS (SELECT 1 FROM wcs_preserved_worlds p WHERE p.world_name = l.world_name);
 
 DELETE FROM dcl_migration.world_permission_loaded l
 WHERE NOT EXISTS (SELECT 1 FROM stage s
-                  WHERE s.world_name = l.world_name AND s.permission = l.permission AND s.address = l.address);
+                  WHERE s.world_name = l.world_name AND s.permission = l.permission AND s.address = l.address)
+  AND NOT EXISTS (SELECT 1 FROM wcs_preserved_worlds p WHERE p.world_name = l.world_name);
 
 -- A grant with no parcels is world-wide; the row carries the whole parcel
 -- set, so the grant's parcel rows are replaced.
@@ -104,3 +113,4 @@ DO $kept$ DECLARE n bigint; BEGIN
   END IF; END $kept$;
 
 DROP TABLE wcs_grant;
+DROP TABLE wcs_preserved_worlds;

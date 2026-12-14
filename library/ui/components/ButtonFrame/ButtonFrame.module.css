@@ -1,0 +1,73 @@
+/* The ringed call-to-action frame shared by Figma's framed buttons (button-credits; button-download can adopt it).
+   The component is a wrapper with 4px padding in every state; the ring is drawn inside that padding, so default,
+   hover and pressed keep one size. A host sets `--frame-ring` (any background: a colour or a gradient) and
+   `--frame-radius` (the face's corner radius); the frame's own corners stay concentric with the face's. */
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .frame {
+    position: relative;
+    display: inline-flex;
+    box-sizing: border-box;
+    margin: 0;
+    padding: var(--dcl-space-4);
+    border: none;
+    border-radius: calc(var(--frame-radius) + var(--dcl-space-4));
+    background: transparent;
+    font: inherit;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    /* A 2px inside stroke: the ring background masked down to the padding box's outer 2px. */
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      box-sizing: border-box;
+      padding: 2px;
+      border-radius: inherit;
+      background: var(--frame-ring);
+      -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask:
+        linear-gradient(#000 0 0) content-box exclude,
+        linear-gradient(#000 0 0);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    &:hover:not(:disabled, [data-disabled], [data-loading])::before,
+    &:active:not(:disabled, [data-disabled], [data-loading])::before {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--dcl-neutrals-white);
+      outline-offset: 2px;
+    }
+
+    &:disabled,
+    &[data-disabled] {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    &[data-loading] {
+      cursor: progress;
+    }
+  }
+
+  .face {
+    position: relative;
+    display: flex;
+    flex: 1;
+    box-sizing: border-box;
+    justify-content: center;
+    align-items: center;
+    border-radius: var(--frame-radius);
+  }
+}

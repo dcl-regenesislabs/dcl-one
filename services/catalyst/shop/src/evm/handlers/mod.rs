@@ -1,6 +1,6 @@
-//! The relay's route handlers, one file per old handler module; the broker,
-//! escrow, NAME custody and payments handlers of the old crate live in
-//! `shop::checkout` and `shop::treasury` and share the helpers below.
+//! The relay's route handlers, one file per old handler module; the NAME
+//! custody and payments handlers of the old crate live in `shop::checkout`
+//! and `shop::treasury` and share the helpers below.
 
 pub mod admin;
 pub mod contracts;

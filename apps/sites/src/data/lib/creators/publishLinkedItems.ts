@@ -457,7 +457,7 @@ export type PublishLinkedResult = {
 
 const TOS_RETRIES = 3
 const TOS_RETRY_DELAY_MS = 500
-// Legacy pace for the subgraph to index the registration or the bought slots.
+// Legacy pace for the registry index to hold the registration or the bought slots.
 const INDEXING_RETRIES = 20
 const INDEXING_RETRY_DELAY_MS = 5000
 
@@ -489,7 +489,7 @@ async function retry<T>(
 const isTransientFailure = (error: unknown) => !isRefusedRequest(error)
 
 /**
- * POST /collections/:id/publish, retried while the subgraph has not caught up with the slots just bought (409
+ * POST /collections/:id/publish, retried while the registry has not caught up with the slots just bought (409
  * "exceeds the available slots") or with a registration this run made (403 from the node, 401 from upstream
  * builder-server, which only a Decentraland host reaches). The server also creates the collection's forum post
  * inside that request: a Discourse outage makes it answer 500 after the item curations were already written,

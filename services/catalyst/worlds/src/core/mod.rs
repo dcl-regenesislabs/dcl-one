@@ -47,6 +47,7 @@ pub mod partial;
 pub mod permissions;
 pub mod quota;
 pub mod reprocess;
+pub mod rewards;
 pub mod scenes;
 pub mod settings;
 pub mod settings_policy;
@@ -450,28 +451,24 @@ impl CoreState {
     /// `community` was deleted, suspended or deactivated: each allow-list
     /// world listing it re-decides every participant.
     pub async fn community_closed(&self, community: uuid::Uuid) {
-        // Persist the entire affected set before advisory wakeups. Preserve an
+        // Persist the entire affected set before advisory wakeups. The queue keeps an
         // earlier edit's cutoff/revision so delayed closures cannot revoke fresh
         // secret admissions or erase newer edit obligations.
-        let names: Vec<String> = match sqlx::query_scalar(
-            "INSERT INTO social.world_access_rechecks AS q(world_name) \
-             SELECT wac.world_name FROM worlds.world_access_communities wac \
-             JOIN worlds.worlds w ON w.name=wac.world_name \
-             WHERE wac.community_id=$1 AND w.access_type='allow-list' \
-             ON CONFLICT(world_name) DO UPDATE SET next_attempt_at=LEAST(q.next_attempt_at,timezone('UTC',now())) \
-             RETURNING world_name",
-        ).bind(community).fetch_all(&self.pool).await {
-            Ok(names) => names,
-            Err(error) => {
-                tracing::warn!(%error, %community, "community closure recheck could not be persisted; attempting advisory policy recheck");
-                for world in self.worlds_listing_community(community).await {
-                    self.revoked(Revocation::AccessRecheck { world }).await;
-                }
-                return;
-            }
-        };
-        for world in names.iter().filter_map(|name| WorldName::parse(name).ok()) {
-            self.revoked(Revocation::AccessSetting { world }).await;
+        let worlds = self.worlds_listing_community(community).await;
+        if worlds.is_empty() {
+            return;
+        }
+        let persisted =
+            crate::comms::gatekeeper::revocation::wake_access_rechecks(&self.pool, &worlds).await;
+        if let Err(error) = &persisted {
+            tracing::warn!(%error, %community, "community closure recheck could not be persisted; attempting advisory policy recheck");
+        }
+        for world in worlds {
+            self.revoked(match persisted {
+                Ok(()) => Revocation::AccessSetting { world },
+                Err(_) => Revocation::AccessRecheck { world },
+            })
+            .await;
         }
     }
 

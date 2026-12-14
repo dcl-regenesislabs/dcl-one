@@ -21,89 +21,9 @@
     }
   },
   {
-    "id": "forward.otp.reached",
-    "request": {
-      "path": "/forward",
-      "body": {
-        "event": "otp_verification_success", "properties": {"email": "user@example.com"},
-        "context": {"session_id": "s-1", "launcher_anonymous_id": "anon-1"}
-      }
-    },
-    "harness": {"identity": "fresh"},
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {"rows": 0, "checkpoint": {"user": "$identity", "checkpoint": 7, "recorded": false}},
-    "source": {
-      "kind": "accepted",
-      "refs": ["forward-explorer-events.ts:79-105,166-169", "forward-explorer-checkpoint.spec.ts:89-128"],
-      "note": "the notifier recorded CP7 reached by the email the event carried, with the session and launcher id as metadata; dcl-one records it by the chain owner once the chain verified, without the event's email (the client's word) or metadata, and only once an earlier checkpoint bound that wallet to an email (forward.otp.reached_bound): a wallet-only row could never nudge and would only evict a user's pending row"
-    }
-  },
-  {
-    "id": "forward.otp.reached_bound",
-    "request": {
-      "path": "/forward",
-      "body": {
-        "event": "otp_verification_success", "properties": {"email": "attacker@example.com"},
-        "context": {"session_id": "s-1", "launcher_anonymous_id": "anon-1"}
-      }
-    },
+    "id": "forward.logged_in", "request": {"path": "/forward", "body": "$logged_in"},
     "harness": {
-      "identity": "fresh",
-      "seed_checkpoint": {
-        "checkpointId": 1, "action": "reached", "userIdentifier": "bound@example.com", "identifierType": "email",
-        "email": "bound@example.com", "wallet": "$identity"
-      }
-    },
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {
-      "rows": 0,
-      "checkpoint": {
-        "user": "bound@example.com", "checkpoint": 7, "completed": false, "email": "bound@example.com",
-        "wallet": "$identity", "metadata": null
-      }
-    },
-    "source": {
-      "kind": "accepted",
-      "refs": ["forward-explorer-events.ts:79-105", "forward-explorer-checkpoint.spec.ts:89-128"],
-      "note": "the notifier recorded CP7 for whatever email the event carried; dcl-one records it for the user the auth server bound to the chain owner, so the event's email reaches no one"
-    }
-  },
-  {
-    "id": "forward.otp.unverified",
-    "request": {
-      "path": "/forward",
-      "body": {
-        "event": "otp_verification_success", "properties": {"email": "user@example.com"},
-        "context": {"session_id": "s-1", "launcher_anonymous_id": "anon-1"}
-      }
-    },
-    "expected": {"status": 401, "body": {"ok": false, "error": "Invalid AuthChain"}},
-    "effect": {"rows": 0, "checkpoint": {"user": "user@example.com", "checkpoint": 7, "recorded": false}},
-    "source": {
-      "kind": "accepted",
-      "refs": ["forward-explorer-events.ts:79-105"],
-      "note": "the notifier recorded the checkpoint before any check; without a verified chain dcl-one records nothing and answers as for every unverified explorer event"
-    }
-  },
-  {
-    "id": "forward.otp.no_email",
-    "request": {"path": "/forward", "body": {"event": "otp_verification_success", "properties": {}, "context": {}}},
-    "harness": {"identity": "fresh"},
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {"rows": 0, "checkpoint": {"user": "$identity", "checkpoint": 7, "recorded": false}},
-    "source": {
-      "kind": "source",
-      "refs": ["forward-explorer-events.ts:82-86", "forward-explorer-checkpoint.spec.ts:130-146"]
-    }
-  },
-  {
-    "id": "forward.logged_in.completed", "request": {"path": "/forward", "body": "$logged_in"},
-    "harness": {
-      "identity": "fresh",
-      "seed_checkpoint": {
-        "checkpointId": 7, "action": "reached", "userIdentifier": "bound@example.com", "identifierType": "email",
-        "email": "bound@example.com", "wallet": "$identity"
-      }
+      "identity": "fresh"
     },
     "expected": {"status": 200, "body": {"ok": true}},
     "effect": {
@@ -112,10 +32,6 @@
         "source": "client", "sub_type": "logged-in", "address": "$identity",
         "anonymous_id": "79ce4e4c-73b7-4aa2-8dec-a0264a4ea8b2", "realm": "main",
         "metadata": {"contextRuntime": "release"}
-      },
-      "checkpoint": {
-        "user": "bound@example.com", "checkpoint": 7, "completed": true, "email": "bound@example.com",
-        "wallet": "$identity"
       }
     },
     "source": {
@@ -124,7 +40,7 @@
         "forward-explorer-events.ts:107-135", "event-parser.ts:420-446",
         "forward-explorer-checkpoint.spec.ts:148-185"
       ],
-      "note": "the seed binds the wallet to an email as the auth server does; a wallet no email is bound to records nothing (forward.otp.reached)"
+      "note": "a login is an ordinary client event with no progress side effect"
     }
   },
   {
@@ -151,8 +67,7 @@
             "sceneHash": "bafkreih6en5u2yyn6pzdqp7z6op7elpq4zelvsplyyzisdhpg7xti2765y"
           }
         }
-      },
-      "checkpoint": {"user": "$identity", "checkpoint": 7, "recorded": false}
+      }
     },
     "source": {
       "kind": "source", "refs": ["event-parser.ts:348-364", "forward-explorer-checkpoint.spec.ts:214-231"],
@@ -378,117 +293,6 @@
     "id": "forward-web.duplicate_delivery", "request": {"path": "/forward-web", "body": "$web_event"},
     "harness": {"repeat": 2}, "expected": {"status": 200, "body": {"ok": true, "validationPassed": 1}},
     "effect": {"rows": 1}, "source": {"kind": "source", "refs": ["forward-web-events.ts:123"]}
-  },
-  {
-    "id": "checkpoint.unsigned", "request": {"path": "/forward-onboarding-checkpoint", "body": "$checkpoint"},
-    "harness": {"sign": "none"},
-    "expected": {"status": 401, "body": {"ok": false, "error": "Invalid signature"}},
-    "effect": {"checkpoint": {"user": "user@example.com", "checkpoint": 2, "recorded": false}},
-    "source": {
-      "kind": "source",
-      "refs": ["forward-onboarding-checkpoint.ts:19-27", "forward-onboarding-checkpoint.spec.ts:64-79"]
-    }
-  },
-  {
-    "id": "checkpoint.bad_signature",
-    "request": {"path": "/forward-onboarding-checkpoint", "body": "$checkpoint"},
-    "harness": {"sign": "wrong"},
-    "expected": {"status": 401, "body": {"ok": false, "error": "Invalid signature"}},
-    "effect": {"checkpoint": {"user": "user@example.com", "checkpoint": 2, "recorded": false}},
-    "source": {
-      "kind": "source",
-      "refs": ["forward-onboarding-checkpoint.ts:19-27", "forward-onboarding-checkpoint.spec.ts:64-79"]
-    }
-  },
-  {
-    "id": "checkpoint.missing",
-    "request": {
-      "path": "/forward-onboarding-checkpoint", "body": "$checkpoint",
-      "patch": {"properties.checkpointId": "$delete"}
-    },
-    "expected": {"status": 400, "body": {"ok": false, "error": "Invalid checkpointId"}},
-    "source": {
-      "kind": "source",
-      "refs": ["forward-onboarding-checkpoint.ts:29-35", "forward-onboarding-checkpoint.spec.ts:94-127"]
-    }
-  },
-  {
-    "id": "checkpoint.zero",
-    "request": {"path": "/forward-onboarding-checkpoint", "body": "$checkpoint", "patch": {"properties.checkpointId": 0}},
-    "expected": {"status": 400, "body": {"ok": false, "error": "Invalid checkpointId"}},
-    "source": {"kind": "source", "refs": ["forward-onboarding-checkpoint.ts:29-35"]}
-  },
-  {
-    "id": "checkpoint.eight",
-    "request": {"path": "/forward-onboarding-checkpoint", "body": "$checkpoint", "patch": {"properties.checkpointId": 8}},
-    "expected": {"status": 400, "body": {"ok": false, "error": "Invalid checkpointId"}},
-    "source": {"kind": "source", "refs": ["forward-onboarding-checkpoint.ts:29-35"]}
-  },
-  {
-    "id": "checkpoint.string_id",
-    "request": {
-      "path": "/forward-onboarding-checkpoint", "body": "$checkpoint",
-      "patch": {"properties.checkpointId": "3"}
-    },
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {"checkpoint": {"user": "user@example.com", "checkpoint": 3, "recorded": false}},
-    "source": {
-      "kind": "accepted", "refs": ["forward-onboarding-checkpoint.ts:30"],
-      "note": "Number('3') is 3, the notifier's 200; the route records nothing (the body names any user)"
-    }
-  },
-  {
-    "id": "checkpoint.full",
-    "request": {
-      "path": "/forward-onboarding-checkpoint", "body": "$checkpoint",
-      "patch": {
-        "properties.wallet": "0x749DFCD93DA457FDB4B31017C48550982AE70546",
-        "properties.metadata": {"step": "profile"}
-      }
-    },
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {"checkpoint": {"user": "user@example.com", "checkpoint": 2, "recorded": false}},
-    "source": {
-      "kind": "accepted",
-      "refs": ["forward-onboarding-checkpoint.ts:44-56", "forward-onboarding-checkpoint.spec.ts:138-165"],
-      "note": "the notifier lifted the whole body (wallet and metadata included) as the auth server's checkpoint; dcl-one records nothing from this route"
-    }
-  },
-  {
-    "id": "checkpoint.optional_absent",
-    "request": {
-      "path": "/forward-onboarding-checkpoint",
-      "body": {"event": "Onboarding Checkpoint", "properties": {"checkpointId": 2}}
-    },
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {"checkpoint": {"user": "user@example.com", "checkpoint": 2, "recorded": false}},
-    "source": {
-      "kind": "source",
-      "refs": [
-        "forward-onboarding-checkpoint.ts:46-56", "forward-onboarding-checkpoint.spec.ts:167-195",
-        "onboarding.rs validate_checkpoint"
-      ],
-      "note": "200 at the ingress; the store refuses the body without userIdentifier (a warning)"
-    }
-  },
-  {
-    "id": "checkpoint.completed",
-    "request": {
-      "path": "/forward-onboarding-checkpoint", "body": "$checkpoint",
-      "patch": {"properties.action": "completed"}
-    },
-    "harness": {
-      "seed_checkpoint": {
-        "checkpointId": 2, "action": "reached", "userIdentifier": "user@example.com",
-        "identifierType": "email", "email": "user@example.com"
-      }
-    },
-    "expected": {"status": 200, "body": {"ok": true}},
-    "effect": {"checkpoint": {"user": "user@example.com", "checkpoint": 2, "completed": false}},
-    "source": {
-      "kind": "accepted", "refs": ["forward-onboarding-checkpoint.ts:44-56"],
-      "note": "the notifier completed the seeded checkpoint; dcl-one leaves it reached"
-    }
   },
   {
     "id": "writes.disabled", "request": {"path": "/forward", "body": "$move_to_parcel"},

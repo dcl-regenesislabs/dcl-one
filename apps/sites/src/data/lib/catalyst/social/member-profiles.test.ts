@@ -118,7 +118,7 @@ describe("fetchMemberProfiles", () => {
     it("should post the wallets in one batch to the profiles lambda", () => {
       expect(fetchImpl).toHaveBeenCalledOnce();
       const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-      expect(url).toBe(`${BASE}/lambdas/profiles`);
+      expect(url).toBe(`${BASE}/shop-api/v1/profiles/faces`);
       expect(JSON.parse(String(init.body))).toEqual({ ids: [FIRST, SECOND] });
     });
 
@@ -207,14 +207,14 @@ describe("fetchMemberProfiles", () => {
     it("should use the configured origin for the request and for faces", async () => {
       const fetchImpl = replyWith([{ avatars: [{ ethAddress: FIRST, avatar: { snapshots: { face256: "bafyface" } } }] }]);
       const profiles = await fetchMemberProfiles([FIRST], { fetchImpl });
-      expect(fetchImpl).toHaveBeenCalledWith("https://configured.example/lambdas/profiles", expect.anything());
+      expect(fetchImpl).toHaveBeenCalledWith("https://configured.example/shop-api/v1/profiles/faces", expect.anything());
       expect(profiles[FIRST]?.picture).toBe("https://configured.example/content/contents/bafyface");
     });
 
     it("should keep an explicit origin ahead of the build configuration", async () => {
       const fetchImpl = replyWith([]);
       await fetchMemberProfiles([FIRST], { base: BASE, fetchImpl });
-      expect(fetchImpl).toHaveBeenCalledWith(`${BASE}/lambdas/profiles`, expect.anything());
+      expect(fetchImpl).toHaveBeenCalledWith(`${BASE}/shop-api/v1/profiles/faces`, expect.anything());
     });
   });
 
@@ -235,7 +235,7 @@ describe("fetchMemberProfiles", () => {
     });
 
     it("should read the profiles from that address", () => {
-      expect(fetchImpl).toHaveBeenCalledWith("http://catalyst.internal:5210/lambdas/profiles", expect.anything());
+      expect(fetchImpl).toHaveBeenCalledWith("http://catalyst.internal:5210/shop-api/v1/profiles/faces", expect.anything());
     });
 
     it("should name the faces on the page's own origin", () => {
@@ -251,7 +251,7 @@ describe("fetchMemberProfiles", () => {
       const fetchImpl = vi.fn().mockRejectedValue(new TypeError("offline"));
       const profiles = fetchMemberProfiles([FIRST], { base: BASE, fetchImpl });
       await expect(profiles).rejects.toBeInstanceOf(CatalystError);
-      await expect(profiles).rejects.toMatchObject({ status: 0, url: `${BASE}/lambdas/profiles` });
+      await expect(profiles).rejects.toMatchObject({ status: 0, url: `${BASE}/shop-api/v1/profiles/faces` });
     });
   });
 

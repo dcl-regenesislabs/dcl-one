@@ -5,6 +5,7 @@
 //! authority (`relay_authority`) and the island refresh (`island_refresh`),
 //! over the scene and world identity of `scene`.
 
+pub(crate) mod avatar_policy;
 pub mod cluster;
 pub mod functions;
 pub mod handlers;

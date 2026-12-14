@@ -7,7 +7,7 @@ use crate::Address;
 use crate::gatekeeper::SharedState;
 use crate::gatekeeper::admission::cluster::fence::TokenFence;
 use crate::gatekeeper::admission::cluster::subscriber::{
-    ClusterGateway, GatewayError, IslandOccupant,
+    ClusterGateway, GatewayError, IslandOccupant, OccupantError,
 };
 use crate::gatekeeper::livekit::Removal;
 
@@ -191,7 +191,7 @@ impl ClusterGateway for StateGateway {
         &self,
         room: &str,
         wallet: &str,
-    ) -> Result<IslandOccupant, GatewayError> {
+    ) -> Result<IslandOccupant, OccupantError> {
         island_occupant(&self.state.room_service(), room, wallet).await
     }
 }

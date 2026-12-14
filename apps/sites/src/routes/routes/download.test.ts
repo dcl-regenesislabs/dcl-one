@@ -35,6 +35,12 @@ describe("/download", () => {
     expect(response.headers.get("Location")).toBe("/play/?position=10%2C20&realm=main");
   });
 
+  it("carries a valid referrer on the /play deep-link redirect", async () => {
+    const mixed = "0xAbCdEf0123456789abcdef0123456789ABCDEF01";
+    const response = await thrown(() => downloadLoader(args(`/download?position=10,20&referrer=${mixed}`)));
+    expect(response.headers.get("Location")).toBe(`/play/?position=10%2C20&referrer=${mixed.toLowerCase()}`);
+  });
+
   it("tags the Google Play link with the visitor's campaign from the request URL", async () => {
     const { data } = await downloadLoader(args("/download?utm_source=Partner&utm_medium=Email"));
     expect(Object.fromEntries(new URL(data.googlePlay).searchParams)).toMatchObject({

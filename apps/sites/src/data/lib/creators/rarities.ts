@@ -67,8 +67,8 @@ export function formatRarityLabel(label: string, rarity: string | null | undefin
 }
 
 /**
- * One entry of builder-server `GET /rarities`: the subgraph rarity plus `prices` — the USD price
- * from the graph and the MANA price the RaritiesWithOracle contract converts it to. Both are wei strings.
+ * One entry of builder-api `GET /rarities`: the rarity plus `prices` — its USD price and the MANA
+ * price the RaritiesWithOracle contract rates it at. Both are wei strings.
  */
 export type BlockchainRarity = {
   id: string

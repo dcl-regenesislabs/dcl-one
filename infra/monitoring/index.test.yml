@@ -6,6 +6,8 @@ tests:
     input_series:
       - series: 'up{job="catalyst-index",instance="worker"}'
         values: '1x20'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker",worker="item-offer-refresh"}'
+        values: '60+60x20'
       - series: 'catalyst_index_sample_timestamp_seconds{job="catalyst-index",instance="worker"}'
         values: '0+60x20'
       - series: 'catalyst_index_lag_limit_blocks{job="catalyst-index",instance="worker",source="nft",network="matic"}'
@@ -46,6 +48,8 @@ tests:
     input_series:
       - series: 'up{job="catalyst-index",instance="worker"}'
         values: '1x20'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker",worker="item-offer-refresh"}'
+        values: '60+60x20'
       - series: 'catalyst_index_sample_timestamp_seconds{job="catalyst-index",instance="worker"}'
         values: '0x20'
       - series: 'catalyst_index_source_observed{job="catalyst-index",instance="worker",source="sales",network="matic"}'
@@ -86,6 +90,8 @@ tests:
     input_series:
       - series: 'up{job="catalyst-index",instance="worker"}'
         values: '1x45'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker",worker="item-offer-refresh"}'
+        values: '60+60x45'
       - series: 'catalyst_index_sample_timestamp_seconds{job="catalyst-index",instance="worker"}'
         values: '0+60x45'
       - series: 'catalyst_index_lag_limit_blocks{job="catalyst-index",source="nft",network="ethereum"}'
@@ -209,3 +215,276 @@ tests:
       - expr: 'ALERTS{alertname="CatalystIndexUnpublished"}'
         eval_time: 38m
         exp_samples: []
+
+  - name: the item offers' revisit thresholds
+    interval: 1m
+    input_series:
+      - series: 'catalyst_shop_item_offer_heap_pages{job="catalyst-index",instance="worker"}'
+        values: '1000x20 1001x30'
+      - series: 'catalyst_shop_item_offer_nft_offers{job="catalyst-index",instance="worker"}'
+        values: '16x20 17x20 3x10'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker",worker="item-offer-refresh"}'
+        values: '0+60x50'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname=~"CatalystItemOffer.+"}'
+        eval_time: 20m
+        exp_samples: []
+      - expr: 'sum by (alertname, team) (ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"})'
+        eval_time: 37m
+        exp_samples:
+          - {labels: '{alertname="CatalystItemOfferHeapLarge",team="operators"}', value: 1}
+          - {labels: '{alertname="CatalystItemOfferNftOffersHigh",team="operators"}', value: 1}
+      - expr: 'sum by (alertname) (ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"})'
+        eval_time: 45m
+        exp_samples:
+          - {labels: '{alertname="CatalystItemOfferHeapLarge"}', value: 1}
+
+  - name: the item offers' alerts follow the refresh's lease
+    interval: 1m
+    input_series:
+      # worker-a holds the refresh's lease until 30m, then worker-b does; both
+      # keep exporting the gauges, a's frozen at its last publication.
+      - series: 'catalyst_shop_item_offer_heap_pages{job="catalyst-index",instance="worker-a"}'
+        values: '1001x60'
+      - series: 'catalyst_shop_item_offer_nft_offers{job="catalyst-index",instance="worker-a"}'
+        values: '17x60'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker-a",worker="item-offer-refresh"}'
+        values: '0+60x30 1800x29'
+      - series: 'catalyst_shop_item_offer_heap_pages{job="catalyst-index",instance="worker-b"}'
+        values: '1001x60'
+      - series: 'catalyst_shop_item_offer_nft_offers{job="catalyst-index",instance="worker-b"}'
+        values: '17x60'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker-b",worker="item-offer-refresh"}'
+        values: '_x30 1800+60x29'
+    promql_expr_test:
+      - expr: 'sum by (alertname, instance) (ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"})'
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="CatalystItemOfferHeapLarge",instance="worker-a"}', value: 1}
+          - {labels: '{alertname="CatalystItemOfferNftOffersHigh",instance="worker-a"}', value: 1}
+      - expr: 'sum by (alertname, instance) (ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"})'
+        eval_time: 31m
+        exp_samples:
+          - {labels: '{alertname="CatalystItemOfferHeapLarge",instance="worker-a"}', value: 1}
+          - {labels: '{alertname="CatalystItemOfferNftOffersHigh",instance="worker-a"}', value: 1}
+      - expr: 'ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"}'
+        eval_time: 32m
+        exp_samples: []
+      - expr: 'sum by (alertname, instance) (ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"})'
+        eval_time: 46m
+        exp_samples:
+          - {labels: '{alertname="CatalystItemOfferHeapLarge",instance="worker-b"}', value: 1}
+          - {labels: '{alertname="CatalystItemOfferNftOffersHigh",instance="worker-b"}', value: 1}
+
+  - name: the item offers' alerts when the lease holder stops and nobody takes over
+    interval: 1m
+    input_series:
+      # worker-a holds the lease and stops refreshing at 30m, still running and
+      # exporting its last success; worker-b never takes the lease over, so it
+      # exports no success timestamp.
+      - series: 'up{job="catalyst-index",instance="worker-a"}'
+        values: '1x60'
+      - series: 'up{job="catalyst-index",instance="worker-b"}'
+        values: '1x60'
+      - series: 'catalyst_shop_item_offer_heap_pages{job="catalyst-index",instance="worker-a"}'
+        values: '1001x60'
+      - series: 'catalyst_shop_item_offer_nft_offers{job="catalyst-index",instance="worker-a"}'
+        values: '17x60'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",instance="worker-a",worker="item-offer-refresh"}'
+        values: '0+60x30 1800x29'
+    promql_expr_test:
+      - expr: 'sum by (alertname) (ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"})'
+        eval_time: 31m
+        exp_samples:
+          - {labels: '{alertname="CatalystItemOfferHeapLarge"}', value: 1}
+          - {labels: '{alertname="CatalystItemOfferNftOffersHigh"}', value: 1}
+      # The revisit alerts go quiet with the refresh, and the stale one waits
+      # out its 10 minutes and its 5.
+      - expr: 'ALERTS{alertname=~"CatalystItemOffer.+"}'
+        eval_time: 40m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="pending"}'
+        eval_time: 45m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="pending",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+      - expr: 'ALERTS{alertname=~"CatalystItemOffer.+",alertstate="firing"}'
+        eval_time: 46m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="firing",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+    alert_rule_test:
+      - alertname: CatalystItemOfferRefreshStale
+        eval_time: 59m
+        exp_alerts:
+          - exp_labels: {job: catalyst-index, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'No worker has finished an item offer refresh for 29m 0s'
+
+  - name: the item offers' stale alert when the lease holder dies and nobody takes over
+    interval: 1m
+    input_series:
+      # In cluster a, worker-a holds the lease and dies at 30m: its target and
+      # its series go stale. worker-b stays up and never takes the lease over,
+      # so it exports no success timestamp. Cluster b keeps refreshing on the
+      # same instance names, and must not hide cluster a.
+      - series: 'up{job="catalyst-index",cluster="a",instance="worker-a"}'
+        values: '1x30 stale'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="a",instance="worker-a",worker="item-offer-refresh"}'
+        values: '0+60x30 stale'
+      - series: 'up{job="catalyst-index",cluster="a",instance="worker-b"}'
+        values: '1x60'
+      - series: 'up{job="catalyst-index",cluster="b",instance="worker-a"}'
+        values: '1x60'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="b",instance="worker-a",worker="item-offer-refresh"}'
+        values: '0+60x60'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale"}'
+        eval_time: 30m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale"}'
+        eval_time: 35m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="pending",cluster="a",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale"}'
+        eval_time: 36m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="firing",cluster="a",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+    alert_rule_test:
+      - alertname: CatalystItemOfferRefreshStale
+        eval_time: 50m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'No running index process has finished an item offer refresh'
+
+  - name: the item offers' stale alert after a deploy
+    interval: 1m
+    input_series:
+      # Both clusters' processes start at 0m. In cluster a none ever finishes a
+      # refresh: worker-a holds the lease and exports its gauge at 0 from 2m,
+      # worker-b exports none. In cluster b the holder finishes its first
+      # refresh 2 minutes in, within the alert's 5.
+      - series: 'up{job="catalyst-index",cluster="a",instance="worker-a"}'
+        values: '1x30'
+      - series: 'up{job="catalyst-index",cluster="a",instance="worker-b"}'
+        values: '1x30'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="a",instance="worker-a",worker="item-offer-refresh"}'
+        values: '_x2 0x28'
+      - series: 'up{job="catalyst-index",cluster="b",instance="worker-a"}'
+        values: '1x30'
+      - series: 'up{job="catalyst-index",cluster="b",instance="worker-b"}'
+        values: '1x30'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="b",instance="worker-a",worker="item-offer-refresh"}'
+        values: '_x2 120+60x28'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale"}'
+        eval_time: 1m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="pending",cluster="a",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="pending",cluster="b",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale"}'
+        eval_time: 4m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="pending",cluster="a",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+      - expr: 'ALERTS{alertname="CatalystItemOfferRefreshStale"}'
+        eval_time: 5m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="CatalystItemOfferRefreshStale",alertstate="firing",cluster="a",job="catalyst-index",severity="warning",team="operators"}', value: 1}
+    alert_rule_test:
+      - alertname: CatalystItemOfferRefreshStale
+        eval_time: 20m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'No running index process has finished an item offer refresh'
+
+  - name: the item offers' revisit alerts keep each cluster's lease holder apart
+    interval: 1m
+    input_series:
+      # Two clusters report the same instance name. Cluster a's worker lost
+      # the lease: its gauges are frozen past both thresholds and it exports
+      # no success. Cluster b's holder refreshes, under both thresholds. Its
+      # success must not make cluster a's frozen gauges warn.
+      - series: 'catalyst_shop_item_offer_heap_pages{job="catalyst-index",cluster="a",instance="worker"}'
+        values: '1001x30'
+      - series: 'catalyst_shop_item_offer_nft_offers{job="catalyst-index",cluster="a",instance="worker"}'
+        values: '17x30'
+      - series: 'catalyst_shop_item_offer_heap_pages{job="catalyst-index",cluster="b",instance="worker"}'
+        values: '10x30'
+      - series: 'catalyst_shop_item_offer_nft_offers{job="catalyst-index",cluster="b",instance="worker"}'
+        values: '0x30'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="b",instance="worker",worker="item-offer-refresh"}'
+        values: '0+60x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname=~"CatalystItemOffer(HeapLarge|NftOffersHigh)"}'
+        eval_time: 20m
+        exp_samples: []
+
+  - name: the item offers' stale alert per cluster when a holder freezes
+    interval: 1m
+    input_series:
+      # Cluster a's holder stays up and exports a success frozen at 10m.
+      # Cluster b refreshes on the same instance name and must not hide it.
+      - series: 'up{job="catalyst-index",cluster="a",instance="worker"}'
+        values: '1x40'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="a",instance="worker",worker="item-offer-refresh"}'
+        values: '60+60x9 600x30'
+      - series: 'up{job="catalyst-index",cluster="b",instance="worker"}'
+        values: '1x40'
+      - series: 'dcl_job_last_success_timestamp_seconds{job="catalyst-index",cluster="b",instance="worker",worker="item-offer-refresh"}'
+        values: '60+60x40'
+    alert_rule_test:
+      - alertname: CatalystItemOfferRefreshStale
+        eval_time: 30m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'No worker has finished an item offer refresh for 20m 0s'
+
+  - name: repeated deferred receipts across a handover, a single burst and recovery
+    interval: 1m
+    input_series:
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="matic",instance="first"}'
+        values: '0 48x4 96x4 144x21'
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="matic",instance="second"}'
+        # The standby exports zero until its first deferral at minute 17,
+        # six minutes after the old worker last deferred a receipt.
+        values: '0x16 48x4 96x10'
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="ethereum",instance="first"}'
+        values: '0 48x31'
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="b",job="catalyst-index",network="matic",instance="first"}'
+        values: '0 48x31'
+    alert_rule_test:
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 16m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, network: matic, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'Sales receipt retries on matic keep exceeding the transaction budget'
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 26m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, network: matic, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'Sales receipt retries on matic keep exceeding the transaction budget'
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 32m
+        exp_alerts: []
+
+  - name: deferral before the first scrape still needs a second increase
+    interval: 1m
+    input_series:
+      - series: 'catalyst_index_sales_deferred_receipts_total{cluster="a",job="catalyst-index",network="matic",instance="first"}'
+        values: '_ 48x4 96x4 144x4 192x5'
+    alert_rule_test:
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: CatalystIndexSalesReceiptsDeferred
+        eval_time: 21m
+        exp_alerts:
+          - exp_labels: {cluster: a, job: catalyst-index, network: matic, severity: warning, team: operators}
+            exp_annotations:
+              summary: 'Sales receipt retries on matic keep exceeding the transaction budget'

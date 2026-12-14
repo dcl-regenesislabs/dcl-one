@@ -62,6 +62,15 @@ groups:
         labels: {team: operators, severity: warning}
         annotations:
           summary: '{{ $labels.source }} on {{ $labels.network }} has stayed near the chain head for 30 minutes without a publication'
+      - alert: CatalystIndexSalesReceiptsDeferred
+        expr: |
+          sum by (cluster, job, network) (
+            rate(catalyst_index_sales_deferred_receipts_total{job="catalyst-index"}[10m])
+          ) > 0
+        for: 15m
+        labels: {team: operators, severity: warning}
+        annotations:
+          summary: 'Sales receipt retries on {{ $labels.network }} keep exceeding the transaction budget'
       - alert: CatalystIndexMirrorLagging
         expr: catalyst_index_mirror_age_seconds{job="catalyst-index"} > catalyst_index_mirror_age_limit_seconds
         for: 5m
@@ -78,3 +87,55 @@ groups:
         labels: {team: operators, severity: critical}
         annotations:
           summary: 'The {{ $labels.source }} mirror on {{ $labels.network }} has no fresh pass and its page count is stationary'
+      # The item offers' revisit thresholds (METRICS.md, "Item offers";
+      # DATABASE.md, "Known limit"): past either one the worst grouped item
+      # read the gate admits keeps too little margin under a second cold, so
+      # the design is revisited before the reads depend on it.
+      - alert: CatalystItemOfferHeapLarge
+        expr: >-
+          catalyst_shop_item_offer_heap_pages{job="catalyst-index"} > 1000
+          and on (cluster, instance)
+          (time() - dcl_job_last_success_timestamp_seconds{job="catalyst-index",worker="item-offer-refresh"} < 120)
+        for: 15m
+        labels: {team: operators, severity: warning}
+        annotations:
+          summary: 'shop.item_offer has {{ $value }} heap pages, past the 1,000 its grouped reads were sized for'
+      - alert: CatalystItemOfferNftOffersHigh
+        expr: >-
+          catalyst_shop_item_offer_nft_offers{job="catalyst-index"} > 16
+          and on (cluster, instance)
+          (time() - dcl_job_last_success_timestamp_seconds{job="catalyst-index",worker="item-offer-refresh"} < 120)
+        for: 15m
+        labels: {team: operators, severity: warning}
+        annotations:
+          summary: 'shop.item_offer stores {{ $value }} NFT offers, past the 16 its grouped reads were sized for'
+      # The refresh runs every second on whichever worker of a cluster holds
+      # its lease; every index process spawns it, and only the holder exports
+      # its success timestamp. Either no worker of the cluster has finished a
+      # refresh for 10 minutes, or the cluster's index targets are up and none
+      # exports a finished one at all (the holder died and nobody took over,
+      # or a deploy replaced every process and none has finished one; a value
+      # of -1). Either way the stored offers stop following the trades, the
+      # gated reads go live as the journal grows, and the two alerts above go
+      # quiet with the refresh: this one says so. A new process takes the
+      # lease within about 30 s and its first refresh takes under a second,
+      # so the 5 minutes cover a deploy. A timestamp of 0, a gauge exported
+      # before its first success, counts as none.
+      - alert: CatalystItemOfferRefreshStale
+        expr: >-
+          (
+            time()
+            - max by (cluster, job) (dcl_job_last_success_timestamp_seconds{job="catalyst-index",worker="item-offer-refresh"} > 0)
+            > 600
+          )
+          or
+          (
+            -1 * max by (cluster, job) (up{job="catalyst-index"} == 1)
+            unless on (cluster, job)
+            max by (cluster, job) (dcl_job_last_success_timestamp_seconds{job="catalyst-index",worker="item-offer-refresh"} > 0)
+          )
+        for: 5m
+        labels: {team: operators, severity: warning}
+        annotations:
+          summary: >-
+            {{ if lt $value 0.0 }}No running index process has finished an item offer refresh{{ else }}No worker has finished an item offer refresh for {{ $value | humanizeDuration }}{{ end }}

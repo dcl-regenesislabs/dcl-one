@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { ConsoleError, FakeConsole, commandOf, redactLine } from '../driver/console.ts'
-import { type CameraModeChange, type CaptureSequence, type CommandRecord, Explorer, type MoveReport, parseLiveScenes, type PhotoPoseState, parsePortables, parseSceneLogs, parseSmartWearables, saveCaptureFrames, type WorldState } from '../driver/explorer.ts'
+import { type CameraModeChange, type CaptureSequence, type CommandRecord, Explorer, type MoveReport, parseLiveScenes, type PhotoPoseState, parsePortables, parseSceneLogs, parseSmartWearables, realmTarget, saveCaptureFrames, type WorldState } from '../driver/explorer.ts'
 import { enterWorld } from '../driver/session.ts'
 
 function world(overrides: Partial<WorldState> = {}): string {
@@ -643,6 +643,21 @@ describe('Explorer', () => {
     assert.deepEqual(row!.textureSize, [640, 360])
   })
 
+  test('mediaState tells an NFT frame\'s engine video from a scene video', async () => {
+    const fake = new FakeConsole({
+      media_state: JSON.stringify({
+        backend: 'FFmpeg',
+        players: [
+          { type: 'engine video', entity: '513', scene: 'nft media', source: 'https://example.org', lastPlaybackState: 'VS_PAUSED', textureSize: [640, 360] },
+          { type: 'video', entity: '514', scene: 'nft media', source: 'media/screen.mp4', lastPlaybackState: 'VS_PLAYING' }
+        ]
+      })
+    })
+    const players = (await new Explorer(fake).mediaState()).players
+    assert.deepEqual(players.map((row) => row.type), ['engine video', 'video'])
+    assert.deepEqual(players[0]!.textureSize, [640, 360])
+  })
+
   test("profileDeployWindow waits out the catalyst's window after the own profile changed, and only then", async () => {
     let version = 3
     const fake = new FakeConsole({ get_user_data: () => `tester (0x${'a'.repeat(40)}): v${version}, web3=true` })
@@ -782,6 +797,18 @@ describe('Explorer', () => {
     const png = await explorer.screenshot()
     assert.equal(png.length, 9000)
     assert.match(records[0]!.reply ?? '', /\.\.\. \(12000 chars\)$/)
+  })
+})
+
+describe('realmTarget', () => {
+  test('a World is gone back to by its name, since its realm is the catalyst URL', () => {
+    assert.equal(realmTarget({ realm: 'https://peer.decentraland.zone', realmName: '33.dcl.eth' }), '33.dcl.eth')
+    assert.equal(realmTarget({ realm: 'https://peer.decentraland.zone', realmName: 'Pixelpixie.DCL.eth' }), 'Pixelpixie.DCL.eth')
+  })
+
+  test('Genesis City, or a realm with no name, is gone back to by its URL', () => {
+    assert.equal(realmTarget({ realm: 'https://peer.decentraland.zone', realmName: 'artemis' }), 'https://peer.decentraland.zone')
+    assert.equal(realmTarget({ realm: 'https://peer.decentraland.zone', realmName: null }), 'https://peer.decentraland.zone')
   })
 })
 

@@ -43,6 +43,8 @@ pub struct ItemsComponent {
     pub(crate) pool: PgPool,
     pub(crate) blobs: Arc<Storage>,
     pub(crate) denylist: Arc<crate::content::Denylist>,
+    /// The pins of the file bodies this process is streaming.
+    pub(crate) pins: crate::storage::gc::handoff::HandoffPins,
     /// What one wallet's drafts may hold.
     pub documents: crate::limits::Documents,
     /// The Polygon chain its URNs name ([`crate::network`]).
@@ -67,6 +69,7 @@ impl ItemsComponent {
             pool,
             blobs,
             denylist: Arc::default(),
+            pins: Default::default(),
             documents: crate::limits::Documents::default(),
             network: crate::network::Network::default(),
             clock: chain_state::Clock::default(),

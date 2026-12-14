@@ -11,7 +11,10 @@ use webgpu_build::headless::{scene_stats_sample, EmittedSceneStats};
 
 use bevy::tasks::IoTaskPool;
 use bevy::{app::ScheduleRunnerPlugin, log::LogPlugin, prelude::*};
-use clap::Parser;
+use clap::{
+    builder::{PossibleValuesParser, TypedValueParser},
+    Parser,
+};
 use common::{
     structs::{
         AppConfig, AppError, IVec2Arg, PreviewMode, SceneLoadDistance, StartupScene, StartupScenes,
@@ -25,7 +28,7 @@ use comms::{
     },
     AdapterManager, ServerSceneRooms,
 };
-use dcl_deno_ipc::init_runtime;
+use dcl_deno_ipc::{init_runtime_with, SandboxMode, SandboxRefused, EXIT_CONFIG};
 use dcl_types::SceneLogMessage;
 use ipfs::{map_realm_name, IpfsAssetServer};
 use restricted_actions::process_startup_scenes;
@@ -43,9 +46,22 @@ use wallet::{
     sign_request, Wallet,
 };
 
+// A linux-gnu build runs on glibc's malloc, which held less freed memory than mimalloc. A server
+// limits its arenas and trims them from a thread (`tune_for_server`); the choice is per build, so
+// every run of that build has it.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 static SESSION_LOG: OnceLock<String> = OnceLock::new();
+/// Allocations of this size and over are mapped on their own and unmapped when freed.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const LARGE_ALLOC_BYTES: libc::c_int = 128 * 1024;
+/// Malloc arenas in the engine.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_ARENAS: u8 = 2;
+/// Seconds between returning the engine's freed memory to the OS.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_TRIM_SECS: u64 = 10;
 
 // The shared launch params (realm, position, preview, base domain, pulse server, content
 // server, and whatever gets added later — accepted here automatically) plus the headless-only
@@ -98,7 +114,7 @@ struct Args {
     #[arg(
         long,
         value_name = "hz",
-        default_value_t = 30,
+        default_value_t = 60,
         value_parser = clap::value_parser!(u32).range(1..), help_heading = HEADLESS
     )]
     tick_hz: u32,
@@ -112,6 +128,10 @@ struct Args {
     /// Deterministic guest wallet (test harness): the address is derivable offline from the seed
     #[arg(long, value_name = "seed", help_heading = HEADLESS)]
     wallet_seed: Option<u64>,
+
+    /// Scene host confinement on Linux. Defaults to off.
+    #[arg(long, value_parser = sandbox_mode_parser(), value_name = "mode", help_heading = HEADLESS)]
+    scene_host_sandbox: Option<SandboxMode>,
 
     /// Pulse realm to announce verbatim; `--server-mode` only, and optional there: absent, the
     /// engine derives the same key from a locally hosted scene's entity id once it loads, this
@@ -131,15 +151,20 @@ struct Args {
     location: IVec2,
 }
 
-/// The launcher's "permanently unavailable here" status (EX_CONFIG). A refused argument is not
-/// worth retrying, and callers fall back to another server implementation on it — the npm
-/// launcher already answers its own argument checks with this
-/// (deploy/headless/launcher/bin/cli.js) and forwards whatever the engine returns.
-const EXIT_UNAVAILABLE: i32 = 78;
+fn sandbox_mode_parser() -> impl TypedValueParser<Value = SandboxMode> {
+    PossibleValuesParser::new(SandboxMode::ALL.map(SandboxMode::as_str))
+        .try_map(|value| value.parse::<SandboxMode>())
+}
+
+impl Args {
+    fn scene_host_sandbox(&self) -> SandboxMode {
+        self.scene_host_sandbox.unwrap_or(SandboxMode::Off)
+    }
+}
 
 fn usage_error(message: impl std::fmt::Display) -> ! {
     eprintln!("{message}");
-    std::process::exit(EXIT_UNAVAILABLE);
+    std::process::exit(EXIT_CONFIG);
 }
 
 fn parse_args() -> Args {
@@ -147,7 +172,7 @@ fn parse_args() -> Args {
         Ok(args) => args,
         Err(e) => {
             let _ = e.print();
-            std::process::exit(if e.use_stderr() { EXIT_UNAVAILABLE } else { 0 });
+            std::process::exit(if e.use_stderr() { EXIT_CONFIG } else { 0 });
         }
     };
     // latch first: everything below that composes a backend host reads it
@@ -364,7 +389,73 @@ fn spawn_stdin_reader() -> std::sync::mpsc::Receiver<ControlCommand> {
     rx
 }
 
+/// Transparent huge pages back the allocator's sparse arenas with 2 MiB pages, so on a node with
+/// THP set to `always` an idle engine commits several times the memory it uses. Turned off for
+/// this process before anything large is allocated; the scene sidecar inherits the setting.
+/// mimalloc means to do this itself (`allow_large_os_pages` off) but only acts when THP is
+/// already disabled.
+#[cfg(target_os = "linux")]
+fn disable_transparent_huge_pages() {
+    // SAFETY: PR_SET_THP_DISABLE takes integer arguments and changes no memory we hold
+    if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) } != 0 {
+        eprintln!(
+            "[headless] could not disable transparent huge pages: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+/// The allocator settings of a production server, which is always orchestrated: they spend CPU
+/// to hold less memory, which pays on a packed node and not in a local run. Called before any
+/// other thread starts, so no malloc arena but the first exists when the limit is set.
+fn tune_for_server() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // two malloc arenas instead of up to eight per core: the engine's threads mostly wait,
+        // and every extra arena keeps its own free memory
+        // SAFETY: mallopt takes integers and changes no memory we hold
+        if unsafe { libc::mallopt(libc::M_ARENA_MAX, libc::c_int::from(MALLOC_ARENAS)) } != 1 {
+            eprintln!("[headless] could not limit malloc arenas");
+        }
+        // a fixed threshold: glibc otherwise raises it as large blocks are freed, and a scene's
+        // load-time buffers then stay in the heap until the next trim instead of being unmapped
+        // SAFETY: as above
+        if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE_ALLOC_BYTES) } != 1 {
+            eprintln!("[headless] could not fix the malloc mmap threshold");
+        }
+        // glibc keeps freed memory inside its arenas: a scene that finished loading or was
+        // removed leaves its peak behind until it is trimmed back to the OS. Started after the
+        // arena limit, as the first thread beside this one
+        if let Err(e) = start_malloc_trim(Duration::from_secs(MALLOC_TRIM_SECS)) {
+            eprintln!("[headless] could not start the malloc trim thread: {e}");
+        }
+    }
+}
+
+/// Returns the memory glibc keeps in its arenas to the OS every `every`, from a thread of its own,
+/// so no frame runs a trim. A thread that allocates during one still waits for its arena's lock.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn start_malloc_trim(every: Duration) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("malloc-trim".into())
+        .spawn(move || loop {
+            std::thread::sleep(every);
+            // SAFETY: malloc_trim only returns free pages of the allocator's own arenas
+            unsafe { libc::malloc_trim(0) };
+        })
+        .map(drop)
+}
+
+/// Threads that run scenes: `--scene-threads`, else 16 orchestrated and 4 otherwise.
+fn scene_threads(args: &Args) -> usize {
+    args.scene_threads
+        .unwrap_or(if args.orchestrated { 16 } else { 4 })
+}
+
 fn main() -> AppExit {
+    #[cfg(target_os = "linux")]
+    disable_transparent_huge_pages();
+
     let session_time: chrono::DateTime<chrono::Utc> = chrono::DateTime::from_timestamp_millis(
         web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
@@ -386,12 +477,24 @@ fn main() -> AppExit {
     // args first, so --help and a bad flag answer without spawning the scene runtime
     let args = parse_args();
     TIMEOUT.set(args.timeout).ok();
+    if args.orchestrated {
+        tune_for_server();
+        dcl_deno_ipc::RETURN_FREED_MEMORY.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 
     // v8 runtime must init on the main thread before the App is built (matches the tests).
     // Headless is always a server: a lost JS sidecar must restart the whole engine (the
     // desktop client and the scene_runner tests leave this false).
     dcl_deno_ipc::EXIT_ON_SIDECAR_LOSS.store(true, std::sync::atomic::Ordering::SeqCst);
-    init_runtime().unwrap();
+    let sandbox = args.scene_host_sandbox();
+    let sandbox_status = match init_runtime_with(sandbox) {
+        Ok(status) => status,
+        Err(error) if error.is::<SandboxRefused>() => usage_error(format!("{error:#}")),
+        Err(error) => {
+            eprintln!("failed to start the scene host: {error:#}");
+            return AppExit::error();
+        }
+    };
 
     println!(
         "[headless] realm={} location={} preview={} server_mode={} tick_hz={}",
@@ -402,8 +505,7 @@ fn main() -> AppExit {
         &args.realm,
         args.location,
         args.tick_hz,
-        args.scene_threads
-            .unwrap_or(if args.orchestrated { 16 } else { 4 }),
+        scene_threads(&args),
         // orchestrated: scene console output is creator-only, served via @scene-log frames
         !args.orchestrated,
     );
@@ -416,7 +518,15 @@ fn main() -> AppExit {
         ..default()
     });
 
-    app.add_plugins(TaskPoolPlugin::default())
+    // Bevy sizes the pools from the cores this process may use, which follows a container's CPU
+    // limit when one is set
+    let mut task_pools = TaskPoolPlugin::default();
+    if let Some(threads) = args.launch.compute_threads {
+        let threads = threads.max(1);
+        task_pools.task_pool_options.compute.min_threads = threads;
+        task_pools.task_pool_options.compute.max_threads = threads;
+    }
+    app.add_plugins(task_pools)
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
 
     // world-storage delegations (per scene; CLI/env value is the single-scene fallback)
@@ -449,7 +559,8 @@ fn main() -> AppExit {
         wallet.is_guest(),
         "orchestrated engine must run with a guest wallet"
     );
-    let starting = webgpu_build::headless::starting_event(&args.realm, &wallet);
+    let mut starting = webgpu_build::headless::starting_event(&args.realm, &wallet);
+    starting["sceneHostSandbox"] = serde_json::json!({"mode": sandbox.as_str()});
 
     webgpu_build::headless::assemble(
         &mut app,
@@ -460,6 +571,9 @@ fn main() -> AppExit {
         wallet,
     );
     app.insert_resource(delegations);
+    if args.server_mode {
+        webgpu_build::run_schedules_in_order(&mut app, webgpu_build::InOrderSchedules::All);
+    }
     if !args.server_mode {
         // a test client answers `/world_state` (and, from the comms plugin, `/chat_history` and
         // `/voice_state`) without a window; with a token, the loopback server runs them
@@ -546,6 +660,12 @@ fn main() -> AppExit {
             app.insert_resource(comms::pulse::grant::PulseListenerGrants::required());
         }
         ctl_emit(&starting);
+        if sandbox != SandboxMode::Off {
+            let mut event = serde_json::json!(sandbox_status);
+            event["type"] = "scene-host-sandbox".into();
+            event["mode"] = sandbox.as_str().into();
+            ctl_emit(&event);
+        }
     } else if args.server_mode {
         // before the scene loads: the lifecycle spawns the SceneHash, loading starts next frame
         app.add_systems(
@@ -1355,6 +1475,7 @@ fn emit_scene_log(hash: &str, log: &SceneLogMessage) {
 fn emit_scene_status(
     time: Res<Time>,
     scenes: Query<&RendererSceneContext>,
+    mut removed: RemovedComponents<RendererSceneContext>,
     mut last: Local<f64>,
     mut live: Local<std::collections::HashSet<String>>,
     mut broken: Local<std::collections::HashSet<String>>,
@@ -1363,11 +1484,13 @@ fn emit_scene_status(
     // and later re-added (same hash, fresh entity) re-emits scene-live / scene-broken.
     // Without this the orchestrator's remove+re-add recovery works only once per scene
     // per engine lifetime — a re-broken scene would silently stay broken while the
-    // orchestrator still believes it is live.
-    let current: std::collections::HashSet<String> =
-        scenes.iter().map(|ctx| ctx.hash.to_string()).collect();
-    live.retain(|hash| current.contains(hash));
-    broken.retain(|hash| current.contains(hash));
+    // orchestrator still believes it is live. An entry only goes stale when a scene goes away.
+    if removed.read().count() > 0 {
+        let current: std::collections::HashSet<&str> =
+            scenes.iter().map(|ctx| &*ctx.hash).collect();
+        live.retain(|hash| current.contains(hash.as_str()));
+        broken.retain(|hash| current.contains(hash.as_str()));
+    }
 
     for ctx in scenes.iter() {
         if ctx.tick_number >= 1 && !live.contains(&*ctx.hash) {
@@ -1462,5 +1585,52 @@ fn emit_failed_scene_status(
             error!("[headless] scene {hash} failed to load");
             ctl_emit(&serde_json::json!({"type": "scene-broken", "scene": hash}));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_host_sandbox_cli_accepts_and_advertises_the_same_modes() {
+        use clap::CommandFactory;
+
+        let mut command = Args::command();
+        let modes: Vec<_> = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == "scene_host_sandbox")
+            .unwrap()
+            .get_possible_values()
+            .iter()
+            .map(|value| value.get_name().to_owned())
+            .collect();
+        assert_eq!(modes, ["off", "on", "require"]);
+        assert!(command
+            .render_help()
+            .to_string()
+            .contains("[possible values: off, on, require]"));
+
+        for (value, mode) in [
+            ("off", SandboxMode::Off),
+            ("on", SandboxMode::On),
+            ("require", SandboxMode::Require),
+        ] {
+            let args = Args::try_parse_from(["headless", "--scene-host-sandbox", value]).unwrap();
+            assert_eq!(args.scene_host_sandbox(), mode);
+        }
+        let error = Args::try_parse_from(["headless", "--scene-host-sandbox", "REQUIRE"])
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn scene_host_sandbox_cli_defaults_to_off_in_both_launch_modes() {
+        let standalone = Args::try_parse_from(["headless"]).unwrap();
+        assert_eq!(standalone.scene_host_sandbox(), SandboxMode::Off);
+
+        let orchestrated = Args::try_parse_from(["headless", "--orchestrated"]).unwrap();
+        assert_eq!(orchestrated.scene_host_sandbox(), SandboxMode::Off);
     }
 }

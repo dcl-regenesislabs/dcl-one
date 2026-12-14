@@ -475,6 +475,33 @@ FROM images CROSS JOIN (SELECT '00000000-0000-0000-0000-' || lpad(g::text, 12, '
             self.assertEqual(migrate.main(['blobs', migrate.CAMERA, '--verify', '--to', str(self.store.contents.parent)]), 0)
         self.assertEqual(self.sql('SELECT count(*) FROM camera_reel.images;').strip(), '1')
 
+    def test_cli_copy_and_run_into_a_named_content_dir(self):
+        # The copy, the publication check under the GC lock and --verify all open the named tree.
+        self.sql('DELETE FROM dcl_migration.blob_inventory;')
+        content = self.root / "shared content 'x'"
+        legacy = self.root / 'legacy-root'
+        os.environ.pop('STORAGE_CONTENT_DIR', None)
+        args = ['blobs', migrate.CAMERA, '--from-dir', str(self.objects), '--content-dir', str(content),
+                '--object-metadata', str(self.object_manifest())]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(migrate.main(args), 1)
+            self.assertFalse(content.exists())
+            content.mkdir()
+            self.assertEqual(migrate.main(args), 0)
+            direct = blobs.Store(content_dir=content)
+            for key, data in ((PHOTO + '-photo.png', b'original'), (PHOTO + '-thumbnail-photo.png', b'thumb')):
+                self.assertEqual(direct.intact(blobs.hash_bytes_v1(data)), len(data))
+            self.assertFalse((content / 'contents').exists())
+            # The legacy tree lacks the blobs: a run checking it imports nothing.
+            self.assertEqual(migrate.main(['run', migrate.CAMERA, '--storage-root', str(legacy)]), 1)
+            self.assertEqual(self.sql('SELECT count(*) FROM camera_reel.images;').strip(), '0')
+            self.assertEqual(migrate.main(['run', migrate.CAMERA, '--dry-run', '--content-dir', str(content)]), 0)
+            with patch.dict(os.environ, STORAGE_CONTENT_DIR=str(content), STORAGE_ROOT_FOLDER=str(legacy)):
+                self.assertEqual(migrate.main(['run', migrate.CAMERA]), 0)
+                self.assertEqual(migrate.main(['blobs', migrate.CAMERA, '--verify']), 0)
+            self.assertEqual(migrate.main(['blobs', migrate.CAMERA, '--verify', '--to', str(legacy)]), 1)
+        self.assertEqual(self.sql('SELECT count(*) FROM camera_reel.images;').strip(), '1')
+
     def test_canonical_unicode_and_reserved_basename_is_preserved(self):
         filename = "café 'x$()?#%2F.png"
         for prefix, data in (('', b'original'), ('thumbnail-', b'thumb')):

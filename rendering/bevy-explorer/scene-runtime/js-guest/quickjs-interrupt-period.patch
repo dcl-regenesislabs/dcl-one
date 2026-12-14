@@ -1,0 +1,80 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -381,6 +381,9 @@
+ 
+     JSInterruptHandler *interrupt_handler;
+     void *interrupt_opaque;
++    /* dcl: how many calls and jumps go by between two calls of the handler, while it is more
++       than 0: JS_INTERRUPT_COUNTER_INIT otherwise (JS_SetInterruptPeriod) */
++    int interrupt_period;
+ 
+     JSPromiseHook *promise_hook;
+     void *promise_hook_opaque;
+@@ -8648,7 +8651,8 @@
+ static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
+ {
+     JSRuntime *rt = ctx->rt;
+-    ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
++    ctx->interrupt_counter =
++        rt->interrupt_period > 0 ? rt->interrupt_period : JS_INTERRUPT_COUNTER_INIT;
+     if (rt->interrupt_handler) {
+         if (rt->interrupt_handler(rt, rt->interrupt_opaque)) {
+             JS_ThrowInterrupted(ctx);
+@@ -8656,8 +8660,33 @@
+         }
+     }
+     return 0;
++}
++
++/* dcl: has the interrupt handler called every 'period' calls and jumps of the script 'ctx'
++   runs, from now: the count under way is cut to it. 0 is as QuickJS has it. */
++void JS_SetInterruptPeriod(JSContext *ctx, int period)
++{
++    ctx->rt->interrupt_period = period;
++    if (period > 0 && ctx->interrupt_counter > period)
++        ctx->interrupt_counter = period;
+ }
+ 
++/* dcl: a call of a function that is not a script's has returned 'val'. While
++   JS_SetInterruptPeriod has a period set the handler is called here too, with the script that
++   made the call running: the time the call took is seen where it was made, whatever that
++   script does next. */
++static inline JSValue js_native_returned(JSContext *ctx, JSValue val)
++{
++    JSRuntime *rt = ctx->rt;
++    if (unlikely(rt->interrupt_period > 0) && rt->interrupt_handler &&
++        !JS_IsException(val) && rt->interrupt_handler(rt, rt->interrupt_opaque)) {
++        JS_FreeValue(ctx, val);
++        JS_ThrowInterrupted(ctx);
++        return JS_EXCEPTION;
++    }
++    return val;
++}
++
+ static inline __exception int js_poll_interrupts(JSContext *ctx)
+ {
+     if (unlikely(--ctx->interrupt_counter <= 0)) {
+@@ -18107,8 +18136,9 @@
+         not_a_function:
+             return JS_ThrowTypeErrorNotAFunction(caller_ctx);
+         }
+-        return call_func(caller_ctx, func_obj, this_obj, argc,
+-                         argv, flags);
++        return js_native_returned(caller_ctx,
++                                  call_func(caller_ctx, func_obj, this_obj, argc,
++                                            argv, flags));
+     }
+     b = p->u.func.function_bytecode;
+ 
+@@ -21059,8 +21089,9 @@
+         not_a_function:
+             return JS_ThrowTypeErrorNotAFunction(ctx);
+         }
+-        return call_func(ctx, func_obj, new_target, argc,
+-                         argv, flags);
++        return js_native_returned(ctx,
++                                  call_func(ctx, func_obj, new_target, argc,
++                                            argv, flags));
+     }
+ 
+     b = p->u.func.function_bytecode;

@@ -12,18 +12,19 @@
 //! asset packs or scene files. Schema `builder` (`schemas/50_create.sql`).
 //!
 //! What it reuses: the ONE pool; the ONE `http::Outbound` client for the
-//! Polygon RPC, which verifies publication receipts, reads the rarities'
-//! MANA prices ([`rarities`]) and tells whether a collection's address holds
+//! Polygon RPC, which verifies publication receipts, reads the rarities and
+//! their prices ([`rarities`]) and tells whether a collection's address holds
 //! its contract ([`collections::deployment`]); the ONE blob store
 //! (`storage`) for uploaded item files, by hash (an item's video streams
 //! there, [`items::video`]), which it serves itself (who may read a file is
 //! [`access::read_file`]); signed fetch through `src/auth` and the shared
 //! verifier the explore and social routes use (`shared::signed_fetch`,
-//! [`auth`]); the marketplace subgraph readers (`marketplace::graph`) for the
-//! curation console's listing ([`onchain`]); the shop's copy of the Polygon
-//! collections subgraph, read by shared SQL, for a collection's published
-//! and approved state ([`chain_state`]: 503 while the copy can't tell) and
-//! the chain facts a collection's body and listings merge ([`collections`]).
+//! [`auth`]); the shop's Polygon collections
+//! catalogue, read by shared SQL, for a collection's published
+//! and approved state ([`chain_state`]: 503 while the copy can't tell), the
+//! chain facts a collection's body and listings merge ([`collections`]) and
+//! the curation console's listing ([`onchain`], read at the collections
+//! index's published fold).
 //! The one client it does not share is [`guarded_client`]: guarded as the
 //! shared one, but it follows no redirect, so a credential it carries never
 //! reaches another host; the terms-of-service forward to the warehouse
@@ -36,14 +37,15 @@
 //! item (owner, on-chain manager, current committee member, third-party
 //! manager, as builder-server defines them; 503 when a source it needs can't
 //! tell), and the store functions take the grant it returns. The committee is
-//! [`committee`]'s read of the Polygon collections subgraph.
+//! [`committee`]'s read of the shop's published committee index.
 //! The curation routes need the admin bearer (`CATALYRST_BUILDER_ADMIN_TOKEN`,
 //! constant-time, fails closed) or a `BUILDER_ADMIN_ADDRESSES` signer. Chain
 //! writes are prepared here and signed and submitted by the client, the
 //! receipt verified over the Polygon RPC; a slot cheque is verified only;
 //! the node never holds a signing key. The signed-fetch window is the shared
-//! verifier's 60 seconds, and `BUILDER_POLYGON_RPC_URL` must be https to a
-//! public host, so a plaintext verifier can't be fed a fake receipt.
+//! verifier's 60 seconds, and the builder uses `RPC_ENDPOINT_POLYGON` only
+//! when it is https to a public host, so a plaintext verifier can't be fed a
+//! fake receipt.
 //!
 //! Mount: `serve` merges [`root_router`] at the root (the
 //! `builder-api.` host's paths) and nests [`router`] under `/builder-api`
@@ -170,19 +172,12 @@ pub struct RawSettings {
     /// The address clients reach this node at (`PUBLIC_URL`, else its bind
     /// address).
     pub public_url: Option<String>,
-    /// `MATIC_COLLECTIONS_SUBGRAPH_URL` as set, empty included; unset reads
-    /// the network's collections subgraph.
-    pub matic_collections_subgraph_url: Option<String>,
-    /// `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` as set, empty included; unset
-    /// reads the network's registry subgraph. Read on Amoy only
-    /// ([`State::registry_indexed`]).
-    pub third_party_registry_subgraph_url: Option<String>,
     /// `CREATE_WRITES_ENABLED` (false).
     pub writes_enabled: bool,
-    /// `BUILDER_POLYGON_RPC_URL`: the Polygon JSON-RPC that verifies
-    /// publication receipts and reads the rarities' MANA prices
-    /// ([`rarities`]); unset refuses begin/claim/verify and the rarities
-    /// routes with 503.
+    /// `RPC_ENDPOINT_POLYGON`: the Polygon JSON-RPC that verifies
+    /// publication receipts and reads the rarities and their prices
+    /// ([`rarities`]), kept only when https to a public host; unset or
+    /// dropped refuses begin/claim/verify and the rarities routes with 503.
     pub polygon_rpc_url: Option<String>,
     /// `BUILDER_ADMIN_ADDRESSES`: comma-separated admin wallets.
     pub admin_addresses: String,
@@ -240,12 +235,6 @@ pub struct Settings {
     /// This node's own address without a trailing slash, whose token
     /// metadata base a collection may name; empty names none.
     pub public_url: String,
-    /// The network's collections subgraph, read while
-    /// `MATIC_COLLECTIONS_SUBGRAPH_URL` is unset ([`State::collections_subgraph`]).
-    pub default_collections_subgraph: Option<String>,
-    /// The network's registry subgraph, read while
-    /// `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` is unset ([`State::registry_subgraph`]).
-    pub default_registry_subgraph: Option<String>,
     pub writes_enabled: bool,
     pub polygon_rpc_url: Option<String>,
     pub admin_addresses: Vec<String>,
@@ -275,11 +264,6 @@ impl std::fmt::Debug for Settings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Settings")
             .field("network", &self.network.chain_id)
-            .field(
-                "default_collections_subgraph",
-                &self.default_collections_subgraph,
-            )
-            .field("default_registry_subgraph", &self.default_registry_subgraph)
             .field("writes_enabled", &self.writes_enabled)
             .field("polygon_rpc_url", &self.polygon_rpc_url.is_some())
             .field("admin_addresses", &self.admin_addresses)
@@ -365,18 +349,16 @@ impl Settings {
                 format!("ETH_NETWORK={name} has no builder contracts (mainnet|sepolia)")
             })?,
         };
-        let polygon_rpc_url = non_empty(&raw.polygon_rpc_url);
-        if let Some(url) = &polygon_rpc_url {
-            let parsed = url::Url::parse(url)
-                .map_err(|e| anyhow::anyhow!("BUILDER_POLYGON_RPC_URL is not a valid URL: {e}"))?;
-            if parsed.scheme() != "https" || !dcl_http::is_safe_http_url(url) {
-                bail!(
-                    "BUILDER_POLYGON_RPC_URL is {}:// to {}; publication receipts must be verified over a trusted TLS (https://) endpoint",
-                    parsed.scheme(),
-                    parsed.host_str().unwrap_or("?")
+        let polygon_rpc_url = non_empty(&raw.polygon_rpc_url).filter(|url| {
+            let trusted = url::Url::parse(url)
+                .is_ok_and(|u| u.scheme() == "https" && dcl_http::is_safe_http_url(url));
+            if !trusted {
+                tracing::warn!(
+                    "RPC_ENDPOINT_POLYGON is not https to a public host; the builder's publication, rarities and contract checks answer 503"
                 );
             }
-        }
+            trusted
+        });
         let newsletter = all_or_none([
             ("NEWSLETTER_SERVICE_URL", &raw.newsletter_service_url),
             ("NEWSLETTER_PUBLICATION_ID", &raw.newsletter_publication_id),
@@ -478,20 +460,11 @@ impl Settings {
         {
             bail!("BUILDER_VIDEO_UPLOADS_MAX must be 1 to {MAX_VIDEO_UPLOADS_SETTING}");
         }
-        let default_of = |set: &Option<String>, url: &str| set.is_none().then(|| url.to_string());
         Ok(Self {
             network,
             public_url: non_empty(&raw.public_url)
                 .map(|url| url.trim_end_matches('/').to_string())
                 .unwrap_or_default(),
-            default_collections_subgraph: default_of(
-                &raw.matic_collections_subgraph_url,
-                network.collections_subgraph,
-            ),
-            default_registry_subgraph: default_of(
-                &raw.third_party_registry_subgraph_url,
-                network.registry_subgraph,
-            ),
             cors,
             unpublished_max_bytes: raw.unpublished_max_bytes,
             unpublished_max_files: raw.unpublished_max_files,
@@ -515,8 +488,8 @@ impl Settings {
 /// routes and jobs.
 pub struct State {
     pub items: ItemsComponent,
-    /// The marketplace readers the on-chain routes read; `None` (or one
-    /// without a collections subgraph) answers 503 there.
+    /// The marketplace readers the on-chain routes read; `None` answers
+    /// 503 there.
     pub market: Option<Arc<ChainIndex>>,
     pub settings: Settings,
     pub http: Outbound,
@@ -675,46 +648,12 @@ impl State {
         (self.items.clock.now)()
     }
 
-    /// The Polygon collections subgraph the builder reads:
-    /// `MATIC_COLLECTIONS_SUBGRAPH_URL` when set, else its network's.
-    pub fn collections_subgraph(&self) -> Option<String> {
-        self.market
-            .as_ref()
-            .and_then(|m| m.settings.matic_collections_subgraph_url.clone())
-            .or_else(|| self.settings.default_collections_subgraph.clone())
-    }
-
-    /// The third-party registry subgraph the builder reads on Amoy:
-    /// `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` when set, else its network's.
-    pub fn registry_subgraph(&self) -> Option<String> {
-        self.market
-            .as_ref()
-            .and_then(|m| m.settings.third_party_registry_subgraph_url.clone())
-            .or_else(|| self.settings.default_registry_subgraph.clone())
-    }
-
-    /// Whether the node reads the third-party registry from the shop's
-    /// published index: on Polygon, the only chain it indexes. The index is
-    /// the shop's `third_party_registry` cursor on `matic`, which runs only
-    /// where `MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED` is on, as the
-    /// shop's own provider routes need it; until it has published, every
-    /// third-party decision answers 503.
-    pub fn registry_indexed(&self) -> bool {
-        self.settings.network == network::POLYGON
-    }
-
     /// What `serve` logs at startup.
     pub fn sources_label(&self) -> String {
         format!(
-            "polygon_chain={} polygon_rpc={} collections_reader={} registry_reader={} admins={} newsletter={} warehouse={} slack={} forum={} validator={}",
+            "polygon_chain={} polygon_rpc={} admins={} newsletter={} warehouse={} slack={} forum={} validator={}",
             self.settings.network.chain_id,
             self.settings.polygon_rpc_url.is_some(),
-            onchain::configured(self.market.as_deref()),
-            if self.registry_indexed() {
-                "index"
-            } else {
-                "subgraph"
-            },
             self.settings.admin_addresses.len(),
             self.settings.newsletter.is_some(),
             self.settings.warehouse.is_some(),
@@ -966,23 +905,22 @@ mod router_tests {
                 "{named}: {err}"
             );
         }
-        let err = Settings::parse(RawSettings {
-            polygon_rpc_url: Some("http://rpc.example/v3/SECRET".into()),
-            ..RawSettings::default()
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(
-            err.contains("http:// to rpc.example") && !err.contains("SECRET"),
-            "{err}"
+        assert_eq!(
+            s.polygon_rpc_url.as_deref(),
+            Some("https://polygon-rpc.com")
         );
-        assert!(
-            Settings::parse(RawSettings {
-                polygon_rpc_url: Some("https://127.0.0.1/".into()),
+        for untrusted in [
+            "http://rpc.example/v3/SECRET",
+            "https://127.0.0.1/",
+            "not a url",
+        ] {
+            let s = Settings::parse(RawSettings {
+                polygon_rpc_url: Some(untrusted.into()),
                 ..RawSettings::default()
             })
-            .is_err()
-        );
+            .unwrap();
+            assert_eq!(s.polygon_rpc_url, None, "{untrusted}");
+        }
     }
 
     #[test]

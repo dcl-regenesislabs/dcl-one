@@ -1,6 +1,6 @@
 // The HUD minimap — the panel beside the navigation bar: a header row (collapse, place name,
-// menu), the player's parcel, then a square map. Collapsed, it keeps the two rows and drops the
-// map. Three map styles:
+// favourite, menu), the player's parcel and the players online, a square map, then the Night/Day
+// footer. Collapsed, it drops the map. Three map styles:
 //   parcel / satellite — drawn here in the DOM from map tiles (see MinimapTiles)
 //   imposters ("Camera") — a live top-down render by the engine, shown through a transparent
 //                          cutout (see the `minimap` bridge-scene domain)
@@ -47,13 +47,15 @@ import {
 } from '@explorer-core/features/minimap/minimapPrefs'
 import { MinimapSettings } from './MinimapSettings'
 import { SceneRestrictions } from './SceneRestrictions'
-import type { MapState, MinimapState } from '../session/useEngineSession'
-import { useOptionalSession } from '../session/SessionContext'
+import type { MapState, MinimapState, SkyboxState } from '../session/useEngineSession'
+import { SkyboxTime } from './SkyboxTime'
+import peopleIcon from '../../assets/minimap/people.png'
 import type { EngineViewportRegion, MinimapStyle } from '@explorer-core/engine/protocol'
 import { hudInsetRef } from '../../lib/hudInset'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import styles from './Minimap.module.css'
 import { DclLogo, MaskIcon } from '@dcl/one-ui'
+import { pressedWith, releasePointerFocus, type PressedWith } from '../../lib/pressedWith'
 
 /** Side of the square map, before --ui-scale: the panel's inner width (--minimap-map in the module). */
 const MAP_SIZE = 240
@@ -83,6 +85,8 @@ export const Minimap = memo(function Minimap({
   map,
   sceneTitle,
   referrer,
+  skybox,
+  online,
   setEngineViewport
 }: {
   minimap: MinimapState
@@ -90,6 +94,10 @@ export const Minimap = memo(function Minimap({
   sceneTitle: string
   /** The player's address, which the copied link carries as its referrer. */
   referrer?: string
+  /** The Night/Day footer's state; no footer without it. */
+  skybox?: SkyboxState
+  /** Other players around, counted beside the parcel; not drawn without it. */
+  online?: number
   setEngineViewport: (region: EngineViewportRegion, rect: { x: number; y: number; width: number; height: number } | null) => void
 }): React.JSX.Element {
   // Only Genesis City advertises this satellite map, so it is what tells it from a World or a
@@ -97,6 +105,9 @@ export const Minimap = memo(function Minimap({
   const inGenesis = isGenesisSatelliteView(minimap.satelliteView)
   const [open, setOpen] = useState(() => loadOpen(inGenesis))
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // How the open menu was opened: from the keyboard, its first row takes the focus.
+  const [settingsFrom, setSettingsFrom] = useState<PressedWith>('pointer')
+  const settingsButton = useRef<HTMLButtonElement>(null)
   const [style, setStyle] = useState<MinimapStyle>(loadStyle)
   const [rotation, setRotation] = useState(loadRotation)
   const [visibleMeters, setVisibleMeters] = useState(loadZoom)
@@ -244,6 +255,17 @@ export const Minimap = memo(function Minimap({
   const canZoomIn = visibleMeters > MIN_VISIBLE_METERS
   const canZoomOut = visibleMeters < MAX_VISIBLE_METERS
 
+  // Opened from the keyboard, a focus inside the menu goes back to its button as it closes, so it does not drop to
+  // the page. Opened with the pointer, nothing keeps the focus, so the game's next Space or Enter presses nothing.
+  const settingsByKeyboard = useRef(false)
+  const closeSettings = useCallback(() => {
+    const focused = document.activeElement
+    if (settingsByKeyboard.current && focused !== settingsButton.current && settingsRef.current?.contains(focused)) {
+      settingsButton.current?.focus({ preventScroll: true })
+    }
+    setSettingsOpen(false)
+  }, [])
+
   useEffect(() => {
     if (!settingsOpen) return
     const onDown = (e: PointerEvent): void => {
@@ -252,12 +274,12 @@ export const Minimap = memo(function Minimap({
     // Capture: the map underneath opens the full-screen map on click, so this has to win.
     document.addEventListener('pointerdown', onDown, true)
     // Cancel (keyboard or gamepad) closes the menu first, through the session's layered dispatch.
-    const unregister = registerCancelLayer(() => setSettingsOpen(false))
+    const unregister = registerCancelLayer(closeSettings)
     return () => {
       document.removeEventListener('pointerdown', onDown, true)
       unregister()
     }
-  }, [settingsOpen])
+  }, [settingsOpen, closeSettings])
 
   // Every preference persists the moment it changes — the menu has no confirm step.
   const toggleOpen = useCallback(() => {
@@ -283,12 +305,12 @@ export const Minimap = memo(function Minimap({
   const inWorld = linkRealm != null && linkRealm !== DEFAULT_REALM
   const copyLink = useCallback(() => {
     if (linkRealm == null) return
-    setSettingsOpen(false)
+    closeSettings()
     const failed = (): void => showToast('Could not copy the link', { tone: 'error' })
     // no clipboard outside a secure context, or in a host that withholds it
     if (navigator.clipboard == null) return failed()
     navigator.clipboard.writeText(jumpInLink(map.x, map.y, referrer, linkRealm)).then(() => showToast('Link copied'), failed)
-  }, [linkRealm, map.x, map.y, referrer])
+  }, [linkRealm, map.x, map.y, referrer, closeSettings])
   const { teleportToPlace, setHome, clearHome } = map
   const { reloadScene } = minimap
 
@@ -346,20 +368,19 @@ export const Minimap = memo(function Minimap({
     setHome(target.realm, target.parcel)
   }, [linkRealm, map.x, map.y, setHome])
   const reload = useCallback(() => {
-    setSettingsOpen(false)
+    closeSettings()
     reloadScene()
-  }, [reloadScene])
+  }, [reloadScene, closeSettings])
   const jumpBack = useCallback(() => {
     const start = genesisStartParcel(home)
     teleportToPlace(start.x, start.y)
   }, [home, teleportToPlace])
 
-  const fetchSatelliteTile = useOptionalSession()?.fetchSatelliteTile
   const tiles = useMemo(() => {
-    if (effectiveStyle === 'satellite') return <SatelliteTiles chunks={chunks} fetchTile={fetchSatelliteTile} />
+    if (effectiveStyle === 'satellite') return <SatelliteTiles chunks={chunks} />
     if (effectiveStyle === 'parcel') return <ParcelTiles tile={parcelTile} />
     return null
-  }, [effectiveStyle, chunks, parcelTile, fetchSatelliteTile])
+  }, [effectiveStyle, chunks, parcelTile])
 
   const cameraStyle = effectiveStyle === 'imposters'
   const cutout = open && cameraStyle && cameraReady
@@ -381,10 +402,21 @@ export const Minimap = memo(function Minimap({
         <span className={styles.title}>{sceneTitle || 'Empty parcel'}</span>
         <div className={styles.actions}>
           {(minimap.restrictions.length > 0 || minimap.sceneBan != null) && <SceneRestrictions restrictions={minimap.restrictions} ban={minimap.sceneBan} />}
+          {donate.visible && (
+            <button
+              type="button"
+              className={`${styles.iconButton} ${styles.favourite}`}
+              onClick={(e) => donate.open(e.detail === 0 ? 'keyboard' : 'pointer')}
+              aria-label="Tip this scene's creator"
+              title="Tip this scene's creator"
+            >
+              <img className={styles.tipIcon} src={tipIcon} alt="" />
+            </button>
+          )}
           {linkRealm != null && (
             <button
               type="button"
-              className={styles.iconButton}
+              className={`${styles.iconButton} ${styles.favourite}`}
               onClick={toggleFavourite}
               disabled={currentPlace == null}
               aria-label="Favorite"
@@ -396,26 +428,43 @@ export const Minimap = memo(function Minimap({
               />
             </button>
           )}
-          {donate.visible && (
+          <div
+            className={styles.settings}
+            ref={settingsRef}
+            // Tab or Shift+Tab out of the button or the menu closes it, so a later Cancel is not spent on it.
+            onBlur={(e) => {
+              if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setSettingsOpen(false)
+            }}
+            // Shift+Tab from the menu stops on its button and closes the menu. From a submenu it is left to the browser,
+            // which moves back to the submenu's row in the menu.
+            onKeyDown={(e) => {
+              if (!settingsOpen || e.key !== 'Tab' || !e.shiftKey || e.target === settingsButton.current) return
+              if (e.target instanceof Element && e.target.closest('[role="menu"]')?.parentElement?.closest('[role="menu"]') != null) return
+              e.preventDefault()
+              settingsButton.current?.focus({ preventScroll: true })
+              setSettingsOpen(false)
+            }}
+          >
             <button
+              ref={settingsButton}
               type="button"
-              className={styles.iconButton}
-              onClick={(e) => donate.open(e.detail === 0 ? 'keyboard' : 'pointer')}
-              aria-label="Tip this scene's creator"
-              title="Tip this scene's creator"
-            >
-              <img className={styles.tipIcon} src={tipIcon} alt="" />
-            </button>
-          )}
-          <div className={styles.settings} ref={settingsRef}>
-            <button
-              type="button"
-              className={styles.iconButton}
-              onClick={() => setSettingsOpen((v) => !v)}
+              className={`${styles.iconButton} ${styles.menuButton}`}
+              onClick={(e) => {
+                releasePointerFocus(e)
+                if (settingsOpen) return closeSettings()
+                const from = pressedWith(e)
+                settingsByKeyboard.current = from === 'keyboard'
+                setSettingsFrom(from)
+                setSettingsOpen(true)
+              }}
+              // Tab closes the menu from its button and moves on, as the chat menus do; the menu comes next in the page.
+              onKeyDown={(e) => {
+                if (settingsOpen && e.key === 'Tab' && !e.shiftKey) setSettingsOpen(false)
+              }}
               aria-label="Minimap settings"
               aria-expanded={settingsOpen}
             >
-              <Kebab size={16} r={1.8} vertical />
+              <Kebab size={19} r={2.4} vertical />
             </button>
             {settingsOpen && (
               <MinimapSettings
@@ -427,6 +476,7 @@ export const Minimap = memo(function Minimap({
                 home={linkRealm != null && map.canPinHome ? { on: homeHere, onSet: setHomeHere, onClear: clearHome } : undefined}
                 onCopyLink={linkRealm != null ? copyLink : undefined}
                 onReloadScene={reload}
+                focusFirst={settingsFrom === 'keyboard'}
               />
             )}
           </div>
@@ -435,7 +485,16 @@ export const Minimap = memo(function Minimap({
 
       <div className={styles.stats}>
         <PinOutline />
-        {map.x},{map.y}
+        <span className={styles.coords}>
+          {map.x}, {map.y}
+        </span>
+        {online != null && (
+          <span className={styles.online} role="img" aria-label={`${online} online`}>
+            <span className={styles.onlineDot} aria-hidden="true" />
+            <img className={styles.people} src={peopleIcon} alt="" draggable={false} />
+            <span aria-hidden="true">{online}</span>
+          </span>
+        )}
       </div>
 
       {open && (
@@ -448,6 +507,7 @@ export const Minimap = memo(function Minimap({
             className={cameraStyle ? `${styles.map} ${cameraReady ? styles.cutout : styles.covered}` : styles.map}
             onClick={map.toggle}
             aria-label="Open map"
+            data-ui-sound="map"
           >
             <div className={styles.rotor}>
               <div className={styles.layer}>
@@ -524,6 +584,13 @@ export const Minimap = memo(function Minimap({
             </button>
           </div>
         </div>
+      )}
+
+      {skybox != null && (
+        <>
+          <div className={styles.divider} role="separator" />
+          <SkyboxTime skybox={skybox} />
+        </>
       )}
 
       {/* The way back from a world. */}

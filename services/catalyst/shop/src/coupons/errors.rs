@@ -123,8 +123,11 @@ impl std::fmt::Display for CouponError {
     }
 }
 
+/// A cancelled statement is counted here as the read request's cut
+/// ([`crate::db::read_scope::observe`]).
 impl From<sqlx::Error> for CouponError {
     fn from(e: sqlx::Error) -> Self {
+        crate::db::read_scope::observe(&e);
         CouponError::Db(e)
     }
 }

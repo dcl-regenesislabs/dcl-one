@@ -1,4 +1,4 @@
-SCENE_COMPILED_JS_SIZE_PROD=465.2k bytes
+SCENE_COMPILED_JS_SIZE_PROD=487.3k bytes
 (start empty vm 0.21.0-3680274614.commit-1808aa1)
   OPCODES ~= 0k
   MALLOC_COUNT = 1005
@@ -9,14 +9,15 @@ EVAL test/snapshots/production-bundles/ui.js
   SUBSCRIBE-TO: localeChanged
   REQUIRE: ~system/EngineApi
   REQUIRE: ~system/EngineApi
+  REQUIRE: ~system/EngineApi
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
-  OPCODES ~= 97k
-  MALLOC_COUNT = 24750
-  ALIVE_OBJS_DELTA ~= 5.06k
+  OPCODES ~= 103k
+  MALLOC_COUNT = 28362
+  ALIVE_OBJS_DELTA ~= 5.80k
 CALL onStart()
   OPCODES ~= 1k
-  MALLOC_COUNT = -70
+  MALLOC_COUNT = -71
   ALIVE_OBJS_DELTA ~= -0.01k
 CALL onUpdate(0)
   Scene: PUT_COMPONENT e=0x200 c=1 t=1 data={"position":{"x":8,"y":1,"z":8},"rotation":{"x":0,"y":0,"z":0,"w":1},"scale":{"x":1,"y":1,"z":1},"parent":0}
@@ -52,22 +53,22 @@ CALL onUpdate(0)
   Scene: PUT_COMPONENT e=0x202 c=1093 t=1 data={"placeholder":"SARASA","disabled":false}
   Scene: PUT_COMPONENT e=0x209 c=1093 t=1 data={"placeholder":"","disabled":false}
   Scene: PUT_COMPONENT e=0x201 c=1094 t=1 data={"acceptEmpty":false,"options":["BOEDO","CASLA"],"selectedIndex":0,"disabled":false,"color":{"r":1,"g":0,"b":0,"a":1}}
-  OPCODES ~= 164k
-  MALLOC_COUNT = 1011
-  ALIVE_OBJS_DELTA ~= 0.32k
+  OPCODES ~= 169k
+  MALLOC_COUNT = 1100
+  ALIVE_OBJS_DELTA ~= 0.35k
 CALL onUpdate(0.1)
   Scene: PUT_COMPONENT e=0x200 c=1 t=2 data={"position":{"x":8,"y":1,"z":8},"rotation":{"x":0,"y":0.008726535364985466,"z":0,"w":0.9999619126319885},"scale":{"x":1,"y":1,"z":1},"parent":0}
-  OPCODES ~= 85k
+  OPCODES ~= 88k
   MALLOC_COUNT = 276
   ALIVE_OBJS_DELTA ~= 0.14k
 CALL onUpdate(0.1)
   Scene: PUT_COMPONENT e=0x200 c=1 t=3 data={"position":{"x":8,"y":1,"z":8},"rotation":{"x":0,"y":0.017452405765652657,"z":0,"w":0.9998477101325989},"scale":{"x":1,"y":1,"z":1},"parent":0}
-  OPCODES ~= 83k
+  OPCODES ~= 86k
   MALLOC_COUNT = 37
   ALIVE_OBJS_DELTA ~= 0.02k
 CALL onUpdate(0.1)
   Scene: PUT_COMPONENT e=0x200 c=1 t=4 data={"position":{"x":8,"y":1,"z":8},"rotation":{"x":0,"y":0.026176948100328445,"z":0,"w":0.9996573328971863},"scale":{"x":1,"y":1,"z":1},"parent":0}
-  OPCODES ~= 83k
+  OPCODES ~= 86k
   MALLOC_COUNT = 0
   ALIVE_OBJS_DELTA ~= 0.00k
-  MEMORY_USAGE_COUNT ~= 2104.59k bytes
+  MEMORY_USAGE_COUNT ~= 2249.01k bytes

@@ -68,6 +68,33 @@ describe('AllEvents', () => {
     })
   })
 
+  describe('when the host passes controls', () => {
+    it('should show them in the row of the section title', () => {
+      mount({ controls: <button type="button">Any date</button> })
+      const heading = screen.getByRole('heading', { name: 'All Events' })
+      expect(heading.parentElement).toContainElement(
+        screen.getByRole('button', { name: 'Any date' })
+      )
+    })
+
+    it('should keep them on My Events too', () => {
+      mount({
+        views: { active: 'my', hrefs: HREFS },
+        controls: <button type="button">Any date</button>
+      })
+      expect(screen.getByRole('button', { name: 'Any date' })).toBeTruthy()
+    })
+  })
+
+  describe('when the host passes no controls', () => {
+    it('should render only the title in its row', () => {
+      mount()
+      expect(
+        screen.getByRole('heading', { name: 'All Events' }).parentElement?.children
+      ).toHaveLength(1)
+    })
+  })
+
   describe('when a day column renders', () => {
     it('should make the column focusable and attach a web-tone scroll thumb to it', () => {
       const { container } = mount({ days: [{ ...DAY, cards: [card()] }] })
@@ -76,6 +103,15 @@ describe('AllEvents', () => {
       const handle = column.parentElement!.querySelector('[aria-hidden="true"][data-tone]')
       expect(handle?.getAttribute('data-tone')).toBe('web')
       expect(container.querySelectorAll('[data-tone]')).toHaveLength(1)
+    })
+  })
+
+  describe('when the phone day list renders', () => {
+    it('should give its small cards the Remind Me surface', () => {
+      const { container } = mount({ layout: 'list', days: [{ ...DAY, cards: [card()] }] })
+      const article = container.querySelector('article')
+      expect(article?.classList.contains('small')).toBe(true)
+      expect(article?.classList.contains('reminderSurface')).toBe(true)
     })
   })
 
@@ -120,6 +156,38 @@ describe('AllEvents', () => {
       expect(onNext).not.toHaveBeenCalled()
       await userEvent.click(screen.getByRole('button', { name: 'Navigate to previous dates' }))
       expect(onPrevious).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('when an arrow pages the days', () => {
+    const twoDays = [
+      { ...DAY, cards: [] },
+      { ...DAY, key: '2026-11-21', label: 'Tomorrow', isToday: false, cards: [] }
+    ]
+    const directions = () =>
+      [...document.querySelectorAll('[data-direction]')].map((node) =>
+        node.getAttribute('data-direction')
+      )
+
+    it('should mark neither side before the first page turn', () => {
+      mount({ days: twoDays, canGoBack: true })
+      expect(directions()).toEqual([])
+    })
+
+    it('should slide the days in from the end after next and from the start after previous', async () => {
+      mount({ days: twoDays, canGoBack: true })
+      await userEvent.click(screen.getByRole('button', { name: 'Navigate to next dates' }))
+      expect(directions()).toEqual(['next', 'next'])
+      await userEvent.click(screen.getByRole('button', { name: 'Navigate to previous dates' }))
+      expect(directions()).toEqual(['previous', 'previous'])
+    })
+
+    it('should mark the phone list too', async () => {
+      mount({ layout: 'list', days: [{ ...DAY, cards: [card()] }], canGoBack: true })
+      await userEvent.click(screen.getByRole('button', { name: 'Navigate to previous dates' }))
+      expect(
+        screen.getByRole('list', { name: /^Events for / }).getAttribute('data-direction')
+      ).toBe('previous')
     })
   })
 

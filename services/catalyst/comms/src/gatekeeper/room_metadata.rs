@@ -8,7 +8,11 @@ use uuid::Uuid;
 
 const PROJECT_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn unavailable() -> ApiError {
+/// The 503 every room metadata failure answers. `why` goes to the log only:
+/// the response names no cause, and without the log a failure here says
+/// nothing about which read or check refused.
+fn unavailable(why: impl std::fmt::Display) -> ApiError {
+    tracing::warn!(reason = %why, "room metadata is temporarily unavailable");
     ApiError::http(503, "Room metadata is temporarily unavailable")
 }
 
@@ -16,15 +20,16 @@ fn incarnation(info: &Value) -> Result<&str, ApiError> {
     info.get("sid")
         .and_then(Value::as_str)
         .filter(|sid| !sid.is_empty() && sid.len() <= 128)
-        .ok_or_else(unavailable)
+        .ok_or_else(|| unavailable("the provider's room has no valid incarnation id"))
 }
 
 fn observed_metadata(info: &Value) -> Result<Map<String, Value>, ApiError> {
     let metadata = match info.get("metadata") {
         None => Map::new(),
         Some(Value::String(value)) if value.is_empty() => Map::new(),
-        Some(Value::String(value)) => serde_json::from_str(value).map_err(|_| unavailable())?,
-        _ => return Err(unavailable()),
+        Some(Value::String(value)) => serde_json::from_str(value)
+            .map_err(|e| unavailable(format_args!("the room's metadata is not JSON: {e}")))?,
+        _ => return Err(unavailable("the room's metadata is not a string")),
     };
     Ok(metadata)
 }
@@ -38,7 +43,7 @@ fn observed_presenters(info: &Value) -> Result<Vec<String>, ApiError> {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect()),
-        _ => Err(unavailable()),
+        _ => Err(unavailable("the room's presenters are not a list")),
     }
 }
 
@@ -63,7 +68,9 @@ async fn adopt(
     .await?;
     if current.as_deref() != Some(sid) {
         if current.is_some() || current.as_deref() != before {
-            return Err(unavailable());
+            return Err(unavailable(
+                "the room's stored incarnation changed during the provider read",
+            ));
         }
         let allowed = super::streaming::cast::presenter_grants_on(&mut tx, room, &seeds).await?;
         seeds.retain(|identity| allowed.contains(identity));
@@ -114,15 +121,17 @@ pub(super) async fn create_or_get(state: &CommsState, room: &str) -> Result<Stri
         .room_service()
         .create_or_get_room_info(room)
         .await
-        .map_err(|_| unavailable())?;
+        .map_err(|e| unavailable(format_args!("the provider's create-or-get failed: {e}")))?;
     if info.get("name").and_then(Value::as_str) != Some(room) {
-        return Err(unavailable());
+        return Err(unavailable("the provider answered for another room"));
     }
     let sid = incarnation(&info)?.to_owned();
     let mut tx = durable::begin(&state.pool).await?;
     durable::lock_room(&mut tx, room).await?;
     if create_guard(&mut tx, room).await? != before {
-        return Err(unavailable());
+        return Err(unavailable(
+            "the room's stored state changed during the provider call",
+        ));
     }
     match before.projection {
         Some((old, _)) if old != sid => {
@@ -173,19 +182,23 @@ pub(super) async fn observe(
         .room_service()
         .get_room_info(room)
         .await
-        .map_err(|_| unavailable())?
+        .map_err(|e| unavailable(format_args!("the provider's room read failed: {e}")))?
     else {
         // ListRooms is stored inventory, not a terminal incarnation fact.
         // Keep established authority pending until an independently proved change.
         if before.is_some() {
-            return Err(unavailable());
+            return Err(unavailable(
+                "the provider lists no room while an incarnation is stored",
+            ));
         }
         return Ok(None);
     };
     if expected_sid
         .is_some_and(|expected| Some(expected) != info.get("sid").and_then(Value::as_str))
     {
-        return Err(unavailable());
+        return Err(unavailable(
+            "the provider's room is not the expected incarnation",
+        ));
     }
     if before.is_none()
         && !initialize_empty
@@ -246,19 +259,19 @@ async fn physical_session(
             // become ACTIVE yet. This SID is never positive grant authority.
             api.occupancy_participants(room).await
         }
-        .map_err(|_| unavailable())?;
+        .map_err(|e| unavailable(format_args!("the provider's participant read failed: {e}")))?;
         let key = super::webhook::identity_key(room, identity);
         let mut matching = participants
             .into_iter()
             .filter(|p| super::webhook::identity_key(room, &p.identity) == key);
         let participant = matching.next();
         if matching.next().is_some() {
-            return Err(unavailable());
+            return Err(unavailable("two provider participants share the identity"));
         }
         Ok(participant.map(|p| p.sid))
     })
     .await
-    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable("the provider's participant read timed out"))?
 }
 
 /// A signed initial webhook can precede any shared webhook authority. Therefore
@@ -287,7 +300,9 @@ pub(super) async fn prepare_join(
         let bound: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND identity=$3 AND participant_sid=$4)")
             .bind(&proof.room).bind(sid).bind(identity).bind(&proof.participant_sid).fetch_one(&mut *tx).await?;
         if !bound {
-            return Err(unavailable());
+            return Err(unavailable(
+                "a legacy receipt has no exact presenter binding in the room",
+            ));
         }
         tx.commit().await?;
         return Ok(true);
@@ -296,7 +311,10 @@ pub(super) async fn prepare_join(
     let Some((previous_sid, revision)) = before else {
         return Ok(true);
     };
-    let next_sid = proof.room_sid.as_deref().ok_or_else(unavailable)?;
+    let next_sid = proof
+        .room_sid
+        .as_deref()
+        .ok_or_else(|| unavailable("the receipt names no room incarnation"))?;
     if previous_sid == next_sid {
         return Ok(true);
     }
@@ -305,7 +323,9 @@ pub(super) async fn prepare_join(
         .as_deref()
         != Some(proof.participant_sid.as_str())
     {
-        return Err(unavailable());
+        return Err(unavailable(
+            "the provider's session for the identity is not the receipt's",
+        ));
     }
     let mut tx = durable::begin(&state.pool).await?;
     if !proof.is_current_on(&mut tx).await? {
@@ -314,7 +334,9 @@ pub(super) async fn prepare_join(
     let changed = sqlx::query("UPDATE social.room_metadata_projection SET room_sid=$4,revision=revision+1,applied_revision=-1,next_attempt_at=now(),claim_id=NULL,claim_until=NULL,verified_at=NULL WHERE room_name=$1 AND room_sid=$2 AND revision=$3")
         .bind(&proof.room).bind(&previous_sid).bind(revision).bind(next_sid).execute(&mut *tx).await?.rows_affected();
     if changed != 1 {
-        return Err(unavailable());
+        return Err(unavailable(
+            "the room's stored incarnation changed before it could move",
+        ));
     }
     sqlx::query("DELETE FROM social.room_presenters WHERE room_name=$1")
         .bind(&proof.room)
@@ -366,13 +388,15 @@ pub(super) async fn edit(
         .bind(room).bind(&sid).bind(identity).bind(enabled).bind(event).bind(if enabled { None } else { participant }).bind(physical)
         .execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
-        return Err(unavailable());
+        return Err(unavailable(
+            "the room has no metadata projection for the incarnation",
+        ));
     }
     dirty(&mut tx, room, &sid).await?;
     tx.commit().await?;
     project(state, room, Some(&sid))
         .await?
-        .ok_or_else(unavailable)?;
+        .ok_or_else(|| unavailable("the metadata projection found no room to write"))?;
     Ok(())
 }
 
@@ -462,7 +486,7 @@ where
             observe(state, room, proof.and_then(|p| p.room_sid.as_deref()), true).await?
         else {
             return if event.is_some() {
-                Err(unavailable())
+                Err(unavailable("the provider lists no room for the event"))
             } else {
                 Ok(())
             };
@@ -480,7 +504,9 @@ where
             true
         };
         if current && proof.joined && !legacy_bound {
-            return Err(unavailable());
+            return Err(unavailable(
+                "a legacy join receipt has no exact presenter binding in the room",
+            ));
         }
         if !current || !legacy_bound {
             supersede(&mut tx, proof, attempt).await?;
@@ -500,7 +526,9 @@ where
             tx.commit().await?;
             return Ok(());
         }
-        return Err(unavailable());
+        return Err(unavailable(
+            "the room's stored incarnation changed during the edit",
+        ));
     }
     let current:Vec<String>=sqlx::query_scalar("SELECT identity FROM social.room_presenters WHERE room_name=$1 AND room_sid=$2 AND enabled ORDER BY position")
         .bind(room).bind(&sid).fetch_all(&mut *tx).await?;
@@ -614,7 +642,7 @@ pub(super) async fn project(
 ) -> Result<Option<String>, ApiError> {
     tokio::time::timeout(PROJECT_TIMEOUT, project_inner(state, room, expected_sid))
         .await
-        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable("the metadata projection timed out"))?
 }
 
 async fn project_inner(
@@ -674,9 +702,9 @@ async fn project_inner(
             .room_service()
             .merge_room_metadata_for_incarnation(room, Some(&sid), fields)
             .await
-            .map_err(|_| unavailable())?
+            .map_err(|e| unavailable(format_args!("the provider's metadata merge failed: {e}")))?
             .filter(|actual| actual == &sid)
-            .ok_or_else(unavailable)?;
+            .ok_or_else(|| unavailable("the provider merged into another incarnation"))?;
         Ok::<_, ApiError>(())
     }
     .await;
@@ -800,9 +828,11 @@ async fn recover_room(state: &CommsState, room: &str) -> Result<(), ApiError> {
             }
             result.map(|_| ())
         }
-        Err(_) => {
+        Err(e) => {
             schedule_unchanged(&state.pool, room, &before, false).await?;
-            Err(unavailable())
+            Err(unavailable(format_args!(
+                "the provider's room read failed: {e}"
+            )))
         }
     }
 }

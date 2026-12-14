@@ -9,6 +9,7 @@ import type { BlogPostSummary } from "@/data/lib/create-landing/blog-posts";
 import type { HotScene } from "@/data/lib/create-landing/live-scenes";
 
 import CreateLanding from "./CreateLanding";
+import { copy } from "./content";
 
 vi.hoisted(() => {
   Object.assign(window, { __vite_plugin_react_preamble_installed__: true });
@@ -132,4 +133,12 @@ it("moves between a card's tabs with the arrow keys and names the panel by the s
   fireEvent.keyDown(tabs[1]!, { key: "Home" });
   expect(first.getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe(first);
+});
+
+it("links the Wearables card to the Shop's wearables and the FAQ call to every FAQ", () => {
+  render(landing([]));
+  // The carousel hides the slides that are not on show, which leaves their links without an accessible name in jsdom.
+  const shop = screen.getAllByText("Wearables in the Shop")[0]!;
+  expect(shop.closest("a")?.getAttribute("href")).toBe("/shop/items?category=wearable");
+  expect(screen.getByRole("link", { name: "See all FAQs" }).getAttribute("href")).toBe(copy.faqs.ctaUrl);
 });

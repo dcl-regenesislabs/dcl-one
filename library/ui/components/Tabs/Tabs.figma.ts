@@ -1,19 +1,21 @@
-// url=<DCL_FIGMA_FILE>?node-id=15674-34262
+// url=<DCL_FIGMA_FILE>?node-id=16974-438
 // source=components/Tabs/Tabs.tsx
 // component=Tabs
 // contract=1
-// states=Status,Device
+// states=Hover
 import figma from 'figma'
 const instance = figma.selectedInstance
 
-const selected = instance.getEnum('Status', { Selected: ' selected', Default: '' })
+const selected = instance.getEnum('Active', { False: '', True: ' selected' })
 const device = instance.getEnum('Device', { Desktop: 'desktop', Mobile: 'mobile' })
-const labelLayer = instance.findText('Overview')
+const notification = instance.getEnum('Notification', { False: '' })
+const icon = instance.getEnum('Icon', { False: '' })
+const labelLayer = instance.findText('TAB')
 const label = labelLayer.type === 'TEXT' ? labelLayer.textContent : ''
 
 export default {
-  example: figma.tsx`<Tabs label="${label}" device="${device}"${selected} />`,
+  example: figma.tsx`<Tabs label="${label}" device="${device}"${selected}${notification}${icon} />`,
   imports: ["import { Tabs } from '@dcl/one-ui'"],
-  id: 'tabs',
+  id: 'tab-horizontal',
   metadata: { nestable: true }
 }

@@ -1,0 +1,1 @@
+E(L0,L1){this.data,this.children;let L2=[this];for(;L2.length;){let L3=L2.pop();L3.aabb.overlaps(L0)&&Array.prototype.push.apply(L1,L3.data),Array.prototype.push.apply(L2,L3.children)}return L1}

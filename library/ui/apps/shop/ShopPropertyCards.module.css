@@ -15,6 +15,13 @@
   border-radius: 1rem;
   color: var(--dcl-neutrals-white);
   background: var(--dcl-neutrals-onix);
+  transition: opacity 0.15s ease;
+}
+/* While the drone shot shows (its layer, an earlier sibling, carries data-active), the picture is the LAND alone, as the
+   design's state=hover draws it: the rental badge steps aside, and the card's price row says the rent again once the
+   pointer leaves. */
+span[data-active] ~ .rental {
+  opacity: 0;
 }
 
 /* The shop-card's land type: the network in body/xs, Text/Secondary. */
@@ -56,4 +63,29 @@
   border-radius: var(--dcl-radius-xs);
   background: var(--dcl-transparencies-white-10);
   color: var(--dcl-text-primary);
+}
+
+/* BUY on a LAND on sale, hovered or focused (shop-card type=land, state=hover): the design system's button, primary at
+   md, filling the row. It is the card's link, so its look is drawn here rather than by Button. White on the primary
+   ruby is the design's pair, below AA: the `landcard-buy-contrast` exception of docs/ui-standards.md. */
+.buy {
+  composes: text627574746f6e2f6d64 from '../../foundations/typography/text-styles.module.css';
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 var(--dcl-space-16);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-primary-primary);
+  color: var(--dcl-neutrals-white);
+  text-decoration: none;
+}
+
+.buy:hover {
+  background: var(--dcl-primary-primary-light-1);
+}
+
+.buy:active {
+  background: var(--dcl-primary-primary-dark-2);
 }

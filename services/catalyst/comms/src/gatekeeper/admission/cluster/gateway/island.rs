@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gatekeeper::admission::cluster::fence::TokenFence;
 use crate::gatekeeper::admission::cluster::subscriber::{
-    GatewayError, IslandOccupant, is_session_key,
+    GatewayError, IslandOccupant, OccupantError, is_session_key,
 };
 use crate::gatekeeper::livekit::{
     AccessToken, ParticipantInfo, RoomServiceClient, build_adapter_url, join_grants,
@@ -139,15 +139,16 @@ fn mint_island_connection_string_inner(
     Ok(build_adapter_url(ws_url, &token))
 }
 
+/// An island room `ListRooms` does not list has nobody in it, so its wallet is `Absent`.
 pub async fn island_occupant(
     service: &RoomServiceClient<'_>,
     room: &str,
     wallet: &str,
-) -> Result<IslandOccupant, GatewayError> {
+) -> Result<IslandOccupant, OccupantError> {
     let participant = service
-        .get_participant(room, wallet)
+        .listed_participant(room, wallet)
         .await
-        .map_err(|_| GatewayError::new("cannot inspect island participant"))?;
+        .map_err(OccupantError::Livekit)?;
     let Some(participant) = participant else {
         return Ok(IslandOccupant::Absent);
     };
@@ -409,6 +410,59 @@ mod tests {
                 },
                 "{invalid}"
             );
+        }
+    }
+
+    use crate::shared::livekit::test_support::FakeLivekit;
+
+    #[tokio::test]
+    async fn an_unlisted_island_room_is_absent_without_a_participant_read() {
+        let http = reqwest::Client::new();
+        let livekit = std::sync::Arc::new(FakeLivekit::default());
+        livekit.host("island-other", Vec::new());
+        let (url, server) = livekit.serve().await;
+        let service = RoomServiceClient::new(&http, &url, "key", "secret");
+        assert_eq!(
+            island_occupant(&service, "island-c1", WALLET)
+                .await
+                .unwrap(),
+            IslandOccupant::Absent
+        );
+        assert_eq!(livekit.methods(), vec!["ListRooms"]);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_listed_island_room_is_read_and_its_failures_carry_the_livekit_error() {
+        let http = reqwest::Client::new();
+        let hosted = std::sync::Arc::new(FakeLivekit::default());
+        hosted.host("island-c1", Vec::new());
+        let (url, server) = hosted.serve().await;
+        let service = RoomServiceClient::new(&http, &url, "key", "secret");
+        assert_eq!(
+            island_occupant(&service, "island-c1", WALLET)
+                .await
+                .unwrap(),
+            IslandOccupant::Absent
+        );
+        assert_eq!(hosted.methods(), vec!["ListRooms", "GetParticipant"]);
+        server.abort();
+        let down = std::sync::Arc::new(FakeLivekit::default());
+        *down.list_reply.lock() = Some((500, r#"{"code":"internal"}"#.into()));
+        let leftover = std::sync::Arc::new(FakeLivekit::default());
+        leftover.list("island-c1", 1);
+        for (livekit, reads, error) in [
+            (down, 0, "livekit returned status 500"),
+            (leftover, 1, "livekit returned status 503"),
+        ] {
+            let (url, server) = livekit.serve().await;
+            let service = RoomServiceClient::new(&http, &url, "key", "secret");
+            let failed = island_occupant(&service, "island-c1", WALLET)
+                .await
+                .unwrap_err();
+            assert_eq!(failed.to_string(), error);
+            assert_eq!(livekit.rooms_asked("GetParticipant").len(), reads);
+            server.abort();
         }
     }
 }

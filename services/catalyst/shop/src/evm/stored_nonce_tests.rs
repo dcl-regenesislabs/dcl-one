@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::errors::ApiError;
-use super::signer::{DirectSigner, NONCE_GAP_SECS, nonce_lock_key};
+use super::signer::{DirectSigner, NONCE_GAP_SECS, Rebroadcast, SignedTx, nonce_lock_key};
 
 /// How the fake node answers `eth_getTransactionByHash` and `eth_getTransactionReceipt`.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -29,6 +29,11 @@ enum Lookups {
     Null,
     /// An error for every hash.
     Error,
+    /// An error for `eth_getTransactionByHash` only; receipts are an explicit null.
+    HashError,
+    /// A reply with neither `result` nor `error` for `eth_getTransactionByHash` only; receipts
+    /// are an explicit null.
+    HashBlank,
 }
 
 /// A fake node for one relayer wallet. `pending` is the lowest nonce it has not accepted (a
@@ -78,7 +83,9 @@ impl Node {
         let found = json!({ "hash": hash, "blockNumber": null });
         match *self.lookups.lock().unwrap() {
             Lookups::Truthful if self.hashes.lock().unwrap().contains(hash) => found,
-            Lookups::Truthful | Lookups::Null => Value::Null,
+            Lookups::Truthful | Lookups::Null | Lookups::HashError | Lookups::HashBlank => {
+                Value::Null
+            }
             Lookups::Error => json!({ "error": true }),
         }
     }
@@ -116,6 +123,12 @@ async fn spawn_node() -> (String, Arc<Node>) {
             }
             "eth_getBlockByNumber" => ok(json!({ "number": "0x1", "baseFeePerGas": "0x3b9aca00" })),
             "eth_getTransactionByHash" => {
+                let lookups = *node.lookups.lock().unwrap();
+                match lookups {
+                    Lookups::HashError => return error("header not found"),
+                    Lookups::HashBlank => return Json(json!({ "jsonrpc": "2.0", "id": id })),
+                    _ => {}
+                }
                 let hash = req["params"][0].as_str().unwrap_or("").to_lowercase();
                 match node.lookup(&hash) {
                     Value::Object(o) if o.contains_key("error") => error("header not found"),
@@ -318,6 +331,20 @@ async fn send(signer: &DirectSigner) -> Result<String, ApiError> {
 /// transaction there.
 async fn another_call(signer: &DirectSigner) -> Result<String, ApiError> {
     signer.send_direct_call(TO, Bytes::from_static(&[1])).await
+}
+
+/// A recorded send of `signer` (call data `[2]`): its hash and its signed bytes.
+async fn recorded_send(signer: &DirectSigner) -> SignedTx {
+    let recorded = Mutex::new(None);
+    let slot = &recorded;
+    signer
+        .send_direct_call_recorded(TO, Bytes::from_static(&[2]), |tx| async move {
+            *slot.lock().unwrap() = Some(tx);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    recorded.into_inner().unwrap().expect("recorded")
 }
 
 /// After one process sent, a backend that has not seen it answers the old `pending` count to the
@@ -531,6 +558,132 @@ async fn a_recent_send_the_node_answers_null_for_is_not_filled() {
         vec![0, 1, 2, 1],
         "1 filled once a window old"
     );
+}
+
+/// A recorded send waiting behind a free nonce keeps its nonce from a gap fill. Its re-send waits
+/// while a lower nonce is free, since the node could not show another transaction at its nonce,
+/// and each wait restarts the age of the send stored there. The next sends fill the free nonce
+/// below it and then pass over it, and it goes out at its own nonce once the nonces below are held.
+#[tokio::test]
+async fn a_recorded_send_waiting_behind_a_free_nonce_keeps_its_nonce_from_a_fill() {
+    let Some((pool, node, a, b)) = twins().await else {
+        return;
+    };
+    // A plain send at 0 and a recorded send at 1 both reach no node.
+    node.lose.store(true, SeqCst);
+    send(&a).await.unwrap();
+    let recorded = recorded_send(&a).await;
+    node.lose.store(false, SeqCst);
+    assert_eq!(node.signed(), vec![0, 1]);
+    assert_eq!(stored_hash(&pool, &a, 1).await, recorded.hash);
+    age_past_the_window(&pool, &a).await;
+    age_the_sends(&pool, &a).await;
+
+    let waiting = b.rebroadcast(&recorded.hash, &recorded.raw).await;
+    assert!(
+        matches!(waiting, Err(ApiError::RelayerTimeout(_))),
+        "{waiting:?}"
+    );
+    assert_eq!(
+        node.signed(),
+        vec![0, 1],
+        "nothing sent above the free nonce"
+    );
+
+    another_call(&b).await.unwrap();
+    another_call(&b).await.unwrap();
+    assert_eq!(
+        node.signed(),
+        vec![0, 1, 0, 2],
+        "0 filled, 1 passed over while its recorded send waits"
+    );
+    assert_eq!(stored_hash(&pool, &a, 1).await, recorded.hash);
+
+    assert_eq!(
+        a.rebroadcast(&recorded.hash, &recorded.raw).await.unwrap(),
+        Rebroadcast::Sent
+    );
+    assert_eq!(node.signed(), vec![0, 1, 0, 2, 1]);
+}
+
+/// Past the `pending` count a transaction holds the recorded nonce, so a re-send sends nothing
+/// there. An explicit null for the recorded transaction (another one holds the nonce), an error
+/// or a reply without a result (nothing proven) wait for finality; a node that finds the recorded
+/// transaction answers that it is known.
+#[tokio::test]
+async fn a_re_send_past_the_pending_count_sends_nothing() {
+    let (url, node) = spawn_node().await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let signer = signer(&url, &key, None);
+    node.lose.store(true, SeqCst);
+    let recorded = recorded_send(&signer).await;
+    node.lose.store(false, SeqCst);
+    assert_eq!(node.signed(), vec![0]);
+    // Another transaction holds nonce 0: `pending` is 1.
+    node.accepted.lock().unwrap().insert(0);
+
+    for lookups in [Lookups::Null, Lookups::HashError, Lookups::HashBlank] {
+        *node.lookups.lock().unwrap() = lookups;
+        let held = signer.rebroadcast(&recorded.hash, &recorded.raw).await;
+        assert!(matches!(held, Err(ApiError::RelayerTimeout(_))), "{held:?}");
+        assert_eq!(node.signed(), vec![0], "nothing sent beside the holder");
+    }
+
+    *node.lookups.lock().unwrap() = Lookups::Truthful;
+    node.hashes.lock().unwrap().insert(recorded.hash.clone());
+    assert_eq!(
+        signer
+            .rebroadcast(&recorded.hash, &recorded.raw)
+            .await
+            .unwrap(),
+        Rebroadcast::Known
+    );
+    assert_eq!(node.signed(), vec![0], "the node holds it: nothing sent");
+}
+
+/// A process whose backend lags answers a `pending` count below a recorded send's nonce, so its
+/// re-sends wait. Once another process has read the count at that nonce, those waits no longer
+/// restart the stored send's age: the process whose node shows the nonce free and the stored
+/// send unknown fills it after the window, instead of passing over its own lowest gap for as
+/// long as the other backend lags.
+#[tokio::test]
+async fn waits_behind_a_lagging_count_do_not_keep_a_nonce_another_process_reads_free() {
+    let Some((pool_a, pool_b)) = two_pools().await else {
+        return;
+    };
+    let (url_a, lagging) = spawn_node().await;
+    let (url_b, node) = spawn_node().await;
+    let key = hex::encode(PrivateKeySigner::random().to_bytes());
+    let a = signer(&url_a, &key, Some(pool_a.clone()));
+    let b = signer(&url_b, &key, Some(pool_b));
+    // b's node takes the send at 0 and loses the recorded send at 1.
+    send(&b).await.unwrap();
+    node.lose.store(true, SeqCst);
+    let recorded = recorded_send(&b).await;
+    node.lose.store(false, SeqCst);
+    assert_eq!(node.signed(), vec![0, 1]);
+    assert_eq!(stored_hash(&pool_a, &a, 1).await, recorded.hash);
+    // a's node has seen neither.
+    lagging.stale(Some(0));
+    age_past_the_window(&pool_a, &a).await;
+
+    for _ in 0..3 {
+        age_the_sends(&pool_a, &a).await;
+        let waiting = a.rebroadcast(&recorded.hash, &recorded.raw).await;
+        assert!(
+            matches!(waiting, Err(ApiError::RelayerTimeout(_))),
+            "{waiting:?}"
+        );
+    }
+    assert!(lagging.signed().is_empty(), "nothing sent above its count");
+
+    another_call(&b).await.unwrap();
+    assert_eq!(
+        node.signed(),
+        vec![0, 1, 1],
+        "b fills its lowest gap after the window"
+    );
+    assert_ne!(stored_hash(&pool_a, &a, 1).await, recorded.hash);
 }
 
 /// An unrecorded send whose broadcast gets no answer (an error that says nothing) may have gone

@@ -14,6 +14,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { sameAddress } from "@shop/model/address";
+import { MANA_BALANCE_QUERY_KEY } from "@shop/credits/mana-balance-query";
 import { formatMana } from "@shop/model/money";
 import { isPolygon } from "@shop/model/chain";
 import { shopPath } from "@shop/route-pages";
@@ -69,6 +70,8 @@ function AcceptConfirm({ token, bid, onDone, onBack }: { token: TokenRecord; bid
             patchManageCaches(qc, { address: account ?? undefined, contractAddress: token.contractAddress, tokenId: token.tokenId }, { kind: "gone" });
             await qc.invalidateQueries({ queryKey: ["bids-by-asset"] });
             await qc.invalidateQueries({ queryKey: ["token", token.contractAddress, token.tokenId] });
+            // The bid's MANA reaches the seller's wallet: the header's balances read it again.
+            void qc.invalidateQueries({ queryKey: [MANA_BALANCE_QUERY_KEY] });
             onDone();
             return hash;
           })

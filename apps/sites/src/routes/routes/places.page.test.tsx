@@ -3,7 +3,7 @@ import { focusManager, type InfiniteData, QueryClient, QueryClientProvider } fro
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
-import { createRoutesStub, useLocation, Outlet, RouterContextProvider } from "react-router";
+import { createRoutesStub, useLocation, useNavigate, Outlet, RouterContextProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadPlaceRating, loadPlaceViewer, savePlaceFavorite, savePlaceLike } from "@/data/lib/catalyst/places/interactions";
@@ -16,6 +16,7 @@ import { openSignIn } from "@/features/components/auth/signin-store";
 
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
+import WorldDetailRoute from "./places_.world.$name";
 import Places, { clientLoader, resetPlacesFlagsRead } from "./places";
 import { page, track } from "@/core/lib/telemetry/track";
 
@@ -40,13 +41,13 @@ vi.mock("@/data/lib/catalyst/places/destinations", async (original) => ({
 const DESKTOP = { kind: "desktop", os: "macos", arch: "unknown" } as const;
 const MEMBER = "0x00000000000000000000000000000000000000cc";
 
-type Feeds = { browse?: Destination[] | Error; live?: Destination[]; member?: Destination[] | Error; total?: number };
+type Feeds = { browse?: Destination[] | Error; live?: Destination[] | Promise<Destination[]>; member?: Destination[] | Error; total?: number };
 
 function serve(feeds: Feeds) {
   vi.mocked(fetchDestinations).mockImplementation(async (params: DestinationParams = {}) => {
     const pick = params.only_favorites || params.owner ? feeds.member : params.limit === 40 ? feeds.live : feeds.browse;
     if (pick instanceof Error) throw pick;
-    const data = pick ?? [];
+    const data = await (pick ?? []);
     return { data, total: feeds.total ?? data.length, received: data.length, copy: null };
   });
 }
@@ -60,6 +61,13 @@ function SessionFrame() {
   useLocation();
   usePrivateQueryLifecycle(auth.current.isConnected ? (auth.current.identity?.signer ?? null) : null);
   return <Outlet />;
+}
+
+const studio = destination({ id: "not-the-world-name", title: "Studio", contact_name: "Artist", world: true, world_name: "studio.dcl.eth" });
+
+function DestinationPage() {
+  const navigate = useNavigate();
+  return <><p>Place page</p><Location /><button onClick={() => navigate(-1)}>Back to Places</button></>;
 }
 
 function renderPage(url = "/places", platform: object = DESKTOP, unavailable = false, loaderSid: string | null = "sid", liveMinUsers?: number) {
@@ -84,7 +92,20 @@ function renderPage(url = "/places", platform: object = DESKTOP, unavailable = f
         },
       ],
     },
-    { path: "/places/:id", Component: () => <p>Place page</p> },
+    { path: "/places/:id", Component: DestinationPage },
+    {
+      path: "/places/world/:name",
+      Component: (props: ComponentProps<typeof WorldDetailRoute>) => (
+        <>
+          <WorldDetailRoute {...props} />
+          <Location />
+        </>
+      ),
+      loader: () => ({
+        place: studio, scenes: [], sid: "sid", livePlayers: 0, mobile: true, unavailable: false,
+        travel: { playBase: "/play/", jumpHref: "/play/?realm=studio.dcl.eth" },
+      }),
+    },
   ]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -348,36 +369,126 @@ describe("Places page", () => {
       expect(savePlaceLike).not.toHaveBeenCalled();
     });
 
-    it("copies the detail URL on a browser without native sharing", async () => {
-      await openGrid(false);
+    const withClipboard = async (writeText: ReturnType<typeof vi.fn>, run: () => Promise<void>) => {
       const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-      const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
       try {
-        fireEvent.click(action("Share"));
-        const region = screen.getByRole("status", { name: "Place action confirmation" });
-        const first = await within(region).findByText("Place link copied.");
-        fireEvent.click(action("Share"));
-        await waitFor(() => expect(within(region).getByText("Place link copied.")).not.toBe(first));
-        expect(writeText).toHaveBeenCalledTimes(2);
-        expect(writeText).toHaveBeenCalledWith(new URL("/places/gallery", window.location.origin).href);
+        await run();
       } finally {
         if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
         else Reflect.deleteProperty(navigator, "clipboard");
       }
+    };
+    const chooseShare = (entry: string) => {
+      fireEvent.click(action("Share"));
+      fireEvent.click(screen.getByRole("menuitem", { name: entry }));
+    };
+
+    it("opens the Share menu without copying or signing in", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      await openGrid(false);
+      await withClipboard(writeText, async () => {
+        fireEvent.click(action("Share"));
+        expect(action("Share").getAttribute("aria-haspopup")).toBe("menu");
+        expect(action("Share").getAttribute("aria-expanded")).toBe("true");
+        expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share on X", "Copy link"]);
+        expect(writeText).not.toHaveBeenCalled();
+        expect(openSignIn).not.toHaveBeenCalled();
+      });
     });
 
-    it("shares the detail link without signing in", async () => {
-      const share = vi.fn().mockResolvedValue(undefined);
-      Object.defineProperty(navigator, "share", { configurable: true, value: share });
-      try {
-        await openGrid(false);
+    it("copies the detail URL from Copy link, every time", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      await openGrid(false);
+      await withClipboard(writeText, async () => {
+        chooseShare("Copy link");
+        expect(screen.queryByRole("menu")).toBeNull();
+        const region = screen.getByRole("status", { name: "Place action confirmation" });
+        const first = await within(region).findByText("Place link copied.");
+        chooseShare("Copy link");
+        await waitFor(() => expect(within(region).getByText("Place link copied.")).not.toBe(first));
+        expect(writeText).toHaveBeenCalledTimes(2);
+        expect(writeText).toHaveBeenCalledWith(new URL("/places/gallery", window.location.origin).href);
+      });
+    });
+
+    it("reports a refused copy", async () => {
+      await openGrid(false);
+      await withClipboard(vi.fn().mockRejectedValue(new Error("denied")), async () => {
+        chooseShare("Copy link");
+        await waitFor(() => expect(screen.getByRole("alert", { name: "Place action error" }).textContent).toContain("Could not copy the place link."));
+      });
+    });
+
+    it("posts the detail link on X in a new tab", async () => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      const writeText = vi.fn();
+      await openGrid(false);
+      await withClipboard(writeText, async () => {
+        chooseShare("Share on X");
+        const url = new URL("/places/gallery", window.location.origin).href;
+        expect(open).toHaveBeenCalledWith(`https://x.com/intent/post?text=Gallery&url=${encodeURIComponent(url)}`, "_blank", "noopener");
+        expect(writeText).not.toHaveBeenCalled();
+        expect(screen.queryByRole("menu")).toBeNull();
+      });
+    });
+
+    it("opens the Share menu from the keyboard on its first entry and gives the focus back on Escape, without sharing", async () => {
+      const user = userEvent.setup();
+      const writeText = vi.fn();
+      await openGrid(false);
+      await withClipboard(writeText, async () => {
+        action("Share").focus();
+        await user.keyboard("{Enter}");
+        expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Share on X" }));
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(action("Share").getAttribute("aria-expanded")).toBe("false");
+        expect(document.activeElement).toBe(action("Share"));
+        expect(writeText).not.toHaveBeenCalled();
+      });
+    });
+
+    it("closes the Share menu on a press outside it, without sharing", async () => {
+      const writeText = vi.fn();
+      await openGrid(false);
+      await withClipboard(writeText, async () => {
         fireEvent.click(action("Share"));
-        expect(share).toHaveBeenCalledWith({ title: "Gallery", url: new URL("/places/gallery", window.location.origin).href });
-        expect(openSignIn).not.toHaveBeenCalled();
-      } finally {
-        Reflect.deleteProperty(navigator, "share");
-      }
+        fireEvent.mouseDown(document.body);
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(writeText).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("while the initial Live Now read is pending", () => {
+    let resolveLive: (rows: Destination[]) => void;
+    let rejectLive: (reason: Error) => void;
+
+    beforeEach(() => {
+      serve({ live: new Promise<Destination[]>((resolve, reject) => {
+        resolveLive = resolve;
+        rejectLive = reject;
+      }) });
+      renderPage();
+    });
+
+    it("replaces the four noninteractive skeletons with the matching live cards", async () => {
+      const section = await screen.findByRole("region", { name: "Live Now", busy: true });
+      expect(section.querySelectorAll('[role="progressbar"]')).toHaveLength(4);
+      expect(within(section).queryByRole("button")).toBeNull();
+      await act(async () => resolveLive([destination({ id: "live", title: "Live place", user_count: 8 })]));
+      expect(await within(section).findByRole("link", { name: "Live place" })).toBeTruthy();
+      expect(section.querySelector('[role="progressbar"]')).toBeNull();
+    });
+
+    it.each(["empty", "failed"])("hides Live Now after a %s response", async (outcome) => {
+      await screen.findByRole("region", { name: "Live Now", busy: true });
+      await act(async () => {
+        if (outcome === "empty") resolveLive([]);
+        else rejectLive(new Error("Live places unavailable"));
+      });
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Live Now" })).toBeNull());
     });
   });
 
@@ -689,19 +800,154 @@ describe("Places page", () => {
       });
 
       describe("and typing pauses", () => {
+        const plazaOption = () => screen.findByRole("option", { name: /Plaza/ }, { timeout: 5_000 });
+
         beforeEach(async () => {
           await screen.findByRole("heading", { name: "Live Now" });
-          await user.type(screen.getByRole("searchbox", { name: "Search places" }), "plaza");
+          await user.type(screen.getByRole("combobox", { name: "Search places" }), "plaza");
         });
 
         it("should put the search in ?search", async () => {
           await waitFor(() => expect(location()).toBe("/places?search=plaza"));
         });
 
+        it("should open a keyboard-selected suggestion and restore the filtered list on Back", async () => {
+          const option = await plazaOption();
+          expect(option.getAttribute("href")).toBe("/places/plaza");
+          await user.keyboard("{ArrowDown}");
+          expect(screen.getByRole("combobox", { name: "Search places" }).getAttribute("aria-activedescendant")).toBe(option.id);
+          await user.keyboard("{Enter}");
+          expect((await screen.findByText("Place page")).textContent).toBe("Place page");
+          expect(location()).toBe("/places/plaza");
+          await user.click(screen.getByRole("button", { name: "Back to Places" }));
+          await waitFor(() => expect(location()).toBe("/places?search=plaza"));
+          expect(screen.getByRole("combobox", { name: "Search places" })).toHaveProperty("value", "plaza");
+        });
+
+        it("should dismiss suggestions with Escape and keep the filtered grid", async () => {
+          await plazaOption();
+          await user.keyboard("{Escape}");
+          expect(screen.queryByRole("listbox", { name: "Search places" })).toBeNull();
+          expect(location()).toBe("/places?search=plaza");
+          expect(screen.getByRole("list", { name: "Explore all" })).toBeTruthy();
+        });
+
+        describe("and the visitor clicks the focused field after Escape", () => {
+          beforeEach(async () => {
+            await plazaOption();
+            await user.keyboard("{Escape}");
+            await user.click(screen.getByRole("combobox", { name: "Search places" }));
+          });
+
+          it("should reopen suggestions for the current query", () => {
+            expect(screen.getByRole("option", { name: /Plaza/ })).toBeTruthy();
+          });
+        });
+
+        describe("and the visitor tabs from a highlighted suggestion to Clear search", () => {
+          beforeEach(async () => {
+            await plazaOption();
+            await user.keyboard("{ArrowDown}");
+            await user.tab();
+          });
+
+          it("should dismiss the suggestions as focus leaves the field", () => {
+            expect(document.activeElement).toBe(screen.getByRole("button", { name: "Clear search" }));
+            expect(screen.queryByRole("listbox", { name: "Search places" })).toBeNull();
+          });
+        });
+
+        it("should keep a modified suggestion click in the browser's hands", async () => {
+          const option = await plazaOption();
+          const event = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+          fireEvent(option, event);
+          expect(event.defaultPrevented).toBe(false);
+          expect(option.getAttribute("href")).toBe("/places/plaza");
+          expect(location()).toBe("/places?search=plaza");
+        });
+
+        it("should remove stale options immediately while the next search is waiting", async () => {
+          await waitFor(() => expect(location()).toBe("/places?search=plaza"));
+          await plazaOption();
+          fireEvent.change(screen.getByRole("combobox", { name: "Search places" }), { target: { value: "plazas" } });
+          expect(screen.queryByRole("listbox", { name: "Search places" })).toBeNull();
+        });
+
         it("should search the feed and collapse Live Now", async () => {
           await waitFor(() => expect(fetchDestinations).toHaveBeenCalledWith(expect.objectContaining({ search: "plaza" }), expect.anything()));
           expect(screen.queryByRole("heading", { name: "Live Now" })).toBeNull();
         });
+      });
+    });
+
+    describe("and a later page of search results fails", () => {
+      beforeEach(async () => {
+        serve({ browse: pageOf("p"), total: 100 });
+        ({ user } = renderPage("/places?search=place"));
+        const more = await screen.findByRole("button", { name: "Load more places" });
+        serve({ browse: new Error("timeout") });
+        await user.click(more);
+        await screen.findByRole("alert", { name: "" });
+        await user.click(screen.getByRole("combobox", { name: "Search places" }));
+      });
+
+      it("should offer suggestions from the loaded page", () => {
+        expect(screen.getByRole("option", { name: /Place 0/ })).toBeTruthy();
+      });
+    });
+
+    describe("and the search has no matches", () => {
+      beforeEach(async () => {
+        serve({ browse: [] });
+        ({ user } = renderPage("/places?search=missing"));
+        await screen.findByText("No places match your filters.");
+        await user.click(await screen.findByRole("combobox", { name: "Search places" }));
+        await user.keyboard("{ArrowDown}{Enter}");
+      });
+
+      it("should keep the search in place without offering a destination", () => {
+        expect(screen.queryByRole("listbox", { name: "Search places" })).toBeNull();
+        expect(location()).toBe("/places?search=missing");
+      });
+    });
+
+    it("should return to the same category after closing a World opened from a mobile card", async () => {
+      serve({ browse: [studio] });
+      const { user } = renderPage("/places?category=music", { kind: "mobile" });
+      await user.click(await screen.findByRole("link", { name: "Studio" }));
+      await user.click(await screen.findByRole("button", { name: "Close" }));
+      await screen.findByRole("button", { name: "Remove filter: Music" });
+      expect(location()).toBe("/places?category=music");
+    });
+
+    it("should close a direct World link to Places without relying on a previous entry", async () => {
+      serve({ browse: [studio] });
+      const { user } = renderPage("/places/world/studio.dcl.eth");
+      await user.click(await screen.findByRole("button", { name: "Close" }));
+      await screen.findByRole("combobox", { name: "Search places" });
+      expect(location()).toBe("/places");
+    });
+
+    describe("and a matching World is selected", () => {
+      beforeEach(async () => {
+        serve({ browse: [studio] });
+        ({ user } = renderPage("/places?search=studio", { kind: "mobile" }));
+        await user.click(await screen.findByRole("combobox", { name: "Search places" }));
+      });
+
+      it("should open the canonical World detail from the suggestion", async () => {
+        await user.click(await screen.findByRole("option", { name: /Studio/ }));
+        await screen.findByRole("button", { name: "Close" });
+        expect(location()).toBe("/places/world/studio.dcl.eth");
+      });
+
+      it("should restore the search and filtered grid when the visitor closes the detail", async () => {
+        await user.click(await screen.findByRole("option", { name: /Studio/ }));
+        await user.click(await screen.findByRole("button", { name: "Close" }));
+        expect(await screen.findByRole("combobox", { name: "Search places" })).toHaveProperty("value", "studio");
+        expect(location()).toBe("/places?search=studio");
+        const grid = await screen.findByRole("list", { name: "Explore all" });
+        expect(within(grid).getByRole("link", { name: "Studio" })).toBeTruthy();
       });
     });
 
@@ -713,7 +959,7 @@ describe("Places page", () => {
       });
 
       it("should keep it in the search box", () => {
-        expect(screen.getByRole("searchbox", { name: "Search places" })).toHaveProperty("value", "ab");
+        expect(screen.getByRole("combobox", { name: "Search places" })).toHaveProperty("value", "ab");
       });
 
       it("should not send it", () => {

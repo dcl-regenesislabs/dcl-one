@@ -489,8 +489,8 @@ mod tests {
         app.world_mut()
             .entity_mut(player)
             .insert(AvatarLoadFailures {
-                bodies: [default_body.clone()].into_iter().collect(),
-                fetches: [hat.clone()].into_iter().collect(),
+                bodies: [(default_body.clone(), false)].into_iter().collect(),
+                fetches: [(hat.clone(), false)].into_iter().collect(),
                 ..default()
             });
         let panel = query(&mut app, &["--panel"]);

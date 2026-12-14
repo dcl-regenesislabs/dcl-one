@@ -104,7 +104,7 @@ pub struct Settings {
     /// create/rename, compared through `validate::fold_name_for_comparison`
     /// (stored here already folded).
     pub restricted_names: Vec<String>,
-    /// `COMMUNITIES_CDN_URL` (the old `CDN_URL`), default `PUBLIC_URL`: the
+    /// `COMMUNITIES_CDN_URL` defaults to `<PUBLIC_URL>/social-api`, the
     /// base of `thumbnailUrl`; this node serves the thumbnail at
     /// `/social/communities/{id}/raw-thumbnail.png` under it. Emitted URLs
     /// carry `?v=<hash>`, so a caching CDN must key on `v` only and strip
@@ -662,16 +662,6 @@ pub fn versioned_thumbnail_url(cdn: &str, id: &str, hash: Option<&str>) -> Strin
 /// the route-local one the old service verified against.
 pub(crate) fn signed_path(original: &OriginalUri, local: impl Into<String>) -> SignedPath {
     SignedPath::new(original.0.path().to_string(), local)
-}
-
-/// Production's probes under the gateway prefix (`createStatusCheckComponent`
-/// in `src/components.ts` at `fb3dcb8`; captures `social/health-*`):
-/// `/health/live` answers `alive`, the other two the status checks' pass
-/// document. Nested under `/social-api` only: the root `/health/*` belong to
-/// the node.
-pub fn health_router() -> Router {
-    crate::shared::health::status_checks_router()
-        .layer(axum::middleware::from_fn(cors::social_api_cors))
 }
 
 /// The route table of the old `catalyrst-communities` service (its

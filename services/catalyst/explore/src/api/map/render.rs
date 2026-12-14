@@ -2,12 +2,12 @@
 //! on-sale / for-rent tint and the selection layers, and the two 512x512
 //! minimaps the explorer's map reads flags from.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 
 use super::Grid;
-use super::tiles::{Tile, TileRentalListing, TileType, coords_to_id};
+use super::tiles::{Tile, TileRentalListing, TileType};
 use crate::casts;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,9 +109,9 @@ pub fn render_png(grid: &Grid, view: &MapView) -> Result<Vec<u8>, String> {
     let now_secs = chrono::Utc::now().timestamp();
     let now_ms = chrono::Utc::now().timestamp_millis();
 
-    let half_width = width as f64 / 2.0;
-    let half_height = height as f64 / 2.0;
-    let size_f = size as f64;
+    let half_width = f64::from(width) / 2.0;
+    let half_height = f64::from(height) / 2.0;
+    let size_f = f64::from(size);
     // The gap between parcels not joined into one estate (top/left flags): at
     // size=6 a half pixel disappears without anti-aliasing and every parcel
     // ran together, hence the 1px line from size 5 up.
@@ -129,83 +129,92 @@ pub fn render_png(grid: &Grid, view: &MapView) -> Result<Vec<u8>, String> {
         padding,
         offset: 1.0,
     };
-    let selection: HashSet<String> = selected.iter().map(|c| coords_to_id(c.x, c.y)).collect();
     let mut paint = Paint {
         anti_alias: false,
         ..Default::default()
     };
 
-    for layer_idx in 0..(if selection.is_empty() { 1 } else { 3 }) {
-        for x in vp.nw.x..vp.se.x {
-            for y in vp.se.y..vp.nw.y {
-                let offset_x = (center.x - x) as f64 * size_f;
-                let offset_y = (y - center.y) as f64 * size_f;
-                let rt: Option<RenderTile> = match layer_idx {
-                    0 => Some(match grid.tiles.get(&coords_to_id(x, y)) {
-                        Some(tile) => {
-                            let on_sale = show_on_sale
-                                && tile.price.is_some()
-                                && !is_order_expired(tile, now_secs);
-                            let on_rent = show_on_rent
-                                && tile
-                                    .rental_listing
-                                    .as_ref()
-                                    .is_some_and(|rl| !is_rental_expired(rl, now_ms));
-                            let color = if on_sale || on_rent {
-                                parse_hex("#1FBCFF")
-                            } else {
-                                type_color(tile.tile_type)
-                            };
-                            RenderTile {
-                                color,
-                                top: tile.top,
-                                left: tile.left,
-                                top_left: tile.top_left,
-                                scale: None,
-                            }
-                        }
-                        None => {
-                            let color = if (x + y) % 2 == 0 {
-                                parse_hex("#110e13")
-                            } else {
-                                parse_hex("#0d0b0e")
-                            };
-                            RenderTile {
-                                color,
-                                top: false,
-                                left: false,
-                                top_left: false,
-                                scale: None,
-                            }
-                        }
-                    }),
-                    1 => selection.contains(&coords_to_id(x, y)).then(|| RenderTile {
-                        color: parse_hex("#ff0044"),
+    let base_half_size = size_f / 2.0;
+    let sale_color = parse_hex("#1FBCFF");
+    let checker_even = parse_hex("#110e13");
+    let checker_odd = parse_hex("#0d0b0e");
+
+    for x in vp.nw.x..vp.se.x {
+        let offset_x = (f64::from(center.x) - f64::from(x)) * size_f;
+        let px = half_width - offset_x + base_half_size;
+        for y in vp.se.y..vp.nw.y {
+            let offset_y = (f64::from(y) - f64::from(center.y)) * size_f;
+            let py = half_height - offset_y + base_half_size;
+            let rt = match grid.tiles.get_at(x, y) {
+                Some(tile) => {
+                    let on_sale =
+                        show_on_sale && tile.price.is_some() && !is_order_expired(tile, now_secs);
+                    let on_rent = show_on_rent
+                        && tile
+                            .rental_listing
+                            .as_ref()
+                            .is_some_and(|rl| !is_rental_expired(rl, now_ms));
+                    let color = if on_sale || on_rent {
+                        sale_color
+                    } else {
+                        type_color(tile.tile_type)
+                    };
+                    RenderTile {
+                        color,
+                        top: tile.top,
+                        left: tile.left,
+                        top_left: tile.top_left,
+                        scale: None,
+                    }
+                }
+                None => {
+                    let color = if (x + y) % 2 == 0 {
+                        checker_even
+                    } else {
+                        checker_odd
+                    };
+                    RenderTile {
+                        color,
                         top: false,
                         left: false,
                         top_left: false,
-                        scale: Some(1.4),
-                    }),
-                    _ => selection.contains(&coords_to_id(x, y)).then(|| RenderTile {
-                        color: parse_hex("#ff9990"),
-                        top: false,
-                        left: false,
-                        top_left: false,
-                        scale: Some(1.2),
-                    }),
-                };
-                let Some(rt) = rt else { continue };
-                let half_size = match rt.scale {
-                    Some(s) => (size_f * s) / 2.0,
-                    None => size_f / 2.0,
-                };
+                        scale: None,
+                    }
+                }
+            };
+            paint.set_color(rt.color);
+            draw_tile(&mut pixmap, &paint, px, py, &metrics, &rt);
+        }
+    }
+
+    if !selected.is_empty() {
+        let mut visible: Vec<Coord> = selected
+            .iter()
+            .copied()
+            .filter(|c| c.x >= vp.nw.x && c.x < vp.se.x && c.y >= vp.se.y && c.y < vp.nw.y)
+            .collect();
+        visible.sort_unstable_by_key(|c| (c.x, c.y));
+        visible.dedup();
+        for (color, scale) in [(parse_hex("#ff0044"), 1.4), (parse_hex("#ff9990"), 1.2)] {
+            paint.set_color(color);
+            let rt = RenderTile {
+                color,
+                top: false,
+                left: false,
+                top_left: false,
+                scale: Some(scale),
+            };
+            let half_size = (size_f * scale) / 2.0;
+            for c in &visible {
+                let offset_x = (f64::from(center.x) - f64::from(c.x)) * size_f;
+                let offset_y = (f64::from(c.y) - f64::from(center.y)) * size_f;
                 let px = half_width - offset_x + half_size;
                 let py = half_height - offset_y + half_size;
-                paint.set_color(rt.color);
                 draw_tile(&mut pixmap, &paint, px, py, &metrics, &rt);
             }
         }
     }
+
     pixmap.encode_png().map_err(|e| e.to_string())
 }
 
@@ -372,6 +381,9 @@ pub fn render_estate_minimap(grid: &Grid) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
+mod bench;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -482,5 +494,212 @@ mod tests {
         );
         assert_eq!(minimap_pointer(0, -256), None);
         assert_eq!(minimap_pointer(256, 0), None);
+    }
+
+    /// Reference viewport-scanning implementation of `render_png`'s pixels,
+    /// used to assert pixel-exact parity of the direct selection overlay
+    /// renderer.
+    fn render_pixmap_reference(grid: &Grid, view: &MapView, now_secs: i64, now_ms: i64) -> Pixmap {
+        use std::collections::HashSet;
+        let MapView {
+            width,
+            height,
+            size,
+            center,
+            selected,
+            show_on_sale,
+            show_on_rent,
+        } = *view;
+        let mut pixmap = Pixmap::new(width, height).unwrap();
+        pixmap.fill(parse_hex("#18141a"));
+        let vp = get_viewport(width, height, center, size);
+        let half_width = f64::from(width) / 2.0;
+        let half_height = f64::from(height) / 2.0;
+        let size_f = f64::from(size);
+        let padding: f64 = if size < 5 {
+            0.5
+        } else if size < 12 {
+            1.0
+        } else if size < 18 {
+            1.5
+        } else {
+            2.0
+        };
+        let metrics = TileMetrics {
+            size: size_f,
+            padding,
+            offset: 1.0,
+        };
+        let selection: HashSet<String> = selected
+            .iter()
+            .map(|c| crate::api::map::tiles::coords_to_id(c.x, c.y))
+            .collect();
+        let mut paint = Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        for layer_idx in 0..(if selection.is_empty() { 1 } else { 3 }) {
+            for x in vp.nw.x..vp.se.x {
+                for y in vp.se.y..vp.nw.y {
+                    let offset_x = (f64::from(center.x) - f64::from(x)) * size_f;
+                    let offset_y = (f64::from(y) - f64::from(center.y)) * size_f;
+                    let rt: Option<RenderTile> = match layer_idx {
+                        0 => Some(match grid.tiles.get_at(x, y) {
+                            Some(tile) => {
+                                let on_sale = show_on_sale
+                                    && tile.price.is_some()
+                                    && !is_order_expired(tile, now_secs);
+                                let on_rent = show_on_rent
+                                    && tile
+                                        .rental_listing
+                                        .as_ref()
+                                        .is_some_and(|rl| !is_rental_expired(rl, now_ms));
+                                let color = if on_sale || on_rent {
+                                    parse_hex("#1FBCFF")
+                                } else {
+                                    type_color(tile.tile_type)
+                                };
+                                RenderTile {
+                                    color,
+                                    top: tile.top,
+                                    left: tile.left,
+                                    top_left: tile.top_left,
+                                    scale: None,
+                                }
+                            }
+                            None => {
+                                let color = if (x + y) % 2 == 0 {
+                                    parse_hex("#110e13")
+                                } else {
+                                    parse_hex("#0d0b0e")
+                                };
+                                RenderTile {
+                                    color,
+                                    top: false,
+                                    left: false,
+                                    top_left: false,
+                                    scale: None,
+                                }
+                            }
+                        }),
+                        1 => selection
+                            .contains(&crate::api::map::tiles::coords_to_id(x, y))
+                            .then(|| RenderTile {
+                                color: parse_hex("#ff0044"),
+                                top: false,
+                                left: false,
+                                top_left: false,
+                                scale: Some(1.4),
+                            }),
+                        _ => selection
+                            .contains(&crate::api::map::tiles::coords_to_id(x, y))
+                            .then(|| RenderTile {
+                                color: parse_hex("#ff9990"),
+                                top: false,
+                                left: false,
+                                top_left: false,
+                                scale: Some(1.2),
+                            }),
+                    };
+                    let Some(rt) = rt else { continue };
+                    let half_size = match rt.scale {
+                        Some(s) => (size_f * s) / 2.0,
+                        None => size_f / 2.0,
+                    };
+                    let px = half_width - offset_x + half_size;
+                    let py = half_height - offset_y + half_size;
+                    paint.set_color(rt.color);
+                    draw_tile(&mut pixmap, &paint, px, py, &metrics, &rt);
+                }
+            }
+        }
+        pixmap
+    }
+
+    #[test]
+    fn direct_selection_overlay_matches_viewport_scan_pixel_for_pixel() {
+        // The one order is live for both renders, whenever each reads the clock.
+        let now_secs = chrono::Utc::now().timestamp();
+        let live_until = now_secs + 86_400;
+        let mut tiles = HashMap::new();
+        for x in -8_i32..=8 {
+            for y in -8_i32..=8 {
+                if (x + y) % 5 == 0 {
+                    continue;
+                }
+                let id = crate::api::map::tiles::coords_to_id(x, y);
+                let kind = match (x.rem_euclid(5), y.rem_euclid(2)) {
+                    (0, _) => "plaza",
+                    (1, _) => "road",
+                    (2, _) => "district",
+                    (3, _) => "unowned",
+                    _ => "owned",
+                };
+                let tile: Tile = serde_json::from_value(serde_json::json!({
+                    "id": id,
+                    "x": x,
+                    "y": y,
+                    "type": kind,
+                    "top": x % 2 == 0,
+                    "left": y % 2 == 0,
+                    "topLeft": (x + y) % 2 == 0,
+                    "price": if x == -2 && y == 1 { Some(500.0) } else { None::<f64> },
+                    "expiresAt": if x == -2 && y == 1 { Some(live_until) } else { None },
+                }))
+                .unwrap();
+                tiles.insert(id, tile);
+            }
+        }
+        let grid = Grid::from_tiles(tiles, 1, chrono::Utc::now().naive_utc());
+
+        for size in [5, 10, 15, 20] {
+            let center = Coord { x: -1, y: 1 };
+            let vp = get_viewport(128, 128, center, size);
+            // Mix overlapping adjacent parcels, duplicates, unsorted coords,
+            // exact half-open boundary coords, and out-of-viewport coords.
+            let selected = [
+                Coord { x: 0, y: 0 },
+                Coord { x: -1, y: 0 },
+                Coord { x: 0, y: 1 },
+                Coord { x: -1, y: 1 },
+                Coord { x: 0, y: 0 },
+                Coord {
+                    x: vp.nw.x,
+                    y: vp.se.y,
+                },
+                Coord {
+                    x: vp.se.x - 1,
+                    y: vp.nw.y - 1,
+                },
+                // Half-open upper bounds must be excluded just like `nw.x..se.x` / `se.y..nw.y`.
+                Coord {
+                    x: vp.se.x,
+                    y: center.y,
+                },
+                Coord {
+                    x: center.x,
+                    y: vp.nw.y,
+                },
+                Coord { x: 999, y: -999 },
+            ];
+            for sel in [&[][..], &selected[..]] {
+                let view = MapView {
+                    width: 128,
+                    height: 128,
+                    size,
+                    center,
+                    selected: sel,
+                    show_on_sale: true,
+                    show_on_rent: true,
+                };
+                let actual = render_png(&grid, &view).unwrap();
+                let expected = render_pixmap_reference(&grid, &view, now_secs, now_secs * 1000);
+                assert!(
+                    actual == expected.encode_png().unwrap(),
+                    "size={size} selected_len={}",
+                    sel.len()
+                );
+            }
+        }
     }
 }

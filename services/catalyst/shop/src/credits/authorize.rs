@@ -598,9 +598,9 @@ impl Credits {
     }
 
     /// Flip past-expiry pledges: `authorized` to `expired`, `retired` to
-    /// `released`, bounded by the CreditUsed index when one is configured
-    /// (`usage::expiry_bound_sql`: never before the chain has been read past
-    /// the expiry), queueing the alerts the expiry shows. The outbox worker
+    /// `released`, bounded by the CreditUsed index (`usage::expiry_bound_sql`:
+    /// never before the chain has been read past the expiry, so none without
+    /// an index), queueing the alerts the expiry shows. The maintenance
     /// tick runs these same CTEs (`alerts::expiry_ctes`).
     pub async fn expire_stale_authorizations(&self) -> Result<u64, ApiError> {
         let sql = format!(

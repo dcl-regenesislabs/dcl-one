@@ -59,7 +59,7 @@ async function guarded<T>(
 }
 
 /** The categories the tabs show (the CMS's menu flag), in CMS order. */
-const menu = (categories: BlogCmsCategory[]): BlogCategory[] =>
+export const menu = (categories: BlogCmsCategory[]): BlogCategory[] =>
   categories.filter((c) => c.isShownInMenu).map(({ slug, title }) => ({ slug, title }));
 
 function nextHref(path: string, page: number, total: number, window: (n: number) => { skip: number; limit: number }, extra: Record<string, string> = {}, maxPages = MAX_PAGES): string | null {
@@ -184,17 +184,23 @@ export function loadBlogSearchSuggestions(request: Request, env?: BaseEnv): Prom
   if (query.length < SEARCH_MIN_LENGTH) return Promise.resolve({ status: 200, payload: { query, posts: [], total: 0 } });
   return guarded<BlogSearchSuggestions>(request, env, async (cms) => {
     const found = await cms.search(query, 1);
+    const titles = new Set<string>();
+    const distinct = found.posts.filter(({ title }) => {
+      const key = title.trim().toLowerCase();
+      if (titles.has(key)) return false;
+      titles.add(key);
+      return true;
+    });
     return {
       status: 200,
       payload: {
         query,
         total: found.total,
-        posts: found.posts.slice(0, BLOG_SEARCH_SUGGESTIONS_LIMIT).map(({ slug, title, description, image, hue, category }) => ({
+        posts: distinct.slice(0, BLOG_SEARCH_SUGGESTIONS_LIMIT).map(({ slug, title, description, image, category }) => ({
           slug,
           title,
           description,
           image,
-          hue,
           href: blogPostHref(category.slug, slug),
         })),
       },

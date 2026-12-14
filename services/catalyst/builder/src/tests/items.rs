@@ -41,6 +41,8 @@ async fn app() -> Option<App> {
 }
 
 async fn over(pool: PgPool) -> App {
+    let committee = super::support::FakeCommittee::with(&[]);
+    committee.publish(&pool).await;
     let storage = temp_storage().await;
     let content = crate::content::build_router(Arc::new(crate::content::ContentState::new(
         pool.clone(),
@@ -54,7 +56,7 @@ async fn over(pool: PgPool) -> App {
             Arc::default(),
             dcl_http::Outbound::for_tests(),
             dcl_http::Outbound::for_tests(),
-            Some(super::support::committee_index(&super::support::FakeCommittee::with(&[])).await),
+            Some(super::support::index_without_subgraphs().await),
             None,
             std::sync::Arc::default(),
             crate::Settings {

@@ -1,0 +1,1 @@
+E(L0,L1,L2,L3){let L4=L0*3;this.getVertex(this.indices[L4],L1),this.getVertex(this.indices[L4+1],L2),this.getVertex(this.indices[L4+2],L3)}

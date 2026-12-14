@@ -1,15 +1,17 @@
 import type { DeepReadonlyObject, IEngine, PBVideoPlayer, Entity } from '@dcl/ecs';
-import ReactEcs, { UiEntity, Input } from '@dcl/react-ecs';
+import ReactEcs, { UiEntity } from '@dcl/react-ecs';
 import { openExternalUrl } from '~system/RestrictedActions';
-import { LIVEKIT_STREAM_SRC } from '../../definitions';
 import { COLORS, RADIUS, SPACING, TYPE } from '../theme';
-import { SectionHeader, FieldLabel, Icon } from '../Primitives';
+import { SectionHeader, FieldLabel, Icon, TextField } from '../Primitives';
 import { PillButton } from '../Controls';
 import { VolumeSlider } from './VolumeSlider';
-import { CAST_SRC_PREFIX, createVideoPlayerControls, isVideoUrl } from './utils';
+import { docsUrl } from '../fetch-utils';
+import { state } from '../store';
+import { setUrlEdited } from '../actions';
+import { getAdminMessageBus } from '../admin-message-bus';
+import { CAST_SRC_PREFIX, createVideoPlayerControls, isVideoUrl, urlAction } from './utils';
 
-const VIDEO_PLAYER_HELP_URL =
-  'https://docs.decentraland.org/creator/scene-editor/interactivity/video-screen';
+const VIDEO_PLAYER_HELP = '/creator/scene-editor/interactivity/video-screen';
 
 // A stream or DCL Cast source is not a URL the admin can edit, so the field starts empty for it.
 function toInputURL(src: string | undefined): string {
@@ -25,18 +27,32 @@ export function VideoControlURL({
   entity: Entity;
   video: DeepReadonlyObject<PBVideoPlayer> | undefined;
 }) {
+  // What the screen plays comes from the bus, never from `video.src`: a visitor can write the
+  // component, and this text is what one click sends to every client. A screen that the bus keeps
+  // no state for reads as a screen that plays nothing.
+  const src = getAdminMessageBus().src(entity);
   // Start from the screen's current URL so returning to this panel offers Deactivate at once.
   // Starting empty and filling the field in later can leave the draft empty while the field shows
   // the URL: @dcl/react-ecs skips writing a value equal to the field's last reported text.
-  const currentURL = toInputURL(video?.src);
+  const currentURL = toInputURL(src);
   const [videoURL, setVideoURL] = ReactEcs.useState(currentURL);
   ReactEcs.useEffect(() => {
     setVideoURL(currentURL);
+    setUrlEdited(false);
+    return () => setUrlEdited(false);
   }, [entity]);
+  // The URL that any admin puts on the screen is the field's text on every panel, except where
+  // this admin typed another one: the control must keep the meaning it had when the admin read it.
+  ReactEcs.useEffect(() => {
+    if (currentURL && !state.videoControl.urlEdited) setVideoURL(currentURL);
+  }, [currentURL]);
+  const onType = (text: string) => {
+    setVideoURL(text);
+    setUrlEdited(!!text && text !== currentURL);
+  };
   const controls = createVideoPlayerControls(entity, engine);
-  const isActive = !!(video && isVideoUrl(video.src));
-  const changed = !!(video?.src && videoURL !== video.src && video.src !== LIVEKIT_STREAM_SRC);
-  const primaryLabel = isActive && !changed ? 'Deactivate' : changed ? 'Update' : 'Activate';
+  const isActive = !!src && isVideoUrl(src);
+  const primaryLabel = urlAction(src, videoURL);
 
   return (
     <UiEntity uiTransform={{ flexDirection: 'column', width: '100%' }}>
@@ -46,7 +62,7 @@ export function VideoControlURL({
           <UiEntity
             uiTransform={{ width: 16, height: 16 }}
             uiBackground={{ color: COLORS.transparent }}
-            onMouseDown={() => openExternalUrl({ url: VIDEO_PLAYER_HELP_URL })}
+            onMouseDown={() => openExternalUrl({ url: docsUrl(VIDEO_PLAYER_HELP) })}
           >
             <Icon
               name="help"
@@ -68,25 +84,11 @@ export function VideoControlURL({
       />
 
       <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', width: '100%' }}>
-        <Input
-          onChange={setVideoURL}
+        <TextField
+          onChange={onType}
           value={videoURL}
-          fontSize={TYPE.body}
-          textAlign="middle-left"
           placeholder="Paste your video URL"
-          placeholderColor={COLORS.inputPlaceholder}
-          color={COLORS.inputText}
-          uiBackground={{ color: COLORS.inputBackground }}
-          uiTransform={{
-            flexGrow: 1,
-            flexBasis: 0,
-            minWidth: 0,
-            height: 40,
-            borderRadius: RADIUS.md,
-            borderWidth: 1,
-            borderColor: COLORS.inputBorder,
-            margin: { right: SPACING.md },
-          }}
+          uiTransform={{ flexGrow: 1, flexBasis: 0, minWidth: 0, margin: { right: SPACING.md } }}
         />
         <PillButton
           id="video_control_url_activate"
@@ -94,7 +96,10 @@ export function VideoControlURL({
           variant="filled"
           disabled={primaryLabel !== 'Deactivate' && !isVideoUrl(videoURL)}
           uiTransform={{ flexShrink: 0 }}
-          onClick={() => controls.setSource(primaryLabel === 'Deactivate' ? '' : videoURL)}
+          onClick={() => {
+            controls.setSource(primaryLabel === 'Deactivate' ? '' : videoURL);
+            setUrlEdited(false);
+          }}
         />
       </UiEntity>
 

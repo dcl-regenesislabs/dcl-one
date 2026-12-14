@@ -5,6 +5,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ShopHost, ShopMount } from "./native-contract";
 import { mountShop } from "./native.client";
+import { campaignFixture } from "@/features/shop/discovery/fixtures";
 
 vi.hoisted(() => {
   Object.assign(window, {
@@ -15,6 +16,7 @@ vi.hoisted(() => {
 });
 vi.mock("@/data/lib/feature-flags.browser", () => ({
   primeDappsFlags: async () => {},
+  readDappsFlags: async () => ({ flags: {}, variants: {} }),
 }));
 vi.mock("./native-routes", async (original) => {
   const actual = await original<typeof import("./native-routes")>();
@@ -46,11 +48,11 @@ function Probe() {
     </>
   );
 }
-async function mountNative() {
+async function mountNative(answer: (url: string) => Response | undefined = () => undefined) {
   observed = undefined;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("{}", { status: 503 })),
+    vi.fn(async (input: RequestInfo | URL) => answer(input instanceof Request ? input.url : String(input)) ?? new Response("{}", { status: 503 })),
   );
   const container = document.createElement("div");
   document.body.append(container);
@@ -68,26 +70,26 @@ async function mountNative() {
   expect(await screen.findByText("Native Shop outlet")).toBeTruthy();
   return { mount, client: observed! };
 }
+afterEach(() => {
+  act(() =>
+    fixtures.splice(0).forEach(({ mount, container }) => {
+      mount.unmount();
+      container.remove();
+    }),
+  );
+  cleanup();
+  clients.forEach((client) => client.clear());
+  clients.clear();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
 describe("when Explorer mounts the real native Shop without a Sites document provider", () => {
   let mount: ShopMount;
   let client: QueryClient;
 
   beforeEach(async () => {
     ({ mount, client } = await mountNative());
-  });
-
-  afterEach(() => {
-    act(() =>
-      fixtures.splice(0).forEach(({ mount, container }) => {
-        mount.unmount();
-        container.remove();
-      }),
-    );
-    cleanup();
-    clients.forEach((client) => client.clear());
-    clients.clear();
-    vi.resetAllMocks();
-    vi.unstubAllGlobals();
   });
 
   it("should render the Shop chrome with a query client", () => {
@@ -201,5 +203,20 @@ describe("when Explorer mounts the real native Shop without a Sites document pro
     it("should clear the host cache", () => {
       expect(client.getQueryCache().getAll()).toHaveLength(0);
     });
+  });
+});
+
+describe("when Explorer mounts the native Shop while the holiday campaign runs", () => {
+  beforeEach(async () => {
+    await mountNative((url) =>
+      url.includes("/v1/campaigns/active") ? Response.json({ ok: true, data: campaignFixture({ theme: "holidays" }) }) : undefined,
+    );
+  });
+
+  it("should show the campaign's tab but none of its lights or snow", async () => {
+    expect(await screen.findByRole("link", { name: "JollyDays" })).toBeTruthy();
+    expect(screen.queryByTestId("holiday-lights")).toBeNull();
+    expect(screen.queryByTestId("snowfall-back")).toBeNull();
+    expect(screen.queryByTestId("snowfall-front")).toBeNull();
   });
 });

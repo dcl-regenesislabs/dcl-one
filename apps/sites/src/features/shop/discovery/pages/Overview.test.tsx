@@ -9,6 +9,7 @@ import { resetIapModeCache } from "@dcl/one-ui/apps/shop/iap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ReactNode } from "react";
+import { useLocation } from "react-router";
 
 import { fetchShopItems } from "@shop/discovery/api";
 import { setShopClient } from "@shop/api/document-client";
@@ -41,7 +42,9 @@ describe("the Shop overview", () => {
   it("loading: the rails hold skeleton cards", async () => {
     overview("loading");
     await settle();
-    expect(screen.getByTestId("hero-title")).toHaveTextContent("A New Way to Shop");
+    // Until the campaign answers, the hero holds its box empty: neither the Shop's hero nor a campaign's is drawn yet.
+    expect(screen.getByTestId("hero-pending")).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByTestId("hero-title")).toBeNull();
     expect(within(screen.getByRole("region", { name: "New Creations" })).getAllByTestId("skeleton-card").length).toBeGreaterThan(0);
     expect(within(screen.getByTestId("trending-rail")).getAllByTestId("skeleton-card").length).toBeGreaterThan(0);
   });
@@ -55,6 +58,23 @@ describe("the Shop overview", () => {
     expect(within(hat).getByTestId("card-price")).toHaveTextContent("12");
     expect(screen.queryByTestId("best-deals-rail")).toBeNull();
     expect(screen.getByTestId("hero-credits-cta").getAttribute("href")).toBe("/shop/credits");
+  });
+
+  it("draws the hero's Buy Credits as the design system's credits button, which the router follows without reloading the page", async () => {
+    function Where() {
+      return <output data-testid="where">{useLocation().pathname}</output>;
+    }
+    render(
+      <ShopHarness path="/shop/*" entry="/shop/overview">
+        <Overview />
+        <Where />
+      </ShopHarness>,
+    );
+    const buy = await screen.findByTestId("hero-credits-cta");
+    expect(buy.querySelector("svg")).not.toBeNull();
+    // A handled click cancels the browser's own navigation: the router changes the page instead.
+    expect(fireEvent.click(buy)).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/shop/credits"));
   });
 
   it("New Creations asks for primaries only; a resale in Trending is MANA only, never its credit figure", async () => {
@@ -115,7 +135,7 @@ describe("the Shop overview", () => {
   it("an index outage is explained, not shown as an empty shop", async () => {
     overview("outage");
     const notice = await screen.findByTestId("index-notice");
-    expect(notice).toHaveTextContent("New Creations is unavailable right now: the items mirror has no complete pass yet");
+    expect(notice).toHaveTextContent("New Creations is temporarily unavailable.");
     expect(screen.queryByTestId("overview-empty")).toBeNull();
   });
 

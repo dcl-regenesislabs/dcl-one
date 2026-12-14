@@ -25,6 +25,8 @@ import { readCartStamp } from '@shop/cart/inWorld'
 import type { CartAddInput, CartStore } from '@shop/cart/store'
 import { shopChainReader, type ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
 import { liveResolvers, reviewCart, type SettlementResolvers } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import type { Hex } from 'viem'
 import { releaseAuthorizing, runGroup, splitPriceOf, watchGroup, type AuthorizationDispatch, type CheckoutDeps, type GroupResult, type SplitPlan } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { BuiltUseCredits } from '@dcl/one-ui/apps/shop/checkout/purchase/credits'
@@ -38,7 +40,7 @@ import { createSpendGuard } from '@shop/checkout/purchase/spend-guard'
 import { getUsdBalance, type PurchaseRecord, type UsdBalance } from '@shop/credits/credits'
 import { fetchShopItems } from '@shop/discovery/api'
 import { isResale } from '@shop/market/access-rule'
-import { ethereumChainId, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
+import { ethereumChainId, gaslessEnabled, settlementChainId } from '@dcl/one-ui/apps/shop/checkout/chain/config'
 import { rpcReader } from '@dcl/one-ui/apps/shop/land/evm'
 import { readBannedNames } from '../../../../../sites/src/features/shop/names/reads'
 import { checkNameAvailability } from '@shop/names/name'
@@ -93,7 +95,7 @@ import { trustedCreditsManager, type TrustedManager } from './config'
 import { cartOwed, createLedger, partOver, planOver, STORAGE_REFUSED, type CartSplitPart, type CartSplitPartView, type CartSplitReceipt, type CartSplitRecord, type OperationRecord } from './ledger'
 import { readShellBalance, signedInBuyer } from './balance'
 import { createManaFlow, MANA_AFTER_PENDING_PART, MANA_BALANCE_TIMEOUT_MS, MANA_REST_CANCELLED_PART, MANA_REST_UNHELD_PART, noManaSpent, type ManaQuoted, type ManaSale } from './manaFlow'
-import { seesCartSplit, seesMana, seesSplit } from './manaGate'
+import { mayHoldMana, seesCartSplit, seesMana, seesSplit } from './manaGate'
 import { splitEnvelope, splitExecution, type SplitSale } from '@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence'
 import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import { createPurchaseAnalytics } from './purchaseAnalytics'
@@ -362,7 +364,7 @@ const ADMIT_TRIES = 20
 /** How long a part's unkept receipt waits before it is tried again. */
 const RECEIPT_RETRY_MS = 5_000
 /** What an operation holds only on the page running it: never written to storage (keep), and kept when storage is read again. */
-const PAGE_ONLY_KEYS = ['store', 'watching', 'unwatchWallet', 'input', 'release', 'foreign', 'expiredSince', 'checkout', 'manaRetry', 'manaSending', 'manaShown', 'receiptUnkept', 'receiptRetry'] as const satisfies readonly Exclude<keyof Operation, keyof OperationRecord>[]
+const PAGE_ONLY_KEYS = ['store', 'watching', 'unwatchWallet', 'input', 'release', 'foreign', 'expiredSince', 'checkout', 'manaRetry', 'manaSending', 'manaShown', 'receiptUnkept', 'receiptRetry', 'restartedAs'] as const satisfies readonly Exclude<keyof Operation, keyof OperationRecord>[]
 // Every field an operation has beyond its record is listed above, or this fails to compile, so none is written to storage unseen.
 const PAGE_ONLY_COMPLETE: [Exclude<Exclude<keyof Operation, keyof OperationRecord>, (typeof PAGE_ONLY_KEYS)[number]>] extends [never] ? true : never = true
 void PAGE_ONLY_COMPLETE
@@ -839,6 +841,8 @@ export type Operation = OperationRecord & {
   receiptUnkept?: boolean
   /** A try of its receipt is waiting. */
   receiptRetry?: boolean
+  /** Ended because the buyer started it again from its dialog (TRY AGAIN, a changed price): the operation that carries it on. */
+  restartedAs?: string
 }
 
 /** A part of a cart's plan, run by its own operation for a known buyer. */
@@ -854,6 +858,8 @@ export interface ShellShop {
 
 export function createShellShop(deps: ShellShopDeps): ShellShop {
   const svc: ShellShopServices = { ...LIVE, ...deps.services }
+  /** Whether MANA purchases go through the relay (the services' setting, else the deployment's), as quoteMana reads it. */
+  const relayed = (): boolean => svc.rail().gasless ?? gaslessEnabled()
   const analytics = createPurchaseAnalytics(deps.analytics, svc.now)
   const ledger = createLedger(svc.storage)
   const operations = new Map<string, Operation>()
@@ -888,7 +894,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       ...(op.cart && !op.cartSplit ? { cart: true as const } : {}),
       ...(receipt ? { cartReceipt: receipt } : {}),
       ...(op.next ? { next: op.next } : {}),
-      ...(op.txHash !== undefined ? { txHash: op.txHash } : {})
+      ...(op.txHash !== undefined ? { txHash: op.txHash } : {}),
+      ...(op.restartedAs ? { restartedAs: op.restartedAs } : {})
     }
   }
   /**
@@ -1842,9 +1849,15 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     if (!canRestart(op)) return
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
+    // Its end names the operation that carries it on, so whoever follows the purchase (the passport's BUY) keeps following it.
+    // The id is reserved here, before the claim (which runs on its own), so the ending event can name it. If the claim
+    // rejects, no operation takes that id: a follower waiting on it ends with its surface, or gives way to the next
+    // purchase the surface follows.
+    const id = svc.newId()
+    op.restartedAs = id
     move(op, ended)
     starting = true
-    void claimOperation(req, signedIn()?.buyer ?? null)
+    void claimOperation(req, signedIn()?.buyer ?? null, req.items, id)
       .then((fresh) => {
         fresh.input = op.input
         registerOperation(fresh, req, op)
@@ -1886,6 +1899,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     // Hide the old operation's terminal state from analytics only once the continuation is bound.
     op.unwatchWallet = undefined
     analytics.requote(op)
+    op.restartedAs = fresh.id
     move(op, 'cancelled')
     fresh.input = op.input
     registerOperation(fresh, req, op)
@@ -1938,20 +1952,24 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   const readQuote = async (op: Operation, login: StoredLogin, buyer: string, kind: ShopWalletKind, req: ShopBuyRequest): Promise<Quote | string> => {
     const c = confirmedClient(loginKey(login))
     await svc.primeFlags().catch(() => {})
-    // MANA is offered, for one item or a cart, to whoever the one MANA rule shows it to (./manaGate).
-    const manaOffered = seesMana({ flag: svc.manaInWorld(), wallet: kind })
+    // MANA is offered, for one item or a cart, to whoever the one MANA rule shows it to (./manaGate): a web3 wallet, or a
+    // managed account holding MANA, so a managed account's MANA is read before it is known.
+    const manaReadable = mayHoldMana({ flag: svc.manaInWorld(), wallet: kind, relayed: relayed() })
     let creditsUnread: unknown = null
-    const [listings, balance, manaBalance] = await Promise.all([
+    const [listings, balance, manaHeld] = await Promise.all([
       Promise.all(req.items.map((l) => svc.fetchItem(l.contract, l.itemId, c))),
-      // Where MANA may pay, an unread Credits balance doesn't stop the purchase: the Credits row says it can't pay.
-      manaOffered
+      // Where MANA may pay, an unread Credits balance doesn't stop the purchase: the Credits row says it can't pay (and a
+      // managed account that turns out to hold no MANA fails on it below, as before).
+      manaReadable
         ? svc.balance(buyer, c).catch((e: unknown) => {
             creditsUnread = e
             return null
           })
         : svc.balance(buyer, c),
-      manaOffered ? manaFlow.readManaInTime(buyer) : Promise.resolve(null)
+      manaReadable ? manaFlow.readManaInTime(buyer) : Promise.resolve(null)
     ])
+    const manaOffered = seesMana({ flag: svc.manaInWorld(), wallet: kind, holdsMana: manaHeld != null && manaHeld > 0n })
+    const manaBalance = manaOffered ? manaHeld : null
     // One item is "this item"; in a cart, each is named.
     const single = req.items.length === 1
     const named = (i: number): string => (single ? 'This item' : listings[i]?.name || 'One of these items')
@@ -2028,6 +2046,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
           thumbnail: listing.thumbnail || undefined,
           ...(listing.isSmart ? { smart: true } : {}),
           category: listing.category === 'emote' ? 'emote' : (listing.wearableCategory ?? listing.category),
+          ...(listing.urn ? { urn: listing.urn } : {}),
           credits: unitCredits.get(line.id) ?? 0,
           key: line.id
         }
@@ -2700,7 +2719,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       return
     }
     try {
-      // The wallet's selected account, before anything is reserved: MANA, paid alone or with Credits, is a web3 wallet's.
+      // The wallet's selected account, before anything is reserved: MANA, paid alone or with Credits, is signed by the buyer's
+      // own account (a web3 wallet's, or a managed account's in-app signer, which names its own).
       await assertWalletAccount(wallet, quote.buyer, method === 'credits' ? quote.kind === 'web3' : true)
     } catch (e) {
       if (op.state !== 'reviewing' || !slot.holds(op)) return
@@ -3179,6 +3199,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         resolve(granted)
       }
       const manager = svc.manager(part.group.key.chainId)!
+      // The guard holds the approval (`phase: 'approve'` signs no sale). The intent binds no approval; it holds any purchase
+      // call through this provider to what the buyer confirmed (the item, at the offer shown, its MANA the gap).
+      const confirmed = confirmIntent(purchaseIntent(quote.buyer, part.group.key.chainId, [{ key: part.group.key, priced: part.priced }], { lineId: part.priced[0]!.line.id, manaWei: gap }))
       const intent: PurchaseIntent = {
         buyer: quote.buyer,
         chainId: part.group.key.chainId,
@@ -3255,7 +3278,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
             auth,
             requiredWei: gap,
             exact: true,
-            provider: svc.guard(prompting(op, wallet, quote.kind), intent),
+            provider: svc.guard(prompting(op, intentProvider(wallet, confirmed, current), quote.kind), intent),
             account: quote.buyer,
             walletKind: quote.kind,
             reader: svc.reader(),
@@ -3323,6 +3346,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       publish(op)
       return { kind: 'failed', message, part, retry, ...(topUp != null ? { topUp } : {}), ...(switchTo != null ? { switchTo } : {}) }
     }
+    // What this attempt's buyer confirmed: the part's lines at the offers shown, and a split's MANA gap. Its wallet signs
+    // only that, each unit once, innermost: the prompt and the guard ask about what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: group.key, priced: part.priced }], split ? { lineId: part.priced[0]!.line.id, manaWei: split.gapWei } : undefined))
     // The credit the node issued for a split's sale, once the executor has checked it: the only one its signature may spend.
     let issued: { id: string } | null = null
     const intent: PurchaseIntent = {
@@ -3380,7 +3406,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         {
           // The buyer's confirmation still stands while the sign-in, the wallet and the quote it was given on do
           // (`current`): every credit, approval and sale of the run reads it right before starting (`@shop/model/review`).
-          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, wallet, quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
+          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, intentProvider(wallet, confirmed, current), quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
           store,
           guard: createSpendGuard(),
           // A part of a cart paid by both: its credit asked for under the plan's id for it, each request and the credit kept
@@ -3590,8 +3616,10 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     const canPay = wallet != null && deps.wallet?.provider(buyer) != null && !!login.identity.ephemeralIdentity.privateKey
     const marketplace = canPay && wallet === 'web3' && deps.wallet?.marketplace?.(buyer) === true
     const namesMode = canPay ? nameSession()?.mode : undefined
-    // What the HUD shows of MANA (the MANA equivalent of a price) follows the same rule as the purchase (./manaGate).
+    // What the HUD shows of MANA (the MANA equivalent of a price) follows the same rule as the purchase (./manaGate): a web3
+    // wallet always, a managed account while the header's MANA is above zero (`manaWhenHeld`).
     const mana = canPay && seesMana({ flag: svc.manaInWorld(), wallet })
+    const manaWhenHeld = canPay && wallet === 'managed' && mayHoldMana({ flag: svc.manaInWorld(), wallet, relayed: relayed() })
     return {
       v: SHOP_PROTOCOL,
       buyer,
@@ -3600,6 +3628,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       marketplace,
       ...(namesMode ? { namesMode } : {}),
       ...(mana ? { mana: true } : {}),
+      ...(manaWhenHeld ? { manaWhenHeld: true } : {}),
       ...(canPay ? {} : { reason: 'noWallet' as const }),
       codedErrors: true,
       // A cart's parts are delivered with their receipts, and their acknowledgements taken, whatever the rollout says now: one
@@ -3636,14 +3665,18 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   /**
    * The Shop header's MANA (ShopBalanceParams' `mana: true`): a self-custody wallet's buyer is told the MANA they hold, on
    * the chain the Shop settles on and on Ethereum (a NAME's currency), read from the chain whether or not MANA pays here
-   * yet (capabilities' `mana`, behind its flag) or this page may send a NAME's registration; the header shows a balance
-   * only while it holds some. No Credits read: the header reads them apart, so neither waits on nor fails with the other.
-   * A read that fails or is late shows none.
+   * yet (capabilities' `mana`, behind its flag) or this page may send a NAME's registration; a managed account the MANA it
+   * holds on the chain the Shop settles on (the only one it pays on, without gas), which decides whether it is shown MANA
+   * (capabilities' `manaWhenHeld`), so only while it may be (`mayHoldMana`: the flag and the relay on). The header shows a
+   * balance only while it holds some. No Credits read: the header reads them apart, so neither waits on nor fails with
+   * the other. A read that fails or is late shows none.
    */
   const headerMana = async (buyer: string): Promise<ShopManaBalance> => {
-    const web3 = deps.wallet?.kind(buyer) === 'web3'
+    const kind = deps.wallet?.kind(buyer)
+    const web3 = kind === 'web3'
+    const managed = kind === 'managed' && mayHoldMana({ flag: svc.manaInWorld(), wallet: kind, relayed: relayed() })
     const [mana, ethereumMana] = await Promise.all([
-      web3 ? manaFlow.readManaInTime(buyer) : null,
+      web3 || managed ? manaFlow.readManaInTime(buyer) : null,
       web3 ? manaFlow.readManaInTime(buyer, ethereumChainId()) : null
     ])
     return { v: SHOP_PROTOCOL, ...(mana != null ? { mana: mana.toString() } : {}), ...(ethereumMana != null ? { ethereumMana: ethereumMana.toString() } : {}) }

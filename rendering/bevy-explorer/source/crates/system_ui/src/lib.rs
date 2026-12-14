@@ -7,6 +7,7 @@ mod feature_flags;
 pub mod lobby_stage;
 pub mod login;
 pub mod oow;
+pub mod referral;
 pub mod sysinfo;
 
 use std::collections::BTreeMap;

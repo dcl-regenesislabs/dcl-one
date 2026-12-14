@@ -1,7 +1,15 @@
 import { searchForWorkspaceRoot } from 'vite'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
-import { SHARED_ALIASES, SHARED_DEDUPE, SHARED_TREES } from './vite.shared'
+import { SHARED_ALIASES, SHARED_DEDUPE, SHARED_TREES } from './vite.shared.ts'
+
+// The shared HUD UI's and the Explorer page core's tests too, including those that need this app's packages.
+const TESTS = ['src/**/*.test.{ts,tsx}', '../../../../library/ui/apps/hud/**/*.test.{ts,tsx}', '../../../../library/explorer-core/**/*.test.{ts,tsx}']
+// Tests that need what a context of its own does not have: Node's Web Crypto and streams, a package Node loads as
+// CommonJS, or the classes of Node's own objects (in a context, an error from `fetch` is not `instanceof TypeError`
+// and parsed JSON does not pass `toStrictEqual`). Each runs in a process of its own; a file under library/ is listed
+// by its path from here.
+const NODE_REALM = ['src/test/bridgeHashing.test.ts', 'src/test/editorScene.test.ts', 'src/test/serviceWorkerContentCache.test.ts']
 
 // Deterministic integration tests (tier 1): render the real session/components with a
 // fake bridge driver, assert every domain's wire API calls + response handling. No engine.
@@ -23,7 +31,13 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     sequence: { hooks: 'list' },
-    // The shared HUD UI's and the Explorer page core's tests too, including those that need this app's packages.
-    include: ['src/**/*.test.{ts,tsx}', '../../../../library/ui/apps/hud/**/*.test.{ts,tsx}', '../../../../library/explorer-core/**/*.test.{ts,tsx}']
+    // A worker that holds more than this after a file is replaced: the contexts of the files it ran stay in memory.
+    // Vitest reads the limit here, not from a project.
+    vmMemoryLimit: '512MB',
+    projects: [
+      // Each file runs in a context of its own inside a worker that stays: the worker loads jsdom once, not once a file.
+      { extends: true, test: { name: 'hud', pool: 'vmThreads', include: TESTS, exclude: [...configDefaults.exclude, ...NODE_REALM] } },
+      { extends: true, test: { name: 'node', include: NODE_REALM } }
+    ]
   }
 })

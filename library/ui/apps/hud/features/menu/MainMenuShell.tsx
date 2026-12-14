@@ -138,6 +138,7 @@ export function MainMenuShell({
                 type="button"
                 className={`${styles.menuItem} ${m.page === active ? styles.menuActive : ''}`.trim()}
                 data-page={m.page}
+                data-ui-sound="tab"
                 aria-current={m.page === active ? 'page' : undefined}
                 onClick={() => m.page !== active && onNavigate(m.page)}
               >

@@ -13,7 +13,7 @@ import linkIcon from '../../assets/camera-reel/copy-link.png'
 import downloadIcon from '../../assets/camera-reel/download.png'
 import deleteIcon from '../../assets/camera-reel/delete.png'
 import styles from './ReelGrid.module.css'
-import { Button, MaskIcon, Photo } from '@dcl/one-ui'
+import { Button, Checkbox, MaskIcon, Photo } from '@dcl/one-ui'
 
 export interface ReelGridLayout {
   columns: number
@@ -49,6 +49,15 @@ type Row =
 
 function reelMonthLabel(dateTime: string): string {
   return new Date(photoTime(dateTime)).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+}
+
+// Made once: every tile's label goes through it on each render.
+const PICK_TIME = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+/** The tile's checkbox names the photo by when it was taken, so a screen reader can tell them apart. */
+export function reelPickLabel(dateTime: string): string {
+  const time = photoTime(dateTime)
+  return time ? `Select photo from ${PICK_TIME.format(time)}` : 'Select photo'
 }
 
 type RowInit = Row extends infer R ? (R extends Row ? Omit<R, 'top'> : never) : never
@@ -89,6 +98,7 @@ export function ReelGrid({
   onOpen,
   onVisibleIndex,
   onRetry,
+  selection,
   'aria-label': ariaLabel
 }: {
   photos: GalleryPhoto[]
@@ -99,6 +109,9 @@ export function ReelGrid({
   onVisibleIndex: (index: number) => void
   /** Set when the next page failed: the grid ends with a row that asks for it again. */
   onRetry?: () => void
+  /** Selection mode (the player's own gallery): each thumbnail is a checkbox, and neither opens nor
+   *  offers its menu. */
+  selection?: { picked: ReadonlySet<string>; onToggle: (photo: GalleryPhoto) => void }
   'aria-label'?: string
 }): React.JSX.Element {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -135,9 +148,10 @@ export function ReelGrid({
 
   const [menuFor, setMenuFor] = useState<{ photo: GalleryPhoto; anchor: { x: number; y: number }; trigger: HTMLElement; openedWith: PressedWith } | null>(null)
   const openPhoto = menuFor != null ? photos.find((p) => p.id === menuFor.photo.id) : undefined
+  const selecting = selection != null
   useEffect(() => {
-    if (menuFor != null && openPhoto == null) setMenuFor(null)
-  }, [menuFor, openPhoto])
+    if (menuFor != null && (openPhoto == null || selecting)) setMenuFor(null)
+  }, [menuFor, openPhoto, selecting])
 
   return (
     <div
@@ -170,7 +184,9 @@ export function ReelGrid({
                   photo={photo}
                   width={tileWidth}
                   height={tileHeight}
-                  hasMenu={menu != null}
+                  hasMenu={menu != null && !selecting}
+                  selected={selection?.picked.has(photo.id)}
+                  onToggle={selection != null ? () => selection.onToggle(photo) : undefined}
                   menuOpen={menuFor?.photo.id === photo.id}
                   onOpen={() => onOpen(r.start + i)}
                   onMenu={(trigger, openedWith) => {
@@ -195,7 +211,7 @@ export function ReelGrid({
           </Button>
         </div>
       )}
-      {menu != null && menuFor != null && openPhoto != null && (
+      {menu != null && !selecting && menuFor != null && openPhoto != null && (
         <ReelMenu key={openPhoto.id} photo={openPhoto} anchor={menuFor.anchor} trigger={menuFor.trigger} openedWith={menuFor.openedWith} menu={menu} onClose={() => setMenuFor(null)} />
       )}
     </div>
@@ -207,6 +223,8 @@ function Thumbnail({
   width,
   height,
   hasMenu,
+  selected,
+  onToggle,
   menuOpen,
   onOpen,
   onMenu
@@ -215,13 +233,28 @@ function Thumbnail({
   width: number
   height: number
   hasMenu: boolean
+  /** Whether the photo is picked, in selection mode (`onToggle` is set). */
+  selected?: boolean
+  onToggle?: () => void
   menuOpen: boolean
   onOpen: () => void
   onMenu: (trigger: HTMLElement, openedWith: PressedWith) => void
 }): React.JSX.Element {
+  const src = photo.thumbnailUrl ?? photo.url
+  if (onToggle != null) {
+    // Selection mode: the tile is the checkbox's target, so the photo opens nothing and has no menu. A
+    // photo whose thumbnail failed can still be picked: it is the full image that is downloaded, and
+    // the photo that is deleted.
+    return (
+      <label className={`${styles.pickTile} ${selected ? styles.picked : ''}`.trim()} style={{ width, height }}>
+        <Photo src={src} label="Photo" style={{ width, height }} />
+        <Checkbox appearance="hud" className={styles.pick} aria-label={reelPickLabel(photo.dateTime)} checked={selected === true} onCheckedChange={onToggle} />
+      </label>
+    )
+  }
   return (
     <Photo
-      src={photo.thumbnailUrl ?? photo.url}
+      src={src}
       label="Open photo"
       style={{ width, height }}
       waitForImage

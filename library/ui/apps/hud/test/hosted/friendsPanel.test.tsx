@@ -88,7 +88,7 @@ describe('friends panel beside the bar', () => {
   it.each([
     ['Notifications', 'notifications'],
     ['Emotes', 'emotes'],
-    ['Skybox', 'skybox'],
+    ['Backpack', 'backpack'],
     ['Chat', 'chat']
   ] as const)('%s, pressed with the Friends panel open, closes it and opens its own panel', async (button, slice) => {
     const h = await barWithFriends()

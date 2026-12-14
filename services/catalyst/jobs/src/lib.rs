@@ -2413,7 +2413,7 @@ mod lease_tests {
         LeaseSettings {
             namespace: format!("test-{namespace}-{}", uuid::Uuid::new_v4().simple()),
             poll: Duration::from_millis(100),
-            keepalive: Duration::from_millis(100),
+            keepalive: Duration::from_secs(3),
         }
     }
 
@@ -3090,11 +3090,13 @@ mod lease_tests {
         let Some(pool) = catalyst_db::scratch::pool(6).await else {
             return;
         };
-        let settings = settings("busy-race");
+        let settings = unhurried("busy-race");
         let leases = Arc::new(Leases::new(pool.clone(), settings.clone()));
         let held = leases.try_acquire("a").await.unwrap().expect("free lease");
 
-        // A call holds the session past the keepalive.
+        // A call holds the session past the keepalive. Only the keeper's wait
+        // for the session runs on the paused clock: the hook resumes it before
+        // any statement, which the server bounds in real time.
         let (free_tx, free_rx) = tokio::sync::oneshot::channel::<()>();
         let (busy_tx, busy_rx) = tokio::sync::oneshot::channel::<()>();
         let holder = tokio::spawn({
@@ -3111,12 +3113,14 @@ mod lease_tests {
         *leases.between_lose_and_mark.lock() = Some(Box::pin({
             let leases = leases.clone();
             async move {
+                tokio::time::resume();
                 free_tx.send(()).unwrap();
                 holder.await.unwrap();
                 let x = leases.try_acquire("x").await.unwrap().expect("free lease");
                 let _ = x_tx.send(x);
             }
         }));
+        tokio::time::pause();
         leases.keepalive_once().await;
         assert!(held.lost().is_cancelled());
         let x = x_rx.await.unwrap();
@@ -3208,11 +3212,20 @@ mod lease_tests {
             .connect_with(options.host("127.0.0.1").port(port))
             .await
             .unwrap();
-        let leases = Arc::new(Leases::new(relayed, settings("silent")));
+        let settings = unhurried("silent");
+        let leases = Arc::new(Leases::new(relayed, settings.clone()));
         let held = leases.try_acquire("a").await.unwrap().expect("free lease");
 
+        // Silent, the relay never answers: the statement ends only at the
+        // client's bound, which the paused clock reaches without waiting it out.
         frozen.store(true, Ordering::SeqCst);
-        let polled = tokio::time::timeout(Duration::from_secs(5), leases.try_acquire("b")).await;
+        tokio::time::pause();
+        let polled = tokio::time::timeout(
+            settings.keepalive + Duration::from_secs(1),
+            leases.try_acquire("b"),
+        )
+        .await;
+        tokio::time::resume();
         assert!(
             matches!(polled, Ok(Err(_))),
             "the lock statement must fail within the keepalive"

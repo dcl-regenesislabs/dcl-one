@@ -9,7 +9,7 @@
 // and framing.
 
 import { useLayoutEffect, useRef } from 'react'
-import { PREVIEW_MAX_ZOOM, PREVIEW_SCROLL_PER_NOTCH } from '@explorer-core/engine/protocol'
+import { PREVIEW_MAX_ZOOM, PREVIEW_MIN_ZOOM, PREVIEW_SCROLL_PER_NOTCH } from '@explorer-core/engine/protocol'
 import { createAvatarTurner, type AvatarTurner } from './avatarTurner'
 import styles from './AvatarDragSurface.module.css'
 
@@ -35,8 +35,8 @@ export function AvatarDragSurface({
 }: {
   /** Turns the avatar by these degrees about its vertical axis. */
   onRotate: (degrees: number) => void
-  /** Zooms the camera to this many times the framing in use, 1 to PREVIEW_MAX_ZOOM, keeping the height
-   *  `anchor` of the camera's view (0 its top, 1 its bottom) where it is. */
+  /** Zooms the camera to this many times the framing in use, PREVIEW_MIN_ZOOM to PREVIEW_MAX_ZOOM, keeping the height
+   *  `anchor` of the camera's view (0 its top, 1 its bottom) where it is (the scene widens a zoomed-out view about the feet). */
   onZoom?: (zoom: number, anchor: number) => void
   /** The wheel turned by `delta`: PREVIEW_SCROLL_PER_NOTCH a notch, positive to zoom in. Given, the wheel goes
    *  here and not to `onZoom`. */
@@ -139,7 +139,7 @@ export function AvatarDragSurface({
           return
         }
         if (handlers.current.onZoom == null) return
-        const next = Math.min(PREVIEW_MAX_ZOOM, Math.max(1, zoom.current * Math.exp(-e.deltaY * ZOOM_PER_DELTA)))
+        const next = Math.min(PREVIEW_MAX_ZOOM, Math.max(PREVIEW_MIN_ZOOM, zoom.current * Math.exp(-e.deltaY * ZOOM_PER_DELTA)))
         if (next === zoom.current) return
         zoom.current = next
         const box = self.current?.getBoundingClientRect() ?? null

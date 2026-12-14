@@ -27,10 +27,11 @@ function namedCreator(name: string): NonNullable<PlaceCardData["creator"]> {
 }
 
 /**
- * Who the card credits, as source: the scene's declared author, with the face of the wallet that
- * deployed it on the wallet's ADR-292 colour (white until the profile is read); the Foundation gets
- * its logo; a scene with no author credits its own title and links no wallet. A missing face shows
- * the name's initial.
+ * Who the card credits, as source: the scene's declared author, with the face of the place's served
+ * creator wallet (`placeCreatorAddress`: its `creator_address`, else its `owner`; for a derived place
+ * the one its scene names, else the deployment's signer) on the wallet's ADR-292 colour (white until
+ * the profile is read); the Foundation gets its logo; a scene with no author credits its own title
+ * and links no wallet. A missing face shows the name's initial.
  */
 export function placeCreator(place: Destination, profiles: CreatorProfiles = {}): PlaceCardData["creator"] {
   const author = declaredAuthor(place);

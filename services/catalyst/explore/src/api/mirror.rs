@@ -357,25 +357,38 @@ pub async fn report(pool: &PgPool) -> sqlx::Result<Vec<PassReport>> {
 }
 
 /// `GET /mirrors`: the pass markers, plus the in-memory grid stamp the map
-/// routes serve from.
+/// routes serve from, the world manifest this process holds (`worldManifest`)
+/// and the last pass of the job that computes one (`worldManifestNative`,
+/// read from its marker: on a node that keeps the upstream copy it carries
+/// how the computed sets differ from the copy's).
 pub async fn status(State(state): State<Shared>) -> Response {
     match report(&state.pool).await {
-        Ok(mirrors) => (
-            StatusCode::OK,
-            [("cache-control", "no-store")],
-            Json(json!({
-                "mirrors": mirrors,
-                "mapGridLastUpdatedAt": state.map.last_updated_at(),
-                "mapGridReady": state.map.is_ready(),
-                "satelliteRegions": state.satellite.region_count(),
-                "satelliteGeneration": state.satellite.generation(),
-                "worldManifest": state.world_manifest.snapshot().map(|h| json!({
-                    "blob": h.cid, "bytes": h.body.len(), "occupied": h.counts.occupied,
-                    "roads": h.counts.roads, "empty": h.counts.empty, "fetchedAt": h.fetched_at,
+        Ok(mirrors) => {
+            // The computing job's last pass, whichever process ran it.
+            let native = super::world_manifest::native::recorded_report(
+                mirrors
+                    .iter()
+                    .find(|m| m.row.mirror == super::world_manifest::native::MIRROR)
+                    .and_then(|m| m.row.cursor.as_deref()),
+            );
+            (
+                StatusCode::OK,
+                [("cache-control", "no-store")],
+                Json(json!({
+                    "mirrors": mirrors,
+                    "mapGridLastUpdatedAt": state.map.last_updated_at(),
+                    "mapGridReady": state.map.is_ready(),
+                    "satelliteRegions": state.satellite.region_count(),
+                    "satelliteGeneration": state.satellite.generation(),
+                    "worldManifest": state.world_manifest.snapshot().map(|h| json!({
+                        "blob": h.cid, "bytes": h.body.len(), "occupied": h.counts.occupied,
+                        "roads": h.counts.roads, "empty": h.counts.empty, "fetchedAt": h.fetched_at,
+                    })),
+                    "worldManifestNative": native,
                 })),
-            })),
-        )
-            .into_response(),
+            )
+                .into_response()
+        }
         Err(err) => super::internal_error("reading explore_api.mirror_passes", err),
     }
 }

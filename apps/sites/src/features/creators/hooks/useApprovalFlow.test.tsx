@@ -434,7 +434,7 @@ describe('useApprovalFlow', () => {
   })
 
   it('plans from the items the curator reviewed, not from the fresh fetch', async () => {
-    // builder-server answers with blank on-chain fields when its subgraph query fails.
+    // The builder answers with blank on-chain fields when its chain read fails.
     api.fetchAllCollectionItems.mockResolvedValue([{ ...item, urn: undefined, isPublished: false }])
     const { result } = renderFlow()
     await act(() => result.current.start())

@@ -1,0 +1,1 @@
+E(L0,L1){return L1===void 0&&(L1=new F0),L1.x=L0.x*this.x,L1.y=L0.y*this.y,L1.z=L0.z*this.z,L1}

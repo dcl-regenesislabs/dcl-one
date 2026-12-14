@@ -11,7 +11,7 @@
   "normalization": "Exact upstream and patched file bytes. Repository .gitattributes disables newline conversion for this subtree. SHA256 manifests are UTF-8 with LF lines and lexicographically sorted repository-relative paths. No Git metadata or Cargo cache marker is imported.",
   "manifests": {
     "upstream-files.sha256": "7bce19bf15feb754a84a36ffd7e17f1d2a540cda764a2f7179b69021c3394fca",
-    "checksums.sha256": "3bf1adc92cb72081cd1d2ebfc94ab34bf7fa429d84755c2f754441cd1fa1c763"
+    "checksums.sha256": "1e412a9fbf19ccc7c8ffecf2ffa8ff208bb9d6e2c11c3beb9154d6416905bb9a"
   },
   "patches": [
     {
@@ -26,7 +26,7 @@
     },
     {
       "path": "patches/0002-receive-policy.patch",
-      "sha256": "eed7118abfbce595c696c3298bdaef1d0c5b0200dd079aaf2ff28c09e5bd6440",
+      "sha256": "a8fa0140ff977366d695c22c207a84ed74800b81fd68acb9eda8aab98ec6ecb4",
       "changes": [
         "Optional per-host incoming payload and charged queued byte/command limits; defaults and outgoing sends preserved",
         "Preallocation admission, exact owning-command accounting and all queue release paths",

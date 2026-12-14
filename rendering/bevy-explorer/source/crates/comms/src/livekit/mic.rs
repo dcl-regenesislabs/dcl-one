@@ -249,11 +249,17 @@ impl MicrophonePublication {
         (!state.revoked && state.retry.ready(elapsed)).then(|| state.retry.clone())
     }
 
+    /// Runs from `Drop`, outside the livekit runtime, so it only signals: the capture stops
+    /// feeding samples, and the task mutes, disables and unpublishes the track. On web it also
+    /// tells the page to stop the browser mic.
     pub(crate) fn revoke(&self) {
         self.revoked.store(true, Ordering::SeqCst);
         let mut state = self.state.lock_ignore_poison();
         state.revoked = true;
         state.transmitting = false;
+        // On web this is a command to the page, which stops the browser source now, even while
+        // `publish_track` still waits. On native, muting a published track spawns on tokio.
+        #[cfg(target_arch = "wasm32")]
         if let Some(track) = &state.track {
             mute_local_track(track, true);
         }
@@ -966,7 +972,7 @@ fn locate_foreign_streams(
             };
 
             let (volume, panning) =
-                pan.volume_and_panning(emitter_transform.translation(), render_layers);
+                pan.voice_volume_and_panning(emitter_transform.translation(), render_layers);
             let volume = if mic_state.scene_blocked() || mutes.is_muted(player.address) {
                 0.0
             } else {
@@ -1399,13 +1405,16 @@ mod routing_tests {
         );
     }
 
-    #[test]
-    fn revocation_disables_a_muted_native_track_reenabled_by_publish() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let drain = MicrophoneDrain::default();
-        let publication = pending(&runtime, &drain);
+    /// A muted track on `publication`, enabled as native LiveKit leaves it at the end of publish,
+    /// with its frame source and capture task.
+    fn reenabled_native_track(
+        runtime: &tokio::runtime::Runtime,
+        publication: &MicrophonePublication,
+    ) -> (
+        LocalAudioTrack,
+        broadcast::Sender<LocalAudioFrame>,
+        JoinHandle<()>,
+    ) {
         let (source, receiver) = broadcast::channel::<LocalAudioFrame>(1);
         let (track, capture) = runtime.block_on(build_audio_local_track(
             receiver,
@@ -1415,13 +1424,39 @@ mod routing_tests {
             publication.state.clone(),
         ));
         publication.state.lock_ignore_poison().track = Some(track.clone());
-        // Native LiveKit finishes publish by enabling the RTC track while its mute bit is set.
         track.enable();
         assert!(track.is_muted() && track.is_enabled());
+        (track, source, capture)
+    }
 
+    #[test]
+    fn revoke_leaves_the_native_track_to_the_task() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let publication = pending(&runtime, &MicrophoneDrain::default());
+        let (track, source, capture) = reenabled_native_track(&runtime, &publication);
+
+        // Revocation runs outside the runtime: muting a published track there would spawn with
+        // no runtime entered.
         publication.revoke();
+        assert!(track.is_enabled());
 
+        drop(source);
+        runtime.block_on(capture).unwrap();
+    }
+
+    #[test]
+    fn muting_disables_a_muted_track_reenabled_by_publish() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let publication = pending(&runtime, &MicrophoneDrain::default());
+        let (track, source, capture) = reenabled_native_track(&runtime, &publication);
+
+        mute_local_track(&track, true);
         assert!(!track.is_enabled());
+
         drop(source);
         runtime.block_on(capture).unwrap();
     }

@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { catalogClient, ShopHarness, SUGGESTIONS, type CatalogAnswers } from "@/features/shop/discovery/fixtures";
+import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness, SUGGESTIONS, type CatalogAnswers } from "@/features/shop/discovery/fixtures";
 import { clearRecentSearches, recordSearch } from "./recent-searches";
 import SearchDropdown from "./SearchDropdown";
 
@@ -59,16 +59,26 @@ describe("the search panel as decentraland.org's Shop draws it", () => {
     expect(within(panel).queryByText("Explore Shop")).toBeNull();
   });
 
-  it("names each item's and collection's creator, marks the match in bold, and draws the collection as a mosaic", async () => {
-    const { input } = box();
+  it("names each item's and collection's creator, marks the match in bold, and draws the collection with its first item", async () => {
+    // Row images are https (CardImage draws no other scheme); the collection's first item has its own rarity.
+    const itemImage = "https://peer.example/item.png";
+    const firstImage = "https://peer.example/first.png";
+    const { input } = box("/shop/overview", "ok", {
+      "/v3/catalog/suggest": () => ({ ...SUGGESTIONS, items: { ...SUGGESTIONS.items, data: [{ ...SUGGESTIONS.items.data[0]!, thumbnail: itemImage }] } }),
+      "/v3/catalog/items": () => ({ data: [{ ...catalogRow(PRIMARY_WEARABLE), thumbnail: firstImage, rarity: "mythic" }], total: 1 }),
+    });
     fireEvent.change(input, { target: { value: "nacho" } });
     const panel = await screen.findByTestId("search-panel");
     await waitFor(() => expect(within(panel).getAllByText("By Nacho").length).toBeGreaterThanOrEqual(2));
     const item = within(panel).getAllByRole("option").find((o) => o.getAttribute("data-kind") === "item")!;
-    expect(item.querySelector("mark")?.textContent).toBe("Nacho");
-    expect(item.querySelector(".shop-search__thumb img")).toBeTruthy();
+    expect(item.querySelector("strong")?.textContent).toBe("Nacho");
+    expect(item.querySelector("[data-rarity]")?.getAttribute("data-rarity")).toBe("epic");
+    expect(item.querySelector("img")?.getAttribute("src")).toBe(itemImage);
     const collection = within(panel).getAllByRole("option").find((o) => o.getAttribute("data-kind") === "collection")!;
-    await waitFor(() => expect(collection.querySelector(".shop-search__coll [data-testid='coll-thumb-cell']")).toBeTruthy());
+    expect(collection.querySelector("strong")?.textContent).toBe("Nacho");
+    await waitFor(() => expect(collection.querySelector("img")?.getAttribute("src")).toBe(firstImage));
+    expect(collection.querySelector("[data-rarity]")?.getAttribute("data-rarity")).toBe("mythic");
+    expect(collection.querySelector("[data-testid='coll-thumb-cell']")).toBeNull();
   });
 });
 
@@ -85,6 +95,16 @@ describe("the search box", () => {
     expect(options.filter((o) => o === "duck")).toHaveLength(1);
   });
 
+  it("says no results were found for the search when the suggest answers nothing", async () => {
+    const { input } = box("/shop/overview", "ok", {
+      "/v3/catalog/suggest": () => ({ items: { data: [], total: 0 }, collections: { data: [] }, creators: { data: [] } }),
+    });
+    fireEvent.change(input, { target: { value: "zzqx" } });
+    const panel = await screen.findByTestId("search-panel");
+    await waitFor(() => expect(within(panel).getByRole("status")).toHaveTextContent("No results found for “zzqx”"));
+    expect(within(panel).queryAllByRole("option")).toHaveLength(0);
+  });
+
   it("typing shows the facet, items, collections and creators, and See all", async () => {
     const { input, client } = box();
     fireEvent.change(input, { target: { value: "hat" } });
@@ -95,7 +115,7 @@ describe("the search box", () => {
     expect(texts.some((t) => t.includes("Nacho Hat"))).toBe(true);
     expect(texts.some((t) => t.includes("Nacho Collection"))).toBe(true);
     expect(texts.at(-1)).toBe("See all 1 results");
-    // One suggest request answers the three sections (the collection row's mosaic then reads its own items).
+    // One suggest request answers the three sections (the collection row then reads its first item).
     const suggests = client.calls.map((c) => new URL(c.url)).filter((u) => u.pathname === "/shop-api/v3/catalog/suggest");
     expect(suggests).toHaveLength(1);
     expect(suggests[0]!.searchParams.get("search")).toBe("hat");

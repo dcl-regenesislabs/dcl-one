@@ -1,7 +1,7 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
 
 /* Not in Figma: the Explorer HUD's plain field (`appearance="hud"`), the input alone. Its 10px corners, its rem
-   type size, its 6% and 45% white, its dark ink on pearl, its error red and its 140ms have no token. */
+   type size, its 6% and 45% white, its error red and its 140ms have no token. */
 @layer dcl.components {
   .hud {
     box-sizing: border-box;
@@ -61,14 +61,15 @@
     color: var(--dcl-neutrals-snow);
   }
 
+  /* The fill and ink of the light Dropdown's control, which it sits beside in a form. */
   .hudLight {
     border: 1px solid transparent;
-    background: var(--dcl-neutrals-pearl);
-    color: #1a1206;
+    background: var(--dcl-neutrals-snow);
+    color: var(--dcl-neutrals-shadow);
   }
 
   .hudLight::placeholder {
-    color: rgba(255, 255, 255, 0.45);
+    color: var(--dcl-neutrals-pale-black);
   }
 
   .hud:focus {
@@ -91,6 +92,27 @@
     min-height: 74px;
     padding: 0 18px;
     font-size: 36px;
+  }
+
+  /* The Dropdown control's box, corners and type (body/md-strong), so a field and a dropdown in one row match. */
+  .hudControl {
+    height: 40px;
+    padding: 0 var(--dcl-space-16);
+    border-radius: var(--dcl-radius-md);
+    font-size: var(--dcl-font-size-body-md-strong);
+    font-weight: 600;
+  }
+
+  .hudAreaControl {
+    padding: var(--dcl-space-12) var(--dcl-space-16);
+    border-radius: var(--dcl-radius-md);
+    font-size: var(--dcl-font-size-body-md-strong);
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  .hudAreaFixed {
+    resize: none;
   }
 
   .hudWithAction {

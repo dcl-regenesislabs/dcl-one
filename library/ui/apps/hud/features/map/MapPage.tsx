@@ -9,6 +9,7 @@ import { homeOf, isPlacePanelHome, placeHomeTarget } from '@explorer-core/featur
 import { isRoad, isWorldPlace, type PlacePhoto } from '@explorer-core/features/map/mapApi'
 import type { DiscoverPlace } from '@explorer-core/features/places/placesApi'
 import type { EventData } from '@explorer-core/engine/protocol'
+import { eventDestination } from '@explorer-core/features/events/eventsApi'
 import { parseParcel, playerMarkerPosition, worldToGrid, type Vec2 } from '@explorer-core/features/map/mapCoords'
 import { mapLayers } from '@explorer-core/features/map/mapLayersStore'
 import type { EventMarker, PlaceMarker } from '@explorer-core/features/map/mapMarkers'
@@ -65,8 +66,9 @@ export function MapPage({
   onNavigate: (page: string) => void
 }): React.JSX.Element | null {
   const open = map.open || compact != null
-  const camera = useMapCamera()
-  const fetchSatelliteTile = useOptionalSession()?.fetchSatelliteTile
+  const session = useOptionalSession()
+  const playSound = session?.playSound
+  const camera = useMapCamera((zoomIn) => playSound?.(zoomIn ? 'mapZoomIn' : 'mapZoomOut'))
   const layers = useSyncExternalStore(mapLayers.subscribe, mapLayers.getSnapshot)
   const nav = useMemo(() => new Navmap(), [])
   const snap = useSyncExternalStore(nav.subscribe, nav.getSnapshot)
@@ -206,10 +208,10 @@ export function MapPage({
       )
     }
   }
-  const jumpInEvent = (): void => {
-    const view = snap.event
-    if (view == null) return
-    go(() => map.teleportToPlace(view.event.x, view.event.y), () => nav.clearInput())
+  const jumpInEvent = (event: EventData): void => {
+    const dest = eventDestination(event)
+    if (dest == null) return
+    go(() => (dest.kind === 'world' ? map.changeRealm(dest.realm) : map.teleportToPlace(dest.x, dest.y)), () => nav.clearInput())
   }
   const placeIsHome = (place: DiscoverPlace, origin: Vec2 | null): boolean => isPlacePanelHome(home, place, origin)
   const toggleHome = (place: DiscoverPlace, origin: Vec2 | null): void => {
@@ -244,7 +246,6 @@ export function MapPage({
           onEvent={onEvent}
           onPlace={onPlace}
           onHome={showHome}
-          fetchSatelliteTile={fetchSatelliteTile}
           satelliteDetail={open && genesis}
         >
           <RouteLayer destination={destination} pose={pose} active={open} />
@@ -319,6 +320,7 @@ export function MapPage({
               onStopNavigation={navigation.stop}
               onJumpIn={jumpInPlace}
               onOpenEvent={(event: EventData) => void nav.selectEvent(event, snap.place?.place ?? null)}
+              onJumpInEvent={jumpInEvent}
               onOpenPhoto={(photos, index) => setPhoto({ photos, index })}
             />
           )}

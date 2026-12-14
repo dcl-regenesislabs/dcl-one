@@ -18,6 +18,7 @@ describe('acceptedEntryParams', () => {
     expect(names).toContain('guest')
     expect(names).toContain('fps')
     expect(names).toContain('pulseCertificateHash')
+    expect(names).toContain('sceneJs')
     // host-forced and debug switches are known, not advertised
     for (const internal of ['native', 'hud', 'mock', 'gate', 'simerror']) expect(names).not.toContain(internal)
   })
@@ -97,7 +98,7 @@ describe('perfStreamPath', () => {
   it('accepts every switch the mock bridge reads, the same list in both hosts, and no longer the retired mocksettings', () => {
     const link = new URLSearchParams(MOCK_SWITCHES.map((name) => `${name}=1`).join('&'))
     expect(unrecognisedEntryParams(link)).toEqual([])
-    expect([...MOCK_SWITCHES]).toEqual(expect.arrayContaining(['previousLogin', 'welcome', 'mockhold', 'mockworld', 'mockaccount', 'mockplayers', 'mockcall', 'mockstream', 'mockportables']))
+    expect([...MOCK_SWITCHES]).toEqual(expect.arrayContaining(['previousLogin', 'welcome', 'mockhold', 'mockworld', 'mockaccount', 'mockplayers', 'mockcall', 'mockstream', 'mockportables', 'mockreel', 'mockphotos']))
     expect(unrecognisedEntryParams(new URLSearchParams('?mocksettings=long'))).toEqual(['mocksettings'])
   })
 })

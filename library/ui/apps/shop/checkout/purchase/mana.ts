@@ -1,7 +1,8 @@
 // from: shop@94584a5c:app/src/lib/buy-mana.ts
 // The MANA rails. MANA alone: marketplace.accept (or acceptWithCoupon) for listings and
 // CollectionStore.buy for mints, paid from the buyer's MANA, relayed when possible and otherwise sent
-// by the wallet (which must already be on the chain). Credits + MANA (only inside the MANA option of an
+// by the wallet (which must already be on the chain). Off the chain the relay runs calls on (an Ethereum sale), only a
+// wallet that pays its own gas sends it, checked before its approval (chain/sender). Credits + MANA (only inside the MANA option of an
 // eligible primary line): useCredits with a partial credit and the remainder pulled from the buyer's
 // MANA by the CreditsManager. The allowance is checked first and sized to THIS purchase: a leftover
 // smaller one would revert the settlement. The CreditsManager is never left an unlimited allowance:
@@ -12,6 +13,7 @@ import { ReviewEndedError } from "@shop/model/review";
 
 import type { ChainId } from "@shop/model/chain";
 import { gaslessEnabled } from "../chain/config";
+import { assertSender, relayRuns } from "../chain/sender";
 import { requireContracts } from "../chain/contracts";
 import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, provedNotSent, relayMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
@@ -85,7 +87,8 @@ async function relayOrSend(
   ctx: RailContext,
   opts: { target: MetaTxTarget; data: Hex; onSigned?: () => void; onBroadcast?: (txHash: Hex) => void; what: string },
 ): Promise<Hex> {
-  const gasless = ctx.gasless ?? gaslessEnabled();
+  // Relayed only on the chain the relay runs calls on: anywhere else the wallet sends it (`assertSender` held it to one that can).
+  const gasless = relayRuns(opts.target.chainId, ctx.gasless ?? gaslessEnabled());
   // The hand-off waited on the wallet (its signature, or its approval before): a purchase no longer its caller's
   // (`RailContext.review`) by then is neither relayed nor handed to the wallet. The relay and the wallet's send read it too.
   const onSigned = () => {
@@ -143,6 +146,7 @@ export async function acceptPayingMana(
   if (opts.coupons?.length && opts.coupons.length !== opts.trades.length) {
     throw new Error(`acceptWithCoupon needs one coupon per trade, got ${opts.coupons.length} for ${opts.trades.length} trades`);
   }
+  assertSender({ chainId: market.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
   await ensureManaAllowance(ctx, first.chainId, market.address, opts.requiredManaWei);
   const data = encodeMarketplaceCall(opts.trades, ctx.buyer, opts.coupons);
   return relayOrSend(ctx, {
@@ -162,6 +166,7 @@ export async function mintPayingMana(
   const store = requireContracts(opts.chainId).collectionStore;
   if (!store) throw new Error(`No CollectionStore on chain ${opts.chainId}`);
   const required = opts.requiredManaWei ?? opts.mints.reduce((sum, m) => sum + BigInt(m.item.priceWei), 0n);
+  assertSender({ chainId: store.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
   await ensureManaAllowance(ctx, opts.chainId, store.address, required);
   return relayOrSend(ctx, {
     target: { address: store.address, chainId: store.chainId, name: store.name, version: store.version, metaTx: "functionSignature" },
@@ -297,6 +302,7 @@ async function payGapWithManaNow(ctx: RailContext, target: PurchaseTarget, opts:
   const chainId = targetChainId(target);
   // The book's manager, which pulls the gap: a credit signed for any other is refused before this approves.
   const spender = creditsManagerFor(chainId, opts.credits).address;
+  assertSender({ chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
   await ensureManaAllowance(ctx, chainId, spender, opts.manaGapWei, true);
   // Its approval may have taken a while (signed, relayed, confirmed): a purchase gone meanwhile is neither kept nor signed.
   if (!ctx.review.live()) throw new SaleCancelledError();
@@ -307,7 +313,7 @@ async function payGapWithManaNow(ctx: RailContext, target: PurchaseTarget, opts:
   const built = buildGroupUseCreditsArgs(groupPurchases([purchase])[0]!, ctx.buyer);
   const call = built.args.externalCall;
   opts.onDispatch?.({ manager: built.manager.address, target: call.target, selector: call.selector, callData: call.data, useCredits: built.data });
-  if (ctx.gasless ?? gaslessEnabled()) {
+  if (relayRuns(chainId, ctx.gasless ?? gaslessEnabled())) {
     let relayed: Hex | undefined;
     try {
       relayed = await buyOneGasless(ctx, {

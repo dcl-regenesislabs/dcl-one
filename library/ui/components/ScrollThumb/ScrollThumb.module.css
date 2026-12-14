@@ -2,11 +2,15 @@
    `outline` and `solid` handles have no token. */
 .root {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 14px;
+  width: var(--scroll-thumb-w, 14px);
   pointer-events: none;
   touch-action: none;
+}
+/* The default inset has no specificity: a bundle can carry this stylesheet again after the host's, and the host's
+   class must still win. */
+:where(.root) {
+  top: 0;
+  bottom: 0;
 }
 /* Only while there is something to scroll: a track with a hidden pill takes no press. */
 .root[data-scrolls] {
@@ -17,7 +21,7 @@
   top: 0;
   left: 0;
   box-sizing: border-box; /* the rim stays inside the track in a host without a border-box reset */
-  width: 14px;
+  width: var(--scroll-thumb-w, 14px);
   border: 1px solid var(--dcl-neutrals-snow);
   border-radius: 10px; /* = HUD --r-control */
   background: var(--dcl-transparencies-black-40);
@@ -50,11 +54,11 @@
   border-color: var(--dcl-transparencies-white-40);
   border-radius: var(--dcl-radius-full);
 }
-/* A caller may narrow it with --scroll-thumb-w (default 14px). */
 .solid,
 .solid .thumb {
   width: var(--scroll-thumb-w, 14px);
 }
+
 .solid .thumb {
   border: none;
   background: var(--dcl-neutrals-snow);

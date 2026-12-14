@@ -401,7 +401,7 @@ fn an_avatar_keeps_its_body_until_the_body_fails() {
     );
     // another body failing does not move this one
     let default_failed = AvatarLoadFailures {
-        bodies: HashSet::from([base_wearables::default_bodyshape_urn()]),
+        bodies: HashMap::from([(base_wearables::default_bodyshape_urn(), false)]),
         ..Default::default()
     };
     assert_eq!(
@@ -414,7 +414,7 @@ fn an_avatar_keeps_its_body_until_the_body_fails() {
 fn a_failed_body_falls_back_to_the_default_body() {
     let body = other_body();
     let failures = AvatarLoadFailures {
-        bodies: HashSet::from([body.clone()]),
+        bodies: HashMap::from([(body.clone(), false)]),
         ..Default::default()
     };
     assert_eq!(
@@ -428,13 +428,13 @@ fn an_avatar_whose_body_and_default_body_failed_has_no_body_to_build() {
     let default = base_wearables::default_bodyshape_urn();
     let body = other_body();
     let failures = AvatarLoadFailures {
-        bodies: HashSet::from([body.clone(), default.clone()]),
+        bodies: HashMap::from([(body.clone(), false), (default.clone(), false)]),
         ..Default::default()
     };
     assert_eq!(AvatarLoadFailures::body(Some(&failures), body), None);
     // the default body failing alone ends the fallback too
     let failures = AvatarLoadFailures {
-        bodies: HashSet::from([default.clone()]),
+        bodies: HashMap::from([(default.clone(), false)]),
         ..Default::default()
     };
     assert_eq!(AvatarLoadFailures::body(Some(&failures), default), None);
@@ -445,7 +445,7 @@ fn only_the_wearables_that_failed_are_left_out() {
     let hat = urn("urn:decentraland:off-chain:base-avatars:cap");
     let shirt = urn("urn:decentraland:off-chain:base-avatars:f_sweater");
     let failures = AvatarLoadFailures {
-        wearables: HashSet::from([hat.clone()]),
+        wearables: HashMap::from([(hat.clone(), false)]),
         ..Default::default()
     };
     assert!(AvatarLoadFailures::wearable_failed(Some(&failures), &hat));
@@ -461,21 +461,58 @@ fn vertex_colours_kept_by_a_built_avatar(
     body_uses_them: bool,
     wearable_uses_them: bool,
 ) -> [bool; 3] {
+    let (app, handles) = built_avatar(body_uses_them, wearable_uses_them, false);
+    let meshes = app.world().resource::<Assets<Mesh>>();
+    handles.map(|handle| {
+        let mesh = meshes.get(&handle).unwrap();
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_POSITION));
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0));
+        mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR)
+    })
+}
+
+/// An avatar built from a body ("Body") and one wearable ("Hat"), with the meshes of the body,
+/// of the wearable and of no avatar. `skinned` skins the two models: the first vertex to
+/// `Avatar_Hips`, the others to a bone of the model's own under it ("Body_Bone", "Hat_Bone").
+fn built_avatar(
+    body_uses_colours: bool,
+    wearable_uses_colours: bool,
+    skinned: bool,
+) -> (App, [Handle<Mesh>; 3]) {
+    use bevy::render::mesh::VertexAttributeValues;
+
     let mut app = app_with_avatar_scenes();
     // the scene spawner fails an instance whose component types are not registered
     app.register_type::<Mesh3d>()
+        .register_type::<SkinnedMesh>()
         .register_type::<bevy::render::view::VisibilityClass>();
     let coloured_mesh = |app: &mut App| {
-        app.world_mut().resource_mut::<Assets<Mesh>>().add(
-            Mesh::new(
-                bevy::render::mesh::PrimitiveTopology::TriangleList,
-                RenderAssetUsages::MAIN_WORLD,
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 3])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 3])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32, 0.0, 0.0, 1.0]; 3]),
+        let mut mesh = Mesh::new(
+            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            RenderAssetUsages::MAIN_WORLD,
         )
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32, 0.0, 0.0, 1.0]; 3]);
+        if skinned {
+            mesh.insert_attribute(
+                Mesh::ATTRIBUTE_JOINT_INDEX,
+                VertexAttributeValues::Uint16x4(vec![[0; 4], [1, 0, 0, 0], [1, 0, 0, 0]]),
+            );
+            mesh.insert_attribute(
+                Mesh::ATTRIBUTE_JOINT_WEIGHT,
+                vec![[1.0f32, 0.0, 0.0, 0.0]; 3],
+            );
+        }
+        app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh)
     };
+    let inverse_bindposes = app
+        .world_mut()
+        .resource_mut::<Assets<SkinnedMeshInverseBindposes>>()
+        .add(vec![Mat4::IDENTITY; 2]);
     let body_mesh = coloured_mesh(&mut app);
     let hat_mesh = coloured_mesh(&mut app);
     let bystander_mesh = coloured_mesh(&mut app);
@@ -490,13 +527,35 @@ fn vertex_colours_kept_by_a_built_avatar(
                 Visibility::default(),
             ))
             .id();
-        scene.spawn((
-            Name::new("Avatar_Hips"),
-            Transform::default(),
-            Visibility::default(),
-            ChildOf(armature),
-        ));
-        scene.spawn((Name::new(name), Mesh3d(mesh.clone()), ChildOf(armature)));
+        let hips = scene
+            .spawn((
+                Name::new("Avatar_Hips"),
+                Transform::default(),
+                Visibility::default(),
+                ChildOf(armature),
+            ))
+            .id();
+        let mesh = scene
+            .spawn((
+                Name::new(name),
+                Mesh3d(mesh.clone()),
+                Transform::default(),
+                ChildOf(armature),
+            ))
+            .id();
+        if skinned {
+            let own = scene
+                .spawn((
+                    Name::new(format!("{name}_Bone")),
+                    Transform::default(),
+                    ChildOf(hips),
+                ))
+                .id();
+            scene.entity_mut(mesh).insert(SkinnedMesh {
+                inverse_bindposes: inverse_bindposes.clone(),
+                joints: vec![hips, own],
+            });
+        }
         let scene = app
             .world_mut()
             .resource_mut::<Assets<Scene>>()
@@ -514,7 +573,7 @@ fn vertex_colours_kept_by_a_built_avatar(
 
     let body = base_wearables::default_bodyshape_urn();
     let hat = urn("urn:decentraland:off-chain:base-avatars:fake_hat");
-    register_test_body_model(app.world_mut(), body.clone(), body_gltf, body_uses_them);
+    register_test_body_model(app.world_mut(), body.clone(), body_gltf, body_uses_colours);
     let (hat_urn, body_urn) = (hat.clone(), body.clone());
     app.world_mut()
         .run_system_once(move |mut wearables: CollectibleManager<Wearable>| {
@@ -529,7 +588,7 @@ fn vertex_colours_kept_by_a_built_avatar(
                             model: Some(WearableModel {
                                 gltf: hat_gltf.clone(),
                                 outline_compatible: true,
-                                use_vertex_color: wearable_uses_them,
+                                use_vertex_color: wearable_uses_colours,
                                 spring_bones: None,
                             }),
                             texture: None,
@@ -573,13 +632,63 @@ fn vertex_colours_kept_by_a_built_avatar(
     app.world_mut().run_system_once(process_avatar).unwrap();
     assert!(app.world().get::<AvatarProcessed>(build).is_some());
 
-    let meshes = app.world().resource::<Assets<Mesh>>();
-    [&body_mesh, &hat_mesh, &bystander_mesh].map(|handle| {
-        let mesh = meshes.get(handle).unwrap();
-        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_POSITION));
-        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0));
-        mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR)
+    (app, [body_mesh, hat_mesh, bystander_mesh])
+}
+
+fn body_and_hat(app: &mut App) -> [Entity; 2] {
+    let world = app.world_mut();
+    let mut meshes = world.query_filtered::<(Entity, &Name), With<Mesh3d>>();
+    ["Body", "Hat"].map(|name| {
+        meshes
+            .iter(world)
+            .find(|(_, n)| n.as_str() == name)
+            .map(|(entity, _)| entity)
+            .expect("the avatar has the mesh")
     })
+}
+
+#[test]
+fn a_built_avatars_skinned_meshes_are_culled_by_their_joints() {
+    use bevy::render::{
+        mesh::skinning::entity_aabb_from_skinned_mesh_bounds, view::DynamicSkinnedMeshBounds,
+    };
+
+    let (mut app, _) = built_avatar(false, false, true);
+    // the wearable's armature is gone, and the transforms are current
+    app.update();
+    for mesh in body_and_hat(&mut app) {
+        assert!(app.world().get::<DynamicSkinnedMeshBounds>(mesh).is_some());
+        // every joint the box is built from is there, the wearable's own bone included: bevy
+        // leaves the box of a mesh with a missing joint as it was
+        app.world_mut()
+            .run_system_once(
+                move |meshes: Query<(&Mesh3d, &SkinnedMesh, &GlobalTransform)>,
+                      joints: Query<&GlobalTransform>,
+                      mesh_assets: Res<Assets<Mesh>>,
+                      inverse_bindposes: Res<Assets<SkinnedMeshInverseBindposes>>| {
+                    let (handle, skin, transform) = meshes.get(mesh).unwrap();
+                    entity_aabb_from_skinned_mesh_bounds(
+                        &joints,
+                        mesh_assets.get(handle).unwrap(),
+                        skin,
+                        inverse_bindposes.get(&skin.inverse_bindposes).unwrap(),
+                        Some(transform),
+                    )
+                    .expect("the joints resolve");
+                },
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_built_avatars_unskinned_meshes_keep_the_box_of_their_vertices() {
+    use bevy::render::view::DynamicSkinnedMeshBounds;
+
+    let (mut app, _) = built_avatar(false, false, false);
+    for mesh in body_and_hat(&mut app) {
+        assert!(app.world().get::<DynamicSkinnedMeshBounds>(mesh).is_none());
+    }
 }
 
 #[test]
@@ -697,7 +806,10 @@ fn a_body_that_exhausted_its_fallback_reports_failure_to_the_renderer_host() {
                 disable_dither: false,
             },
             AvatarLoadFailures {
-                bodies: HashSet::from_iter([body.clone(), base_wearables::default_bodyshape_urn()]),
+                bodies: HashMap::from([
+                    (body.clone(), false),
+                    (base_wearables::default_bodyshape_urn(), false),
+                ]),
                 ..Default::default()
             },
         ))
@@ -770,10 +882,13 @@ fn a_build_waits_for_the_face_textures_and_masks() {
         face_images(&worn, failed(&[2, 3])),
         FaceImages {
             loading: false,
-            failed: vec![
-                format!("{:?}", image(2).id()),
-                format!("{:?}", image(3).id())
-            ],
+            failed: AvatarFailedImages {
+                paths: vec![
+                    format!("{:?}", image(2).id()),
+                    format!("{:?}", image(3).id())
+                ],
+                definitive: true,
+            },
         }
     );
 }
@@ -825,6 +940,8 @@ fn a_wearable_whose_fetch_failed_is_noted_until_the_next_pass() {
         failures.sorted(),
         [Vec::new(), Vec::new(), vec![hat.to_string()]]
     );
+    // the file is not there: a retry cannot fix it
+    assert!(failures.definitive());
     // the hat is passed over, not held against the avatar: the build is there without it
     assert!(!AvatarLoadFailures::wearable_failed(Some(failures), &hat));
     let build = avatar_build(app.world_mut(), owner);
@@ -1791,46 +1908,6 @@ fn an_exhausted_gltf_fallback_reports_terminal_error_to_the_scene_crdt() {
     assert!(errors[0].timestamp > 0);
 }
 
-#[test]
-fn a_hidden_players_avatar_takes_no_max_avatars_slot() {
-    let mut app = App::new();
-    app.init_resource::<AppConfig>();
-    app.world_mut().resource_mut::<AppConfig>().max_avatars = 1;
-    let world = app.world_mut();
-    world.spawn((PrimaryUser::default(), GlobalTransform::default()));
-    // a built avatar at `distance` from the player, under a player root shown or hidden
-    let mut avatar = |distance: f32, shown: InheritedVisibility| {
-        let root = world.spawn(shown).id();
-        world
-            .spawn((
-                AvatarProcessed,
-                GlobalTransform::from_translation(Vec3::X * distance),
-                Visibility::Inherited,
-                ChildOf(root),
-            ))
-            .id()
-    };
-    // the nearest is hidden for another reason, such as a block
-    let blocked = avatar(1.0, InheritedVisibility::HIDDEN);
-    let near = avatar(2.0, InheritedVisibility::VISIBLE);
-    let far = avatar(3.0, InheritedVisibility::VISIBLE);
-
-    world.run_system_once(set_avatar_visibility).unwrap();
-
-    let visibility = |entity| *world.get::<Visibility>(entity).unwrap();
-    assert_eq!(
-        visibility(near),
-        Visibility::Inherited,
-        "the one slot is its"
-    );
-    assert_eq!(visibility(far), Visibility::Hidden);
-    assert_eq!(
-        visibility(blocked),
-        Visibility::Inherited,
-        "the cap leaves it alone: its player hides it"
-    );
-}
-
 pub(crate) fn render_definition(
     avatar_outline: bool,
     disable_dither: bool,
@@ -2194,19 +2271,99 @@ fn only_the_textures_that_failed_are_named_and_each_once() {
             uuid: bevy::asset::uuid::Uuid::from_u128(id),
         })
     };
-    assert!(failed_textures([], texture_states).is_empty());
+    assert_eq!(
+        failed_textures([], texture_states),
+        AvatarFailedImages::default()
+    );
     // loaded, loading and unknown ones are not failures
     let handles = [image(1), image(4), image(9)];
-    assert!(failed_textures(&handles, texture_states).is_empty());
+    assert_eq!(
+        failed_textures(&handles, texture_states),
+        AvatarFailedImages::default()
+    );
     // two failed ones, one shared by two materials
     let handles = [image(2), image(4), image(3), image(2)];
     assert_eq!(
         failed_textures(&handles, texture_states),
-        [
-            format!("{:?}", image(2).id()),
-            format!("{:?}", image(3).id())
-        ]
+        AvatarFailedImages {
+            paths: vec![
+                format!("{:?}", image(2).id()),
+                format!("{:?}", image(3).id())
+            ],
+            definitive: true,
+        }
     );
+}
+
+/// An image failure a retry cannot fix makes the images' failure one; downloads that may pass
+/// alone do not.
+#[test]
+fn failed_images_are_definitive_unless_every_one_may_pass() {
+    use bevy::asset::{io::AssetReaderError, AssetLoadError, LoadState};
+    let image = |id: u128| {
+        Handle::<Image>::Weak(AssetId::Uuid {
+            uuid: bevy::asset::uuid::Uuid::from_u128(id),
+        })
+    };
+    let download = |may_pass: bool| {
+        LoadState::Failed(Arc::new(AssetLoadError::AssetReaderError(
+            ipfs::DownloadFailed::reader_error("failed to retrieve".into(), may_pass),
+        )))
+    };
+    let not_found = || {
+        LoadState::Failed(Arc::new(AssetLoadError::AssetReaderError(
+            AssetReaderError::NotFound("absent.png".into()),
+        )))
+    };
+    // 1 and 2 could not be downloaded for a reason that may pass, 3 not for one that may, 4 is
+    // not there
+    let states = |handle: &Handle<Image>| {
+        Some(match handle.id() {
+            id if id == image(1).id() || id == image(2).id() => download(true),
+            id if id == image(3).id() => download(false),
+            id if id == image(4).id() => not_found(),
+            _ => LoadState::Loaded,
+        })
+    };
+    let failed = failed_textures(&[image(1), image(2), image(5)], states);
+    assert_eq!(failed.paths.len(), 2);
+    assert!(!failed.definitive);
+    for other in [3, 4] {
+        let mut images = failed.clone();
+        images.extend(failed_textures(&[image(other)], states));
+        assert_eq!(images.paths.len(), 3);
+        assert!(images.definitive, "{other}");
+    }
+}
+
+#[test]
+fn failed_bodies_wearables_and_fetches_are_definitive_unless_each_may_pass() {
+    let body = other_body();
+    let hat = urn("urn:decentraland:off-chain:base-avatars:cap");
+    let shirt = urn("urn:decentraland:off-chain:base-avatars:f_sweater");
+    let mut failures = AvatarLoadFailures::default();
+    assert!(!failures.definitive());
+
+    note_failure(&mut failures.bodies, body.clone(), true);
+    note_failure(&mut failures.wearables, hat.clone(), true);
+    failures.fetches = HashMap::from([(shirt.clone(), true)]);
+    assert!(!failures.definitive());
+
+    // a fetch that may not pass
+    failures.fetches.insert(shirt.clone(), false);
+    assert!(failures.definitive());
+    failures.fetches.insert(shirt, true);
+    assert!(!failures.definitive());
+
+    // a later failure a retry cannot fix stays one, whatever comes after it
+    note_failure(&mut failures.wearables, hat.clone(), false);
+    assert!(failures.definitive());
+    note_failure(&mut failures.wearables, hat, true);
+    assert!(failures.definitive());
+    // as does a body
+    let mut failures = AvatarLoadFailures::default();
+    note_failure(&mut failures.bodies, body, false);
+    assert!(failures.definitive());
 }
 
 /// A body whose one mesh, `Head`, has a material with `texture`.
@@ -2310,7 +2467,7 @@ fn a_build_records_the_failed_textures_of_the_meshes_it_shows() {
         assert!(app.world().get::<AvatarProcessed>(build).is_some());
         app.world()
             .get::<AvatarFailedImages>(build)
-            .map(|images| images.0.clone())
+            .map(|images| images.paths.clone())
     };
 
     let shown = build_with(None).expect("the head shows with a texture that failed");
@@ -2552,6 +2709,73 @@ fn a_scene_animation_that_is_not_idle_ends_an_emote_and_holds_the_next() {
     assert_eq!(source(&app), TriggeredEmote);
     app.update();
     assert!(body_plays(app.world(), body, &wave));
+}
+
+/// a triggered emote ends on motion for the local player alone. A scene's avatar keeps the emote
+/// its scene triggered while the scene moves it, as when it is parented to a moving player, and a
+/// remote player's avatar keeps its emote until the stop arrives.
+#[test]
+fn only_the_local_players_emote_ends_when_the_avatar_moves() {
+    use animate::ActiveEmoteSource::{TriggeredEmote, VelocitySelected};
+    use common::structs::{
+        AvatarDynamicState, EmoteCommand, EmoteLifecycleEvent, EmoteMask, ForeignAvatar,
+    };
+
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .add_event::<EmoteLifecycleEvent>();
+    let world = app.world_mut();
+    let mut emoting_avatar = || {
+        world
+            .spawn((
+                GlobalTransform::default(),
+                AvatarDynamicState::default(),
+                EmoteCommand {
+                    urn: "urn:decentraland:off-chain:scene-emote:scene-emote-false".to_owned(),
+                    timestamp: 1,
+                    r#loop: false,
+                    mask: EmoteMask::FullBody,
+                },
+            ))
+            .id()
+    };
+    let scene_avatar = emoting_avatar();
+    let remote = emoting_avatar();
+    let player = emoting_avatar();
+    world.entity_mut(remote).insert(ForeignAvatar);
+    world.entity_mut(player).insert(PrimaryUser::default());
+
+    let run = |app: &mut App, frames: usize| {
+        for _ in 0..frames {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(100));
+            app.world_mut().run_system_once(animate::animate).unwrap();
+        }
+    };
+    let source = |app: &App, avatar: Entity| {
+        app.world()
+            .get::<animate::ActiveEmote>(avatar)
+            .unwrap()
+            .source()
+    };
+
+    // the emote state is set up, the emote is taken and it plays a frame at rest
+    run(&mut app, 3);
+    for avatar in [scene_avatar, remote, player] {
+        assert_eq!(source(&app, avatar), TriggeredEmote);
+    }
+
+    for avatar in [scene_avatar, remote, player] {
+        app.world_mut()
+            .get_mut::<AvatarDynamicState>(avatar)
+            .unwrap()
+            .velocity = Vec3::new(3.0, 0.0, 0.0);
+    }
+    run(&mut app, 5);
+    assert_eq!(source(&app, scene_avatar), TriggeredEmote);
+    assert_eq!(source(&app, remote), TriggeredEmote);
+    assert_eq!(source(&app, player), VelocitySelected);
 }
 
 /// a scene animation whose transition time no `Duration` holds plays with a usable one: the

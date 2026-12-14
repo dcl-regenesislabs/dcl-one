@@ -1,7 +1,7 @@
 # credits-server -> credits
 
 `run all` excludes this source. Run `run credits-server` explicitly at
-cutover. Selecting the `wallet`, `wallet_flag`, `purchase` or `ledger`
+cutover. Selecting the `wallet`, `wallet_flag`, `purchase`, `card_dispute` or `ledger`
 step also runs `cutover_guard` first.
 
 Pinned at `6b7407ef227af07885fe863123c6dbfb9056d1f7` (migrations through
@@ -11,9 +11,10 @@ stopped.
 | Step | Upstream | Target |
 | --- | --- | --- |
 | `cutover_guard` | `usd_purchase_intents`, `stripe_orders`, Stripe dispute/refund facts | nothing (refuses the run) |
-| `wallet` | `users` | `credits.wallets.has_started_program` |
+| `wallet` | `users` | `credits.wallets.has_started_program`, `credits.wallets.enrolled_at` |
 | `wallet_flag` | `flagged_wallets` (live `multi-account`) | `credits.wallet_flags` |
 | `purchase` | `stripe_orders` + their `user_credits` | `credits.purchases` |
+| `card_dispute` | `stripe_payment_disputes` | `credits.imported_card_disputes` (admission), `credits.dispute_wins` |
 | `ledger` | USD `user_credits`, SETTLED `usd_purchase_intents` | `credits.ledger`, `credits.wallets` balances |
 | `studio` | `studios` | `credits.studios` |
 | `studio_operator` | `studio_operators` | `credits.studio_operators` |
@@ -67,9 +68,25 @@ proof, so even old EXPIRED rows block cutover. This is deliberately conservative
 accounts with historical EXPIRED rows need a separately reviewed release-proof
 mechanism before migrating; do not delete rows or relabel them to bypass it.
 
+Legacy order-only reversal evidence also blocks cutover until a complete Stripe
+dispute listing has been retained upstream. This includes old mixed reversal
+amounts, explicit dispute amounts, retained legacy activity and reversal or
+restoration timestamps not attributed to the facts reconciler. The listing must
+start after the latest legacy activity, and every retained dispute must carry a
+verification at least as recent as that listing. Explicit chargeback evidence
+requires a real non-inquiry dispute identity. A verified empty listing can resolve
+mixed totals as refund-only history; it cannot erase explicit chargeback evidence.
+Stop source writes and reconcile both identities and balances before retrying.
+The importer never invents dispute identities or labels ambiguous totals as lost.
+A restored legacy dispute must retain its real identity with a won outcome, so a
+later matching win or re-import clears exactly that restriction.
+
 Disputes must have a known closed outcome and all recorded payment facts must
-already be reflected in balances. This guard does not add dispute restoration
-to the node. A subsequent reversal of a closed lost dispute, new refund, or new
+already be reflected in balances. The node restores a won dispute only when its
+own webhook revoked that dispute (`credits.dispute_revocations`); an imported
+order carries no such record, since its disputes are closed and netted into
+`refunded_cents`/`revoked_credits`, so a later won closure for one restores
+nothing. A subsequent reversal of a closed lost dispute, new refund, or new
 dispute still needs a supported payment reconciliation owner after cutover;
 a successful import alone is not approval to retire the upstream payment service.
 
@@ -80,6 +97,22 @@ holds by construction. A credited order is `paid` until its net reversal
 `refunded`; `revoked_credits` is the net of its refund/dispute_won rows, so a
 later Stripe reversal processed by the node claws back only the remainder.
 Uncredited orders become `failed` or `abandoned`.
+
+`card_dispute` retains every dispute's PaymentIntent, exact dispute id, outcome,
+inquiry flag and update time in `credits.imported_card_disputes`. Non-inquiry
+outcomes other than `won` block card admission unless that exact dispute has a
+recorded win. Imported wins also populate `credits.dispute_wins` so a delayed
+withdrawal for a won dispute cannot reverse its restored credits. No import
+creates a local dispute revocation or financial reversal; purchase counters and the
+ledger carry effects already applied. Re-import preserves a recorded win.
+
+`purchases.paid_at` comes from the purchase credit's timestamp, not the order's
+creation or last update. Local provider request bodies and attempt counts remain
+node-owned on re-import.
+
+`wallets.enrolled_at` keeps the earliest upstream program registration date
+(`users.created_at`) separately from the node wallet's creation time. A ledger-only
+wallet has no enrollment evidence. Local first-enrollment evidence is retained.
 
 `wallet`: `has_started_program = opted_out_at IS NULL`. The ledger step
 creates any other wallet with `has_started_program = false`, as the node does.
@@ -183,6 +216,10 @@ rolled-back changes.
 
 ## Not migrated
 
+The [credits boundaries ADR](../../../../docs/adr/2026-12-05-credits-boundaries-at-cutover.md)
+records which of these are an accepted exclusion, an unsupported integration
+or money that still needs reconciliation.
+
 - MANA-denominated `user_credits` (goal, on_demand, legacy iap) and
   `rollbacked_credits` and `on_demand_credits` metadata for MANA: each
   MANA credit is signed by upstream and spendable on the CreditsManager until
@@ -191,7 +228,7 @@ rolled-back changes.
   node has no hold. A later run imports each once it is available.
 - `usd_purchase_intents` as `credits.authorizations`: upstream signed their
   salts; the node's usage index would settle a matching CreditUsed log again.
-- `stripe_events`, `stripe_payment_refunds`, `stripe_payment_disputes`:
+- `stripe_events`, `stripe_payment_refunds`:
   upstream endpoint's de-duplication and reconciliation state; their outcome
   is in `purchases` and the refund ledger rows.
 - `iap_credits`, `iap_account_tokens` (no IAP on the node), `seasons`,
@@ -204,3 +241,7 @@ rolled-back changes.
   `usage_index_cursor`.
 
 No watermarks; every run re-scans and is idempotent.
+
+Card admission: imported purchases have `card_request_key` and `card_checkout` NULL.
+Re-imports preserve these local reservation fields. Pending imported orders remain
+abandoned under the cutover guard; card limits count their settled amounts by `updated_at`.

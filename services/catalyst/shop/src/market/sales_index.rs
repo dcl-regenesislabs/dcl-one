@@ -372,22 +372,22 @@ pub async fn insert_events(
                  OR (sale_event.fingerprint IS NULL AND EXCLUDED.fingerprint IS NOT NULL))",
         )
         .bind(net.db_name())
-        .bind(chunk.iter().map(|r| r.block_number).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.log_index).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.block_time).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.kind.to_string()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.emitter.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.contract_address.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.token_id.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.item_id.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.bid_id.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.buyer.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.seller.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.price.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.expires_at).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.tx_hash.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.bid_fee.clone()).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.fingerprint.clone()).collect::<Vec<_>>())
+        .bind(chain_walk::event_column(chunk, |r| r.block_number))
+        .bind(chain_walk::event_column(chunk, |r| r.log_index))
+        .bind(chain_walk::event_column(chunk, |r| r.block_time))
+        .bind(chain_walk::event_column(chunk, |r| r.kind))
+        .bind(chain_walk::event_column(chunk, |r| r.emitter.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.contract_address.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.token_id.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.item_id.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.bid_id.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.buyer.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.seller.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.price.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.expires_at))
+        .bind(chain_walk::event_column(chunk, |r| r.tx_hash.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.bid_fee.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.fingerprint.as_deref()))
         .execute(&mut *conn)
         .await?;
         written += r.rows_usize();
@@ -395,35 +395,95 @@ pub async fn insert_events(
     Ok(written)
 }
 
-/// The bids fold of the touched keys: every (token, bidder) a bid event
-/// past `$2` touched, the open bids on a token with an acceptance after
-/// them (whatever fold saw the acceptance, so a database folded before the
-/// rule existed converges without a cursor reset), plus the rows still
-/// missing their seller that the nft walk (`nft`: its last indexed block,
-/// read in the same statement as its transfers, and only while its history
-/// is bound to Polygon, out of quarantine and not diverged) has passed
-/// since, plus every bid created past `$5`, the lowest point the nft walk
-/// rewound to since the last fold (`shop.bid_seller_recheck`): its inferred
-/// seller may name an owner the rewind took away. The
-/// latest `bid_created` of a key defines the bid; the latest event at or
+/// The bids fold of the touched keys:
+/// - every (token, bidder) a bid event past `$2` touched (the events past
+///   it read as a range of the primary key: a `kind` predicate there would
+///   let the planner take the partial bidder index over every key);
+/// - the open bids on a token with an acceptance after them (the contract
+///   drops the token's other bids without an event): the acceptances past
+///   `$2`, and those written below the sales walk since the last fold (a
+///   repair: `shop.bid_acceptance_queue`). A full fold (`$2` = -1) takes every
+///   acceptance, so a database folded before the rule converges at its next
+///   rebuild. The acceptances are read first, on their own partial index: as
+///   one join, a generic plan scanned every open bid;
+/// - once per network, until a fold of this schema committed the mark
+///   (`folded`): every open bid with a later acceptance, as an earlier
+///   binary's fold read them, so an acceptance written before the queue
+///   existed is not left behind;
+/// - every bid created past `$5`, the lowest point the nft walk rewound to
+///   since the last fold (`shop.bid_seller_recheck`): its inferred seller
+///   may name an owner the rewind took away;
+/// - the bids still missing their seller whose answer may have changed
+///   since the last fold, and only those: the ones the nft walk (`nft`: its
+///   last indexed block, read in the same statement as its transfers, and
+///   only while its history is bound to the chain, out of quarantine and not
+///   diverged) has passed since the block the last fold saw
+///   (`shop.bid_fold_mark`, written by this statement with what it read
+///   unless a rewind came after its snapshot; a rewind lowers it, whichever
+///   binary folds next; until a fold of this schema committed it, every
+///   seller-less bid at or below the walk),
+///   the ones on a token a transfer was written for at or below the walk or
+///   the mark (`shop.bid_seller_queue`), and the ones on a contract that
+///   stopped being owed a backfill (`shop.bid_seller_recheck_contract`).
+///
+/// Triggers fill the three queues whichever binary wrote, one row per
+/// writing statement, and this statement deletes the rows it read, on its
+/// own snapshot: a row queued by a writer still in flight waits for the next
+/// fold, with the change it reports.
+///
+/// The latest `bid_created` of a key defines the bid; the latest event at or
 /// after it, its status, `invalidated` when another bid on the token was
-/// accepted after it (the contract drops the token's other bids without an
-/// event); the seller is the acceptance's or the owner before the bid as the
-/// nft walk's transfers tell it, which a bid past the walk's last block or on
-/// a contract still owed a backfill does not read (the walk has not seen every
-/// transfer before the bid: the row waits with no seller and is revisited once
-/// the walk passes it and the backfill is done). An
+/// accepted after it; the seller is the acceptance's or the owner before the
+/// bid as the nft walk's transfers tell it, which a bid past the walk's last
+/// block or on a contract still owed a backfill does not read (the walk has
+/// not seen every transfer before the bid: the row waits with no seller and
+/// is revisited once the walk passes it or the backfill is done). An
 /// unchanged row is left alone. The latest event is one backward probe of
 /// `sale_event_bidder_idx` per bid (`LATERAL … LIMIT 1`), not a join of two
 /// key sets: the planner estimates `created` at one row, and as a join it
 /// rescanned every key per key, which a full fold of Polygon's history
-/// (about 66k bids) did not finish within the hour.
-const FOLD_BIDS_SQL: &str = concat!(include_str!("bid_fold_nft.sql"), "touched AS (
-    SELECT contract_address, token_id, buyer AS bidder FROM shop.sale_event
-    WHERE network = $1 AND block_number > $2 AND kind <> 'mint'
+/// (about 66k bids) did not finish within the hour. Each touched key's latest
+/// `bid_created` (`created`) is one such probe too: as a join of `touched`
+/// with the network's creations, the planner read every `bid_created` entry
+/// of the network even on an idle pass (1,189 buffers on Ethereum; as a
+/// generic plan, 3,747 buffers and 1.3 s on Polygon).
+pub(crate) const FOLD_BIDS_SQL: &str = concat!(include_str!("bid_fold_nft.sql"), "mark AS (
+    SELECT COALESCE(m.walked, -1) AS walked, COALESCE(m.folded, false) AS folded,
+           COALESCE(m.rewinds, -1) AS rewinds
+    FROM (SELECT 1) one
+    LEFT JOIN (
+        SELECT CASE WHEN folded THEN nft_indexed ELSE -1 END AS walked, folded, rewinds
+        FROM shop.bid_fold_mark WHERE network = $1
+    ) m ON true
+), marked AS (
+    INSERT INTO shop.bid_fold_mark (network, nft_indexed, folded) SELECT $1, indexed, true FROM nft
+    ON CONFLICT (network) DO UPDATE SET nft_indexed = EXCLUDED.nft_indexed, folded = true
+    WHERE bid_fold_mark.rewinds = (SELECT rewinds FROM mark)
+      AND (bid_fold_mark.nft_indexed, bid_fold_mark.folded) IS DISTINCT FROM (EXCLUDED.nft_indexed, true)
+), queued_tokens AS (
+    DELETE FROM shop.bid_seller_queue WHERE network = $1 RETURNING contract_address, token_id
+), queued_contracts AS (
+    DELETE FROM shop.bid_seller_recheck_contract WHERE network = $1 RETURNING contract_address
+), queued_acceptances AS (
+    DELETE FROM shop.bid_acceptance_queue WHERE network = $1
+    RETURNING contract_address, token_id, block_number, log_index
+), past AS MATERIALIZED (
+    SELECT kind, contract_address, token_id, buyer FROM shop.sale_event
+    WHERE network = $1 AND block_number > $2
+), accepted AS MATERIALIZED (
+    SELECT contract_address, token_id, block_number, log_index FROM shop.sale_event
+    WHERE network = $1 AND kind = 'bid_accepted' AND block_number > $2
+    UNION
+    SELECT contract_address, token_id, block_number, log_index FROM queued_acceptances
+), touched AS (
+    SELECT contract_address, token_id, buyer AS bidder FROM past WHERE kind <> 'mint'
+    UNION
+    SELECT b.contract_address, b.token_id, b.bidder FROM accepted a
+    JOIN shop.nft_bid b ON b.network = $1 AND b.contract_address = a.contract_address AND b.token_id = a.token_id
+        AND b.status = 'open' AND (a.block_number, a.log_index) > (b.created_block, b.created_log_index)
     UNION
     SELECT b.contract_address, b.token_id, b.bidder FROM shop.nft_bid b
-    WHERE b.network = $1 AND b.status = 'open' AND EXISTS (
+    WHERE b.network = $1 AND b.status = 'open' AND NOT (SELECT folded FROM mark) AND EXISTS (
         SELECT 1 FROM shop.sale_event a
         WHERE a.network = $1 AND a.contract_address = b.contract_address AND a.token_id = b.token_id
           AND a.kind = 'bid_accepted' AND (a.block_number, a.log_index) > (b.created_block, b.created_log_index))
@@ -432,18 +492,28 @@ const FOLD_BIDS_SQL: &str = concat!(include_str!("bid_fold_nft.sql"), "touched A
     WHERE b.network = $1 AND $5::bigint IS NOT NULL AND b.created_block > $5
     UNION
     SELECT b.contract_address, b.token_id, b.bidder FROM shop.nft_bid b
-    WHERE b.network = $1 AND b.seller IS NULL AND b.created_block <= (SELECT indexed FROM nft) AND EXISTS (
-        SELECT 1 FROM shop.nft_event n
-        WHERE n.network = $1 AND n.contract_address = b.contract_address AND n.token_id = b.token_id
-          AND n.kind = 'transfer' AND (n.block_number, n.log_index) < (b.created_block, b.created_log_index))
+    WHERE b.network = $1 AND b.seller IS NULL
+      AND b.created_block > (SELECT walked FROM mark) AND b.created_block <= (SELECT indexed FROM nft)
+    UNION
+    SELECT b.contract_address, b.token_id, b.bidder FROM queued_tokens q
+    JOIN shop.nft_bid b ON b.network = $1 AND b.contract_address = q.contract_address AND b.token_id = q.token_id
+    WHERE b.seller IS NULL
+    UNION
+    SELECT b.contract_address, b.token_id, b.bidder FROM queued_contracts q
+    JOIN shop.nft_bid b ON b.network = $1 AND b.contract_address = q.contract_address
+    WHERE b.seller IS NULL
 ), created AS (
-    SELECT DISTINCT ON (e.contract_address, e.token_id, e.buyer)
-        e.contract_address, e.token_id, e.buyer AS bidder, e.bid_id, e.price, e.expires_at,
+    SELECT t.contract_address, t.token_id, t.bidder, e.bid_id, e.price, e.expires_at,
         e.block_number, e.log_index, e.block_time, e.fingerprint
     FROM touched t
-    JOIN shop.sale_event e ON e.network = $1 AND e.contract_address = t.contract_address
-        AND e.token_id = t.token_id AND e.buyer = t.bidder AND e.kind = 'bid_created'
-    ORDER BY e.contract_address, e.token_id, e.buyer, e.block_number DESC, e.log_index DESC
+    CROSS JOIN LATERAL (
+        SELECT e.bid_id, e.price, e.expires_at, e.block_number, e.log_index, e.block_time, e.fingerprint
+        FROM shop.sale_event e
+        WHERE e.network = $1 AND e.contract_address = t.contract_address AND e.token_id = t.token_id
+          AND e.buyer = t.bidder AND e.kind = 'bid_created'
+        ORDER BY e.block_number DESC, e.log_index DESC
+        LIMIT 1
+    ) e
 )
 ", include_str!("bid_fold_rows.sql"));
 
@@ -468,7 +538,6 @@ pub async fn fold_in(
     owner: &chain_walk::Owner,
 ) -> anyhow::Result<u64> {
     owner.check(tx).await?;
-    let since = since.unwrap_or(-1);
     // The nft walk's rewinds since the last fold, read before the fold's own
     // statement (whose newer snapshot sees each one's rows); only these are
     // deleted after it, so one recorded meanwhile waits for the next fold.
@@ -481,10 +550,12 @@ pub async fn fold_in(
     sqlx::query("SET LOCAL statement_timeout = '3600s'")
         .execute(&mut *tx)
         .await?;
-    chain_walk::analyze_if_stale(&mut *tx, "shop", "sale_event", since < 0).await?;
+    // The statement also drains this network's seller and acceptance
+    // repairs, even when no sale event follows the lower bound.
+    let range = chain_walk::EventLog::Sales.prepare(tx, since).await?;
     let bids = sqlx::query(FOLD_BIDS_SQL)
         .bind(owner.net.db_name())
-        .bind(since)
+        .bind(range.since())
         .bind(owner.chain_id)
         .bind(chain_walk::INDEXER_NFT)
         .bind(recheck_from)
@@ -759,6 +830,9 @@ pub async fn ready(
 ) -> bool {
     chain_walk::cursor(pool, INDEXER_SALES, net)
         .await
+        .inspect_err(|e| {
+            crate::db::read_scope::observe(e);
+        })
         .ok()
         .flatten()
         .is_some_and(|c| chain_walk::fresh_fold_on(&c, indexes.chain_id(net), now).is_some())
@@ -769,10 +843,13 @@ pub async fn status(pool: &PgPool, indexes: &chain_walk::IndexSettings) -> Value
     let mut out = serde_json::Map::new();
     let now = Utc::now();
     for net in ChainNet::ALL {
-        let cursor = chain_walk::cursor(pool, INDEXER_SALES, net)
-            .await
-            .ok()
-            .flatten();
+        let cursor = crate::db::read_scope::named(
+            "indexes.status",
+            chain_walk::cursor(pool, INDEXER_SALES, net),
+        )
+        .await
+        .ok()
+        .flatten();
         out.insert(net.db_name().into(),json!(cursor.map(|c| json!({
             "lastBlock": c.last_block, "foldedBlock": c.folded_block, "fullHistory": c.full_history,
             "ready": chain_walk::fresh_fold_on(&c, indexes.chain_id(net), now).is_some(), "reorgRewinds": c.reorg_rewinds, "divergedAt": c.diverged_at,

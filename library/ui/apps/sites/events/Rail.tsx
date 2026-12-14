@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { GeneralLeftArrow, GeneralRightArrow } from '../../../foundations/icons'
-import { Button } from '../../../components/Button/Button'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { PaginationDots } from '../../../components/PaginationDots/PaginationDots'
 import { useEventsCopy } from './locale'
 import styles from './Rail.module.css'
 
-// TODO(figma-ds): a minimal paged scroller. `../shared/Carousel` shows one looping slide at a time;
-// these rails page through several cards, so they use native scrolling with scroll snap until the
-// design system ships a multi-card carousel.
+// The paging of Upcoming's phone grid: two rows of cards a page, which the shared PagedRail's single row of cards
+// does not draw. Live Now is a PagedRail.
 
 type Paging = { pages: number; active: number }
 
@@ -80,61 +77,4 @@ function RailDots({
   )
 }
 
-/** A horizontal rail with previous and next controls from desktop and page dots below. */
-function Rail({
-  label,
-  previousLabel = `Show previous ${label}`,
-  nextLabel = `Show next ${label}`,
-  count,
-  className,
-  trackClassName,
-  children
-}: {
-  label: string
-  previousLabel?: string
-  nextLabel?: string
-  count: number
-  className?: string
-  trackClassName?: string
-  children: ReactNode
-}) {
-  const { ref, pages, active, sync, goTo } = useScrollPages(count)
-  return (
-    <div className={className}>
-      <div className={styles.layer}>
-        {active > 0 ? (
-          <div className={`${styles.chevron} ${styles.previous}`}>
-            <Button
-              variant="dark"
-              size="md"
-              iconOnly
-              aria-label={previousLabel}
-              onClick={() => goTo(active - 1)}
-            >
-              <GeneralLeftArrow className={styles.chevronIcon} size={24} aria-hidden="true" />
-            </Button>
-          </div>
-        ) : null}
-        <div ref={ref} className={`${styles.track} ${trackClassName ?? ''}`} onScroll={sync}>
-          {children}
-        </div>
-        {active < pages - 1 ? (
-          <div className={`${styles.chevron} ${styles.next}`}>
-            <Button
-              variant="dark"
-              size="md"
-              iconOnly
-              aria-label={nextLabel}
-              onClick={() => goTo(active + 1)}
-            >
-              <GeneralRightArrow className={styles.chevronIcon} size={24} aria-hidden="true" />
-            </Button>
-          </div>
-        ) : null}
-      </div>
-      <RailDots pages={pages} active={active} label={label} onSelect={goTo} />
-    </div>
-  )
-}
-
-export { Rail, RailDots, useScrollPages }
+export { RailDots, useScrollPages }

@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/lib/chip-links.ts
 // Browse links for the detail page's attribute chips: only attributes the grid can filter by get one,
-// spelled the way the grid writes its own URL. Gender has no filter, so it has no link.
+// spelled the way the grid writes its own URL.
 
 import type { CatalogItem } from "./catalogItem";
 import { SUBCAT_MAP } from "./categories";
@@ -28,6 +28,14 @@ export function categoryHref(item: Pick<CatalogItem, "category" | "wearableCateg
   if (item.category === "emote") return `${BROWSE}?category=emote`;
   if (item.category === "wearable") return `${BROWSE}?category=wearable`;
   return null;
+}
+
+const BODY_SHAPES = new Set(["male", "female", "unisex"]);
+
+/** The catalogue's body shape filter, which reads wearables only (an emote has no gender). */
+export function genderHref(item: Pick<CatalogItem, "category" | "gender">): string | null {
+  if (item.category !== "wearable" || !item.gender || !BODY_SHAPES.has(item.gender)) return null;
+  return `${BROWSE}?category=wearable&bodyShape=${item.gender}`;
 }
 
 export function smartHref(): string {

@@ -1,6 +1,6 @@
 # ADR: Polygon third-party registry provider reads
 
-- Status: Accepted
+- Status: Accepted; amended by [The builder reads the third-party registry from the node's registry index](2026-12-04-builder-registry-from-the-registry-index.md)
 - Date: 2026-11-24
 
 ## Decision

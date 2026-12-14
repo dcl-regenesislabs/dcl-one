@@ -11,14 +11,15 @@ use crate::protocol::pulse::decentraland::pulse::{
     SceneListenerHandshakeRequest, SceneListenerUpdate, ServerMessage, client_message,
     server_message,
 };
+use crate::protocol::realm::{DEFAULT_MAX_REALM_LENGTH, realm_within_limit};
 use crate::pulse::handshake::{VerifiedHandshake, verify_handshake_bytes};
 use crate::pulse::hardening::{
     BanList, CorruptedPacketLimiter, DEFAULT_DISCRETE_BURST, DEFAULT_DISCRETE_RATE_PER_SEC,
     DEFAULT_INPUT_BURST, DEFAULT_INPUT_MAX_HZ, DEFAULT_MAX_CONCURRENT_PRE_AUTH_PER_IP,
-    DEFAULT_MAX_EMOTE_DURATION_MS, DEFAULT_MAX_HANDSHAKE_ATTEMPTS, DEFAULT_MAX_REALM_LENGTH,
-    DEFAULT_PRE_AUTH_BUDGET, DEFAULT_SCENE_LISTENER_MAX_PARCELS, DisconnectReason,
-    GameplayRateLimiter, HandshakeAttemptPolicy, HandshakeReplayPolicy, PreAuthAdmission,
-    ReplayRejection, SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES, SCENE_LISTENER_REALM_BUDGET_COST,
+    DEFAULT_MAX_EMOTE_DURATION_MS, DEFAULT_MAX_HANDSHAKE_ATTEMPTS, DEFAULT_PRE_AUTH_BUDGET,
+    DEFAULT_SCENE_LISTENER_MAX_PARCELS, DisconnectReason, GameplayRateLimiter,
+    HandshakeAttemptPolicy, HandshakeReplayPolicy, PreAuthAdmission, ReplayRejection,
+    SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES, SCENE_LISTENER_REALM_BUDGET_COST,
 };
 use crate::pulse::interest::{
     ParcelEncoder, ParcelEncoderOptions, SPATIAL_GRID_CELL_SIZE, SceneListenerCellMapper,
@@ -35,7 +36,12 @@ use crate::pulse::snapshot::{
 use crate::pulse::transport::webtransport::{WtConfig, WtHost};
 use crate::pulse::transport::{Event, Host, HostConfig, Packet, Transports};
 mod application;
+mod avatar_admission;
 pub mod inspection;
+mod population;
+pub(crate) use avatar_admission::HttpAvatarAuthority;
+use avatar_admission::{AvatarAdmissions, Placement, Update as AvatarUpdate};
+pub use avatar_admission::{AvatarAuthority, Verdict as AvatarAdmissionVerdict};
 
 pub mod channel {
 
@@ -194,10 +200,6 @@ mod validate {
             && req.are_quantized_fields_in_range()
     }
 
-    pub fn realm_length(realm: &str, max_len: usize) -> bool {
-        max_len == 0 || realm.encode_utf16().count() <= max_len
-    }
-
     pub fn emote_duration(duration_ms: Option<u32>, max_duration_ms: u32) -> bool {
         max_duration_ms == 0 || duration_ms.is_none_or(|duration| duration <= max_duration_ms)
     }
@@ -219,6 +221,8 @@ pub struct PulseServer {
     held_handshakes: std::collections::VecDeque<HeldHandshake>,
 
     pub application_relay: Option<crate::pulse::application_relay::ApplicationRelay>,
+    avatar_admissions: Option<AvatarAdmissions>,
+    avatar_departures: Vec<OutgoingMessage>,
 
     pub ban_list: BanList,
     pub ban_snapshots: Option<tokio::sync::watch::Receiver<Option<Vec<String>>>>,
@@ -245,7 +249,8 @@ pub struct PulseServer {
     /// authenticated wallet and is for embedded use only.
     pub scene_listener_wallets: Option<HashSet<String>>,
 
-    /// Authenticated host wallets eligible for the scene-listener parcel budget exemption.
+    /// Authenticated host wallets eligible for the scene-listener parcel budget exemption, which
+    /// a granted listener also gets.
     pub(super) authoritative_listener_wallets: HashSet<String>,
 
     /// Addresses (lowercase) whose signature a scene-listener grant may carry; empty refuses
@@ -266,6 +271,11 @@ pub struct PulseServer {
     /// `None` leaves every cluster path -- pass, board, publisher -- entirely out of the loop,
     /// which is what `PULSE_CLUSTERS_ENABLED=0` buys: not a tracker publishing nothing.
     pub clusters: Option<crate::pulse::cluster::ClusterTracker>,
+
+    /// Where the member pass hands this server's native members. Set whenever a broker is
+    /// configured, whether or not clustering runs; `None` leaves the member pass out of the
+    /// loop.
+    pub population: Option<Arc<dyn crate::pulse::cluster::feed::ClusterFeedPublisher>>,
 
     tick_counter: u32,
 }
@@ -321,6 +331,8 @@ impl PulseServer {
             ),
             held_handshakes: std::collections::VecDeque::new(),
             application_relay: None,
+            avatar_admissions: None,
+            avatar_departures: Vec::new(),
             ban_list: BanList::new(),
             ban_snapshots: None,
             attempt_policy: HandshakeAttemptPolicy::new(DEFAULT_MAX_HANDSHAKE_ATTEMPTS),
@@ -352,6 +364,7 @@ impl PulseServer {
             flag_snapshots: None,
             scene_listener_forbidden_drops: 0,
             clusters: None,
+            population: None,
             tick_counter: 0,
         }
     }
@@ -690,7 +703,6 @@ impl PulseServer {
                 &admitted.session.to_ascii_lowercase(),
                 now_ms,
                 &self.encoder,
-                self.max_scene_listener_parcels,
             ) {
                 Ok(scope) => Some(Arc::new(scope)),
                 Err(error) => {
@@ -712,17 +724,18 @@ impl PulseServer {
             return self.reject_gameplay(peer, DisconnectReason::SceneListenerGrantRejected);
         }
 
-        // as on updates: an exempt AoI still pays for the granted parcels it repeats
-        let max = crate::casts::len_i64(self.max_scene_listener_parcels);
+        // as on updates: the grant's area, not the parcel budget, bounds the work, so an AoI
+        // that repeats granted parcels past it is refused
         if scope
             .as_ref()
-            .is_some_and(|scope| scope.overlap(&req.aoi) > max)
+            .is_some_and(|scope| scope.overlap(&req.aoi) > scope.parcels())
         {
-            crate::pulse::metrics::handshake("legacy", "grant_overlap_over_budget");
+            crate::pulse::metrics::handshake("legacy", "grant_overlap_over_area");
             return self.reject_gameplay(peer, DisconnectReason::InvalidSceneListenerField);
         }
 
-        let enforce_budget = self.enforces_listener_budget(peer, Some(&admitted.wallet), &req.aoi);
+        let enforce_budget =
+            self.enforces_listener_budget(peer, Some(&admitted.wallet), scope.is_some(), &req.aoi);
         let Some(listener) = self.build_listener(&req.aoi, enforce_budget) else {
             if let Some(state) = self.peers.get_mut(&peer) {
                 state.connection_state = PeerConnectionState::PendingDisconnect;
@@ -785,14 +798,13 @@ impl PulseServer {
             ),
             None => (None, None),
         };
-        // a scoped session is never the host's, so only a trusted IP can exempt it
-        let enforce_budget = self.enforces_listener_budget(peer, wallet, &req.aoi);
+        let enforce_budget = self.enforces_listener_budget(peer, wallet, scope.is_some(), &req.aoi);
         let aoi = match &scope {
             Some(scope) => {
-                // an exempt AoI still pays for what it overlaps, which bounds the clipping
-                let max = crate::casts::len_i64(self.max_scene_listener_parcels);
+                // clipping costs what the AoI overlaps, which disjoint rects keep within the
+                // grant's area
                 if !self.listener_aoi_priced(&req.aoi, enforce_budget)
-                    || scope.overlap(&req.aoi) > max
+                    || scope.overlap(&req.aoi) > scope.parcels()
                 {
                     return self.reject_gameplay(peer, DisconnectReason::InvalidSceneListenerField);
                 }
@@ -859,9 +871,11 @@ impl PulseServer {
     /// rect is what keeps the cell set independent of rect order. No test can hold that ordering:
     /// a rect behind a world-covering union only ever contributes cells the union already holds,
     /// so moving `add_covering_cells` after the `continue` stays invisible in a single world.
-    /// With `enforce_budget` false both charges, per realm and per
-    /// rect area, are waived and every other rule still applies; the AoI size ceiling, the
-    /// presize clamp and the world-coverage stop are then what bound the expansion.
+    /// With `enforce_budget` false both charges, per realm and per rect area, are waived and every
+    /// other rule still applies. For a trusted IP or the authoritative host, the AoI size ceiling,
+    /// the presize clamp and the world-coverage stop then bound the expansion. A granted update
+    /// arrives clipped, and its pieces may encode far past that ceiling: its caller's check that
+    /// the AoI's overlap with the grant is at most the grant's area bounds it instead.
     fn build_listener(
         &self,
         aoi: &[SceneListenerAoi],
@@ -923,7 +937,7 @@ impl PulseServer {
         for realm_aoi in aoi {
             let realm = &realm_aoi.realm;
             if realm.is_empty()
-                || !validate::realm_length(realm, self.max_realm_length)
+                || !realm_within_limit(realm, self.max_realm_length)
                 || !realms.insert(realm.as_str())
                 || realm_aoi.parcel_rects.is_empty()
             {
@@ -950,13 +964,16 @@ impl PulseServer {
         true
     }
 
-    /// Both exemptions use the same encoded AoI ceiling. The handshake supplies its verified
+    /// Every exemption uses the same encoded AoI ceiling. The handshake supplies its verified
     /// root signer and updates use the same signer bound to the authenticated session.
     /// `signer_address` and the configured host addresses are both normalized to lowercase.
+    /// A granted session is exempt because the authoritative key signed its grant; its grant's
+    /// area bounds it instead (`ListenerScope::parcels`).
     fn enforces_listener_budget(
         &self,
         peer: u32,
         wallet: Option<&str>,
+        granted: bool,
         aoi: &[SceneListenerAoi],
     ) -> bool {
         let trusted_host = wallet.is_some_and(|wallet| {
@@ -968,7 +985,7 @@ impl PulseServer {
             .get(&peer)
             .and_then(|state| state.ip.as_deref())
             .is_some_and(|ip| self.ip_limiter_options.whitelist.contains(ip));
-        !(trusted_ip || trusted_host)
+        !(trusted_ip || trusted_host || granted)
             || aoi.iter().map(prost::Message::encoded_len).sum::<usize>()
                 > SCENE_LISTENER_EXEMPT_MAX_AOI_BYTES
     }
@@ -982,7 +999,7 @@ impl PulseServer {
         state_ok
             && !init.realm.is_empty()
             && validate::emote_duration(init.emote_duration_ms, self.max_emote_duration_ms)
-            && validate::realm_length(&init.realm, self.max_realm_length)
+            && realm_within_limit(&init.realm, self.max_realm_length)
     }
 
     fn is_authenticated(&self, peer: u32) -> bool {
@@ -1028,6 +1045,17 @@ impl PulseServer {
             };
             return self.reject_gameplay(peer, reason);
         }
+        if self.avatar_admissions.is_some()
+            && !self.is_scene_listener(peer)
+            && !matches!(
+                msg,
+                client_message::Message::Teleport(_)
+                    | client_message::Message::ProfileAnnouncement(_)
+            )
+            && !self.avatar_admitted(peer)
+        {
+            return Action::Ignore;
+        }
         match msg {
             client_message::Message::Input(input) => {
                 let Some(state) = input.state else {
@@ -1052,24 +1080,13 @@ impl PulseServer {
                 Action::Applied
             }
             client_message::Message::Teleport(t) => {
-                if !validate::realm_length(&t.realm, self.max_realm_length) {
+                if !realm_within_limit(&t.realm, self.max_realm_length) {
                     return self.reject_gameplay(peer, DisconnectReason::InvalidTeleportField);
                 }
                 if !validate::teleport(&t, &self.encoder) {
                     return self.reject_gameplay(peer, DisconnectReason::InvalidTeleportField);
                 }
-                if self.board.try_read(peer).and_then(|s| s.realm.as_deref())
-                    != Some(t.realm.as_str())
-                    && let Some(state) = self.peers.get_mut(&peer)
-                {
-                    state.observer_views_invalidated = true;
-                }
-                PeerSnapshotPublisher {
-                    board: &mut self.board,
-                    grids: &mut self.grids,
-                    encoder: &self.encoder,
-                }
-                .publish_teleport(peer, now, t);
+                self.request_avatar_placement(peer, now, Placement::Teleport(t));
                 Action::Applied
             }
             client_message::Message::EmoteStart(e) => {
@@ -1214,7 +1231,7 @@ impl PulseServer {
                 self.board.set_active(peer);
 
                 if let Some(init) = initial_state {
-                    self.seed_initial_state(peer, now, &init);
+                    self.request_avatar_placement(peer, now, Placement::Initial(*init));
                 }
                 let ok = handshake_response(true, None);
                 self.send(transports, peer, channel::RELIABLE, &ok).await?;
@@ -1302,6 +1319,88 @@ impl PulseServer {
         .publish_from_player_state(peer, now, state, emote, Some(&init.realm));
     }
 
+    pub fn with_avatar_authority(mut self, authority: Arc<dyn AvatarAuthority>) -> Self {
+        self.avatar_admissions = Some(AvatarAdmissions::new(authority));
+        self
+    }
+
+    fn avatar_admitted(&self, peer: u32) -> bool {
+        self.avatar_admissions.as_ref().is_none_or(|admissions| {
+            admissions.valid(
+                peer,
+                self.identity.registration_by_peer(peer),
+                tokio::time::Instant::now(),
+            )
+        })
+    }
+
+    fn request_avatar_placement(&mut self, peer: u32, now: u32, placement: Placement) {
+        if let Some(admissions) = self.avatar_admissions.as_mut() {
+            let (Some(wallet), Some(session)) = (
+                self.identity.wallet_by_peer(peer),
+                self.identity.session_by_peer(peer),
+            ) else {
+                return;
+            };
+            if !admissions.place(
+                peer,
+                self.identity.registration_by_peer(peer),
+                wallet,
+                session,
+                placement.clone(),
+                tokio::time::Instant::now(),
+            ) {
+                self.suspend_avatar(peer);
+                return;
+            }
+        }
+        self.publish_avatar_placement(peer, now, placement);
+    }
+
+    fn publish_avatar_placement(&mut self, peer: u32, now: u32, placement: Placement) {
+        self.board.set_active(peer);
+        match placement {
+            Placement::Initial(initial) => self.seed_initial_state(peer, now, &initial),
+            Placement::Teleport(teleport) => {
+                if self.board.try_read(peer).and_then(|s| s.realm.as_deref())
+                    != Some(teleport.realm.as_str())
+                    && let Some(state) = self.peers.get_mut(&peer)
+                {
+                    state.observer_views_invalidated = true;
+                }
+                PeerSnapshotPublisher {
+                    board: &mut self.board,
+                    grids: &mut self.grids,
+                    encoder: &self.encoder,
+                }
+                .publish_teleport(peer, now, teleport);
+            }
+        }
+    }
+
+    fn suspend_avatar(&mut self, peer: u32) {
+        self.board.clear_active(peer);
+        self.grids.remove(peer);
+        if let Some(state) = self.peers.get_mut(&peer) {
+            state.resync_requests = None;
+            state.observer_views_invalidated = true;
+        }
+        self.simulation
+            .retire_avatar_views(peer, &mut self.avatar_departures);
+    }
+
+    fn apply_avatar_update(&mut self, update: AvatarUpdate, now: u32) {
+        match update {
+            AvatarUpdate::Publish { peer, placement }
+                if self.avatar_admitted(peer) && self.is_authenticated(peer) =>
+            {
+                self.publish_avatar_placement(peer, now, placement);
+            }
+            AvatarUpdate::Suspend { peer } => self.suspend_avatar(peer),
+            _ => {}
+        }
+    }
+
     fn simulate(&mut self, now: u32) -> Vec<OutgoingMessage> {
         self.tick_counter = self.tick_counter.wrapping_add(1);
         self.simulation.outbox.clear();
@@ -1318,6 +1417,22 @@ impl PulseServer {
     }
 
     async fn run_tick(&mut self, transports: &mut Transports, now: u32) -> anyhow::Result<()> {
+        let expired = self
+            .avatar_admissions
+            .as_mut()
+            .map_or_else(Vec::new, |admissions| {
+                let instant = tokio::time::Instant::now();
+                let expired = admissions.expire(instant);
+                admissions.schedule(instant);
+                expired
+            });
+        for peer in expired {
+            self.suspend_avatar(peer);
+        }
+        if !self.avatar_departures.is_empty() {
+            let departed = std::mem::take(&mut self.avatar_departures);
+            self.flush(transports, departed).await?;
+        }
         let outbox = self.simulate(now);
         self.flush(transports, outbox).await?;
 
@@ -1440,6 +1555,8 @@ impl PulseServer {
                 .unwrap_or(crate::pulse::cluster::DEFAULT_PASS_INTERVAL_MS),
         ));
         cluster_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut member_ticker = tokio::time::interval(population::MEMBER_PASS_INTERVAL);
+        member_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         self.replay_policy
             .forget_before(chrono::Utc::now().timestamp_millis());
         let started = std::time::Instant::now();
@@ -1558,6 +1675,16 @@ impl PulseServer {
                 } => {
                     self.deliver_application(&mut transports, completed.0, completed.1).await?;
                 }
+                update = async {
+                    match self.avatar_admissions.as_mut() {
+                        Some(admissions) if admissions.has_jobs() => admissions.completed().await,
+                        _ => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(update) = update {
+                        self.apply_avatar_update(update, elapsed_tick(started));
+                    }
+                }
                 scheduled = ticker.tick() => {
                     let tick_started = tokio::time::Instant::now();
                     let instant = std::time::Instant::now();
@@ -1579,6 +1706,9 @@ impl PulseServer {
                 }
                 _ = cluster_ticker.tick(), if self.clusters.is_some() => {
                     self.run_cluster_pass();
+                }
+                _ = member_ticker.tick(), if self.population.is_some() => {
+                    self.run_member_pass(chrono::Utc::now().timestamp_millis());
                 }
             }
         }
@@ -1917,6 +2047,11 @@ impl PulseServer {
 
     fn remove_peer_state(&mut self, peer: u32) -> Vec<u32> {
         self.held_handshakes.retain(|held| held.peer != peer);
+        if let Some(admissions) = self.avatar_admissions.as_mut() {
+            admissions.remove(peer);
+        }
+        self.avatar_departures
+            .retain(|departure| departure.target != peer);
         self.listener_grant_deadlines.remove(&peer);
         let Some(state) = self.peers.remove(&peer) else {
             return Vec::new();

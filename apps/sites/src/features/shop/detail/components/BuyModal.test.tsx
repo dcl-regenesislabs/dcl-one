@@ -417,11 +417,19 @@ describe("Buy now's dialog", () => {
     });
   });
 
+  it("a Credits balance that can't be read is a dash in the head, never a 0 nor an amount read out", async () => {
+    renderBuy({ session: "web2", handlers: { userCredits: () => ({ status: 503, body: { error: "unavailable" } }) } });
+    const dialog = await screen.findByTestId("buy-modal");
+    await waitFor(() => expect(within(dialog).getByTestId("buy-modal-balance")).toHaveTextContent(/^My Credits Balance:—$/));
+    expect(within(dialog).getByTestId("buy-modal-balance").querySelector(".shop-sr")).toBeNull();
+  });
+
   it("short on Credits with no MANA to pay: Buy Credits and Item, the shortfall, the packs that finish it, and Stripe", async () => {
     const { demo, opened, lineId } = renderBuy({ session: "web2", balanceCents: 30 });
     const dialog = await settledDialog();
     expect(within(dialog).getByRole("heading", { name: "Buy Credits and Item" })).toBeTruthy();
     expect(within(dialog).getByTestId("buy-modal-balance")).toHaveTextContent("My Credits Balance:3");
+    expect(within(dialog).getByTestId("buy-modal-balance").querySelector(".shop-sr")).toHaveTextContent(/^3 Credits$/);
     // 115 cents against 30: 85 short, 9 whole Credits.
     expect(within(dialog).getByTestId("buy-modal-insufficient")).toHaveTextContent("Insufficient Funds. You will need to buy 9 Credits to purchase this item. Learn More");
     expect(within(dialog).getByTestId("buy-modal-asset")).toHaveTextContent("Rainbow Hat");
@@ -429,9 +437,15 @@ describe("Buy now's dialog", () => {
     expect(packs.map((p) => p.textContent)).toEqual(["40($5.99)", "100($11.99)", "260($29.99)", "540($59.99)"]);
     // The cheapest pack that finishes the purchase is picked, and the total follows the pick.
     expect(packs[0]).toHaveAttribute("aria-pressed", "true");
-    expect(within(dialog).getByTestId("topup-total-credits")).toHaveTextContent("40");
+    // The total is the orange coin and the pack's Credits, read once with their unit.
+    const total = () => within(dialog).getByTestId("topup-total-credits");
+    expect(within(total()).getByText("40", { selector: "[aria-hidden]" })).toBeTruthy();
+    expect(total().querySelectorAll(".shop-sr")).toHaveLength(1);
+    expect(total().querySelector(".shop-sr")).toHaveTextContent(/^40 Credits$/);
+    expect((total().querySelector("img") as HTMLImageElement).src).toMatch(/credits-coin/);
     fireEvent.click(packs[1]!);
-    expect(within(dialog).getByTestId("topup-total-credits")).toHaveTextContent("100");
+    expect(within(total()).getByText("100", { selector: "[aria-hidden]" })).toBeTruthy();
+    expect(total().querySelector(".shop-sr")).toHaveTextContent(/^100 Credits$/);
     fireEvent.click(within(dialog).getByTestId("buy-modal-topup"));
     await waitFor(() => expect(opened).toEqual(["https://checkout.stripe.com/c/pay/demo"]));
     expect(demo.shop.log.find((r) => r.name === "createPackOrder")?.body).toMatchObject({ packId: "pack_10" });
@@ -440,6 +454,25 @@ describe("Buy now's dialog", () => {
     expect(takeTopUpReturn(Date.now(), "order-pack_10")?.path).toBe(`${PATH}?buy=resume`);
     expect(takeBuyNowReturn(PATH, BOOK.buyer, "order-pack_10")).toMatchObject({ lineId, credits: 12, orderId: "order-pack_10" });
     expect(authorizations(demo)).toHaveLength(0);
+  });
+
+  it("short on Credits with the node's card switch off: the shortfall and why, no packs and no Buy", async () => {
+    const { demo } = renderBuy({ session: "web2", balanceCents: 30, cardPurchases: "paused" });
+    const dialog = await settledDialog();
+    expect(within(dialog).getByTestId("buy-modal-insufficient")).toHaveTextContent("Insufficient Funds. You will need to buy 9 Credits to purchase this item. Buying Credits by card is paused for now.");
+    expect(within(dialog).getByTestId("buy-modal-card-closed")).toHaveAttribute("data-card", "paused");
+    expect(within(dialog).queryAllByTestId("credit-pack")).toHaveLength(0);
+    expect(within(dialog).queryByTestId("buy-modal-topup")).toBeNull();
+    expect(demo.shop.log.some((r) => r.name === "createPackOrder")).toBe(false);
+  });
+
+  it("short on Credits, the switch closed after the dialog read it: the node's refusal says why", async () => {
+    const refused = { status: 403, body: { ok: false, message: "card purchases are paused", code: "CARD_PURCHASES_PAUSED" } };
+    const { demo } = renderBuy({ session: "web2", balanceCents: 30, handlers: { createPackOrder: () => refused } });
+    const dialog = await settledDialog();
+    fireEvent.click(within(dialog).getByTestId("buy-modal-topup"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Buying Credits by card is paused for now.");
+    expect(demo.shop.log.filter((r) => r.name === "createPackOrder")).toHaveLength(1);
   });
 
   it("short on Credits by the page's offer: no pack is bought until the check confirms the shortfall", async () => {

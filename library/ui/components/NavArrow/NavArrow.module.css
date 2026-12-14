@@ -1,0 +1,77 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+@layer dcl.components {
+  .root {
+    --nav-arrow-size: 28px;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--nav-arrow-size);
+    height: var(--nav-arrow-size);
+    padding: 0;
+    border: 0;
+    border-radius: var(--dcl-radius-full);
+    background: transparent;
+    color: var(--dcl-neutrals-snow);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 100ms ease-out;
+  }
+
+  .root[data-viewport='mobile'],
+  .root[data-viewport='responsive'] {
+    --nav-arrow-size: 40px;
+  }
+
+  @media (min-width: 768px) {
+    .root[data-viewport='responsive'] {
+      --nav-arrow-size: 28px;
+    }
+  }
+
+  .root[data-appearance='filled'] {
+    background: var(--dcl-transparencies-white-10);
+  }
+
+  @media (hover: hover) {
+    .root[data-viewport='desktop']:enabled:hover {
+      background: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  /* The mobile arrow has no hover state; the responsive one takes it from 768px up. */
+  @media (hover: hover) and (min-width: 768px) {
+    .root[data-viewport='responsive']:enabled:hover {
+      background: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  .root[data-viewport]:enabled:active {
+    background: var(--dcl-transparencies-white-10);
+  }
+
+  /* Figma's `disabled` state: the chevron in text/disabled, the same disabled glyph as CloseButton. */
+  .root:disabled {
+    color: var(--dcl-text-disabled);
+    cursor: default;
+  }
+
+  .root:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: 2px;
+  }
+
+  .icon {
+    flex-shrink: 0;
+    width: calc(var(--nav-arrow-size) * 8 / 7);
+    height: calc(var(--nav-arrow-size) * 8 / 7);
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .root {
+      transition: none;
+    }
+  }
+}

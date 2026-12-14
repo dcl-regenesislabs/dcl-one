@@ -241,9 +241,9 @@ pub struct SocialConfig {
     #[arg(long, env = "RESTRICTED_NAMES", default_value = "")]
     pub restricted_names: String,
 
-    /// Base of community thumbnail URLs (old CDN_URL); default PUBLIC_URL. Emitted URLs carry
-    /// `?v=<hash>` and are long-cached: a caching CDN here must key on the `v` parameter only
-    /// and strip other query parameters.
+    /// Base of community thumbnail URLs. Blank or unset uses `<PUBLIC_URL>/social-api`.
+    /// Emitted URLs carry `?v=<hash>` and are long-cached. A caching CDN must
+    /// key on the `v` parameter only and strip other query parameters.
     #[arg(long, env = "COMMUNITIES_CDN_URL")]
     pub communities_cdn_url: Option<String>,
 
@@ -735,12 +735,8 @@ pub struct SocialConfig {
     #[arg(long, env = "FIRST_WEAR_IMAGE_BASE")]
     pub first_wear_image_base: Option<String>,
 
-    /// Base of the notification icons (upstream `CDN_URL`), e.g. `<base>/credits/notification-icon.png`.
-    #[arg(
-        long,
-        env = "NOTIFICATIONS_CDN_URL",
-        default_value = "https://assets-cdn.decentraland.org"
-    )]
+    /// Credits, referral and streaming icons. Empty uses PUBLIC_URL/notifications/assets.
+    #[arg(long, env = "NOTIFICATIONS_CDN_URL", default_value = "")]
     pub notifications_cdn_url: String,
 
     /// Tick of the notification outbox worker.
@@ -772,17 +768,14 @@ pub struct SocialConfig {
     #[arg(long, env = "CATALYRST_BADGES_ADMIN_TOKEN", hide_env_values = true)]
     pub catalyrst_badges_admin_token: Option<String>,
 
-    /// The base every badge asset path resolves against: upstream's CDN, so
-    /// the URLs are upstream's. `<node>/badges/assets` serves BADGES_ASSETS_DIR.
-    #[arg(
-        long,
-        env = "BADGES_PUBLIC_ASSET_BASE_URL",
-        default_value = "https://assets-cdn.decentraland.org"
-    )]
-    pub badges_public_asset_base_url: String,
+    /// The base every badge asset path resolves against; default PUBLIC_URL/badges/assets
+    /// while BADGES_ASSETS_DIR is set, else upstream's CDN (`Config::badges_asset_base_url`).
+    #[arg(long, env = "BADGES_PUBLIC_ASSET_BASE_URL")]
+    pub badges_public_asset_base_url: Option<String>,
 
     /// Badge art mirrored from upstream's CDN (`<badge>[/<tier>]/{2d,3d}/...`)
-    /// or uploaded by the admin `PUT`, served at /badges/assets; a shared
+    /// or uploaded by the admin `PUT`, served at /badges/assets and, unless
+    /// BADGES_PUBLIC_ASSET_BASE_URL is set, linked from there; a shared
     /// volume when several processes serve the badges routes.
     #[arg(long, env = "BADGES_ASSETS_DIR")]
     pub badges_assets_dir: Option<String>,
@@ -905,6 +898,8 @@ pub struct SocialConfig {
     )]
     pub profile_images_cache_dir: String,
 
+    /// How long a copy of the upstream service's picture is served; 0 = never
+    /// expires. A picture the node's worker drew does not age.
     #[arg(
         long,
         env = "PROFILE_IMAGES_CACHE_TTL_SECONDS",
@@ -917,9 +912,12 @@ pub struct SocialConfig {
     pub profile_images_cache_max_bytes: u64,
 
     /// Upstream profile-images service, the explicit last resort; must be a public http(s) host.
+    /// With it set, the `profile-images` worker draws only the profiles no SYNC_SOURCE peer holds.
     #[arg(long, env = "PROFILE_IMAGES_ORIGIN_URL", default_value = "")]
     pub profile_images_origin_url: String,
 
+    /// A `catalyst profile-images` worker serves this database: `serve` then
+    /// queues a job for a picture nobody stored and waits for it.
     #[arg(long, env = "PROFILE_IMAGES_RENDER_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub profile_images_render_enabled: bool,
 
@@ -971,12 +969,10 @@ pub struct SocialConfig {
     )]
     pub profile_images_render_timeout_seconds: u64,
 
-    #[arg(
-        long,
-        env = "PROFILE_IMAGES_RENDER_MAX_CONCURRENT",
-        default_value_t = 1
-    )]
-    pub profile_images_render_max_concurrent: u64,
+    /// The most avatars one renderer run draws. A `catalyst profile-images`
+    /// worker runs one renderer at a time; more capacity is more workers.
+    #[arg(long, env = "PROFILE_IMAGES_RENDER_BATCH", default_value_t = 8)]
+    pub profile_images_render_batch: u64,
 
     /// Empty = `<cache dir>/.render-tmp`.
     #[arg(long, env = "PROFILE_IMAGES_RENDER_WORKDIR", default_value = "")]

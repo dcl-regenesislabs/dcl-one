@@ -22,7 +22,7 @@ import {
   type ConnectCardData,
   type CreateCardData,
 } from "./content";
-import { useMediaQuery } from "@dcl/one-ui";
+import { TextArrow, useMediaQuery } from "@dcl/one-ui";
 import discordIcon from "./assets/discord.svg?url";
 import dclLogo from "./assets/dcl-logo.svg?url";
 import styles from "./CreateLanding.module.css";
@@ -135,14 +135,7 @@ function useTypingWord(words: readonly string[], still: boolean): string {
 }
 
 function ViewAll({ to, children, onClick }: { to: string; children: string; onClick: () => void }) {
-  return (
-    <Link className={styles.viewAll} to={to} onClick={onClick}>
-      {children}
-      <svg className={styles.chevronRight} viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-testid="ChevronRightIcon">
-        <path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-      </svg>
-    </Link>
-  );
+  return <TextArrow as={Link} className={styles.viewAll} to={to} onClick={onClick} label={children} size="lg" viewport="responsive" />;
 }
 
 const noSubscribe = () => () => {};

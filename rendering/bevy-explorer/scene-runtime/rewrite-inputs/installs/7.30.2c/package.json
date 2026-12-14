@@ -1,0 +1,12 @@
+{
+  "name": "rewrite-inputs-sdk-7.30.2c",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The SDK for scenes with an authoritative server, installed whole for tools/build_rewrite_inputs.sh: its sdk-commands builds ui-compare for this SDK and for every SDK whose four packages are unpacked over it. text-encoding is here for those: an SDK from before 7.25.0 imports it.",
+  "devDependencies": {
+    "@dcl/js-runtime": "7.30.2-38470202470.commit-ee06955",
+    "@dcl/sdk": "7.30.2-38470202470.commit-ee06955",
+    "@dcl/sdk-commands": "7.30.2-38470202470.commit-ee06955",
+    "text-encoding": "0.7.0"
+  }
+}

@@ -138,17 +138,15 @@ async fn gate(state: &SharedState, conn: &mut PgConnection) -> Result<Gate, ApiE
         });
     }
     let [mut dapps, mut explorer] = state.goal_flags.documents();
-    let overrides = sqlx::query("SELECT app,name,value FROM explore_api.feature_flags_local WHERE app IN ('dapps','explorer')")
-        .fetch_all(&mut *conn).await?;
-    for row in overrides {
-        let app: String = row.get("app");
-        let name: String = row.get("name");
+    let overrides =
+        crate::shared::feature_flags::local_overrides_of(&mut *conn, &["dapps", "explorer"])
+            .await?;
+    for (app, name, value) in overrides {
         if (app == "dapps" && name != "dapps-credits-server")
             || (app == "explorer" && name != "explorer-alfa-marketplace-credits")
         {
             continue;
         }
-        let value = row.get::<bool, _>("value");
         // Enabling an unavailable Explorer policy supplies no evidence of its
         // allowlist. A false override explicitly disables that gate; a genuine
         // fetched document with an empty payload retains the source's open gate.

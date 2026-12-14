@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::response::{IntoResponse, Response};
@@ -22,9 +21,59 @@ use crate::shared::cache::TtlMap;
 use super::graph::{self, Network};
 use super::{MarketplaceState, Source, unavailable};
 
-/// Index snapshot SQL errors use the statement-bound 503 or a sanitized 500.
-pub(super) fn index_read_error(e: sqlx::Error) -> Response {
-    if super::nft_reads::cancelled(&e) {
+/// An error answer a memoized read hands to every request that waited on it
+/// ([`TtlMap::get_or_fetch_shared`]), each request answering its own copy:
+/// the leader's status, version, headers and extensions, and its body's
+/// bytes, so the copies and the leader's own answer are what the leader's
+/// answer was. A body that is not read whole, past [`SHARED_BODY_MAX`]
+/// (error envelopes are small) or cut off by its stream, is not shared: the
+/// answer is the plain 500.
+#[derive(Clone, Debug)]
+struct SharedResponse {
+    parts: axum::http::response::Parts,
+    body: bytes::Bytes,
+}
+
+/// The largest error body a [`SharedResponse`] keeps.
+pub(crate) const SHARED_BODY_MAX: usize = 64 * 1024;
+
+impl SharedResponse {
+    async fn read(response: Response) -> Self {
+        let (parts, body) = response.into_parts();
+        match axum::body::to_bytes(body, SHARED_BODY_MAX).await {
+            Ok(body) => Self { parts, body },
+            Err(error) => {
+                let error = error.into_inner();
+                if error.is::<http_body_util::LengthLimitError>() {
+                    tracing::error!(%error, status = %parts.status, "an error answer too large to share");
+                } else {
+                    tracing::error!(%error, status = %parts.status, "an error answer whose body could not be read");
+                }
+                Box::pin(Self::read(super::internal_server_error())).await
+            }
+        }
+    }
+
+    /// `result`'s error as a [`SharedResponse`].
+    async fn of<T>(result: Result<T, Response>) -> Result<T, Self> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(response) => Err(Self::read(response).await),
+        }
+    }
+}
+
+impl IntoResponse for SharedResponse {
+    fn into_response(self) -> Response {
+        Response::from_parts(self.parts, axum::body::Body::from(self.body))
+    }
+}
+
+/// Index snapshot SQL errors use the statement-bound 503 (counted as the
+/// read request's cut) or a sanitized 500.
+pub(super) fn index_read_error(e: impl Into<std::sync::Arc<sqlx::Error>>) -> Response {
+    let e = e.into();
+    if crate::db::read_scope::observe(&e) {
         super::nft_reads::timed_out()
     } else {
         super::wire::ApiError::from(e).into_response()
@@ -110,14 +159,36 @@ pub struct Caches {
     m5: TtlMap<String, Arc<Value>>,
     m10: TtlMap<String, Arc<Value>>,
     m15: TtlMap<String, Arc<Value>>,
-    /// The keys a background read is refreshing, or whose last refresh failed
-    /// ([`Caches::begin_refresh`]).
-    refreshing: parking_lot::Mutex<HashMap<String, Refresh>>,
-    /// The next [`ClaimId`] a refresh is given.
-    next_claim: AtomicU64,
+    /// Briefly shares a completed ranked profile page with overlapping callers.
+    pub(super) ranked_profiles: super::search::RankedProfilePages,
+    /// At most one ranked profile SQL read per node, including distinct pages.
+    pub(super) ranked_profile_reader: Arc<tokio::sync::Mutex<()>>,
+    /// Wake queued callers when their ranked page may now be in the memo.
+    pub(super) ranked_profile_ready: tokio::sync::watch::Sender<()>,
     /// The last good answer of the keys served while they refresh ([`Caches::keep`]), apart from
     /// the bounded maps, whose eviction would drop an expired one first.
     kept: parking_lot::Mutex<HashMap<String, Kept>>,
+    /// The background refreshes of kept keys ([`Caches::claim_refresh`]): running, or cooling
+    /// down after one that did not fill its key.
+    refreshes: parking_lot::Mutex<HashMap<String, Refresh>>,
+}
+
+/// A key's background refresh.
+enum Refresh {
+    /// One runs; no other starts.
+    Running,
+    /// The last one ended without filling the key (failed, refused, filed under another key, or
+    /// panicked or cancelled): none starts until the cooldown has passed since it ended, plus the
+    /// age a test adds ([`Caches::age_refresh_cooldown`]).
+    Cooling { ended: Instant, aged: Duration },
+}
+
+/// Where a key's background refresh stands ([`Caches::refresh_state`]).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshState {
+    Running,
+    Cooling,
 }
 
 /// A kept answer: when it was read, plus the age a test adds to it ([`Caches::backdate_kept`]),
@@ -134,18 +205,6 @@ impl Kept {
     }
 }
 
-/// A key's background refresh: running under the claim it was given, or failed at an instant.
-enum Refresh {
-    Running(ClaimId),
-    FailedAt(Instant),
-}
-
-/// One claim on a key's refresh ([`Caches::begin_refresh`]). Its release acts only while the key
-/// still runs under it, so a claim that outlives a reset ([`Caches::clear`]) never releases or
-/// fails a newer one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClaimId(u64);
-
 impl Default for Caches {
     fn default() -> Self {
         Self {
@@ -154,9 +213,11 @@ impl Default for Caches {
             m5: TtlMap::bounded(Ttl::M5.duration(), MAX_ENTRIES),
             m10: TtlMap::bounded(Ttl::M10.duration(), MAX_ENTRIES),
             m15: TtlMap::bounded(Ttl::M15.duration(), MAX_ENTRIES),
-            refreshing: parking_lot::Mutex::default(),
-            next_claim: AtomicU64::new(0),
+            ranked_profile_reader: Arc::default(),
+            ranked_profile_ready: tokio::sync::watch::Sender::new(()),
+            ranked_profiles: TtlMap::bounded(Duration::from_secs(2), 64),
             kept: parking_lot::Mutex::default(),
+            refreshes: parking_lot::Mutex::default(),
         }
     }
 }
@@ -213,36 +274,51 @@ impl Caches {
             .map(|held| Arc::clone(&held.value))
     }
 
-    /// Claims `key`'s background refresh: the claim for the one caller that is to run it and
-    /// release it with [`Caches::end_refresh`]. None while another runs, nor within `backoff` of a
-    /// failed one, so a failing source is retried at most once per `backoff`.
-    pub fn begin_refresh(&self, key: &str, backoff: Duration) -> Option<ClaimId> {
-        let mut claims = self.refreshing.lock();
-        let blocked = match claims.get(key) {
-            Some(Refresh::Running(_)) => true,
-            Some(Refresh::FailedAt(at)) => at.elapsed() < backoff,
-            None => false,
+    /// Claims `key`'s background refresh: `false` while one runs, or while `cooldown` has not
+    /// passed since one ended without filling the key. The claimer runs the refresh and ends it
+    /// with [`Caches::end_refresh`] on every outcome.
+    pub fn claim_refresh(&self, key: &str, cooldown: Duration) -> bool {
+        let mut refreshes = self.refreshes.lock();
+        let free = match refreshes.get(key) {
+            None => true,
+            Some(Refresh::Running) => false,
+            Some(Refresh::Cooling { ended, aged }) => ended.elapsed() + *aged >= cooldown,
         };
-        if blocked {
-            return None;
+        if free {
+            refreshes.insert(key.to_string(), Refresh::Running);
         }
-        let claim = ClaimId(self.next_claim.fetch_add(1, Ordering::Relaxed));
-        claims.insert(key.to_string(), Refresh::Running(claim));
-        Some(claim)
+        free
     }
 
-    /// Releases `claim` on `key`: cleared when the refresh succeeded, else marked failed now. A
-    /// claim the key no longer runs under (a reset dropped it, a newer one took the key) changes
-    /// nothing.
-    pub fn end_refresh(&self, key: &str, claim: ClaimId, succeeded: bool) {
-        let mut claims = self.refreshing.lock();
-        if !matches!(claims.get(key), Some(Refresh::Running(held)) if *held == claim) {
-            return;
-        }
-        if succeeded {
-            claims.remove(key);
+    /// Ends `key`'s background refresh: one that `filled` the key frees it, any other starts its
+    /// cooldown.
+    pub fn end_refresh(&self, key: &str, filled: bool) {
+        let mut refreshes = self.refreshes.lock();
+        if filled {
+            refreshes.remove(key);
         } else {
-            claims.insert(key.to_string(), Refresh::FailedAt(Instant::now()));
+            let cooling = Refresh::Cooling {
+                ended: Instant::now(),
+                aged: Duration::ZERO,
+            };
+            refreshes.insert(key.to_string(), cooling);
+        }
+    }
+
+    /// Where `key`'s background refresh stands: `None` when none runs or cools down.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn refresh_state(&self, key: &str) -> Option<RefreshState> {
+        self.refreshes.lock().get(key).map(|r| match r {
+            Refresh::Running => RefreshState::Running,
+            Refresh::Cooling { .. } => RefreshState::Cooling,
+        })
+    }
+
+    /// Ages `key`'s refresh cooldown by `by`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn age_refresh_cooldown(&self, key: &str, by: Duration) {
+        if let Some(Refresh::Cooling { aged, .. }) = self.refreshes.lock().get_mut(key) {
+            *aged += by;
         }
     }
 
@@ -270,40 +346,9 @@ impl Caches {
         for m in [&self.s30, &self.s60, &self.m5, &self.m10, &self.m15] {
             m.clear();
         }
-        self.refreshing.lock().clear();
+        self.ranked_profiles.clear();
         self.kept.lock().clear();
-    }
-}
-
-/// A claimed refresh ([`Caches::begin_refresh`]), released when dropped however the refresh
-/// ended, a panic included: as failed unless [`RefreshClaim::succeeded`] was called.
-pub struct RefreshClaim {
-    state: super::SharedState,
-    key: String,
-    claim: ClaimId,
-    succeeded: bool,
-}
-
-impl RefreshClaim {
-    pub fn new(state: super::SharedState, key: String, claim: ClaimId) -> Self {
-        Self {
-            state,
-            key,
-            claim,
-            succeeded: false,
-        }
-    }
-
-    pub fn succeeded(&mut self) {
-        self.succeeded = true;
-    }
-}
-
-impl Drop for RefreshClaim {
-    fn drop(&mut self) {
-        self.state
-            .readers
-            .end_refresh(&self.key, self.claim, self.succeeded);
+        self.refreshes.lock().clear();
     }
 }
 
@@ -330,7 +375,10 @@ where
     memoized(state, ttl, key, fetch).await
 }
 
-/// [`cached`] for a fetch whose failure is the route's own answer; a failure is not kept.
+/// [`cached`] for a fetch whose failure is the route's own answer. A failure
+/// is not kept: the requests that waited on the fetch receive it
+/// ([`TtlMap::get_or_fetch_shared`]), and a later request fetches anew. A
+/// fetch whose error is a `Response` goes through [`memoized_response`].
 pub async fn memoized<F, Fut, E>(
     state: &MarketplaceState,
     ttl: Ttl,
@@ -340,19 +388,21 @@ pub async fn memoized<F, Fut, E>(
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<Value, E>>,
+    E: Clone + Send + Sync + 'static,
 {
     state
         .readers
         .map(ttl)
-        .get_or_fetch(key, || async { fetch().await.map(Arc::new) })
+        .get_or_fetch_shared(key, || async { fetch().await.map(Arc::new) })
         .await
 }
 
 /// [`memoized`] for a fetch that reads through what the caller holds (its
 /// catalogue read), which only the fetching request keeps
-/// ([`crate::shared::cache::TtlMap::get_or_fetch_holding`]): a request that
-/// waits on another's fetch drops it first. `Ok(None)`: that fetch failed
-/// and the caller, its read gone, opens a new one and asks again.
+/// ([`TtlMap::get_or_fetch_holding_shared`]): a request that waits on
+/// another's fetch drops it first, and receives that fetch's failure.
+/// `Ok(None)`: the fetch it waited on ended with no outcome (its request
+/// went away), and the caller, its read gone, opens a new one and asks again.
 pub async fn memoized_holding<G, F, E>(
     state: &MarketplaceState,
     ttl: Ttl,
@@ -362,14 +412,89 @@ pub async fn memoized_holding<G, F, E>(
 ) -> Result<Option<Arc<Value>>, E>
 where
     F: AsyncFnOnce(&mut G) -> Result<Value, E>,
+    E: Clone + Send + Sync + 'static,
 {
     state
         .readers
         .map(ttl)
-        .get_or_fetch_holding(key, held, async move |g: &mut G| {
+        .get_or_fetch_holding_shared(key, held, async move |g: &mut G| {
             fetch(g).await.map(Arc::new)
         })
         .await
+}
+
+/// [`TtlMap::get_or_fetch_shared`] for a fetch whose error is an answer: the
+/// requests that waited on a failed fetch answer copies of its error answer
+/// ([`SharedResponse`]), as its leader does.
+pub(crate) async fn shared_response<K, V, F, Fut>(
+    map: &TtlMap<K, V>,
+    key: K,
+    fetch: F,
+) -> Result<V, Response>
+where
+    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
+    V: Clone + Send + Sync + 'static,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<V, Response>>,
+{
+    map.get_or_fetch_shared(key, || async { SharedResponse::of(fetch().await).await })
+        .await
+        .map_err(IntoResponse::into_response)
+}
+
+/// [`shared_response`] for a fetch that reads through what the caller holds
+/// ([`TtlMap::get_or_fetch_holding_shared`]).
+pub(crate) async fn shared_response_holding<K, V, G, F>(
+    map: &TtlMap<K, V>,
+    key: K,
+    held: &mut Option<G>,
+    fetch: F,
+) -> Result<Option<V>, Response>
+where
+    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
+    V: Clone + Send + Sync + 'static,
+    F: AsyncFnOnce(&mut G) -> Result<V, Response>,
+{
+    map.get_or_fetch_holding_shared(key, held, async move |g: &mut G| {
+        SharedResponse::of(fetch(g).await).await
+    })
+    .await
+    .map_err(IntoResponse::into_response)
+}
+
+/// [`memoized`] for a fetch whose error is an answer ([`shared_response`]).
+pub(crate) async fn memoized_response<F, Fut>(
+    state: &MarketplaceState,
+    ttl: Ttl,
+    key: String,
+    fetch: F,
+) -> Result<Arc<Value>, Response>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Value, Response>>,
+{
+    shared_response(state.readers.map(ttl), key, || async {
+        fetch().await.map(Arc::new)
+    })
+    .await
+}
+
+/// [`memoized_holding`] for a fetch whose error is an answer
+/// ([`shared_response_holding`]).
+pub(crate) async fn memoized_holding_response<G, F>(
+    state: &MarketplaceState,
+    ttl: Ttl,
+    key: String,
+    held: &mut Option<G>,
+    fetch: F,
+) -> Result<Option<Arc<Value>>, Response>
+where
+    F: AsyncFnOnce(&mut G) -> Result<Value, Response>,
+{
+    shared_response_holding(state.readers.map(ttl), key, held, async move |g: &mut G| {
+        fetch(g).await.map(Arc::new)
+    })
+    .await
 }
 
 /// The collections subgraph of `network`, or the envelope naming its variable.
@@ -524,16 +649,30 @@ pub fn at<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     Some(cur)
 }
 
+/// Requests inside one window of this length send the same expiry filter,
+/// so they share its memoized pages and count: [`Ttl::S30`] in milliseconds.
+const UNEXPIRED_WINDOW_MS: i64 = 30_000;
+
 /// Compare the two raw expiry encodings on the Graph before paging.
 /// Nest the OR under AND so it can share a query with field filters and
 /// the count cursor. The boundary matches the wire's unit conversion.
+/// The filter's instant is the start of `now_ms`'s [`UNEXPIRED_WINDOW_MS`]
+/// window, so its rows and count include what expired between that start and
+/// `now_ms`; the caller drops those rows with [`unexpired_at`].
 pub(super) fn graph_unexpired(field: &str, now_ms: i64) -> Value {
+    let now_ms = now_ms - now_ms.rem_euclid(UNEXPIRED_WINDOW_MS);
     let threshold = super::nft_index::LEGACY_EXPIRY_UNIT_THRESHOLD.to_string();
     let gt = format!("{field}_gt");
     json!([{ "or": [
         { (&gt): now_ms.div_euclid(1_000).to_string(), (format!("{field}_lt")): threshold },
         { (&gt): now_ms.to_string(), (format!("{field}_gte")): threshold },
     ] }])
+}
+
+/// Whether a wire expiry in milliseconds, converted from either raw encoding,
+/// is past `now_ms`: [`graph_unexpired`]'s comparison at the exact instant.
+pub(super) fn unexpired_at(expires_at_ms: i64, now_ms: i64) -> bool {
+    expires_at_ms > now_ms
 }
 
 /// The subgraph's unix seconds as the wire's milliseconds.
@@ -596,6 +735,308 @@ pub fn deferred(label: &'static str, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn protocol_error() -> sqlx::Error {
+        sqlx::Error::Protocol("unexpected message".into())
+    }
+
+    /// A database error a reader returns answers the sanitized 500 and logs
+    /// the error once, whether it arrives bare, in the marketplace's
+    /// `ApiError` or in the index check's `ReadError`.
+    #[tokio::test]
+    async fn a_database_error_answers_the_500_and_logs_it_in_every_wrapper() {
+        use crate::market::tests::support::{Logs, status_and_json};
+        use axum::http::StatusCode;
+        use serde_json::json;
+        let logs = Logs::capture();
+        let answers: [fn() -> Response; 4] = [
+            || index_read_error(protocol_error()),
+            || index_api_error(super::super::wire::ApiError::from(protocol_error())),
+            || index_source_error(super::super::owned_items::ReadError::from(protocol_error())),
+            || super::super::wire::ApiError::from(protocol_error()).into_response(),
+        ];
+        for answer in answers {
+            assert_eq!(
+                status_and_json(answer()).await,
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "ok": false, "message": "database error" })
+                )
+            );
+            let logged = logs.take();
+            assert_eq!(logged.lines().count(), 1, "{logged}");
+            assert!(
+                logged.contains(
+                    "marketplace query failed error=encountered unexpected or invalid data: unexpected message"
+                ),
+                "{logged}"
+            );
+        }
+    }
+
+    /// A failure handed to more than one request answers and logs, for each
+    /// copy, what the original does; the copies share one database error.
+    #[tokio::test]
+    async fn a_cloned_failure_answers_and_logs_as_the_original() {
+        use super::super::owned_items::ReadError;
+        use super::super::wire::ApiError;
+        use crate::market::tests::support::{Logs, status_and_json};
+        let logs = Logs::capture();
+        let api = ApiError::from(protocol_error());
+        let copy = api.clone();
+        let (ApiError::Database(a), ApiError::Database(b)) = (&api, &copy) else {
+            panic!("a database error stays one");
+        };
+        assert!(std::sync::Arc::ptr_eq(a, b), "the copy shares the error");
+        assert_eq!(
+            format!("{copy:?}"),
+            r#"Database(Protocol("unexpected message"))"#
+        );
+        let original = status_and_json(api.into_response()).await;
+        let original_log = logs.take();
+        assert_eq!(status_and_json(copy.into_response()).await, original);
+        assert_eq!(logs.take(), original_log);
+
+        let read = ReadError::from(protocol_error());
+        let copy = read.clone();
+        let original = status_and_json(index_source_error(read)).await;
+        let original_log = logs.take();
+        assert_eq!(status_and_json(index_source_error(copy)).await, original);
+        assert_eq!(logs.take(), original_log);
+        assert!(
+            original_log.contains("marketplace query failed"),
+            "{original_log}"
+        );
+    }
+
+    /// What a client receives of an answer: its status, version, every
+    /// header in order, and its body's bytes.
+    async fn on_the_wire(
+        response: Response,
+    ) -> (
+        axum::http::StatusCode,
+        axum::http::Version,
+        Vec<(String, Vec<u8>)>,
+        bytes::Bytes,
+    ) {
+        let (parts, body) = response.into_parts();
+        let headers = parts
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
+            .collect();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        (parts.status, parts.version, headers, body)
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Marker(u32);
+
+    /// An answer with a bit of everything a response carries: a status, a
+    /// version, a header with two values, an extension and a JSON body.
+    fn teapot() -> Response {
+        use axum::http::{HeaderValue, StatusCode, Version, header};
+        let mut response =
+            axum::Json(serde_json::json!({ "ok": false, "message": "short" })).into_response();
+        *response.status_mut() = StatusCode::IM_A_TEAPOT;
+        *response.version_mut() = Version::HTTP_10;
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.append(header::VARY, HeaderValue::from_static("origin"));
+        headers.append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        response.extensions_mut().insert(Marker(7));
+        response
+    }
+
+    /// A shared error answer is the answer it was read from: the leader's own
+    /// answer and each copy keep its status, version, headers (every value,
+    /// in order), extensions and body.
+    #[tokio::test]
+    async fn a_shared_answer_is_the_answer_it_was_read_from() {
+        let shared = SharedResponse::read(teapot()).await;
+        let expected = on_the_wire(teapot()).await;
+        for copy in [shared.clone(), shared.clone(), shared] {
+            let response = copy.into_response();
+            assert_eq!(response.extensions().get::<Marker>(), Some(&Marker(7)));
+            assert_eq!(on_the_wire(response).await, expected);
+        }
+        assert_eq!(SharedResponse::of(Ok::<_, Response>(5)).await.unwrap(), 5);
+    }
+
+    /// The five switched sites answer, shared, what they answered before:
+    /// each error answer their fetches build comes back from a
+    /// [`SharedResponse`] unchanged.
+    #[tokio::test]
+    async fn every_switched_sites_error_answer_is_shared_unchanged() {
+        use super::super::wire::ApiError;
+        /// A site's error answer, named, and how the site builds it.
+        type Answer = (&'static str, fn() -> Response);
+        let _quiet = crate::market::tests::support::Logs::capture();
+        let answers: [Answer; 9] = [
+            ("sales analytics: an expired publication", || {
+                super::super::sale_reads::ensure_fresh(chrono::DateTime::<chrono::Utc>::MIN_UTC)
+                    .unwrap_err()
+            }),
+            ("sales analytics: busy", || {
+                unavailable(Source::SalesIndex, "sales analytics is busy")
+            }),
+            ("sales analytics: a database error", || {
+                ApiError::internal("database error").into_response()
+            }),
+            (
+                "sales analytics, catalogue pages, creators: the statement bound",
+                super::super::nft_reads::timed_out,
+            ),
+            ("creators: a database error", || {
+                index_read_error(protocol_error())
+            }),
+            ("creators: a failed read", || {
+                upstream_failed("/v3/catalog/creators", "unexpected message")
+            }),
+            ("catalogue pages: a failed query", || {
+                ApiError::bad_request("Couldn't fetch the catalog with the filters provided")
+                    .into_response()
+            }),
+            (
+                "lambdas catalogue, owned items: a failed read",
+                super::super::lambdas_internal_error,
+            ),
+            (
+                "the size cap's fallback",
+                super::super::internal_server_error,
+            ),
+        ];
+        for (site, answer) in answers {
+            let shared = SharedResponse::read(answer()).await;
+            assert_eq!(
+                on_the_wire(shared.into_response()).await,
+                on_the_wire(answer()).await,
+                "{site}"
+            );
+        }
+    }
+
+    async fn never_fetched() -> Result<Value, Response> {
+        unreachable!("a waiter takes the leader's failure")
+    }
+
+    /// Through the memo the sites share by, the request that led a failed
+    /// fetch answers its own error unchanged, and so does each request that
+    /// waited on it: the plain form (`memoized_response`) and the holding one
+    /// (`memoized_holding_response`), which the sites answer through.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_memoized_fetch_answers_its_leader_and_waiters_unchanged() {
+        let state = crate::market::tests::support::state_without_db();
+        let expected = on_the_wire(teapot()).await;
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let (lead, wait, ()) = tokio::join!(
+            memoized_response(&state, Ttl::M5, "teapot".into(), || async {
+                released.await.unwrap();
+                Err::<Value, _>(teapot())
+            }),
+            memoized_response(&state, Ttl::M5, "teapot".into(), never_fetched),
+            async { release.send(()).unwrap() },
+        );
+        for answer in [lead, wait] {
+            let response = answer.unwrap_err();
+            assert_eq!(response.extensions().get::<Marker>(), Some(&Marker(7)));
+            assert_eq!(on_the_wire(response).await, expected);
+        }
+
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let (mut lead_held, mut wait_held) = (Some(()), Some(()));
+        let (lead, wait, ()) = tokio::join!(
+            memoized_holding_response(
+                &state,
+                Ttl::M5,
+                "teapot-held".into(),
+                &mut lead_held,
+                async |(): &mut ()| {
+                    released.await.unwrap();
+                    Err::<Value, _>(teapot())
+                },
+            ),
+            memoized_holding_response(
+                &state,
+                Ttl::M5,
+                "teapot-held".into(),
+                &mut wait_held,
+                async |(): &mut ()| -> Result<Value, Response> {
+                    unreachable!("a waiter takes the leader's failure")
+                },
+            ),
+            async { release.send(()).unwrap() },
+        );
+        assert_eq!(
+            (lead_held, wait_held),
+            (Some(()), None),
+            "the waiter let go"
+        );
+        for answer in [lead, wait] {
+            let response = answer.unwrap_err();
+            assert_eq!(on_the_wire(response).await, expected);
+        }
+    }
+
+    /// An error answer whose body is over [`SHARED_BODY_MAX`] is not shared:
+    /// the leader and its waiters answer the plain 500, with one error line.
+    /// A body of exactly the cap is kept.
+    #[tokio::test]
+    async fn an_error_answer_over_the_cap_is_shared_as_the_plain_500() {
+        let logs = crate::market::tests::support::Logs::capture();
+        let sized = |len: usize| {
+            let mut response = axum::body::Body::from(vec![b'x'; len]).into_response();
+            *response.status_mut() = axum::http::StatusCode::BAD_GATEWAY;
+            response
+        };
+        let kept = SharedResponse::read(sized(SHARED_BODY_MAX)).await;
+        assert_eq!(
+            on_the_wire(kept.into_response()).await,
+            on_the_wire(sized(SHARED_BODY_MAX)).await
+        );
+        assert_eq!(logs.take(), "");
+
+        let over = SharedResponse::read(sized(SHARED_BODY_MAX + 1)).await;
+        assert_eq!(
+            on_the_wire(over.into_response()).await,
+            on_the_wire(super::super::internal_server_error()).await
+        );
+        let logged = logs.take();
+        assert_eq!(logged.lines().count(), 1, "{logged}");
+        assert!(
+            logged.contains("an error answer too large to share")
+                && logged.contains("status=502 Bad Gateway"),
+            "{logged}"
+        );
+    }
+
+    /// An error answer whose body stream fails is not shared either, and its
+    /// line says the body could not be read, not that it was too large.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_error_answer_whose_body_fails_is_the_plain_500_and_not_too_large() {
+        let logs = crate::market::tests::support::Logs::capture();
+        let chunks = [
+            Ok(bytes::Bytes::from_static(b"{\"error\":")),
+            Err(std::io::Error::other("connection reset")),
+        ];
+        let mut response =
+            axum::body::Body::from_stream(futures::stream::iter(chunks)).into_response();
+        *response.status_mut() = axum::http::StatusCode::BAD_GATEWAY;
+        let shared = SharedResponse::read(response).await;
+        assert_eq!(
+            on_the_wire(shared.into_response()).await,
+            on_the_wire(super::super::internal_server_error()).await
+        );
+        let logged = logs.take();
+        assert_eq!(logged.lines().count(), 1, "{logged}");
+        assert!(
+            logged.contains("an error answer whose body could not be read")
+                && logged.contains("connection reset")
+                && logged.contains("status=502 Bad Gateway"),
+            "{logged}"
+        );
+        assert!(!logged.contains("too large"), "{logged}");
+    }
 
     #[test]
     fn reader_pages_stay_inside_the_graph_bounds() {
@@ -962,78 +1403,9 @@ pub fn now_ms() -> i64 {
 }
 
 #[cfg(test)]
-mod refresh_tests {
+mod kept_tests {
     use super::*;
 
-    /// One refresh runs at a time; a success clears its claim, a failure holds the next one off
-    /// for the backoff, and a refresh that panics still releases its claim, as failed.
-    #[tokio::test]
-    async fn a_refresh_claim_is_released_however_the_refresh_ends() {
-        let state = crate::market::tests::support::state_with_empty_readers(None).await;
-        let readers = &state.readers;
-        const KEY: &str = "refresh-claim";
-        let hour = Duration::from_secs(3600);
-        let first = readers.begin_refresh(KEY, hour).expect("claimed");
-        assert!(
-            readers.begin_refresh(KEY, Duration::ZERO).is_none(),
-            "one refresh at a time"
-        );
-        readers.end_refresh(KEY, first, true);
-        let second = readers
-            .begin_refresh(KEY, hour)
-            .expect("a success clears the claim");
-        readers.end_refresh(KEY, second, false);
-        assert!(
-            readers.begin_refresh(KEY, hour).is_none(),
-            "a failure holds the next one off"
-        );
-        let third = readers.begin_refresh(KEY, Duration::ZERO).expect("claimed");
-        let held = Arc::clone(&state);
-        let refresh = tokio::spawn(async move {
-            let _claim = RefreshClaim::new(held, KEY.to_string(), third);
-            panic!("a row that does not decode");
-        });
-        assert!(refresh.await.is_err());
-        assert!(
-            readers.begin_refresh(KEY, hour).is_none(),
-            "released as failed, not held for good"
-        );
-        assert!(readers.begin_refresh(KEY, Duration::ZERO).is_some());
-    }
-
-    /// A claim that outlives a reset releases nothing: whether its refresh ends well or not, the
-    /// newer claim keeps the key, so two reads never run at once and a healthy one is not failed.
-    #[tokio::test]
-    async fn a_claim_outliving_a_reset_leaves_the_newer_claim_alone() {
-        let state = crate::market::tests::support::state_with_empty_readers(None).await;
-        let readers = &state.readers;
-        const KEY: &str = "refresh-reset";
-        let old = readers.begin_refresh(KEY, Duration::ZERO).expect("claimed");
-        readers.clear();
-        let new = readers
-            .begin_refresh(KEY, Duration::ZERO)
-            .expect("a reset frees the key");
-        readers.end_refresh(KEY, old, false);
-        assert!(
-            readers.begin_refresh(KEY, Duration::ZERO).is_none(),
-            "the old claim's failure did not release the newer one"
-        );
-        readers.end_refresh(KEY, old, true);
-        assert!(
-            readers.begin_refresh(KEY, Duration::ZERO).is_none(),
-            "nor did its success"
-        );
-        readers.end_refresh(KEY, new, false);
-        assert!(
-            readers
-                .begin_refresh(KEY, Duration::from_secs(3600))
-                .is_none(),
-            "the newer claim's own failure still backs off"
-        );
-    }
-
-    /// A kept answer ages from the read that produced it: handing the same answer out again (a
-    /// cache hit) does not extend its hour, and only a new read starts it over.
     #[test]
     fn a_kept_answer_ages_from_its_read_not_from_its_reuse() {
         let caches = Caches::default();

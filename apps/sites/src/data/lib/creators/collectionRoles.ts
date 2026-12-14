@@ -104,7 +104,7 @@ export function buildSetRolesCall(
   return { contract, method: METHOD[kind], args: [diff.addresses, diff.values] }
 }
 
-/** The collection as builder-server will report it once the subgraph catches up with the role change. */
+/** The collection as the builder will report it once its chain copy catches up with the role change. */
 export function withRoles(collection: Collection, kind: RoleKind, next: string[], chainId: number): Collection {
   const field = FIELD[kind]
   const kept =

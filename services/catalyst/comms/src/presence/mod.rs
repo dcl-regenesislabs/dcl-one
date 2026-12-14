@@ -361,6 +361,8 @@ pub struct Presence {
     topology: std::sync::OnceLock<Arc<crate::topology::Topology>>,
     // The World participants the background read in flight has listed so far.
     partial: Mutex<Option<PartialRead>>,
+    // Listed rooms the last background read found no node answering for.
+    unanswered: Mutex<Vec<crate::shared::livekit::OccupancyRoom>>,
 }
 
 /// A read's start and the `(sid, identity)` World participants it has listed.
@@ -376,6 +378,7 @@ impl Default for Presence {
             dirty: tokio::sync::Notify::new(),
             topology: std::sync::OnceLock::new(),
             partial: Mutex::new(None),
+            unanswered: Mutex::new(Vec::new()),
         }
     }
 }

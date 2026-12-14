@@ -69,6 +69,17 @@ describe('when a captured page composition owns route and control placement', ()
     expect(screen.getByRole('link', { name: 'Campaign' }).closest('li')).toHaveAttribute('data-accent', 'campaign')
   })
 
+  it("draws a campaign label in the campaign's own colours, and the rainbow without valid ones", () => {
+    const [overview, campaign] = items
+    render(<TabsBar mode="navigation" page="shop" layout="links" items={[
+      { ...overview!, accent: 'campaign', accentColors: ['#ff0000', 'url(x)'] },
+      { ...campaign!, accent: 'campaign', accentColors: ['#FF3355', '#33ff99'] }
+    ]} activeId="campaign" />)
+    const own = screen.getByRole('link', { name: 'Campaign' }).closest('li')!
+    expect(own.style.getPropertyValue('--tabs-campaign-gradient')).toBe('linear-gradient(90deg, #FF3355, #33ff99, #FF3355)')
+    expect(screen.getByRole('link', { name: 'Overview' }).closest('li')!.style.getPropertyValue('--tabs-campaign-gradient')).toBe('')
+  })
+
   it('keeps the current mobile-only route visible on desktop', () => {
     const [overview, campaign] = items
     render(<TabsBar mode="navigation" page="shop" layout="links" items={[

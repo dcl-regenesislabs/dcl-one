@@ -2,17 +2,11 @@
 // source=components/Modal/Modal.tsx
 // component=Modal
 // contract=1
+// states=illustration
 import figma from 'figma'
-const instance = figma.selectedInstance
-
-// The capture holds no artwork: the caller supplies the picture at the size the design draws it.
-const size = instance.getEnum('illustration', {
-  review: 'width={262} height={148}',
-  error: 'width={100} height={125}'
-})
-
+// The caller supplies the illustration artwork. All variants share the same dimensions.
 export default {
-  example: figma.tsx`<Modal title={title} image={<img src={illustration} alt="" ${size} />} onClose={onClose} />`,
+  example: figma.tsx`<Modal title={title} image={<img src={illustration} alt="" width={60} height={60} />} onClose={onClose} />`,
   imports: ["import { Modal } from '@dcl/one-ui'"],
   id: 'ModalIllustration',
   metadata: { nestable: true }

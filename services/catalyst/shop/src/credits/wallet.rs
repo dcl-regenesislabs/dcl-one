@@ -501,6 +501,8 @@ impl Credits {
             return Ok(RevokeOutcome {
                 available: "0".to_string(),
                 removed: "0".to_string(),
+                paid_removed: "0".to_string(),
+                earned_removed: "0".to_string(),
                 shortfall: amount.to_string(),
                 has_shortfall: true,
             });
@@ -574,9 +576,65 @@ impl Credits {
         Ok(RevokeOutcome {
             available,
             removed,
+            paid_removed,
+            earned_removed,
             shortfall,
             has_shortfall,
         })
+    }
+
+    /// Puts back what a dispute's [`Self::revoke_in_tx`] removed once Stripe
+    /// closes the dispute as won: each bucket gets back exactly what left it,
+    /// so the balance and its earned share return to where the reversal found
+    /// them; a shortfall the buyer had spent was never removed and is not
+    /// added. The `grant` rows name a `restore` audit row. A claim block the
+    /// reversal set stays for an operator to lift. Answers the new balance.
+    pub(crate) async fn restore_in_tx(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        address: &str,
+        paid: &str,
+        earned: &str,
+        tx_ref: &str,
+        detail: &serde_json::Value,
+    ) -> Result<String, ApiError> {
+        let row = sqlx::query(
+            "INSERT INTO credits.wallets (address, available, earned_available, has_started_program, updated_at) \
+             VALUES ($1, $2::numeric + $3::numeric, $3::numeric, FALSE, timezone('UTC', now())) \
+             ON CONFLICT (address) DO UPDATE \
+                 SET available = credits.wallets.available + $2::numeric + $3::numeric, \
+                     earned_available = credits.wallets.earned_available + $3::numeric, \
+                     updated_at = timezone('UTC', now()) \
+             RETURNING available::text AS available, ($2::numeric + $3::numeric)::text AS restored",
+        )
+        .bind(address)
+        .bind(paid)
+        .bind(earned)
+        .fetch_one(&mut **tx)
+        .await?;
+        let available: String = row.get("available");
+        let restored: String = row.get("restored");
+
+        let mut detail = detail.clone();
+        if let serde_json::Value::Object(map) = &mut detail {
+            map.insert("txRef".into(), json!(tx_ref));
+            map.insert("restoredPaid".into(), json!(paid));
+            map.insert("restoredEarned".into(), json!(earned));
+            map.insert("reason".into(), json!("stripe dispute won"));
+            map.insert("amount".into(), json!(restored));
+        }
+        sqlx::query(LEDGER_SPLIT_INSERT_WITH_AUDIT)
+            .bind(address)
+            .bind(earned)
+            .bind(paid)
+            .bind(tx_ref)
+            .bind("grant")
+            .bind("restore")
+            .bind(SYSTEM_ACTOR)
+            .bind(&detail)
+            .execute(&mut **tx)
+            .await?;
+        Ok(available)
     }
 }
 
@@ -584,6 +642,9 @@ impl Credits {
 pub struct RevokeOutcome {
     pub available: String,
     pub removed: String,
+    /// `removed`, split by the bucket it left (paid first).
+    pub paid_removed: String,
+    pub earned_removed: String,
     /// Credits that could NOT be removed because the buyer had already spent
     /// them. Non-zero means an unrecovered loss; callers must log it loudly.
     pub shortfall: String,

@@ -8,7 +8,11 @@ import {
   GeneralFavoritesFilled,
   GeneralLike,
   GeneralLikeFilled,
+  AnchoredMenu,
   MenusShare,
+  SocialLink,
+  SocialX,
+  useShareMenu,
   Spinner,
   type PlaceCardData,
 } from "@dcl/one-ui";
@@ -42,6 +46,7 @@ export function PlaceCardActions({
   const { query, write } = usePlaceViewer(identity, card.id, reached);
   const client = useQueryClient();
   const [waitingAction, setWaitingAction] = useState<Action | null>(null);
+  const { trigger: shareTrigger, menu: shareMenu } = useShareMenu(`Share ${card.title}`);
   const mutationKey = ["place-actions", identity?.signer.toLowerCase(), card.id];
   const saving = useIsMutating({ mutationKey }) > 0;
   const save = useMutation({
@@ -68,18 +73,10 @@ export function PlaceCardActions({
       save.mutate({ liked: query.data.liked === value ? null : value });
     }
   }
-  async function share() {
-    const url = new URL(card.href, window.location.origin).href;
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: card.title, url });
-        return;
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") return;
-      }
-    }
-    const copied = await copyToClipboard(url);
-    onNotice(copied ? { message: "Place link copied." } : { message: "Could not share this place.", error: true });
+  const url = () => new URL(card.href, window.location.origin).href;
+  async function copyLink() {
+    const copied = await copyToClipboard(url());
+    onNotice(copied ? { message: "Place link copied." } : { message: "Could not copy the place link.", error: true });
   }
   const data = query.data;
   const pressed = {
@@ -95,6 +92,8 @@ export function PlaceCardActions({
         return (
           <CardActionButton
             key={label}
+            appearance="toggle"
+            size="lg"
             aria-label={`${label} ${card.title}`}
             aria-pressed={pressed[label]}
             aria-busy={loading || undefined}
@@ -104,7 +103,19 @@ export function PlaceCardActions({
           />
         );
       })}
-      <CardActionButton aria-label={`Share ${card.title}`} onClick={() => void share()} icon={<MenusShare size={24} aria-hidden="true" />} />
+      {/* The Share menu the Explorer HUD's place cards open: Share on X, or Copy link. */}
+      <CardActionButton appearance="toggle" size="lg" {...shareTrigger} icon={<MenusShare size={24} aria-hidden="true" />} />
+      <AnchoredMenu
+        {...shareMenu}
+        items={[
+          {
+            label: "Share on X",
+            icon: <SocialX size={18} aria-hidden="true" />,
+            onClick: () => window.open(`https://x.com/intent/post?text=${encodeURIComponent(card.title)}&url=${encodeURIComponent(url())}`, "_blank", "noopener"),
+          },
+          { label: "Copy link", icon: <SocialLink size={18} aria-hidden="true" />, onClick: () => void copyLink() },
+        ]}
+      />
     </>
   );
 }

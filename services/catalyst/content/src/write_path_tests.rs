@@ -219,7 +219,6 @@ fn attach(
     chain: Option<&FakeChain>,
 ) {
     let sources = super::validator::Sources::new(
-        state.pool.clone(),
         state.storage.clone(),
         Outbound::for_tests(),
         None,
@@ -1545,15 +1544,14 @@ async fn a_profile_with_nul_metadata_preserves_the_write_error_and_active_profil
     );
 }
 
-/// The old `profile_batch_no_overlay` contract on the write path: with no
-/// escrow lease anywhere, a worn item counts for the wallet that holds that
-/// token and for no one else (alice holds token 7 of item 1, bob token 9 of
+/// The old `profile_batch_no_overlay` contract on the write path: a worn
+/// item counts for the wallet that holds that token and for no one else (alice holds token 7 of item 1, bob token 9 of
 /// item 2; a profile deployed now names each item with its token id, the
 /// item's `ownerOf`), another token of an item one holds is not
 /// ownership, and a profile wearing only base items asks the chain
 /// nothing.
 #[tokio::test]
-async fn a_profile_deploy_keeps_owner_scope_without_usage_grants() {
+async fn a_profile_deploy_keeps_owner_scope() {
     require_test_db!(Some(pool) = crate::db::scratch::pool(4).await);
     let recorder = crate::series::test_support::recorder();
     let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
@@ -1584,15 +1582,6 @@ async fn a_profile_deploy_keeps_owner_scope_without_usage_grants() {
         other => panic!("{other:?}"),
     })
     .await;
-    let granted: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM shop.usage_grants WHERE grantee_address = ANY($1)",
-    )
-    .bind(vec![address(&alice), address(&bob)])
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(granted, 0, "no overlay rows for either wallet");
-
     let tmp = std::env::temp_dir().join(format!(
         "catalyst-write-profile-{}-{}",
         std::process::id(),
@@ -1718,7 +1707,7 @@ async fn a_profile_deploy_keeps_owner_scope_without_usage_grants() {
                 .await
                 .unwrap()
                 .is_none(),
-            "only a local scene carries provenance"
+            "a local profile carries no provenance"
         );
     }
     for (id, who) in scope {

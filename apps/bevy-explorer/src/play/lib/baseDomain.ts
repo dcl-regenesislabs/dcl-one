@@ -68,6 +68,7 @@ const GATEWAY_PREFIXES: Readonly<Record<string, string>> = {
   // the site itself: Reels' share page
   '': '',
   api: '/api',
+  'satellite-maps': '/satellite-maps',
   'pulse-server': '',
   'marketplace-api': '/marketplace-api',
   events: '/events',
@@ -141,6 +142,7 @@ declare global {
     __defaultBaseDomain?: () => string
     __defaultRealm?: () => string
     __serviceUrl?: (name: string) => string
+    __hostDefaultOption?: (name: string) => string | null
   }
 }
 window.__defaultBaseDomain = () => DEFAULT_BASE_DOMAIN
@@ -208,8 +210,8 @@ export function serviceUrl(name: string): string {
 /**
  * The url this deployment composes for a service on its own, ignoring the entry url's override:
  * what the Explorer uses when the link says nothing. The engine writes its effective options back
- * into the address bar (deploy/web/engine/boot.js set_url_params), so a reloaded or copied link
- * carries every service explicitly; one that merely repeats this value changes nothing.
+ * into the address bar (deploy/web/engine/boot.js set_url_params); a service that repeats this
+ * value is left out there (hostDefaultOption), so a link carries only the overrides it was given.
  */
 export function derivedServiceUrl(name: string): string {
   const s = service(name)
@@ -231,6 +233,26 @@ export function derivedServiceUrl(name: string): string {
   return s.value === 'authority' ? host : `${s.scheme}://${host}${s.path}`
 }
 window.__serviceUrl = serviceUrl
+
+// The classic deployments publish their detail tiles on ABGen. Gateways and explicit satellite endpoints serve JPEGs.
+export const classicSatelliteMap = GATEWAY == null && SERVICE_OVERRIDES.satelliteMaps == null && TRUSTED_BASE_DOMAINS.includes(BASE_DOMAIN)
+
+/**
+ * The value this host passes for an engine launch option when the entry url does not name it, or
+ * null: a service's derived url, and behind the gateway the node's imposter source. The engine's url
+ * sync (boot.js set_url_params) omits an option that repeats it, so the address bar is not filled
+ * with every service; an override that differs stays in the url.
+ */
+export function hostDefaultOption(name: string): string | null {
+  if (name === 'imposterSource') return BASE_DOMAIN === ONE_GATEWAY_HOST ? `${window.location.origin}${IMPOSTER_PREFIX}` : null
+  if (!SERVICES.some((s) => s.name === name)) return null
+  try {
+    return derivedServiceUrl(name)
+  } catch {
+    return null
+  }
+}
+window.__hostDefaultOption = hostDefaultOption
 
 /** The path a signed request to `url` signs through the entry url's gateway, or null (hostContract). */
 export function gatewaySignedPath(url: string): string | null {

@@ -11,16 +11,18 @@ import {
   GeneralReminderOn
 } from '../../../foundations/icons'
 import { Button } from '../../../components/Button/Button'
+import {
+  CardActionButton,
+  CardActionLink
+} from '../../../components/CardActionButton/CardActionButton'
 import { EventCardHost } from '../../../components/EventCard/EventCard'
-import { Modal } from '../../../components/Modal/Modal'
+import { Modal, type ModalProps } from '../../../components/Modal/Modal'
 import { hostOf } from './cards'
 import type { EventCardCreator, EventCardTime, JumpIn, RemindControl } from './types'
 import { useEventsCopy } from './locale'
 import styles from './DetailModal.module.css'
 
 const reminderActionSize = { size: 'md', viewport: 'responsive' } as const
-/** Calendar and Copy beside the large Jump In, when no reminder sets the row's size. */
-const largeActionSize = { size: 'lg' } as const
 
 type Location = { label: string; world: boolean; jumpIn?: JumpIn }
 
@@ -38,8 +40,10 @@ type EventDetailModalProps = {
   remind?: RemindControl
   calendarHref?: string
   shareUrl?: string
+  mobileNavigation?: boolean
   actions?: ReactNode
   feedback?: ReactNode
+  desktopDetailClose?: ModalProps['desktopDetailClose']
   onClose: () => void
 }
 
@@ -52,6 +56,7 @@ type PlaceDetailModalProps = {
   users?: number
   jumpIn?: JumpIn
   shareUrl: string
+  desktopDetailClose?: ModalProps['desktopDetailClose']
   onClose: () => void
 }
 
@@ -76,12 +81,12 @@ function CopyLink({ url, responsive = false }: { url: string; responsive?: boole
   }
   return (
     <>
-      <Button
-        {...(responsive ? reminderActionSize : largeActionSize)}
-        variant="secondaryLight"
-        iconOnly
+      <CardActionButton
+        appearance="toggle"
+        size={responsive ? 'md' : 'lg'}
+        viewport={responsive ? 'responsive' : 'desktop'}
         aria-label={text('Copy link')}
-        startIcon={<GeneralCopy aria-hidden="true" />}
+        icon={<GeneralCopy aria-hidden="true" />}
         onClick={copy}
       />
       <span
@@ -101,15 +106,15 @@ function CopyLink({ url, responsive = false }: { url: string; responsive?: boole
 function CalendarLink({ href, responsive }: { href: string; responsive: boolean }) {
   const { text } = useEventsCopy()
   return (
-    <Button
+    <CardActionLink
       href={href}
       target="_blank"
       rel="noopener noreferrer"
       aria-label={text('Add to calendar')}
-      {...(responsive ? reminderActionSize : largeActionSize)}
-      variant="secondaryLight"
-      iconOnly
-      startIcon={<GeneralAddToCalendar aria-hidden="true" />}
+      appearance="toggle"
+      size={responsive ? 'md' : 'lg'}
+      viewport={responsive ? 'responsive' : 'desktop'}
+      icon={<GeneralAddToCalendar aria-hidden="true" />}
     />
   )
 }
@@ -207,6 +212,9 @@ function EventDetailModal(props: EventDetailModalProps) {
       layout="detail"
       title={props.title}
       closeLabel={text('Close')}
+      mobileBackLabel={props.mobileNavigation ? text('Back to Events') : undefined}
+      className={props.mobileNavigation ? styles.page : undefined}
+      desktopDetailClose={props.desktopDetailClose}
       onClose={props.onClose}
       image={
         <Hero
@@ -299,6 +307,9 @@ function PlaceDetailModal(props: PlaceDetailModalProps) {
       layout="detail"
       title={props.title}
       closeLabel={text('Close')}
+      mobileBackLabel={text('Back to Events')}
+      className={styles.page}
+      desktopDetailClose={props.desktopDetailClose}
       onClose={props.onClose}
       image={
         <Hero title={props.title} image={props.image}>

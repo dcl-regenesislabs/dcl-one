@@ -16,6 +16,8 @@ vi.hoisted(() =>
 
 vi.mock("./hooks/useFeatureFlag", () => ({ useFeatureFlag: () => ({ enabled: false, isLoading: false }) }));
 vi.mock("./hooks/useFailureReports", () => ({ useFailureReports: () => {} }));
+const helpChat = vi.hoisted(() => vi.fn());
+vi.mock("./hooks/useHelpChat", () => ({ useHelpChat: helpChat }));
 vi.mock("./components/SubNav", () => ({ SubNav: () => <nav aria-label="Creators sections" /> }));
 vi.mock("./components/Toasts", () => ({ Toasts: () => null }));
 vi.mock("./components/CollectionsPage", () => ({ CollectionsPage: () => <h1>Collections</h1> }));
@@ -44,7 +46,10 @@ beforeEach(() => {
   env.nodeEnvUnknown = false;
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  helpChat.mockClear();
+});
 
 describe("when a creators page with the site chrome opens", () => {
   beforeEach(async () => {
@@ -70,6 +75,10 @@ describe("when a creators page with the site chrome opens", () => {
   it("should show the site footer", () => {
     expect(screen.getByRole("contentinfo")).toBeTruthy();
   });
+
+  it("should offer the help chat at its usual height", () => {
+    expect(helpChat).toHaveBeenLastCalledWith(false);
+  });
 });
 
 describe("when the node has not told which network it works on", () => {
@@ -94,5 +103,9 @@ describe("when the full-screen item editor opens", () => {
     expect(screen.queryByRole("banner")).toBeNull();
     expect(screen.queryByRole("contentinfo")).toBeNull();
     expect(document.querySelector("[data-site-layout]")).toBeNull();
+  });
+
+  it("should lift the help chat above the editor's footer", () => {
+    expect(helpChat).toHaveBeenLastCalledWith(true);
   });
 });

@@ -478,6 +478,17 @@ async fn a_complete_provider_read_redeems_a_world_grant_before_a_scene_change() 
     players.lock()[0]["state"] = serde_json::json!("ACTIVE");
     state.presence.recover_complete(&state).await.unwrap();
     assert!(redeemed().await.unwrap());
+    // A redeemed seat still charges while the sample the admission reads might
+    // predate its redemption. The admission dates that sample from the
+    // database clock minus its age, a bound that trails by one query's round
+    // trip, and the empty read below comes milliseconds after the redemption.
+    // Move the redemption a minute back, so that read follows it on any runner.
+    let moved = sqlx::query("UPDATE social.world_admission_reservations SET redeemed_at = redeemed_at - interval '1 minute' WHERE grant_id=$1 AND redeemed_at IS NOT NULL")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(moved.rows_affected(), 1);
 
     players.lock().clear();
     state.presence.recover_complete(&state).await.unwrap();

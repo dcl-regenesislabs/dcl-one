@@ -1,8 +1,8 @@
-/* Not in Figma: the Explorer HUD's paged row of cards, with arrows that show on hover or focus and a dot
-   per page below. Not the Sites events rail (apps/sites/events/Rail), which pages by viewport width; the
-   two are not merged. These rules sit outside the cascade layer: the arrows and dots are native buttons a
-   host's reset would restyle, and callers place the row by class. The arrow's three greys, its 10px
-   corners and box, the dot sizes, the active dot's pink and the timings have no token. */
+/* A paged row of cards. Without the pagination prop, the Explorer HUD's look, not in Figma: arrows that show on
+   hover or focus and a dot per page below. With it, Figma's pagination-carrousel (end of file). These rules sit
+   outside the cascade layer: the arrows and dots are native buttons a host's reset would restyle, and callers
+   place the row by class. The HUD arrow's three greys, its 10px corners and box, the default dot sizes, the
+   active dot's pink and the timings have no token. */
 .rail {
   position: relative;
   padding-bottom: var(--dcl-space-16);
@@ -17,9 +17,10 @@
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
   /* --rail-bleed (the bleed prop): the clip reaches that far past the cards, padded back so they stay
-     put; the end padding gives the last page's last card the same room on the right. */
-  margin: calc(-1 * var(--rail-bleed-top, var(--rail-bleed, 0px))) 0 calc(-1 * var(--rail-bleed, 0px))
-    calc(-1 * var(--rail-bleed, 0px));
+     put; the end padding gives the last page's last card the same room on the right. --rail-bleed-end (the
+     bleedEnd prop) moves the right edge of the clip out as well. */
+  margin: calc(-1 * var(--rail-bleed-top, var(--rail-bleed, 0px))) calc(-1 * var(--rail-bleed-end, 0px))
+    calc(-1 * var(--rail-bleed, 0px)) calc(-1 * var(--rail-bleed, 0px));
   padding: var(--rail-bleed-top, var(--rail-bleed, 0px)) var(--rail-bleed, 0px) var(--rail-bleed, 0px);
   scroll-padding-left: var(--rail-bleed, 0px);
 }
@@ -33,9 +34,11 @@
   scroll-snap-align: start;
   flex: none;
 }
+/* The arrows stand `--paged-rail-arrow-outset` (20px by default) outside the row; a host with a narrow page margin
+   brings them in. */
 .arrows {
   position: absolute;
-  inset: 0 -40px var(--dcl-space-16);
+  inset: 0 calc(-20px - var(--paged-rail-arrow-outset, 20px)) var(--dcl-space-16);
   pointer-events: none;
   opacity: 0;
 }
@@ -105,19 +108,15 @@
 .shop {
   padding-bottom: 54px;
 }
-.shop .dots {
-  bottom: 10px;
-  gap: var(--dcl-space-12);
-  height: 14px;
+.shopDots {
+  position: absolute;
+  inset: auto 0 10px;
 }
-.shop .dot {
-  width: 14px;
-  height: 14px;
-  background: var(--dcl-transparencies-white-20);
-}
-.shop .dotActive {
-  width: 40px;
-  background: var(--dcl-brand-ruby);
+/* The rail's own focus colour, except where forced colours keep the shared dots' system colour. */
+@media (forced-colors: none) {
+  .shopDots > button:focus-visible {
+    outline-color: var(--dcl-primary-alt-primary-alt);
+  }
 }
 
 /* The arrows fade in over 140ms and the current dot widens over 200ms (= HUD --dur-fast, --dur-pop, on
@@ -128,5 +127,104 @@
   }
   .dot {
     transition: width 200ms cubic-bezier(0.215, 0.61, 0.355, 1);
+  }
+  .shopDots > button {
+    transition-timing-function: cubic-bezier(0.215, 0.61, 0.355, 1), ease-out;
+  }
+}
+
+/* Figma's pagination-carrousel (the pagination prop). The track spans the viewport at least, so cards sized from
+   the rail's width can grow into a row shorter than it. `dots`: PaginationDots 24px under the cards with 8px
+   below, and a NavArrow 8px inside each edge of the cards, centred on them, from 768px up (below that a swipe
+   and the dots page). `controls`: the NavArrows and the dots in one 32px pill, Transparencies/Black 60; its 2px
+   and 10px insides are Figma's space/2 and space/10, which have no token. `reveal`: the controls' pill, with its
+   arrows hidden and its fill clear, so the dots alone show (type dots) until the row is hovered or holds focus
+   (type controls). The arrows keep their room, so the dots never move, and stay in the Tab order, so Tab and
+   Shift+Tab from outside the row still reach them (and show them); hidden, they take no press. A screen with no
+   hover always shows the controls. */
+.carrousel {
+  padding-bottom: 0;
+}
+.carrousel .track {
+  min-width: 100%;
+  /* A card's own stacking stays inside the track, under the arrows. */
+  isolation: isolate;
+}
+.stage {
+  position: relative;
+}
+.side {
+  position: absolute;
+  top: 50%;
+  left: var(--dcl-space-8);
+  display: none;
+  transform: translateY(-50%);
+}
+
+/* A disabled edge arrow lets a press through to the card under it. */
+.side:disabled {
+  pointer-events: none;
+}
+.sideNext {
+  left: auto;
+  right: var(--dcl-space-8);
+}
+@media (min-width: 768px) {
+  .side {
+    display: inline-flex;
+  }
+}
+.pager {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--dcl-space-24);
+  margin-bottom: var(--dcl-space-8);
+}
+.pill {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 2px;
+  border-radius: var(--dcl-radius-full);
+  background: var(--dcl-transparencies-black-60);
+}
+.pillDots {
+  padding: 0 10px;
+}
+.reveal .pill {
+  background: transparent;
+}
+.reveal .pillArrow {
+  opacity: 0;
+  pointer-events: none;
+}
+.reveal:hover .pill,
+.reveal:focus-within .pill {
+  background: var(--dcl-transparencies-black-60);
+}
+.reveal:hover .pillArrow,
+.reveal:focus-within .pillArrow {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .reveal .pill {
+    background: var(--dcl-transparencies-black-60);
+  }
+  .reveal .pillArrow {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* The controls fade in over 140ms (= HUD --dur-fast), unless less motion is asked for. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal .pill {
+    transition: background-color 140ms ease-out;
+  }
+  .reveal .pillArrow {
+    /* NavArrow's own hover fill keeps its 100ms. */
+    transition:
+      background-color 100ms ease-out,
+      opacity 140ms ease-out;
   }
 }

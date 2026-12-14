@@ -1,7 +1,6 @@
 //! Two Shop instances on one database and one chain per network, sharing the
 //! relayer key and the credits revoker key, run the relayer's money paths at
-//! the same time: broker buys (buy and forward legs), NAME buys and
-//! transfers, escrow releases and reclaims, relayed meta-transactions and
+//! the same time: NAME buys and transfers, relayed meta-transactions and
 //! credit revocations. One instance stops in the middle of a recorded send,
 //! sends are lost before the node takes them, and answers are lost after it
 //! took them. Overlapping reconcile and revocation passes from both
@@ -22,18 +21,15 @@ use super::*;
 use crate::credits::Credits;
 use crate::credits::settlement::Revoker;
 use crate::evm::chain::ChainComponent;
-use crate::evm::fake_chain::{CallAnswer, ChainTx, FakeChain, signed};
+use crate::evm::fake_chain::{CallAnswer, FakeChain, signed};
 use crate::test_db::OwnDatabase;
 
 const POLYGON: u64 = 137;
 const ETHEREUM: u64 = 1;
 const REVOKED_MANAGER: &str = "0x00000000000000000000000000000000000000c1";
 
-const BROKER_BUYS: u64 = 4;
 const NAME_BUYS: u64 = 2;
 const NAME_TRANSFERS: u64 = 3;
-const RELEASES: u64 = 3;
-const RECLAIMS: u64 = 2;
 const RELAYS: usize = 4;
 const REVOCATIONS: u64 = 4;
 
@@ -70,7 +66,6 @@ async fn instance(
         meta_tx_broadcast_enabled: true,
         relayer_private_key: Some(relayer_key.into()),
         admin_token: Some(ADMIN.into()),
-        landiler_escrow_address: Some(ESCROW.into()),
         ..Settings::for_tests()
     };
     let state = state(pool.clone(), settings);
@@ -128,27 +123,6 @@ fn ethereum_calls(method: &str, _params: &Value) -> CallAnswer {
     (method == "eth_call").then(|| Err("execution reverted".into()))
 }
 
-/// A store buy mints one token of [`COLLECTION`] to its sender (the
-/// relayer), numbered by its block so every mint is a different token.
-fn mint_logs(tx: &ChainTx) -> Vec<Value> {
-    let store = crate::evm::contracts_addrs::DclContracts::for_chain(POLYGON)
-        .unwrap()
-        .collection_store;
-    if tx.to != Some(store) {
-        return Vec::new();
-    }
-    vec![json!({
-        "address": COLLECTION,
-        "topics": [
-            format!("{:#x}", alloy_primitives::keccak256("Transfer(address,address,uint256)")),
-            format!("0x{}", "0".repeat(64)),
-            format!("0x{:0>64}", hex::encode(tx.from)),
-            format!("0x{:064x}", tx.block.unwrap_or_default()),
-        ],
-        "data": "0x",
-    })]
-}
-
 /// A request carrying an idempotency key, retried until its row is final.
 #[derive(Clone, Debug)]
 struct Keyed {
@@ -177,19 +151,12 @@ async fn relay(on: &Instance, user: &PrivateKeySigner) {
     .await;
 }
 
-/// A broker reconcile pass of both signers, with the pass clock past the
-/// settle grace so every row is due.
+/// A broker reconcile pass of the NAMEs chain signer, with the pass clock
+/// past the settle grace so every row is due.
 async fn reconcile(state: &SharedState) {
-    use crate::checkout::reconcile::{
-        reconcile_escrow_actions_once, reconcile_name_transfers_once, reconcile_once,
-    };
+    use crate::checkout::reconcile::{reconcile_name_transfers_once, reconcile_once};
     let clock = now() + chrono::Duration::minutes(3);
-    let polygon = state.transaction.direct_signer().unwrap();
     let ethereum = state.eth_signer.as_ref().unwrap();
-    reconcile_once(state, polygon, clock).await.unwrap();
-    reconcile_escrow_actions_once(state, polygon, clock)
-        .await
-        .unwrap();
     reconcile_once(state, ethereum, clock).await.unwrap();
     reconcile_name_transfers_once(state, ethereum, clock)
         .await
@@ -201,7 +168,6 @@ async fn reconcile(state: &SharedState) {
 async fn age_dead_looks(pool: &PgPool) {
     for table in [
         "shop.broker_purchases",
-        "shop.escrow_actions",
         "shop.name_transfers",
         "credits.revocations",
     ] {
@@ -223,29 +189,9 @@ struct Ledgers {
     hashes: Vec<String>,
 }
 
-/// A broker purchase's key, mode, status and leg hashes.
-type BuyRow = (String, String, String, Option<String>, Option<String>);
-
 async fn ledgers(pool: &PgPool, users: &[PrivateKeySigner]) -> Ledgers {
     let mut out = Ledgers::default();
-    let buys: Vec<BuyRow> = sqlx::query_as(
-        "SELECT idempotency_key, mode, status, tx_hash, forward_tx_hash \
-         FROM shop.broker_purchases ORDER BY id",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap();
-    for (key, mode, status, tx, forward) in buys {
-        let has_forward = mode == "primary";
-        match (status.as_str(), tx, forward) {
-            ("confirmed", Some(tx), Some(forward)) if has_forward => {
-                out.hashes.extend([tx, forward]);
-            }
-            ("confirmed", Some(tx), None) if !has_forward => out.hashes.push(tx),
-            (status, ..) => out.unsettled.push(format!("broker {key}: {status}")),
-        }
-    }
-    for table in ["shop.escrow_actions", "shop.name_transfers"] {
+    for table in ["shop.broker_purchases", "shop.name_transfers"] {
         let rows: Vec<(Option<String>, String, Option<String>)> =
             sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT idempotency_key, status, tx_hash FROM {table} ORDER BY id"
@@ -400,9 +346,8 @@ async fn relayed(pool: &PgPool, user: &PrivateKeySigner) -> bool {
 
 async fn keyed_final(pool: &PgPool, op: &Keyed) -> bool {
     let table = match op.path {
-        "/v1/broker/buy" | "/v1/broker/names/buy" => "shop.broker_purchases",
-        "/v1/broker/names/transfer" => "shop.name_transfers",
-        _ => "shop.escrow_actions",
+        "/v1/broker/names/buy" => "shop.broker_purchases",
+        _ => "shop.name_transfers",
     };
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM {table} WHERE idempotency_key = $1 AND status = 'confirmed')"
@@ -448,7 +393,6 @@ async fn two_instances_send_every_money_operation_once() {
     };
     let (polygon, polygon_url) = FakeChain::new(POLYGON)
         .with_calls(polygon_calls)
-        .with_logs(mint_logs)
         .spawn()
         .await;
     let (ethereum, ethereum_url) = FakeChain::new(ETHEREUM)
@@ -480,10 +424,6 @@ async fn two_instances_send_every_money_operation_once() {
     }
 
     seed_collection(&db.pool, COLLECTION).await;
-    let creator = format!("{:#x}", PrivateKeySigner::random().address());
-    for item in 1..=BROKER_BUYS {
-        seed_item(&db.pool, COLLECTION, item, "wearable_v2", &creator).await;
-    }
     for n in 1..=REVOCATIONS {
         sqlx::query(
             "INSERT INTO credits.revocations (credit_hash, authorization_id, chain_id, contract, reason) \
@@ -498,13 +438,6 @@ async fn two_instances_send_every_money_operation_once() {
     }
 
     let mut ops = Vec::new();
-    for item in 1..=BROKER_BUYS {
-        ops.push(Keyed {
-            path: "/v1/broker/buy",
-            key: format!("buy-{item}"),
-            body: json!({ "collection": COLLECTION, "priceWei": "1000000000000000000", "escrowAddress": ESCROW, "buyerAddress": BUYER, "mode": "primary", "itemId": item.to_string() }),
-        });
-    }
     for n in 0..NAME_BUYS {
         let name = format!("twin{}", char::from(b'a' + n as u8));
         ops.push(Keyed {
@@ -520,32 +453,18 @@ async fn two_instances_send_every_money_operation_once() {
             body: json!({ "tokenId": (300 + token).to_string(), "toAddress": BUYER }),
         });
     }
-    for token in 1..=RELEASES {
-        ops.push(Keyed {
-            path: "/v1/escrow/release",
-            key: format!("release-{token}"),
-            body: json!({ "collection": COLLECTION, "tokenId": (100 + token).to_string(), "buyer": BUYER }),
-        });
-    }
-    for token in 1..=RECLAIMS {
-        ops.push(Keyed {
-            path: "/v1/escrow/reclaim",
-            key: format!("reclaim-{token}"),
-            body: json!({ "collection": COLLECTION, "tokenId": (200 + token).to_string() }),
-        });
-    }
     let users: Vec<PrivateKeySigner> = (0..RELAYS).map(|_| PrivateKeySigner::random()).collect();
     let find = |key: &str| ops.iter().find(|op| op.key == key).unwrap().clone();
 
-    // Instance A stops in the middle of a send: the release is recorded, its
-    // send never reaches the node, and the process is gone.
-    polygon.stall_next_sends(1);
+    // Instance A stops in the middle of a send: the NAME transfer is
+    // recorded, its send never reaches the node, and the process is gone.
+    ethereum.stall_next_sends(1);
     let stopped = {
-        let (op, on) = (find("release-1"), a.clone());
+        let (op, on) = (find("transfer-2"), a.clone());
         tokio::spawn(async move { op.post(&on).await })
     };
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while polygon.stalled() == 0 {
+    while ethereum.stalled() == 0 {
         assert!(
             std::time::Instant::now() < deadline,
             "the send never stalled"
@@ -556,10 +475,10 @@ async fn two_instances_send_every_money_operation_once() {
     let _ = stopped.await;
     // A send that finishes on its own after its caller stops learns here
     // that the node never took it.
-    polygon.lose_stalled();
-    // A broker buy and a NAME transfer are recorded, and their sends lost.
-    polygon.drop_next_sends(1);
-    find("buy-1").post(&a).await;
+    ethereum.lose_stalled();
+    // A NAME buy and a NAME transfer are recorded, and their sends lost.
+    ethereum.drop_next_sends(1);
+    find("name-twina").post(&a).await;
     ethereum.drop_next_sends(1);
     find("transfer-1").post(&a).await;
     assert!(
@@ -567,8 +486,8 @@ async fn two_instances_send_every_money_operation_once() {
         "nothing reached either node yet"
     );
     let recorded = [
-        Recorded::read(&db.pool, "shop.escrow_actions", "release-1", &polygon).await,
-        Recorded::read(&db.pool, "shop.broker_purchases", "buy-1", &polygon).await,
+        Recorded::read(&db.pool, "shop.name_transfers", "transfer-2", &ethereum).await,
+        Recorded::read(&db.pool, "shop.broker_purchases", "name-twina", &ethereum).await,
         Recorded::read(&db.pool, "shop.name_transfers", "transfer-1", &ethereum).await,
     ];
     // Whether two of them share a nonce depends on how the signer picks
@@ -612,7 +531,17 @@ async fn two_instances_send_every_money_operation_once() {
     // took recorded sends' nonces (the outside one, and on a signer that
     // reuses a lost send's nonce, the storm's) are pending, and the node does
     // not know the recorded ones. Re-sending those beside them would reuse
-    // the nonces, so the passes look them up and leave them alone.
+    // the nonces, so the retries and passes look them up and leave them
+    // alone. A recorded send above a free nonce is not even looked up: the
+    // node counts nothing past a free nonce, so it cannot show who holds
+    // the recorded one. The clients retry their recorded sends oldest nonce
+    // first (only a retry re-sends a NAME buy), so every nonce below a
+    // recorded send is held when its turn comes.
+    let mut oldest_first: Vec<&Recorded> = recorded.iter().collect();
+    oldest_first.sort_by_key(|one| one.nonce);
+    for one in oldest_first {
+        find(one.key).post(&b).await;
+    }
     let mut tasks = JoinSet::new();
     passes(&mut tasks, &a, &b);
     join(tasks).await;
@@ -735,13 +664,7 @@ async fn two_instances_send_every_money_operation_once() {
         mined, held_set,
         "besides the outside transaction, the chains mined exactly the transactions the rows hold"
     );
-    let operations = BROKER_BUYS * 2
-        + NAME_BUYS
-        + NAME_TRANSFERS
-        + RELEASES
-        + RECLAIMS
-        + RELAYS as u64
-        + REVOCATIONS;
+    let operations = NAME_BUYS + NAME_TRANSFERS + RELAYS as u64 + REVOCATIONS;
     assert_eq!(
         mined.len() as u64,
         operations,

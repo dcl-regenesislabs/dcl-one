@@ -60,7 +60,8 @@ describe('when public components share a production CSS bundle', () => {
         await clickOutside()
         const shadow = () =>
           evaluate<string>(
-            `getComputedStyle(document.getElementById('${id}').parentElement).boxShadow`
+            // The Explorer field draws its rings on the outline around it.
+            `getComputedStyle(document.getElementById('${id}').parentElement${id.startsWith('explorer') ? '.parentElement' : ''}).boxShadow`
           )
         const before = await shadow()
         for (let n = 0; n < steps; n++) await previousFocus()

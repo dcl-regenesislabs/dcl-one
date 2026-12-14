@@ -1,10 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createActor, waitFor } from "xstate";
 import { settle } from "../../test-utils/fake-clock";
+import { CatalystError } from "@/data/lib/catalyst/client";
 
 import {
+  MAX_AUTO_REJOINS,
   castMachine,
   CAST_EVENTS,
+  NO_ANSWER,
   STATE_TO_SLUG,
   SLUG_TO_STATE,
   FIRST_STEP_SLUG,
@@ -33,6 +36,9 @@ const RESULT: TokenResult = {
     identity: "Speaker",
   },
 };
+
+// A link check that failed goes to the console.
+beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
 
 const okResolve: ResolveTokenFn = async () => RESULT;
 const grant: RequestPermissionsFn = async () => ({ granted: true });
@@ -313,7 +319,7 @@ describe("castMachine \u{2014} a real session (goLive, stopShare, SHARE_ENDED)",
     expect(goLive.mock.calls[0][0]).toMatchObject({ token: "stream-key-123", identity: "Ada" });
     expect(actor.getSnapshot().context.credentials).toEqual(CREDS);
     const liveCall = track.mock.calls.find((c) => c[0] === CAST_EVENTS.wentLive);
-    expect(liveCall?.[1]).toEqual({ room_id: "scene-room", stub: false });
+    expect(liveCall?.[1]).toEqual({ room_id: "scene-room", stub: false, rejoin: false });
   });
 
   it("a refused join returns to preview with the reason, and a retry joins", async () => {
@@ -350,11 +356,133 @@ describe("castMachine \u{2014} a real session (goLive, stopShare, SHARE_ENDED)",
 
     actor.send({ type: "JOIN" });
     await waitFor(actor, (s) => s.matches({ live: "idle" }));
-    actor.send({ type: "CONNECTION_LOST" });
+    actor.send({ type: "CONNECTION_LOST", reason: "removed" });
     expect(actor.getSnapshot().matches("ended")).toBe(true);
     expect(actor.getSnapshot().context.connectionLost).toBe(true);
+    expect(actor.getSnapshot().context.lossReason).toBe("removed");
     const lost = track.mock.calls.find((c) => c[0] === CAST_EVENTS.connectionLost);
     expect(lost?.[1]).toEqual({ room_id: "scene-room" });
+  });
+
+  it("a lost room is joined again by itself, without the share, and is live again", async () => {
+    const track = vi.fn();
+    const goLive = vi.fn<GoLiveFn>(async () => CREDS);
+    const actor = await toPreview(goLive, track, { shareScreen: async () => ({ published: true }) });
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    actor.send({ type: "TOGGLE_SCREENSHARE" });
+    await waitFor(actor, (s) => s.matches({ live: "sharing" }));
+
+    actor.send({ type: "CONNECTION_LOST" });
+    expect(actor.getSnapshot().matches("joining")).toBe(true);
+    expect(actor.getSnapshot().context.rejoining).toBe(true);
+    expect(actor.getSnapshot().context.screenSharing).toBe(false);
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    expect(goLive).toHaveBeenCalledTimes(2);
+    expect(goLive.mock.calls[1][0]).toMatchObject({ token: "stream-key-123", identity: "Ada" });
+    expect(actor.getSnapshot().context.rejoining).toBe(false);
+    expect(actor.getSnapshot().context.connectionLost).toBe(false);
+    expect(names(track)).toContain(CAST_EVENTS.connectionLost);
+    // One go-live for the cast; the rejoin is told apart.
+    const lives = track.mock.calls.filter((c) => c[0] === CAST_EVENTS.wentLive).map((c) => c[1]);
+    expect(lives).toEqual([
+      { room_id: "scene-room", stub: false, rejoin: false },
+      { room_id: "scene-room", stub: false, rejoin: true },
+    ]);
+
+    // The share did not come back: that is kept until the streamer shares again.
+    expect(actor.getSnapshot().context.shareDropped).toBe(true);
+    actor.send({ type: "TOGGLE_SCREENSHARE" });
+    await waitFor(actor, (s) => s.matches({ live: "sharing" }));
+    expect(actor.getSnapshot().context.shareDropped).toBe(false);
+  });
+
+  it("a rejoin without a share drops none, and a dropped share's notice can be dismissed", async () => {
+    const goLive = vi.fn<GoLiveFn>(async () => CREDS);
+    const actor = await toPreview(goLive, vi.fn(), { shareScreen: async () => ({ published: true }) });
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    actor.send({ type: "CONNECTION_LOST" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    expect(actor.getSnapshot().context.shareDropped).toBe(false);
+
+    actor.send({ type: "TOGGLE_SCREENSHARE" });
+    await waitFor(actor, (s) => s.matches({ live: "sharing" }));
+    actor.send({ type: "CONNECTION_LOST" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    expect(actor.getSnapshot().context.shareDropped).toBe(true);
+    actor.send({ type: "DISMISS_SHARE_DROPPED" });
+    expect(actor.getSnapshot().context.shareDropped).toBe(false);
+  });
+
+  it("LEAVE during a rejoin stops it and ends the cast", async () => {
+    const track = vi.fn();
+    const signals: Array<AbortSignal | undefined> = [];
+    const goLive = vi
+      .fn<GoLiveFn>()
+      .mockResolvedValueOnce(CREDS)
+      .mockImplementationOnce(({ signal }) => {
+        signals.push(signal);
+        return new Promise(() => {});
+      });
+    const actor = await toPreview(goLive, track);
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    actor.send({ type: "CONNECTION_LOST" });
+    await waitFor(actor, () => signals.length === 1);
+    actor.send({ type: "LEAVE" });
+    await waitFor(actor, (s) => s.matches("ended"));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(actor.getSnapshot().context.connectionLost).toBe(false);
+    expect(names(track)).toContain(CAST_EVENTS.ending);
+  });
+
+  it("a rejoin that fails lands on preview with its reason, and JOIN joins again", async () => {
+    const goLive = vi
+      .fn<GoLiveFn>()
+      .mockResolvedValueOnce(CREDS)
+      .mockRejectedValueOnce(new Error("Failed to fetch"))
+      .mockResolvedValueOnce(CREDS);
+    const actor = await toPreview(goLive, vi.fn());
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    actor.send({ type: "CONNECTION_LOST" });
+    await waitFor(actor, (s) => s.matches("preview"));
+    expect(actor.getSnapshot().context.joinError).toBe("Failed to fetch");
+    expect(actor.getSnapshot().context.rejoining).toBe(true);
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    expect(actor.getSnapshot().context.rejoining).toBe(false);
+  });
+
+  it("a room that keeps being lost stops rejoining and ends as disconnected, not as closed", async () => {
+    const track = vi.fn();
+    const goLive = vi.fn<GoLiveFn>(async () => CREDS);
+    const actor = await toPreview(goLive, track);
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    for (let lost = 0; lost < MAX_AUTO_REJOINS; lost += 1) {
+      actor.send({ type: "CONNECTION_LOST" });
+      await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    }
+    expect(goLive).toHaveBeenCalledTimes(1 + MAX_AUTO_REJOINS);
+    actor.send({ type: "CONNECTION_LOST" });
+    expect(actor.getSnapshot().matches("ended")).toBe(true);
+    expect(actor.getSnapshot().context).toMatchObject({ connectionLost: true, lossReason: "network" });
+    const lost = track.mock.calls.find((c) => c[0] === CAST_EVENTS.connectionLost);
+    expect(lost?.[1]).toEqual({ room_id: "scene-room" });
+  });
+
+  it("an ended cast takes RETRY back to the lobby of the same link, and the lost room is forgotten", async () => {
+    const actor = await toPreview(vi.fn<GoLiveFn>(async () => CREDS), vi.fn());
+    actor.send({ type: "JOIN" });
+    await waitFor(actor, (s) => s.matches({ live: "idle" }));
+    actor.send({ type: "CONNECTION_LOST", reason: "removed" });
+    expect(actor.getSnapshot().context).toMatchObject({ connectionLost: true, lossReason: "removed" });
+    actor.send({ type: "RETRY" });
+    await waitFor(actor, (s) => s.matches("deviceSelect"));
+    expect(actor.getSnapshot().context.lossReason).toBeUndefined();
+    expect(actor.getSnapshot().context.connectionLost).toBe(false);
   });
 
   it("stopping a share calls stopShare; the browser ending it does not, and both leave sharing", async () => {
@@ -441,10 +569,83 @@ describe("castMachine \u{2014} one join from device select", () => {
     actor.send({ type: "SELECT_DEVICES", devices: DEFAULT_DEVICES, name: "Ada", join: true });
     await waitFor(actor, (s) => s.matches("preview"));
     expect(actor.getSnapshot().context.joinError).toBe("room is full");
+    expect(actor.getSnapshot().context.joinWords).toBe("Try again in a moment.");
 
     actor.send({ type: "JOIN", name: "Grace" });
     await waitFor(actor, (s) => s.matches({ live: "idle" }));
     expect(goLive.mock.calls[1]![0]).toMatchObject({ identity: "Grace" });
     actor.stop();
+  });
+});
+
+describe("castMachine \u{2014} every wait of the join has a bound", () => {
+  const never = () => new Promise<never>(() => {});
+  const CREDS = { url: "wss://lk.test", token: "jwt", roomId: "scene-room" };
+
+  it("a link check nobody answers in 15 s is unreachable with the reason, and RETRY checks it again", async () => {
+    vi.useFakeTimers();
+    const track = vi.fn<TrackFn>();
+    const resolveToken = vi.fn<ResolveTokenFn>(okResolve).mockImplementationOnce(never);
+    const actor = createActor(castMachine, { input: inputFor(resolveToken, grant, track) }).start();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(actor.getSnapshot().matches("tokenCheck")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(actor.getSnapshot().matches("unreachable")).toBe(true);
+    expect(actor.getSnapshot().context.invalidReason).toBe(NO_ANSWER);
+    expect(track.mock.calls.map(([event]) => event)).not.toContain(CAST_EVENTS.invalidToken);
+    expect(track).toHaveBeenCalledWith(CAST_EVENTS.tokenUnreachable, { reason: NO_ANSWER }, expect.anything());
+    actor.send({ type: "RETRY" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(actor.getSnapshot().matches("deviceSelect")).toBe(true);
+  });
+
+  it("a link check that failed (network, 5xx) is unreachable; a key the server refused stays invalid", async () => {
+    for (const [error, state] of [
+      [new CatalystError("Cast request failed: Failed to fetch", "u"), "unreachable"],
+      [new CatalystError("Catalyst returned 502 Bad Gateway", "u", 502), "unreachable"],
+      [new CatalystError("Invalid streaming key", "u", 400, true), "invalid"],
+    ] as const) {
+      const track = vi.fn<TrackFn>();
+      const resolveToken: ResolveTokenFn = async () => {
+        throw error;
+      };
+      const actor = createActor(castMachine, { input: inputFor(resolveToken, grant, track) }).start();
+      await waitFor(actor, (s) => s.matches(state));
+      expect(actor.getSnapshot().context.invalidReason).toBe(error.message);
+      // Only the server's refusal of the key is words for the page and cast_invalid_token telemetry;
+      // network/5xx failures emit cast_token_unreachable instead.
+      expect(actor.getSnapshot().context.invalidWords).toBe(state === "invalid" ? error.message : undefined);
+      expect(track.mock.calls.map(([event]) => event).includes(CAST_EVENTS.invalidToken)).toBe(state === "invalid");
+      expect(track.mock.calls.map(([event]) => event).includes(CAST_EVENTS.tokenUnreachable)).toBe(
+        state === "unreachable",
+      );
+      if (state === "unreachable") {
+        expect(track).toHaveBeenCalledWith(
+          CAST_EVENTS.tokenUnreachable,
+          { reason: error.message },
+          expect.anything(),
+        );
+      }
+    }
+  });
+
+  it("a join nobody answers in 45 s is stopped and returns to preview with the reason, and a retry joins", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const goLive = vi.fn<GoLiveFn>(async () => CREDS).mockImplementationOnce(never);
+    const actor = createActor(castMachine, { input: { ...inputFor(okResolve, grant, vi.fn()), goLive } }).start();
+    await vi.advanceTimersByTimeAsync(0);
+    actor.send({ type: "SELECT_DEVICES", devices: DEFAULT_DEVICES, join: true });
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(actor.getSnapshot().matches("joining")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(actor.getSnapshot().matches("preview")).toBe(true);
+    expect(actor.getSnapshot().context.joinError).toBe(NO_ANSWER);
+    expect(actor.getSnapshot().context.joinWords).toBe(NO_ANSWER);
+    expect(warn).toHaveBeenCalledWith("Cast join failed:", NO_ANSWER);
+    expect(goLive.mock.calls[0]![0].signal?.aborted).toBe(true);
+    actor.send({ type: "JOIN" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(actor.getSnapshot().matches({ live: "idle" })).toBe(true);
   });
 });

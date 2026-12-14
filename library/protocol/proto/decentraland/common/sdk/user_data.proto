@@ -22,4 +22,5 @@ message UserData {
     string user_id = 4;
     int32 version = 5;
     AvatarForUserData avatar = 6;
+    bool has_claimed_name = 7;
 }

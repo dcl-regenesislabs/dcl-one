@@ -1,8 +1,10 @@
 import { useLoaderData } from "react-router";
 
+import { referrerFromPath, signInReferrer } from "@/core/lib/referrer";
 import { signInLayoutVariant } from "@/data/lib/auth/sign-in-flags.server";
 import LoginPage from "@/features/auth/login/LoginPage";
 import { isNewUserLink, requestedOption } from "@/features/auth/login/options";
+import { safeRedirectTarget } from "@/features/auth/login/redirect";
 
 import { resolveAuthApiUrl } from "../lib/auth-deeplink";
 
@@ -14,8 +16,11 @@ export function meta(_args: Route.MetaArgs) {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
+  const redirectTo = url.searchParams.get("redirectTo");
+  const target = safeRedirectTarget(redirectTo, url);
   return {
-    redirectTo: url.searchParams.get("redirectTo"),
+    redirectTo,
+    referrer: signInReferrer(url.searchParams) ?? referrerFromPath(target, url.origin),
     // the method the player already picked in the Explorer, started at once
     loginMethod: requestedOption(url.searchParams.get("loginMethod")),
     walletSwitch: url.searchParams.get("walletSwitch") === "1",
@@ -30,10 +35,11 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export default function AuthLoginRoute() {
-  const { redirectTo, layoutVariant, magicApiKey, loginMethod, walletSwitch, newUser, authApiUrl } = useLoaderData<typeof loader>();
+  const { redirectTo, referrer, layoutVariant, magicApiKey, loginMethod, walletSwitch, newUser, authApiUrl } = useLoaderData<typeof loader>();
   return (
     <LoginPage
       redirectTo={redirectTo}
+      referrer={referrer}
       layoutVariant={layoutVariant}
       magicApiKey={magicApiKey}
       loginMethod={loginMethod}

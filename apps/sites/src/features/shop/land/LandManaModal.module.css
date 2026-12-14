@@ -1,0 +1,71 @@
+/* Figma `web-modal/no-title-bar/image/two-buttons/desktop` in `Land list · modal MANA`: 600px wide,
+ * 48px above and 24px around, 24px between the text, the action and the checkbox, on the brand purple
+ * with the "Modal Glow" pink (the mythic rarity's #ff4bed) at the top right and the bottom centre. */
+.modal {
+  width: min(600px, calc(100vw - var(--dcl-space-32)));
+  padding: var(--dcl-space-48) var(--dcl-space-24) var(--dcl-space-24);
+  border-top: 1px solid var(--dcl-transparencies-white-10);
+  background:
+    radial-gradient(62% 45% at 92% -12%, color-mix(in srgb, var(--dcl-rarities-mythic) 30%, transparent), transparent),
+    radial-gradient(85% 30% at 50% 112%, color-mix(in srgb, var(--dcl-rarities-mythic) 42%, transparent), transparent),
+    var(--dcl-brand-purple-dark);
+}
+
+.modal[open] {
+  gap: var(--dcl-space-24);
+}
+
+/* The picture's 180 by 150 frame shows the 225px-wide illustration from 27px in, 12px above the title. */
+.art {
+  position: relative;
+  display: block;
+  width: 180px;
+  height: 150px;
+  margin-bottom: calc(var(--dcl-space-12) - var(--dcl-space-24));
+  overflow: hidden;
+}
+
+.art > img {
+  position: absolute;
+  top: 0.4%;
+  left: -15.12%;
+  width: 125%;
+  height: 100%;
+  max-width: none;
+}
+
+.rate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dcl-space-4);
+  margin: calc(var(--dcl-space-12) - var(--dcl-space-16)) 0 0;
+  padding: var(--dcl-space-16) 0;
+  color: var(--dcl-neutrals-snow);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: normal;
+}
+
+.rate strong {
+  font-weight: 600;
+}
+
+.rateMana {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dcl-space-4);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--dcl-space-24);
+  justify-self: stretch;
+  width: 100%;
+}
+
+.dontShow {
+  align-self: center;
+  color: var(--dcl-neutrals-snow);
+}

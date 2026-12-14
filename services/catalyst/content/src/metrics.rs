@@ -32,6 +32,13 @@ pub(crate) const EVICTION_LOCK_TIMEOUTS: CounterFamily<1> = CounterFamily::new(
     &["eviction"],
 );
 
+pub(crate) const HANDOFF_FALLBACKS: CounterFamily<1> = CounterFamily::new(
+    "content_handoff_pin_fallbacks_total",
+    "Blob requests that were not handed to the gateway or not served for want of a pin, by reason.",
+    None,
+    &["reason"],
+);
+
 pub(crate) const SYNC_HEARTBEAT: GaugeFamily<0> = GaugeFamily::new(
     "content_sync_last_heartbeat_timestamp_seconds",
     "Unix timestamp of the last content sync heartbeat persisted by this process.",
@@ -46,6 +53,34 @@ pub(crate) const POINTER_CHANGES_HORIZON_LAG: GaugeFamily<0> = GaugeFamily::new(
     &[],
 );
 
+pub(crate) const DELETER_CHECKED: CounterFamily<1> = CounterFamily::new(
+    "content_deleter_checked_total",
+    "Deployment rows whose overwrite chains the deleter drain checked, by source (queue: the \
+     deleter queue; older_rows: the one-time repair of the rows held before it).",
+    None,
+    &["source"],
+);
+pub(crate) const DELETER_SUPERSEDED: CounterFamily<1> = CounterFamily::new(
+    "content_deleter_superseded_total",
+    "Active deployment rows the deleter drain gave a deleter, by source (queue: a writer that \
+     skipped the pointer locks left them active; older_rows: the old whole-table pass did).",
+    None,
+    &["source"],
+);
+pub(crate) const DELETER_PENDING: GaugeFamily<0> = GaugeFamily::new(
+    "content_deleter_pending_rows",
+    "Entries in the deleter queue, read by the process that drains it (NaN once it stops).",
+    None,
+    &[],
+);
+pub(crate) const DELETER_PENDING_AGE: GaugeFamily<0> = GaugeFamily::new(
+    "content_deleter_pending_oldest_age_seconds",
+    "Age of the deleter queue's oldest entry (0 when empty), read by the process that drains it \
+     (NaN once it stops).",
+    Some(Unit::Seconds),
+    &[],
+);
+
 pub const FAMILIES: &[Descriptor] = &[
     SPOOL_FAILURES.descriptor,
     POINTER_CHANGES_HORIZON_LAG.descriptor,
@@ -53,6 +88,11 @@ pub const FAMILIES: &[Descriptor] = &[
     OVERSIZED_POINTER_CHANGES.descriptor,
     MANIFEST_REJECTIONS.descriptor,
     EVICTION_LOCK_TIMEOUTS.descriptor,
+    HANDOFF_FALLBACKS.descriptor,
+    DELETER_CHECKED.descriptor,
+    DELETER_SUPERSEDED.descriptor,
+    DELETER_PENDING.descriptor,
+    DELETER_PENDING_AGE.descriptor,
     Descriptor::summary(
         REFUSED_BYTES,
         "Payload bytes received before upload budget refusal.",

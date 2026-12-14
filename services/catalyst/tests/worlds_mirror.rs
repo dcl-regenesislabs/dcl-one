@@ -10,7 +10,7 @@
 //! setting a pass copies, also for a world whose scenes are all held.
 //! Needs CATALYST_TEST_DATABASE_URL; skipped without it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use alloy::signers::{Signer, local::PrivateKeySigner};
@@ -71,7 +71,10 @@ struct Upstream {
     /// name -> scenes; a world with none is not in the index.
     worlds: BTreeMap<String, Vec<Scene>>,
     blobs: HashMap<String, Vec<u8>>,
+    content_calls: HashSet<String>,
+    restrict_on_content: Option<(String, String)>,
     about_calls: BTreeMap<String, usize>,
+    blocked_about: HashSet<String>,
     /// Scene base URL override per world (the loop-guard check).
     base_override: HashMap<String, String>,
     /// While set, /about for this world cancels `hold_token` and then waits on `hold`.
@@ -219,6 +222,9 @@ async fn fake_about(
     let (urns, held) = {
         let mut st = s.lock();
         *st.about_calls.entry(name.clone()).or_default() += 1;
+        if st.blocked_about.contains(&name) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         let Some(scenes) = st.worlds.get(&name).filter(|s| !s.is_empty()) else {
             return StatusCode::NOT_FOUND.into_response();
         };
@@ -349,7 +355,20 @@ async fn fake_contents(
     State((s, _)): State<(Shared, String)>,
     Path(hash): Path<String>,
 ) -> axum::response::Response {
-    match s.lock().blobs.get(&hash) {
+    let mut st = s.lock();
+    st.content_calls.insert(hash.clone());
+    if st
+        .restrict_on_content
+        .as_ref()
+        .is_some_and(|(cid, _)| cid == &hash)
+    {
+        let (_, world) = st.restrict_on_content.take().unwrap();
+        st.permissions.insert(
+            world,
+            json!({"permissions": {"access": {"type": "shared-secret"}}}),
+        );
+    }
+    match st.blobs.get(&hash) {
         Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1818,6 +1837,134 @@ async fn a_mirror_pass_copies_the_upstream_world_settings() {
     node.jobs.shutdown(std::time::Duration::from_secs(1)).await;
     drop(node);
     scratch.teardown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_public_only_mirror_requires_readable_about_and_unrestricted_access() {
+    let Some(scratch) = db::scratch_database().await else {
+        eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
+        return;
+    };
+    let fake = start_fake().await;
+    let mut node = Node::new(scratch.pool.clone(), &fake.base, "public-only").await;
+    node.settings.public_only = true;
+    node.settings.limit = Some(25);
+    let public = "public.dcl.eth";
+    let restricted = "restricted.dcl.eth";
+    let blocked = "blocked.dcl.eth";
+    let unknown_access = "unknown.dcl.eth";
+    let outside_batch = "outside-batch.dcl.eth";
+    node.settings.scheduled_names = [public, restricted, blocked, unknown_access]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let (public_id, excluded_ids) = {
+        let mut st = fake.state.lock();
+        let public_id = add_scene(&mut st, public, "Public", "0,0", &[("public.bin", b"open")]);
+        add_scene(&mut st, outside_batch, "Outside batch", "0,0", &[]);
+        let excluded_ids: Vec<_> = [restricted, blocked, unknown_access]
+            .into_iter()
+            .map(|world| {
+                add_scene(
+                    &mut st,
+                    world,
+                    world,
+                    "0,0",
+                    &[("private.bin", world.as_bytes())],
+                )
+            })
+            .collect();
+        st.blocked_about.insert(blocked.to_string());
+        st.permissions.insert(
+            restricted.to_string(),
+            json!({"permissions": {"access": {"type": "allow-list", "wallets": []}}}),
+        );
+        st.permissions.insert(
+            unknown_access.to_string(),
+            json!({"permissions": {"access": {"type": "members-only"}}}),
+        );
+        (public_id, excluded_ids)
+    };
+
+    let ctx = node.ctx().await;
+    let summary = node.pass(&ctx).await;
+    assert_eq!(summary.catalogue.listed, 5);
+    assert_eq!(
+        (
+            summary.scenes.synced,
+            summary.scenes.skipped,
+            summary.scenes.failed
+        ),
+        (1, 3, 0)
+    );
+    assert_eq!(node.scene_rows(public).await[0].0, public_id);
+    for world in [restricted, blocked, unknown_access, outside_batch] {
+        assert!(node.scene_rows(world).await.is_empty());
+    }
+    {
+        let mut st = fake.state.lock();
+        assert_eq!(st.about_calls.get(blocked), Some(&1));
+        assert!(!st.about_calls.contains_key(restricted));
+        assert!(!st.about_calls.contains_key(unknown_access));
+        for (world, id) in [restricted, blocked, unknown_access]
+            .into_iter()
+            .zip(excluded_ids)
+        {
+            assert!(!st.content_calls.contains(&id));
+            assert!(!st.content_calls.contains(&hash_bytes_v1(world.as_bytes())));
+        }
+        st.content_calls.clear();
+        st.permissions_status = Some(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let summary = node.pass(&ctx).await;
+    assert_eq!((summary.scenes.skipped, summary.scenes.failed), (4, 0));
+    assert_eq!(node.scene_rows(public).await[0].0, public_id);
+    {
+        let mut st = fake.state.lock();
+        assert!(st.content_calls.is_empty());
+        st.permissions_status = None;
+        st.permissions.insert(
+            public.to_string(),
+            json!({"permissions": {"access": {"type": "shared-secret"}}}),
+        );
+        let thumbnail = blob(&mut st, b"private thumbnail");
+        st.settings
+            .insert(public.to_string(), json!({"thumbnail_hash": thumbnail}));
+    }
+    let summary = node.pass(&ctx).await;
+    assert_eq!(
+        (summary.scenes.skipped, summary.scenes.retired_scenes),
+        (4, 1)
+    );
+    assert!(node.scene_rows(public).await.is_empty());
+    assert!(fake.state.lock().content_calls.is_empty());
+    let (_, permissions) = node.get(&format!("/world/{public}/permissions")).await;
+    assert_eq!(
+        permissions["permissions"]["access"]["type"],
+        "shared-secret"
+    );
+
+    fake.state.lock().permissions.remove(public);
+    assert_eq!(node.pass(&ctx).await.scenes.synced, 1);
+    fake.state.lock().blocked_about.insert(public.to_string());
+    assert_eq!(node.pass(&ctx).await.scenes.retired_scenes, 1);
+    assert!(node.scene_rows(public).await.is_empty());
+
+    {
+        let mut st = fake.state.lock();
+        st.blocked_about.remove(public);
+        let next = add_scene(
+            &mut st,
+            public,
+            "Redeploy",
+            "1,1",
+            &[("new.bin", b"new file")],
+        );
+        st.restrict_on_content = Some((next, public.to_string()));
+    }
+    let summary = node.pass(&ctx).await;
+    assert_eq!((summary.scenes.synced, summary.scenes.skipped), (0, 4));
+    assert!(node.scene_rows(public).await.is_empty());
 }
 
 /// The source's access setting (`GET /world/{name}/permissions`, `permissions.access`) is

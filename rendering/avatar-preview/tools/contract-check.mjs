@@ -4,18 +4,52 @@
 // saves the canvas and the screenshot the page returned. Needs `?debug=1` on the url (the page then
 // keeps its host messages in `window.__messages`) and a WebGPU-capable Chrome.
 //
-//   node tools/contract-check.mjs "<url>" [seconds] [outPrefix]
+//   node tools/contract-check.mjs "<url>" [seconds] [outPrefix] [--scenario <file.json>]
+//
+// With `--scenario` the page is driven through the file's steps instead, and the exit code is 0 only
+// when every expectation holds (see tools/scenarios/); a step that returns a PNG data url (a
+// screenshot) saves it as `<outPrefix>-step<index>.png`. A scenario is
+//   { "query": "<appended to the url>", "steps": [...], "expect": [{ "step": <index>, ... }] }
+// with these steps, each of which has a result that the expectations read:
+//   { "update": { } }                  posts an `update` message; no result
+//   { "update": { }, "blob": "<repo path>", "category": "hat", "id": "<definition id>" }
+//                                      the same, its `blob` option a wearable of that file for both
+//                                      body shapes, in `category` (default `hat`), under `id`
+//                                      (default the file's name)
+//   { "blobFrom": "<repo path>" }      a `blob:` url in the page for that file's bytes
+//   { "call": [ns, method, ...args] }  a controller request: its result, or the error it rejects with
+//   { "probe": "<expression>" }        the expression's value in the page (it may return a promise)
+//   { "waitMs": <ms> }                 pauses; no result
+// and these expectations: `equals` (deep equality with the result), `resolves` (the call answered
+// without an error, whatever its value), `rejects` (the call's error message contains the text),
+// `sameAs` (the result equals another step's: two screenshots are the same bytes), `differsFrom`
+// (the result is not another step's) and `alphaZero` (the result is a PNG data url whose listed
+// pixels, any of `corners`, `bottomRow`, `edges` (all four borders) and `topFifth` (the top fifth
+// of the rows), are fully transparent) and `alphaSome` (some of the listed pixels are not:
+// something is drawn there).
 //
 // `CHROME_PATH` names the browser (default: Windows Chrome from WSL). Each console line that
 // mentions a panic, an exception, an error or a command is printed at the end.
 import { spawn, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { deepStrictEqual } from 'node:assert/strict';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const [url, secondsArg, outArg] = process.argv.slice(2);
-if (!url) {
-  console.error('usage: contract-check.mjs <url> [seconds] [outPrefix]');
+const args = process.argv.slice(2);
+const scenarioAt = args.indexOf('--scenario');
+const scenarioFile = scenarioAt >= 0 ? args.splice(scenarioAt, 2)[1] : null;
+if (scenarioAt >= 0 && !scenarioFile) {
+  console.error('--scenario needs a file');
   process.exit(2);
 }
+const scenario = scenarioFile ? JSON.parse(readFileSync(scenarioFile, 'utf8')) : null;
+const [pageUrl, secondsArg, outArg] = args;
+if (!pageUrl) {
+  console.error('usage: contract-check.mjs <url> [seconds] [outPrefix] [--scenario <file.json>]');
+  process.exit(2);
+}
+const url = scenario?.query ? `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}${scenario.query}` : pageUrl;
 const seconds = Number(secondsArg || 30);
 const out = outArg || 'contract-check';
 const chromePath = process.env.CHROME_PATH || '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe';
@@ -102,6 +136,156 @@ while (Date.now() < deadline) {
   if (await evaluate("Array.isArray(window.__messages) && window.__messages.some(m => m.type === 'load' || m.type === 'error')")) { loaded = true; break; }
 }
 console.log('LOADED', loaded, 'after', Math.round((seconds * 1000 - (deadline - Date.now())) / 100) / 10, 's');
+
+// a scenario's `blobFrom` paths are relative to the repository root
+const repoRoot = (() => {
+  for (let dir = dirname(fileURLToPath(import.meta.url)); ; dir = dirname(dir)) {
+    if (existsSync(resolve(dir, '.git')) || dirname(dir) === dir) return dir;
+  }
+})();
+
+// like `evaluate`, but an exception in the page throws, so the step fails with its message
+async function evaluateStrict(expression) {
+  const reply = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (reply?.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+  return reply?.result?.value;
+}
+
+// the result of one step: `{ value }`, or `{ error }` for a controller call that rejected
+async function runStep(step) {
+  if ('update' in step && 'blob' in step) {
+    // the update's `blob` option: a wearable whose one file is that repository file, in the shape
+    // Sites' creators pages build for a draft (toWearableWithBlobs), its id the file's name, as each
+    // draft has its own, or the step's `id` (an unsaved model file's is `<item id>:<hashes>`)
+    const name = step.blob.split('/').pop();
+    const bytes = readFileSync(resolve(repoRoot, step.blob)).toString('base64');
+    await evaluateStrict(`fetch('data:application/octet-stream;base64,${bytes}').then((r) => r.blob()).then((blob) => {
+      const definition = { id: ${JSON.stringify(step.id || name.replace(/\.[^.]*$/, ''))}, name: '', description: '', image: '', thumbnail: '', i18n: [],
+        data: { category: ${JSON.stringify(step.category || 'hat')}, hides: [], replaces: [], removesDefaultHiding: [], tags: [],
+          representations: [{ bodyShapes: ['urn:decentraland:off-chain:base-avatars:BaseMale', 'urn:decentraland:off-chain:base-avatars:BaseFemale'],
+            mainFile: ${JSON.stringify(name)}, contents: [{ key: ${JSON.stringify(name)}, blob }], overrideHides: [], overrideReplaces: [] }],
+          blockVrmExport: false, outlineCompatible: true } };
+      window.postMessage({ type: 'update', payload: { options: { ...${JSON.stringify(step.update)}, blob: definition } } }, '*');
+    })`);
+    return {};
+  }
+  if ('update' in step) {
+    await evaluateStrict(`window.postMessage({ type: 'update', payload: { options: ${JSON.stringify(step.update)} } }, '*')`);
+    return {};
+  }
+  if ('blobFrom' in step) {
+    const bytes = readFileSync(resolve(repoRoot, step.blobFrom)).toString('base64');
+    return { value: await evaluateStrict(`fetch('data:application/octet-stream;base64,${bytes}').then((r) => r.blob()).then((b) => URL.createObjectURL(b))`) };
+  }
+  if ('call' in step) {
+    const [namespace, method, ...params] = step.call;
+    const reply = await evaluateStrict(`new Promise((done) => {
+      const id = 'scenario' + Math.random().toString(36).slice(2);
+      const listen = (e) => {
+        if (e.data?.type !== 'controller_response' || e.data.payload?.id !== id) return;
+        window.removeEventListener('message', listen);
+        done(e.data.payload);
+      };
+      window.addEventListener('message', listen);
+      window.postMessage({ type: 'controller_request', payload: { id, namespace: ${JSON.stringify(namespace)}, method: ${JSON.stringify(method)}, params: ${JSON.stringify(params)} } }, '*');
+      setTimeout(() => done({ ok: false, error: 'no reply within 20 s' }), 20000);
+    })`);
+    return reply.ok ? { value: reply.result } : { error: reply.error };
+  }
+  if ('probe' in step) return { value: await evaluateStrict(step.probe) };
+  if ('waitMs' in step) { await sleep(step.waitMs); return {}; }
+  throw new Error(`unknown step ${JSON.stringify(step)}`);
+}
+
+// the alpha of a PNG data url's `corners`, `bottomRow`, `edges` and `topFifth` pixels, decoded in the page: the
+// highest, and how many of those checked are not fully transparent
+const PIXEL_SETS = ['corners', 'bottomRow', 'topFifth', 'edges'];
+async function alphaOf(dataUrl, which) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png')) throw new Error('not a PNG data url');
+  // a misspelled set would check no pixel and pass
+  const sets = [which].flat();
+  const unknown = sets.filter((name) => !PIXEL_SETS.includes(name));
+  if (!sets.length || unknown.length) throw new Error(`unknown pixel set ${JSON.stringify(unknown)}: use ${PIXEL_SETS.join(', ')}`);
+  const seen = await evaluateStrict(`new Promise((done, fail) => {
+    const img = new Image();
+    img.onerror = () => fail(new Error('the PNG does not decode'));
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const { data } = g.getImageData(0, 0, c.width, c.height);
+      const w = c.width, h = c.height, which = ${JSON.stringify(which)};
+      const points = [];
+      if (which.includes('corners')) points.push([0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]);
+      if (which.includes('bottomRow')) for (let x = 0; x < w; x++) points.push([x, h - 1]);
+      if (which.includes('topFifth')) for (let y = 0; y < Math.floor(h / 5); y++) for (let x = 0; x < w; x++) points.push([x, y]);
+      if (which.includes('edges')) {
+        for (let x = 0; x < w; x++) points.push([x, 0], [x, h - 1]);
+        for (let y = 0; y < h; y++) points.push([0, y], [w - 1, y]);
+      }
+      let max = 0, count = 0;
+      for (const [x, y] of points) { const a = data[(y * w + x) * 4 + 3]; if (a) count++; max = Math.max(max, a); }
+      done({ max, count, checked: points.length });
+    };
+    img.src = ${JSON.stringify(dataUrl)};
+  })`);
+  if (!seen?.checked) throw new Error('no pixel was checked');
+  return seen;
+}
+
+if (scenario) {
+  let failures = 0;
+  if (!loaded) { console.log('FAIL the page never reported load'); failures++; }
+  const results = [];
+  for (const [i, step] of scenario.steps.entries()) {
+    try {
+      results.push(loaded ? await runStep(step) : {});
+    } catch (e) {
+      failures++;
+      results.push({ error: String(e?.message ?? e) });
+      console.log(`FAIL step ${i} threw`, results[i].error);
+    }
+    console.log(`step ${i}`, JSON.stringify(step).slice(0, 100), '->', JSON.stringify(results[i]).slice(0, 300));
+    // a screenshot a step returned is kept as `<outPrefix>-step<index>.png`
+    const png = results[i].value;
+    if (typeof png === 'string' && png.startsWith('data:image/png;base64,')) writeFileSync(`${out}-step${i}.png`, Buffer.from(png.split(',')[1], 'base64'));
+  }
+  for (const want of scenario.expect || []) {
+    const got = results[want.step] || {};
+    try {
+      if ('equals' in want) deepStrictEqual(got.value, want.equals);
+      if ('resolves' in want && !('value' in got)) throw new Error(`rejected with ${JSON.stringify(got.error)}`);
+      if ('rejects' in want && !String(got.error ?? '').includes(want.rejects)) throw new Error(`rejected with ${JSON.stringify(got.error)}`);
+      // two rejected steps have no value each: that is not the same picture
+      if ('sameAs' in want && (got.value === undefined || got.value !== (results[want.sameAs] || {}).value)) {
+        // a screenshot's data url runs to megabytes: only whether the two differ is printed
+        const other = (results[want.sameAs] || {}).value;
+        throw new Error(`differs from step ${want.sameAs} (${String(got.value).length} and ${String(other).length} characters)`);
+      }
+      if ('differsFrom' in want && (got.value === undefined || got.value === (results[want.differsFrom] || {}).value)) {
+        throw new Error(`the same as step ${want.differsFrom}`);
+      }
+      if ('alphaZero' in want) {
+        const seen = await alphaOf(got.value, want.alphaZero);
+        if (seen.max !== 0) throw new Error(`alpha up to ${seen.max} at ${seen.count} of ${seen.checked} pixels`);
+      }
+      if ('alphaSome' in want) {
+        const seen = await alphaOf(got.value, want.alphaSome);
+        if (seen.count === 0) throw new Error(`all ${seen.checked} pixels are transparent`);
+      }
+      console.log('PASS step', want.step, JSON.stringify(want));
+    } catch (e) {
+      failures++;
+      console.log('FAIL step', want.step, JSON.stringify(want), String(e?.message ?? e).slice(0, 200), 'got', JSON.stringify(got).slice(0, 300));
+    }
+  }
+  const page = await send('Page.captureScreenshot', { format: 'png' });
+  if (page?.data) writeFileSync(`${out}-page.png`, Buffer.from(page.data, 'base64'));
+  console.log(failures ? `SCENARIO FAILED (${failures})` : 'SCENARIO PASSED');
+  ws.close();
+  finish(failures ? 1 : 0);
+}
 
 const requests = [
   { id: 'r1', namespace: 'scene', method: 'getMetrics', params: [] },

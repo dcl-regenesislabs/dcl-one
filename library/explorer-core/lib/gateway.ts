@@ -32,6 +32,12 @@ export function parseGateway(raw: string | null): Gateway | null {
 /** The base domains of Decentraland's own deployments. */
 export const DECENTRALAND_DOMAINS: readonly string[] = ['decentraland.org', 'decentraland.zone']
 
+/** Whether `host` is `domain` itself or a host below it (the engine's `base_domain::within_domain`).
+ *  Exact: a caller that takes a trailing DNS dot for the same host drops it first. */
+export function withinDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`)
+}
+
 /**
  * Whether `prefix` is trusted for a session on `baseDomain` (`Gateway::parse_link`): `ownOrigin`
  * when its host is outside Decentraland's domains, or `https://gateway.<baseDomain>` with no port
@@ -153,7 +159,7 @@ export function gatewaySignedPath(gateway: Gateway, raw: string, serviceBases: I
 function isDecentralandHost(host: string): boolean {
   // a trailing DNS dot names the same host
   const h = host.replace(/\.$/, '')
-  return DECENTRALAND_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`))
+  return DECENTRALAND_DOMAINS.some((d) => withinDomain(h, d))
 }
 
 // A dot segment, after decoding escaped separators and dots.

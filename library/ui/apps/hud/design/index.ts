@@ -1,7 +1,7 @@
 // Design system — tokens (src/styles/tokens.css) + base primitives.
 // Rebuilt in TS + CSS Modules, design referencing eordano/dcl-react-ui.
 
-export { ArmedButton, ARM_MS } from './ArmedButton'
+export { ArmedButton, ARM_MS, useArmed } from './ArmedButton'
 export { IconButton } from './IconButton'
 export { ControlButton } from './ControlButton'
 export { ColorPicker } from './ColorPicker'

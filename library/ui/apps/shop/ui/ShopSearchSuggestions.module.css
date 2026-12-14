@@ -1,0 +1,142 @@
+/* DS searchbar-white's list (product=explorer): a light panel as wide as its field (the design draws both 364px),
+   never narrower than that 364px: a field the header squeezes (the lobby's Shop beside its balances) keeps a readable
+   list, as FILTERS' panel is wider than its button. It keeps to the field's right edge and grows left, the field
+   being at the header's end, so it never runs past the frame. Radius/md, space/8 around its rows, 10px under the field. Its rows are results-asset-entry: 72px, a 56px thumbnail on its rarity's Light colour with its rim, space/16,
+   the name in body/md (the typed words body/md-strong, darker) over "By {creator}" in body/sm. */
+.panel {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 10px);
+  right: 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 364px;
+  display: flex;
+  flex-direction: column;
+  max-height: 704px;
+  padding: 8px;
+  overflow-y: auto;
+  border-radius: var(--r-md);
+  background: var(--surface-light);
+  box-shadow: var(--shadow-popup);
+  color: var(--ink-on-light);
+}
+.section {
+  display: flex;
+  flex-direction: column;
+}
+.header {
+  margin: 0;
+  padding: 12px 0 4px 8px;
+  color: var(--ink-muted);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  line-height: 1.25;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  height: 72px;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  color: inherit;
+  cursor: pointer;
+}
+/* The option the field's arrows point at, and the one under the pointer. */
+.row[data-active] {
+  background: var(--row-hover);
+}
+@media (hover: hover) {
+  .row:hover:not([aria-disabled='true']) {
+    background: var(--row-hover);
+  }
+}
+/* Rows from an earlier text, until the current one's answer replaces them. */
+.row[aria-disabled='true'],
+.seeAll[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+.thumb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 1px solid var(--rl);
+  border-radius: var(--r-sm);
+  background: var(--rl);
+}
+.thumb > img {
+  width: 90%;
+  height: 90%;
+  object-fit: contain;
+}
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.name {
+  overflow: hidden;
+  color: var(--dcl-neutrals-graffito);
+  font-size: var(--type-16);
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.name strong {
+  color: var(--ink-on-light);
+  font-weight: var(--fw-semibold);
+}
+.sub {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--type-14);
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* See all: under a hairline, body/md-strong in the accent, centred. */
+.seeAll {
+  flex: none;
+  margin-top: 4px;
+  padding: 12px 0 8px;
+  border-top: 1px solid var(--row-hover);
+  color: var(--accent);
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: 1.5;
+  text-align: center;
+  cursor: pointer;
+}
+.seeAll[data-active] {
+  text-decoration: underline;
+}
+@media (hover: hover) {
+  .seeAll:hover:not([aria-disabled='true']) {
+    text-decoration: underline;
+  }
+}
+.note {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--ink-muted);
+  font-size: var(--type-16);
+}
+.retry {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}

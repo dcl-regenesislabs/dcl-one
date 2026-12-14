@@ -1,16 +1,15 @@
-// from: credits-server@465e628bc:src/controllers/routes.ts:287-300 (the pack-order routes and their comments: cancel, cancel-return, resume), src/logic/usd-reconciler.ts (markAbandonedCheckouts, DEFAULT_ABANDONED_ORDER_AFTER_SECONDS)
+// from: credits-server@465e628bc:src/controllers/routes.ts:287-300 (the pack-order routes and their comments: cancel, cancel-return, resume)
 //! Pack orders after the Checkout Session opened (`credits.purchases` rows
 //! of the order flow): the buyer walks away (`cancel`: the session is
 //! expired at Stripe, then the order retired), comes back (`resume`: the
 //! same hosted page while Stripe still has it open, the order retired when
 //! it does not), or lands on Stripe's cancel page (`cancel-return`: the
 //! session expired at Stripe as `cancel` does, and the order retired only
-//! once Stripe confirms the session closed unpaid), and the
-//! sweep that retires orders nobody paid within a session's lifetime. Every
+//! once Stripe confirms the session closed unpaid). Every
 //! Stripe call runs outside a transaction; the state change is one guarded
 //! UPDATE (`status = 'pending'`), so a late webhook or a second click moves
 //! nothing twice. An order whose session completed with its payment still
-//! processing is never retired by these routes or the sweep (the settlement
+//! processing is never retired by these routes (the settlement
 //! job reports one that stays processing for too long), and a payment that
 //! settles after its order was retired still credits it
 //! (`packs::SETTLEABLE_STATUSES`).
@@ -20,9 +19,6 @@ use sqlx::Row;
 use super::errors::ApiError;
 use super::packs::OrderRow;
 use super::store::Credits;
-
-/// A Stripe Checkout Session lives 24 h; two more for clock skew and webhook backlogs.
-pub const ABANDON_AFTER: chrono::Duration = chrono::Duration::hours(26);
 
 /// How old a processing order (its session completed with the payment still
 /// on its way), counted from when the order was opened (`created_at`), is
@@ -57,6 +53,10 @@ pub struct SessionState {
 impl SessionState {
     pub fn is_payable(&self) -> bool {
         self.status == "open" && self.url.is_some()
+    }
+
+    pub fn is_expired_unpaid(&self) -> bool {
+        self.status == "expired" && self.payment_status == "unpaid"
     }
 
     pub fn is_paid(&self) -> bool {
@@ -134,25 +134,6 @@ impl Credits {
         }))
     }
 
-    /// Retires pending Checkout Session orders older than `after` (upstream
-    /// `markAbandonedCheckouts`); a paid one is never touched, and neither is
-    /// one whose payment is processing (its payment intent is recorded): a
-    /// bank debit outlives the session, and its outcome settles the order.
-    pub async fn abandon_stale_pack_orders(
-        &self,
-        after: chrono::Duration,
-    ) -> Result<u64, ApiError> {
-        let cutoff = super::store::now() - after;
-        let res = sqlx::query(
-            "UPDATE credits.purchases SET status = 'abandoned', failure_reason = COALESCE(failure_reason, 'checkout session lifetime elapsed'), updated_at = timezone('UTC', now()) \
-             WHERE status = 'pending' AND stripe_checkout_session IS NOT NULL AND stripe_payment_intent IS NULL AND created_at < $1",
-        )
-        .bind(cutoff)
-        .execute(&self.pool)
-        .await?;
-        Ok(res.rows_affected())
-    }
-
     /// The processing orders opened before `after` ago. Only their payment's
     /// outcome moves them (`async_payment_succeeded` or `_failed`, or a
     /// `payment_intent.succeeded`), so one this old has most likely lost
@@ -208,6 +189,5 @@ mod tests {
             ..open.clone()
         };
         assert!(!expired.is_payable() && !expired.is_paid());
-        assert_eq!(ABANDON_AFTER, chrono::Duration::seconds(26 * 3600));
     }
 }

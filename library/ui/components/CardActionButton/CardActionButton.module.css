@@ -1,9 +1,8 @@
-/* Buttons / CardActionButton, through the foundations tokens. No parity page renders it yet, so every
-   value is the Figma one. */
+/* Rectangular legacy actions retain the geometry used by existing cards. */
 @layer dcl.reset, dcl.foundations, dcl.components;
 
 @layer dcl.components {
-  .root {
+  :where(.root) {
     display: inline-flex;
     box-sizing: border-box;
     flex-shrink: 0;
@@ -20,21 +19,21 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 
-    &:hover:not(:disabled) {
+    &:where(:not([data-appearance='toggle']):hover:not(:disabled)) {
       background-color: var(--dcl-transparencies-white-20);
     }
 
-    &:focus-visible {
+    &:where(:focus-visible) {
       outline: 2px solid var(--dcl-neutrals-white);
       outline-offset: 2px;
     }
 
-    &:disabled {
+    &:where(:disabled) {
       opacity: 0.4;
       cursor: not-allowed;
     }
 
-    & > svg {
+    & > :where(svg) {
       flex-shrink: 0;
       width: 24px;
       height: 24px;
@@ -52,4 +51,109 @@
   .icon {
     display: block;
   }
+}
+
+@layer dcl.components {
+  .root[data-appearance='toggle'] {
+    --action-size: 48px;
+    --action-icon-size: 24px;
+
+    width: var(--action-size);
+    height: var(--action-size);
+  }
+
+  .root[data-appearance='toggle'][data-size='xl'] {
+    --action-size: 56px;
+
+    border-radius: var(--dcl-radius-lg);
+  }
+
+  .root[data-appearance='toggle'][data-size='md'] {
+    --action-size: 40px;
+    --action-icon-size: 20px;
+  }
+
+  .root[data-appearance='toggle'][data-size='sm'] {
+    --action-size: 32px;
+    --action-icon-size: 16px;
+
+    border-radius: var(--dcl-radius-sm);
+  }
+
+  .root[data-appearance='toggle'][data-viewport='mobile'][data-size='lg'] {
+    --action-size: 52px;
+  }
+
+  .root[data-appearance='toggle'][data-viewport='mobile'][data-size='md'] {
+    --action-size: 48px;
+  }
+
+  .root[data-appearance='toggle'][data-viewport='mobile'][data-size='sm'] {
+    --action-size: 44px;
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    .root[data-appearance='toggle'][data-viewport='responsive'][data-size='lg'] {
+      --action-size: 52px;
+    }
+
+    .root[data-appearance='toggle'][data-viewport='responsive'][data-size='md'] {
+      --action-size: 48px;
+    }
+
+    .root[data-appearance='toggle'][data-viewport='responsive'][data-size='sm'] {
+      --action-size: 44px;
+    }
+  }
+
+  /* After the size rules, so a card's nested glyph wins over the size's own. */
+  .root[data-appearance='toggle'][data-icon-size='16'] {
+    --action-icon-size: 16px;
+  }
+
+  .root[data-appearance='toggle'][data-icon-size='20'] {
+    --action-icon-size: 20px;
+  }
+
+  .root[data-appearance='toggle'][data-icon-size='24'] {
+    --action-icon-size: 24px;
+  }
+
+  .root[data-appearance='toggle'] > :is(svg, img) {
+    width: var(--action-icon-size);
+    height: var(--action-icon-size);
+  }
+
+  .root[data-appearance='toggle'][data-container='false']:is(:not([aria-pressed='true']), :disabled) {
+    background-color: transparent;
+  }
+
+  @media (hover: hover) {
+    .root[data-appearance='toggle'][data-viewport='desktop']:hover:not(:disabled):not([aria-pressed='true']) {
+      background-color: var(--dcl-transparencies-white-20);
+    }
+  }
+  @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+    .root[data-appearance='toggle'][data-viewport='responsive']:hover:not(:disabled):not([aria-pressed='true']) {
+      background-color: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  /* Opt-in: a pressed toggle keeps the hover fill, where the pressed state shows only in its glyph, and a keyboard
+     focus takes the same fill whatever the pointer. */
+  .root[data-appearance='toggle'][data-pressed-hover='true']:focus-visible:not(:disabled) {
+    background-color: var(--dcl-transparencies-white-20);
+  }
+
+  @media (hover: hover) {
+    .root[data-appearance='toggle'][data-viewport='desktop'][data-pressed-hover='true']:hover:not(:disabled) {
+      background-color: var(--dcl-transparencies-white-20);
+    }
+  }
+  @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+    .root[data-appearance='toggle'][data-viewport='responsive'][data-pressed-hover='true']:hover:not(:disabled) {
+      background-color: var(--dcl-transparencies-white-20);
+    }
+  }
+
 }

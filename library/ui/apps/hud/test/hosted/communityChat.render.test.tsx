@@ -85,7 +85,7 @@ describe('community chat panel', () => {
   it("the title's menu closes on Escape, giving the focus back, and on a press outside", async () => {
     render(<Chat chat={chatWith({ channel: 'community:c1', communities: [community()] })} />)
     const title = screen.getByRole('button', { name: 'Decentraland Foundation options' })
-    title.focus()
+    act(() => title.focus())
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('menuitem', { name: 'View Community' })).toHaveFocus()
     act(() => {
@@ -201,7 +201,7 @@ describe('community chat panel', () => {
   it('a menu opened from the keyboard takes the focus to its first row, keeps it in the menu as its page turns and gives it back', async () => {
     render(<Chat chat={chatWith({})} />)
     const options = screen.getByRole('button', { name: 'Conversation options' })
-    options.focus()
+    act(() => options.focus())
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('menuitem', { name: PING_LABEL })).toHaveFocus()
     await userEvent.keyboard('{Enter}')

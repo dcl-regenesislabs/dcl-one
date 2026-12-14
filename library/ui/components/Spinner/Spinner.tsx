@@ -4,7 +4,8 @@ import styles from './Spinner.module.css'
 type RingSpinner = {
   /** `dark` draws the track for a light surface, `light` for a dark one (Figma "Property 1"). */
   variant?: 'dark' | 'light'
-  size?: 16 | 20 | 24 | 30 | 40
+  /** 64 is the large ring of a processing modal (the design system's buy-mana/processing spinner). */
+  size?: 16 | 20 | 24 | 30 | 40 | 64
 }
 
 type HudSpinner = {

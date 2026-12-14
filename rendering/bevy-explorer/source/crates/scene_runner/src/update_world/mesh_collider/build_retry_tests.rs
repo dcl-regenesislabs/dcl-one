@@ -175,6 +175,7 @@ fn scene_loading_with(with_model: bool, loader: BoxGltfLoader) -> Fixture {
         .init_asset::<GltfMesh>()
         .init_asset::<GltfNode>()
         .register_asset_loader(loader)
+        .init_resource::<ColliderShapes>()
         .insert_resource(IpfsResource {
             inner: Arc::new(IpfsIo::new(
                 false,

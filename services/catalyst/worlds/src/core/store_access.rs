@@ -433,7 +433,7 @@ pub async fn store_access_for_owner(
             .execute(&mut *tx)
             .await?;
     }
-    queue_access_recheck(&mut tx, world).await?;
+    crate::comms::gatekeeper::revocation::queue_access_recheck(&mut tx, world).await?;
     crate::explore::places::derive::mark_world_dirty(&mut tx, world.key()).await?;
     tx.commit().await?;
     Ok(())
@@ -575,7 +575,7 @@ pub async fn replace_mirrored_access(
         .bind(world.key())
         .execute(&mut *conn)
         .await?;
-        queue_access_recheck(conn, world).await?;
+        crate::comms::gatekeeper::revocation::queue_access_recheck(conn, world).await?;
     }
     Ok(changed > 0)
 }
@@ -661,17 +661,8 @@ pub async fn modify_allow_list_access(
         .bind(owner)
         .execute(&mut *tx)
         .await?;
-    queue_access_recheck(&mut tx, world).await?;
+    crate::comms::gatekeeper::revocation::queue_access_recheck(&mut tx, world).await?;
     crate::explore::places::derive::mark_world_dirty(&mut tx, world.key()).await?;
     tx.commit().await?;
     Ok(AllowListEditOutcome::Applied)
-}
-
-async fn queue_access_recheck(
-    conn: &mut sqlx::PgConnection,
-    world: &WorldName,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO social.world_access_rechecks(world_name,changed_at) VALUES($1,timezone('UTC',clock_timestamp())) ON CONFLICT(world_name) DO UPDATE SET revision=gen_random_uuid(),changed_at=timezone('UTC',clock_timestamp()),next_attempt_at=timezone('UTC',now())")
-        .bind(world.key()).execute(conn).await?;
-    Ok(())
 }

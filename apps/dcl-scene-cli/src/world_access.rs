@@ -1285,10 +1285,10 @@ load();
 </script></body></html>
 "##;
 
-/// A world page keeps no palette of its own: its colours are ui3 tokens and
-/// its controls are ui3 elements.
+/// A world page keeps no palette of its own: its colours come from the companion stylesheet and
+/// its controls use the same styles.
 #[cfg(test)]
-pub(crate) fn assert_built_from_ui3(page: &str, classes: &[&str]) {
+pub(crate) fn assert_companion_controls(page: &str, classes: &[&str]) {
     let own = &page[page.find("<style>").unwrap()..page.find("</style>").unwrap()];
     let hex = |s: &str| s.starts_with(|c: char| c.is_ascii_hexdigit());
     assert!(
@@ -1315,8 +1315,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_is_built_from_the_ui3_elements() {
-        assert_built_from_ui3(
+    fn the_page_embeds_its_companion_controls() {
+        assert_companion_controls(
             PAGE,
             &[
                 "btn btn--secondary btn--sm",

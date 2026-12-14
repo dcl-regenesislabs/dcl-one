@@ -10,6 +10,7 @@ import type { MapLayer } from '@explorer-core/features/map/mapLayersStore'
 import type { EventMarker, PlaceMarker } from '@explorer-core/features/map/mapMarkers'
 import type { PinMarker } from '@explorer-core/features/map/mapPins'
 import type { CategoryKey } from '@explorer-core/features/map/navmap'
+import { useOptionalSession } from '../session/SessionContext'
 import type { PlayerPose } from '../session/useEngineSession'
 import { CAT_PINS, MARKER_ART, SEA_ART, SEA_SIZE } from './mapArt'
 import { SatelliteDetailLayer } from './SatelliteDetailLayer'
@@ -124,6 +125,7 @@ const Pin = memo(function Pin({ id, kind, position, title, icon, selected, hot, 
       className={`${styles.marker} ${styles[kind]} ${selected ? styles.selected : ''} ${hot ? styles.hot : ''}`.trim()}
       style={at(position)}
       data-marker={layer}
+      data-ui-sound="map"
       aria-label={title}
       aria-pressed={selected}
       onClick={(e) => {
@@ -146,6 +148,7 @@ const ClusterPin = memo(function ClusterPin({ cluster, icon, search, label, onCl
       className={`${styles.marker} ${styles.cluster} ${search ? styles.clusterSearch : ''}`.trim()}
       style={at(cluster.position)}
       data-marker="cluster"
+      data-ui-sound="map"
       aria-label={`${cluster.count} ${label}`}
       onClick={(e) => {
         e.stopPropagation()
@@ -225,6 +228,7 @@ const QuestPin = memo(function QuestPin({ pin, onPick }: { pin: PinMarker; onPic
       className={`${styles.marker} ${styles.quest}`}
       style={at(pin.position)}
       data-marker="pins"
+      data-ui-sound="map"
       aria-label={pin.title.trim() !== '' ? pin.title : `Pin at ${pin.key.x}, ${pin.key.y}`}
       onClick={(e) => {
         e.stopPropagation()
@@ -293,8 +297,6 @@ export interface MapCanvasProps {
   onEvent: (marker: EventMarker) => void
   onPlace: (layer: 'pois' | 'search' | 'category', marker: PlaceMarker) => void
   onHome: () => void
-  /** The engine's decoder for a deep-zoom satellite tile (base64 JPEG), when this host has one. */
-  fetchSatelliteTile?: (path: string) => Promise<string | null>
   /** The realm's own satellite map is Genesis City's, the one the detail tiles continue. */
   satelliteDetail?: boolean
 }
@@ -304,6 +306,7 @@ export function MapCanvas(props: MapCanvasProps): React.JSX.Element {
   const [highlight, setHighlight] = useState<Vec2 | null>(null)
   const press = useRef<{ x: number; y: number; dragging: boolean } | null>(null)
   const dragged = useRef(false)
+  const playSound = useOptionalSession()?.playSound
 
   const parcelsOn = layers.has('parcels')
   const parcels = useParcelsChunks(parcelsOn)
@@ -354,7 +357,10 @@ export function MapCanvas(props: MapCanvasProps): React.JSX.Element {
       return
     }
     const parcel = camera.parcelAt(e.clientX, e.clientY)
-    if (parcel != null) props.onParcel(parcel)
+    if (parcel == null) return
+    // a marker sounds its own click (data-ui-sound="map"); this is the map's, on a parcel
+    playSound?.('mapClick')
+    props.onParcel(parcel)
   }
   const onMarkerClickCapture = (e: React.MouseEvent): void => {
     if (dragged.current && overMarker(e.target)) {
@@ -389,7 +395,7 @@ export function MapCanvas(props: MapCanvasProps): React.JSX.Element {
       {layers.has('satellite') && (
         <>
           <Atlas chunks={SATELLITE_CHUNKS} visible={camera.visible} loadingTile={false} />
-          <SatelliteDetailLayer camera={camera} enabled={props.satelliteDetail === true} fetchTile={props.fetchSatelliteTile} />
+          <SatelliteDetailLayer camera={camera} enabled={props.satelliteDetail === true} />
           <div className={styles.world}>
             {EDGE_PATCHES.map((patch, i) => (
               <div key={i} className={styles.patch} style={{ '--cx': patch.x, '--cy': patch.y, '--w': patch.w, '--h': patch.h } as CSSProperties} />
@@ -461,6 +467,7 @@ export function MapCanvas(props: MapCanvasProps): React.JSX.Element {
           className={`${styles.marker} ${styles.home}`}
           style={at(parcelCenter(props.home))}
           data-marker="home"
+          data-ui-sound="map"
           aria-label="Home"
           onClick={(e) => {
             e.stopPropagation()

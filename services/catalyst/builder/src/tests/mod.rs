@@ -11,6 +11,7 @@ mod collection_writes;
 mod cors;
 mod curation_auth;
 mod curation_auth_fuzz;
+mod curation_queue;
 mod curation_routes;
 mod curations;
 mod draft_persistence;

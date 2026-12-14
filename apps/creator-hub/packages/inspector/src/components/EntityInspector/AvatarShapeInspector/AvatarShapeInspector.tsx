@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PBAvatarShape } from '@dcl/ecs';
+import type { AvatarShapeType } from '@dcl/ecs';
 import { useDrop } from 'react-dnd';
 
 import { withSdk } from '../../../hoc/withSdk';
@@ -100,7 +100,7 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
   const isPlayer = entity === PLAYER;
   const hasAvatarShape = useHasComponent(entity, AvatarShape);
   // Tolerance 0: one hex step of a colour is 1/255, under the default tolerance of 0.01.
-  const [value, setValue] = useComponentValue<PBAvatarShape>(entity, AvatarShape, undefined, 0);
+  const [value, setValue] = useComponentValue<AvatarShapeType>(entity, AvatarShape, undefined, 0);
   // The latest value, for work that finishes after an await (a copied file being put on).
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -209,7 +209,7 @@ export default withSdk<Props>(({ sdk, entity, initialOpen = true }) => {
   );
 
   const update = useCallback(
-    (changes: Partial<PBAvatarShape>) => setValue({ ...valueRef.current!, ...changes }),
+    (changes: Partial<AvatarShapeType>) => setValue({ ...valueRef.current!, ...changes }),
     [setValue],
   );
 

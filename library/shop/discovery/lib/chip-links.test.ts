@@ -1,7 +1,7 @@
 // from: shop@94584a5c:app/src/lib/chip-links.spec.ts
 import { describe, expect, it } from "vitest"
 
-import { categoryHref, rarityHref, smartHref } from "./chip-links"
+import { categoryHref, genderHref, rarityHref, smartHref } from "./chip-links"
 
 /**
  * These URLs have to be exactly what `useUrlFilters` would have written had the reader set the filter by
@@ -46,6 +46,21 @@ describe("chip links", () => {
   describe("when the item has no category at all", () => {
     it("should not link", () => {
       expect(categoryHref({ category: "names" })).toBeNull()
+    })
+  })
+
+  describe("when the item is a wearable with a gender", () => {
+    it("should filter the wearables by that body shape, spelled the way the filter writes it", () => {
+      expect(genderHref({ category: "wearable", gender: "unisex" })).toBe("/shop/items?category=wearable&bodyShape=unisex")
+      expect(genderHref({ category: "wearable", gender: "female" })).toBe("/shop/items?category=wearable&bodyShape=female")
+      expect(genderHref({ category: "wearable", gender: "male" })).toBe("/shop/items?category=wearable&bodyShape=male")
+    })
+  })
+
+  describe("when the item has no gender the filter knows", () => {
+    it("should not link", () => {
+      expect(genderHref({ category: "wearable", gender: null })).toBeNull()
+      expect(genderHref({ category: "emote", gender: "unisex" })).toBeNull()
     })
   })
 

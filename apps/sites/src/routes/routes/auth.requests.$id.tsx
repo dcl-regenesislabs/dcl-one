@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { data, useLoaderData } from "react-router";
 
+import { readStoredReferrer } from "@/core/lib/referrer";
+import { attributeInvitedSignIn } from "@/data/lib/catalyst/social/referrals";
 import { useAuth } from "@/data/lib/auth/context";
 import { isIdentityExpired } from "@/data/lib/auth/expiry";
 import { getIdentity } from "@/data/lib/auth/session";
@@ -1121,6 +1123,9 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       });
 
       if (outcome.kind === "ok") {
+        const referrer = readStoredReferrer();
+        // Not awaited: it never throws, and the app opens after a countdown.
+        if (referrer) void attributeInvitedSignIn(current, referrer);
         setIdentityId(outcome.identityId);
         setPhase("continue_in_app");
       } else {

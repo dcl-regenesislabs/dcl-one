@@ -80,7 +80,8 @@ pub struct AdminConfig {
 
     /// The abgen asset-bundle function's full ARN
     /// (`arn:aws:lambda:<region>:<account>:function:<name>`). Set, every
-    /// scene this node published itself is queued in `ops.abgen_conversion`
+    /// scene, wearable and emote this node published itself is queued in
+    /// `ops.abgen_conversion`
     /// and handed to that function by an asynchronous invocation
     /// (src/abgen.rs); it needs `PUBLIC_URL`, which the function reads the
     /// entity from, `ABGEN_RESULT_CDN`, which the node reads to verify each
@@ -94,8 +95,10 @@ pub struct AdminConfig {
     /// `manifest/<entityId>_<platform>.json` to verify a conversion. It is the
     /// function's own store, not `ABGEN_UPSTREAM_AB_CDN` (the upstream of
     /// `/ab-cdn`), and must be a passive store: an address that builds on
-    /// request must not be used. No default and no posture sets it; required
-    /// while `ABGEN_LAMBDA_FUNCTION` is set.
+    /// request must not be used. `/ab-cdn` also reads it, for any key its
+    /// upstream answers 404 or 403 for or with no upstream, so a manifest of
+    /// an entity converted only here is served and not retired. No default and
+    /// no posture sets it; required while `ABGEN_LAMBDA_FUNCTION` is set.
     #[arg(long, env = "ABGEN_RESULT_CDN")]
     pub abgen_result_cdn: Option<String>,
 

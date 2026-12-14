@@ -3,7 +3,6 @@ use bevy::{
     prelude::*,
 };
 use bevy_console::ConsoleCommand;
-use common::structs::StageCamera;
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 
 use super::{Stage, StageRequest};
@@ -37,7 +36,7 @@ fn lobby_stage_command(
     mut cmd: ConsoleCommand<LobbyStageCommand>,
     requests: Query<&StageRequest>,
     stages: Query<&Stage>,
-    cameras: Query<(Has<StageCamera>, Has<Bloom>, Option<&Tonemapping>)>,
+    cameras: Query<(Option<&Bloom>, Option<&Tonemapping>)>,
 ) {
     let Some(Ok(_)) = cmd.take() else {
         return;
@@ -52,8 +51,11 @@ fn lobby_stage_command(
             "unprocessed": stage
                 .and_then(|s| s.camera)
                 .and_then(|c| cameras.get(c).ok())
-                .map(|(marked, bloom, tonemapping)| {
-                    marked && !bloom && tonemapping == Some(&Tonemapping::None)
+                .map(|(bloom, tonemapping)| {
+                    // the system scene asks for it (`PostProcessing` with no curve), which
+                    // leaves the camera's bloom in place at no intensity
+                    bloom.is_none_or(|bloom| bloom.intensity == 0.0)
+                        && tonemapping == Some(&Tonemapping::None)
                 }),
             "unavailable": {
                 "requested": "no request: the system scene has not asked for a lobby stage, or has cleared it",

@@ -5,7 +5,7 @@
 
 ## Context
 
-Scenes are converted to asset bundles by abgen, an external generator that
+Scenes, wearables and emotes are converted to asset bundles by abgen, an external generator that
 runs as an AWS Lambda function. The function reads an entity from a content server's address and
 writes its bundles. It has to learn which entities this node published itself: an entity synced
 from another catalyst or mirrored from another worlds server is that server's to convert.
@@ -16,8 +16,8 @@ needs none: one function receives the work.
 
 ## Decision
 
-**The node hands a locally published scene, and each scene of a world it hosts, to the abgen
-function by invoking it directly.** An operator turns the hand-off on with one setting, `ABGEN_LAMBDA_FUNCTION`, the
+**The node hands a locally published scene, wearable or emote, and each scene of a world it hosts,
+to the abgen function by invoking it directly.** An operator turns the hand-off on with one setting, `ABGEN_LAMBDA_FUNCTION`, the
 full ARN of the converter function dedicated to the node's direct invocations: the same image as the
 queue-fed converter, with its own small reserved concurrency, so the node's traffic cannot take the
 queue-fed converter's capacity. When that function is at its cap, Lambda holds asynchronous events
@@ -31,8 +31,9 @@ credentials.
 
 **The queue is a Postgres table, `ops.abgen_conversion`, one row per entity.** A leased job
 (`abgen-conversion`, one `serve` process) fills it with a reconcile over `content.local_entities`
-with `content.deployments`, and over `worlds.world_scenes` rows with no `mirror_source`. The
-publish path is not changed. The job wakes at once on the node's own notifications and also
+with `content.deployments` (the scenes, wearables and emotes), and over `worlds.world_scenes` rows
+with no `mirror_source`. The publish path writes no queue row: it records the provenance row the
+reconcile reads, for a scene, a wearable and an emote. The job wakes at once on the node's own notifications and also
 reconciles every minute: a notification only wakes it, and the reconcile reads the tables. Entities
 synced from other catalysts and mirrored worlds are never queued, nor are scenes of a world an
 operator blocked.
@@ -49,8 +50,8 @@ lists (id or pointer), so that cycle runs only for the remote lists, which exist
 
 **One send is one asynchronous Lambda invocation.** A signed `POST` (AWS Signature Version 4,
 `X-Amz-Invocation-Type: Event`) carries `{"entityId", "contentServerUrl"}`:
-`<PUBLIC_URL>/content` for a Genesis entity and `<PUBLIC_URL>/worlds-content-server` for a world
-scene. Lambda answers 202 once it queued the event. The node sends one request at a time, at most
+`<PUBLIC_URL>/content` for a Genesis scene, a wearable or an emote and
+`<PUBLIC_URL>/worlds-content-server` for a world scene. Lambda answers 202 once it queued the event. The node sends one request at a time, at most
 one a second; that gap paces the sends, not the conversions running in the function, whose
 concurrency the function's reserved cap bounds. A retryable failure (408, 429, 5xx or a connection that could not be made) and a refusal of the configuration (any other 4xx, or no credentials) are not the
 entity's, since the request is the same two strings for every entity and such an answer describes
@@ -78,8 +79,9 @@ accepted. The leased job reads the upstream asset-bundle CDN (`ABGEN_RESULT_CDN`
 with the node's guarded client, no credentials, and not through the node's own `/ab-cdn` route,
 which caches an absent answer; `ABGEN_UPSTREAM_AB_CDN`, the upstream of `/ab-cdn`, is another CDN) for the manifests `manifest/<entityId>_mac.json` and
 `manifest/<entityId>_windows.json`. The converter writes a platform's manifest after that
-platform's bundles, also for a scene with no convertible model, and a world scene uses the same
-keys, so both manifests answering 200 with an `exitCode` of 0 or 12 means the conversion
+platform's bundles, also for a scene with no convertible model, and a world scene, a wearable and
+an emote use the same keys (the converter's wearable lane, `lambda/src/output.rs` at commit
+`2ffe978`, read and not checked against a published wearable manifest), so both manifests answering 200 with an `exitCode` of 0 or 12 means the conversion
 finished. The rule comes from the converter, `decentraland/abgen` at commit `66774a1f42d5`:
 `crate/src/manifest.rs` (manifest fields, exit codes), `crate/src/live.rs` (the manifest key and its
 write after each platform's bundles, whatever the bundle count), `lambda/src/output.rs` and
@@ -97,9 +99,23 @@ transport error or an unreadable manifest is unknown: nothing is counted, the ro
 later, and a window that passed without an answer sends nothing again; a result still unreadable three
 hours after the send ends the row `failed`, so rows the CDN never answers cleanly cannot hold the
 awaiting slots. While 50 rows await a
-result no row is claimed, and while 10 rows of one owner (the world's name, or the deployer's address for a Genesis scene) do, none of that owner's, so one publisher cannot take every slot. A backlog reaches the function at the pace it converts, not as a
+result no row is claimed, and while 10 rows of one owner (the world's name, the deployer's address for a Genesis scene, or that address followed by `:items` for a wearable or an emote) do, none of that owner's, so one publisher cannot take every slot: a collection's items are sent ten at a time and do not hold back the same deployer's scenes. While 30 of the awaiting rows are wearables or emotes, no other item is claimed, so scenes keep 20 slots whatever items wait for a result that never comes (below). A backlog reaches the function at the pace it converts, not as a
 queue of events that Lambda may drop. A verified row is kept while its entity is active and swept
 with the entity, as a `sent` row is.
+
+**An entity another content server also holds is not this node's to convert.** The function is
+configured with the content servers whose entities their own pipeline converts, and refuses an
+entity one of them holds (`refused: owned-by-another-content-server`), writing no manifest and no
+failure manifest. The invocation is asynchronous, so the node does not see the refusal, and it asks
+no other content server. Such a row is verified as any other: it ends `converted` when the owning
+server's pipeline publishes the manifests at the same keys of the results address, and `failed`
+("no result appeared after 3 sends", about three hours after the first send) when none appears. An
+entity only this node holds passes the check. This applies to every kind of row; it matters most
+for a wearable or an emote deployed here and to the listed servers. A node that forwards its local
+deploys (`CONTENT_FORWARD_UPSTREAM_URL`) to a content server the function lists puts nearly every
+local entity there seconds after its commit, before the function checks, so its rows wait out their
+three sends and end `failed` unless that server's pipeline publishes at the same keys: such a node
+does not turn the hand-off on, or its function does not list that server.
 
 **A read-only route reports the counts.** `GET /abgen-conversion/status` answers
 `{"enabled", "open", "oldestOpenAgeSeconds", "awaitingVerification", "failed"}`, counts only, with no
@@ -114,7 +130,7 @@ the admin bearer) is an operator's batch request: for the scenes of named worlds
 abgen runtime (`ABGEN_ADMIN_URL`, a loopback address) for each platform's manifest, and that runtime
 converts a manifest it does not hold before it answers. It is used for a deliberate reprocess of
 world scenes and keeps no state. This hand-off is automatic and continuous: it covers every locally
-published Genesis and world scene, keeps a row for each, verifies the result and resends. The two do
+published Genesis and world scene, wearable and emote, keeps a row for each, verifies the result and resends. The two do
 not share state, and both can ask for the same entity: each converter treats an entity whose manifest it holds as already converted.
 
 ## Consequences
@@ -123,10 +139,21 @@ not share state, and both can ask for the same entity: each converter treats an 
   are deployment configuration.
 - A terminal row of an active entity is kept, since deleting it would queue the entity again. The
   catch-up reconcile sweeps, a bounded batch at a time, the terminal rows of entities that are no
-  longer active, so the table holds the node's active local scenes plus the open rows. An operator
+  longer active, so the table holds the node's active local scenes, wearables and emotes plus the open rows. An operator
   requeues a `failed` row by updating it.
-- A deploy to the write API records `content.local_entities` provenance for a scene only, so the
-  hand-off covers locally published scenes and world scenes.
+- A deploy to the write API records `content.local_entities` provenance for a scene, a wearable and
+  an emote, so the hand-off covers those and world scenes. A profile, a store and an outfits entity
+  record none and are never queued. An entity deployed before its type recorded provenance has no
+  row and is not queued until it is deployed again.
+- Provenance of a wearable or an emote changes no other reader. The history prune and the sync
+  check for an overtaken entity keep their rule for scenes only
+  ([content history retention](2026-11-20-content-history-retention.md)): a superseded local wearable
+  or emote is pruned as a peer's is, and its provenance row is deleted with it. Unpublish, the
+  places derivation and the snapshot and history filters read tombstones or scenes. `/audit` shows
+  the provenance of a local wearable or emote, with the column's default `origin`.
+- A row whose entity a listed content server also holds, and whose result that server's pipeline
+  does not publish at the same keys, ends `failed` after three sends and counts in
+  `abgen_conversion_failed_rows`. The node cannot tell it from a dropped conversion.
 - One request is in flight, at most one a second: a node's history is sent over time, and an
   unreachable function costs one bounded send each pause, the pause doubling to ten minutes. How many conversions run at once is
   the dedicated function's reserved concurrency, not the send gap; events above it wait in Lambda.

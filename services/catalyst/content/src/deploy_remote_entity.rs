@@ -450,35 +450,27 @@ async fn evict_corrupt_entity_file(
 
 /// Moves the file aside before judging it: sync and read-through store entity files without the
 /// store lock, so a valid copy another process stores meanwhile lands at the path, and only the
-/// moved bytes are unlinked.
+/// moved bytes are unlinked. The storage handle owns the move ([`Storage::set_aside`]): no hard
+/// link, and a name the staging sweep removes if this process dies holding it.
 async fn evict_corrupt_entity_file_locked(
     conn: &mut sqlx::PgConnection,
     storage: &Storage,
     entity_id: &str,
 ) -> Result<&'static str, crate::storage::StorageError> {
-    let path = match storage.file_path_on(conn, entity_id).await {
-        Ok(Some(path)) => path,
-        Ok(None) => {
-            return Ok("the corrupt local copy was already removed; \
-                    a later retry will re-download it");
-        }
+    const GONE: &str = "the corrupt local copy was already removed; \
+                        a later retry will re-download it";
+    match storage.file_path_on(conn, entity_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Ok(GONE),
         Err(error @ crate::storage::StorageError::Authority(_)) => return Err(error),
         Err(_) => {
             return Ok("the local copy could not be re-verified; \
                     it was kept and a later retry will re-check it");
         }
-    };
-    // A staging-style name: never addressable, and reclaimed by the leased sweep if this process dies.
-    let aside = path.with_file_name(format!(
-        "{entity_id}.evict-{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ));
-    Ok(match tokio::fs::rename(&path, &aside).await {
-        Ok(()) => settle_moved_entity_file(&path, &aside, entity_id).await,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            "the corrupt local copy was already removed; \
-             a later retry will re-download it"
-        }
+    }
+    Ok(match storage.set_aside(entity_id).await {
+        Ok(Some(aside)) => settle_moved_entity_file(aside, entity_id).await,
+        Ok(None) => GONE,
         Err(_) => "could not remove the corrupt local copy; a later retry will attempt it again",
     })
 }
@@ -486,32 +478,24 @@ async fn evict_corrupt_entity_file_locked(
 /// Unlinks the moved file if it is corrupt; otherwise puts it back unless a newer copy took the
 /// path meanwhile.
 async fn settle_moved_entity_file(
-    path: &std::path::Path,
-    aside: &std::path::Path,
+    aside: crate::storage::SetAside,
     entity_id: &str,
 ) -> &'static str {
-    let verified = tokio::fs::read(aside)
+    let verified = tokio::fs::read(aside.path())
         .await
         .map(|bytes| verify_cached_entity(&bytes, entity_id));
     if matches!(verified, Ok(CachedEntityVerification::Mismatch)) {
-        if let Err(e) = tokio::fs::remove_file(aside).await {
+        if let Err(e) = aside.discard().await {
             // Not addressable under its moved name; the leased staging sweep removes it.
             warn!(entity_id, error = %e, "the moved corrupt entity file was not unlinked");
         }
         metrics::corrupt_entity_file_evicted();
         return "removed the corrupt local copy so it can be re-downloaded";
     }
-    match tokio::fs::hard_link(aside, path).await {
-        Ok(()) => {}
-        // A newer copy took the path: it stays.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => {
-            if !tokio::fs::try_exists(path).await.unwrap_or(true) {
-                let _ = tokio::fs::rename(aside, path).await;
-            }
-        }
+    if let Err(e) = aside.restore().await {
+        warn!(entity_id, error = %e, "the moved entity file was not put back");
+        return "could not put the local copy back; a later retry will re-download it";
     }
-    let _ = tokio::fs::remove_file(aside).await;
     if verified.is_err() {
         return "the local copy could not be re-verified; \
                 it was kept and a later retry will re-check it";
@@ -2507,16 +2491,15 @@ mod tests {
             .store(&entity_id, bytes::Bytes::from_static(CORRUPT_BYTES))
             .await
             .unwrap();
-        let path = storage.file_path(&entity_id).await.unwrap().unwrap();
-        let aside = path.with_file_name(format!("{entity_id}.evict-test.tmp"));
+        let shard = storage.root().join(hex_prefix(&entity_id));
         // The eviction's move, then another process's unlocked store of a valid copy.
-        tokio::fs::rename(&path, &aside).await.unwrap();
+        let aside = storage.set_aside(&entity_id).await.unwrap().unwrap();
         storage
             .store(&entity_id, bytes::Bytes::from_static(RACED_JSON))
             .await
             .unwrap();
 
-        let outcome = settle_moved_entity_file(&path, &aside, &entity_id).await;
+        let outcome = settle_moved_entity_file(aside, &entity_id).await;
         assert_eq!(
             outcome,
             "removed the corrupt local copy so it can be re-downloaded"
@@ -2526,12 +2509,15 @@ mod tests {
             Some(RACED_JSON),
             "the valid copy stays"
         );
-        assert!(!aside.exists());
+        assert_eq!(shard_entries(&shard), vec![entity_id.clone()]);
     }
 
-    /// A moved copy that verifies goes back, unless a newer copy took the path meanwhile.
+    /// A moved copy that verifies goes back, unless a newer copy took the path meanwhile; neither
+    /// leaves a staging name behind.
+    #[cfg(unix)]
     #[tokio::test]
     async fn evict_puts_a_valid_moved_copy_back_without_replacing_a_newer_one() {
+        use std::os::unix::fs::MetadataExt;
         const VALID_JSON: &[u8] = br#"{"type":"scene","content":[],"t":"put-back"}"#;
 
         let (storage, tmp) = temp_storage("put-back").await;
@@ -2542,10 +2528,10 @@ mod tests {
             .await
             .unwrap();
         let path = storage.file_path(&entity_id).await.unwrap().unwrap();
-        let aside = path.with_file_name(format!("{entity_id}.evict-test.tmp"));
+        let shard = storage.root().join(hex_prefix(&entity_id));
 
-        tokio::fs::rename(&path, &aside).await.unwrap();
-        let outcome = settle_moved_entity_file(&path, &aside, &entity_id).await;
+        let aside = storage.set_aside(&entity_id).await.unwrap().unwrap();
+        let outcome = settle_moved_entity_file(aside, &entity_id).await;
         assert_eq!(
             outcome,
             "the local copy has since been replaced by a hash-valid one, which was kept"
@@ -2554,21 +2540,31 @@ mod tests {
             storage.retrieve(&entity_id).await.unwrap().as_deref(),
             Some(VALID_JSON)
         );
-        assert!(!aside.exists());
+        assert_eq!(shard_entries(&shard), vec![entity_id.clone()]);
 
-        tokio::fs::rename(&path, &aside).await.unwrap();
+        let aside = storage.set_aside(&entity_id).await.unwrap().unwrap();
         storage
             .store(&entity_id, bytes::Bytes::from_static(VALID_JSON))
             .await
             .unwrap();
-        let newer = std::fs::metadata(&path).unwrap().modified().unwrap();
-        settle_moved_entity_file(&path, &aside, &entity_id).await;
+        let newer = std::fs::metadata(&path).unwrap().ino();
+        settle_moved_entity_file(aside, &entity_id).await;
         assert_eq!(
-            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            std::fs::metadata(&path).unwrap().ino(),
             newer,
             "the newer copy is not replaced"
         );
-        assert!(!aside.exists());
+        assert_eq!(shard_entries(&shard), vec![entity_id.clone()]);
+    }
+
+    /// The names in a shard directory, sorted.
+    fn shard_entries(shard: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(shard)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
     }
 
     /// Another process's writer under the shared side keeps the eviction out until it commits,

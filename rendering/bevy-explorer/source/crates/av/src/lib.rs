@@ -383,6 +383,15 @@ pub struct InScene;
 #[derive(Debug, Component)]
 pub struct Stream;
 
+/// A [`VideoPlayer`] the engine spawns for itself, such as an NFT frame's video. Its scene
+/// never hears its state, and it plays under [`MAX_ENGINE_VIDEOS`], never taking a slot of
+/// `AppConfig::max_videos`, which the scenes' own players share.
+#[derive(Debug, Component, Default)]
+pub struct EngineVideo;
+
+/// How many [`EngineVideo`]s play at once, nearest to the player first.
+pub const MAX_ENGINE_VIDEOS: usize = 2;
+
 #[cfg(test)]
 mod tests {
     use super::scene_volume;

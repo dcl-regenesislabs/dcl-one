@@ -93,11 +93,14 @@ describe('the gift-received popup', () => {
       </SessionProvider>
     )
     await screen.findByText('Cool Hat')
-    view.rerender(
-      <SessionProvider value={{ ...session }}>
-        <GiftReceivedPopup gift={{ senderAddress: SENDER }} onClose={() => undefined} onOpenBackpack={() => undefined} load={async () => ITEM} />
-      </SessionProvider>
-    )
+    // The new `load` reads the item again.
+    await act(async () => {
+      view.rerender(
+        <SessionProvider value={{ ...session }}>
+          <GiftReceivedPopup gift={{ senderAddress: SENDER }} onClose={() => undefined} onOpenBackpack={() => undefined} load={async () => ITEM} />
+        </SessionProvider>
+      )
+    })
     expect(vi.mocked(session.playSound).mock.calls).toEqual([['giftPopup']])
   })
 
@@ -126,19 +129,20 @@ describe('the gift toast', () => {
     expect(name.style.color).not.toBe('')
   })
 
-  it('plays the gift sound once as it shows', () => {
+  it("plays the gift toast's sound once as it shows", () => {
     const session = fakeSession()
     const view = render(
       <SessionProvider value={session}>
-        <GiftToast gift={{ senderAddress: SENDER }} label={LABEL} onClick={() => undefined} />
+        <NotificationToastHost notifications={session.notifications} />
       </SessionProvider>
     )
+    act(() => queueNotificationToasts([gift()]))
     view.rerender(
       <SessionProvider value={{ ...session }}>
-        <GiftToast gift={{ senderAddress: SENDER }} label={LABEL} onClick={() => undefined} />
+        <NotificationToastHost notifications={session.notifications} />
       </SessionProvider>
     )
-    expect(vi.mocked(session.playSound).mock.calls).toEqual([['giftPopup']])
+    expect(vi.mocked(session.playSound).mock.calls).toEqual([['toastGift']])
   })
 
   it('is what the toast host draws for a gift, at the top centre, in place of the usual card', () => {

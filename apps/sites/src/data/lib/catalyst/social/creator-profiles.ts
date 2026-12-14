@@ -1,11 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
+import { postProfileFaces } from "@web-core/catalyst/memberProfiles";
+
 import { profileFaceUrl } from "../../auth/profile-face-url";
 import { postPublicJSON } from "../client";
 
 /**
- * Creator by-lines: the name and face of a batch of wallets, read with one `POST /lambdas/profiles`.
+ * Creator by-lines: the name and face of a batch of wallets, read with one `POST` of the node's
+ * profile faces (`/lambdas/profiles` without the items).
  * Client-safe. The same shape and batching as the /places discovery feed's creator read.
  */
 
@@ -42,7 +45,7 @@ export async function fetchCreatorProfiles(
   signal?: AbortSignal,
 ): Promise<CreatorProfiles> {
   if (!addresses.length) return {};
-  const rows = await postPublicJSON("/lambdas/profiles", { ids: addresses }, { signal });
+  const rows = await postProfileFaces((path) => postPublicJSON(path, { ids: addresses }, { signal }));
   const out: CreatorProfiles = {};
   for (const entry of ProfilesEnvelope.parse(rows)) {
     const avatar = entry.avatars[0];

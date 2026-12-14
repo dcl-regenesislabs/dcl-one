@@ -28,6 +28,8 @@ describe('gatewayServiceUrl', () => {
   const direct = parseGateway('http://localhost:5222')!
 
   it('routes HTTP APIs by host label, with the direct origin aliases', () => {
+    expect(gatewayServiceUrl(vhost, service('satelliteMaps'))).toBe('https://gateway.example.test/mount/satellite-maps')
+    expect(gatewayServiceUrl(direct, service('satelliteMaps'))).toBe('http://localhost:5222/satellite-maps')
     expect(gatewayServiceUrl(vhost, service('catalyst'))).toBe('https://gateway.example.test/mount/peer')
     expect(gatewayServiceUrl(direct, service('catalyst'))).toBe('http://localhost:5222')
     expect(gatewayServiceUrl(vhost, service('previewGatekeeper'))).toBe('https://gateway.example.test/mount/comms-gatekeeper-local')

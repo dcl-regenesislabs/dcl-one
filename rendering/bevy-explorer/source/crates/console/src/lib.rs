@@ -22,7 +22,7 @@ pub trait DoAddConsoleCommand {
         system: impl IntoScheduleConfigs<ScheduleSystem, U>,
     ) -> &mut Self;
 
-    /// Register a command only when running in preview mode. Outside preview the command is
+    /// Register a command only when running in preview or editor mode. Otherwise the command is
     /// not registered at all, so it is absent from `/help` and rejected as unrecognised.
     fn add_preview_console_command<T: Command, U>(
         &mut self,
@@ -31,8 +31,11 @@ pub trait DoAddConsoleCommand {
 }
 
 #[cfg(not(test))]
-fn is_preview(preview: Option<Res<common::structs::PreviewMode>>) -> bool {
-    preview.is_some_and(|p| p.is_preview)
+fn is_preview_or_editor(
+    preview: Option<Res<common::structs::PreviewMode>>,
+    editor: Option<Res<common::structs::EditorMode>>,
+) -> bool {
+    preview.is_some_and(|p| p.is_preview) || editor.is_some_and(|e| e.0)
 }
 
 // hook console commands
@@ -57,11 +60,15 @@ impl DoAddConsoleCommand for App {
 
         self.add_systems(
             Startup,
-            register.in_set(ConsoleSet::Startup).run_if(is_preview),
+            register
+                .in_set(ConsoleSet::Startup)
+                .run_if(is_preview_or_editor),
         )
         .add_systems(
             Update,
-            system.in_set(ConsoleSet::Commands).run_if(is_preview),
+            system
+                .in_set(ConsoleSet::Commands)
+                .run_if(is_preview_or_editor),
         )
     }
 }

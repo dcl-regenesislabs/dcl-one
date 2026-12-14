@@ -103,6 +103,15 @@ export function isLandLocked(userAddress: string, rental: RentalListing, asset: 
   return rental.status === "executed" || canBeClaimed(userAddress, rental, asset, now);
 }
 
+/** The Rentals contract holds the LAND: rented now, or back from a rental and not claimed yet. */
+export function isHeldByRentals(asset: Pick<RentalAsset, "chainId" | "owner">): boolean {
+  try {
+    return same(landNetwork(asset.chainId).rentals, asset.owner);
+  } catch {
+    return false;
+  }
+}
+
 /** The owner of a LAND in a rental is its lessor while the Rentals contract holds it. */
 export function isOwnedBy(asset: RentalAsset, address: string | null | undefined, rental?: RentalListing | null): boolean {
   if (!address) return false;

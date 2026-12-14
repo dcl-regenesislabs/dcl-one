@@ -4,6 +4,8 @@ import type { SubscriptionGroupKey } from "@/data/lib/account/notifications";
 export const ACCOUNT_COPY = {
   title: "Account Settings",
   sections: { wallets: "Wallets", notifications: "Notifications", credits: "Credits Settings" },
+  /** Said to screen readers when the MANA notice leaves with no dialog on how the order ended (another window ended it). */
+  manaOrderEnded: "Your MANA order is no longer pending.",
   logout: "Logout",
   back: "back to Account Settings",
   close: "Close",

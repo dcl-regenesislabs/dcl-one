@@ -1,4 +1,4 @@
--- `stage` is the whole upstream set (a `whole` step). Only local communities
+-- `stage` is the whole upstream set for the selected communities. Only local communities
 -- (the communities step made every imported one local). The owner follows the
 -- node's communities.owner_address, which a newer node transfer keeps.
 -- dcl_migration.social_community_member_loaded holds what this load last
@@ -8,7 +8,9 @@ DO $empty$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM stage)
      AND current_setting('dcl_migration.allow_empty', true) IS DISTINCT FROM 'on'
-     AND EXISTS (SELECT 1 FROM dcl_migration.social_community_member_loaded) THEN
+     AND EXISTS (SELECT 1 FROM dcl_migration.social_community_member_loaded l
+                 WHERE coalesce(nullif(current_setting('dcl_migration.community_ids', true), '')::jsonb
+                                ? l.community_id::text, true)) THEN
     RAISE EXCEPTION 'social-service-ea/community_members: upstream lists no members but imported ones are recorded; refusing to delete them all (wrong source database? if upstream is really empty, rerun with --allow-empty social-service-ea/community_members)';
   END IF;
 END $empty$;
@@ -74,7 +76,9 @@ CREATE TEMP TABLE community_member_gone ON COMMIT DROP AS
 SELECT l.community_id, l.member_address, l.role, l.joined_at
 FROM dcl_migration.social_community_member_loaded l
 WHERE NOT EXISTS (SELECT 1 FROM stage s
-                  WHERE s.community_id = l.community_id AND s.member_address = l.member_address);
+                  WHERE s.community_id = l.community_id AND s.member_address = l.member_address)
+  AND coalesce(nullif(current_setting('dcl_migration.community_ids', true), '')::jsonb
+               ? l.community_id::text, true);
 
 DELETE FROM social.community_members m
 USING community_member_gone g

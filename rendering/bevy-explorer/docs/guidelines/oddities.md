@@ -79,6 +79,20 @@ than once. Check here before correcting something surprising.
 - **Scene UI pointer target survives a drag across other nodes.** A held node stays
   `Pressed` and never re-emits `HoverEnter`, so on exit of the current target the engine falls
   back to the highest-stamped node still hovered (`UiHoverTime`) rather than `None`.
+- **A particle's spin rate and billboard roll are read as Euler angles in [0, 360°).** Bevy
+  reads `rotationOverTime`, and a camera-facing particle's `initialRotation`, as Unity's
+  `eulerAngles` does (Z, then X, then Y); other particles start at the `initialRotation`
+  quaternion itself. Camera-facing particles roll by the Z angle of `initialRotation` and, per
+  second, of `rotationOverTime`; other particles spin at its X, Y and Z angles per second,
+  combined into one fixed rate about one fixed axis. So
+  `rotationOverTime: Quaternion.fromEulerDegrees(0, 0, -90)` spins at 270°/s clockwise, not
+  90°/s counter-clockwise, and no billboard roll or spin about a single axis reaches a full
+  turn per second. Those match Unity. A spin about several axes does not: Unity adds each
+  Euler angle over time, and here the combined rate can exceed a full turn per second. An
+  angle within 0.0001 rad below zero, the rounding of no turn about that axis (Z in
+  `fromEulerDegrees(45, 45, 0)`), stays at zero, as `eulerAngles` keeps it. The single-axis
+  reading is parity, not a bug: don't turn the rate into a signed angle without deciding it
+  for both clients.
 
 ## Unity, for comparison
 

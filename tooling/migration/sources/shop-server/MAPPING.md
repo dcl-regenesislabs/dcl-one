@@ -2,7 +2,12 @@
 
 `run all` excludes this entire source for security reasons. At cutover, run `run shop-server --step treasury_ledger
 --step treasury_pending_refill`; `treasury_guard` runs first automatically.
-Explicit `run shop-server` includes the treasury too.
+Explicit `run shop-server` includes the treasury too. It requires the node's
+blob store (`--storage-root` / `STORAGE_ROOT_FOLDER`, or `--content-dir` /
+`STORAGE_CONTENT_DIR`) and verifies pictures before any import step commits.
+A missing or corrupt picture at this first check leaves the treasury untouched.
+The closing check still detects later loss or corruption; it does not undo
+already committed steps. Treasury-only runs need no blob store.
 
 Source: the shop-server database at `609a1f69` (`src/migrations`). Its
 migrations are the same as at `dc1a8be96`, the revision `schemas/30_shop.sql`
@@ -24,11 +29,30 @@ instant as a `timestamptz`.
 
 - **Thumbnails are blobs.** The node serves a thumbnail from the ONE blob
   store under `blob_cid` (`hash_bytes_v1` of the bytes). Upstream keeps the
-  bytes in the row. The blob copy writes each one to the store and records
+  bytes in the row. `blobs shop-server` reads those bytes from
+  `SHOP_SERVER_DATABASE_URL`, writes each one to the store and records
   it in `dcl_migration.blob_inventory` (source `shop-server`, `object_key` =
   the sha256 hex, `hash` = the cid, `size`). A thumbnail that is missing
   there, or recorded with a different size, stops the batch. Conflicts are
-  no-ops because the rows are content-addressed.
+  no-ops because the rows are content-addressed. The copy walks the source's
+  hash primary key in batches of up to 16 rows, transferring at most 16 MiB of
+  picture data before hex encoding, with a 1 MiB cap per picture. It verifies
+  SHA-256 and declared size before writing; invalid rows stop the copy with
+  their key (truncated to 80 characters) and declared and actual sizes, without
+  an inventory entry for that row. Each batch's durable files precede its one
+  inventory transaction, including the valid prefix when a later row fails,
+  so an interrupted run can be repeated. Reruns scan source keys and sizes,
+  hash the recorded local files and fetch bytes only for new, missing or corrupt
+  pictures. `--refresh` forces the full source-byte recheck. Confirmed files have
+  their modification time renewed without rewriting bytes, restarting the GC's
+  one-hour orphan grace; keep storage GC off between copy and row import.
+  `blobs shop-server --verify` hashes the inventory's and imported rows' files
+  with read-only access to an initialized target database and no source access
+  or DDL. Imports of either outfit step run the same check before any import step
+  and at the end. Unsupported missing-object and worker options are rejected.
+  Counts are reported; production throughput has not been measured. Local
+  hashing still covers all pictures: time a representative final pass before
+  scheduling cutover downtime.
 - **Outfits.** Upstream ids are kept. Upstream validated outfits with the
   same rules the target declares. A row that breaks one is skipped and
   counted, never repaired. Gradient stops and the author are lowercased. A
@@ -62,8 +86,8 @@ instant as a `timestamptz`.
 
 - `treasury_proceeds_reconciliation`: audit snapshots of the
   proceeds-to-treasury flow, which the node does not run. There is no
-  target table.
-- `outfit_thumbnails.bytes`: blobs (see above).
+  target table. Seller funds that flow still holds need reconciliation
+  ([credits boundaries ADR](../../../../docs/adr/2026-12-05-credits-boundaries-at-cutover.md)).
 - `pgmigrations`.
 
 ## Left to the node

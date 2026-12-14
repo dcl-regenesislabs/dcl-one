@@ -40,7 +40,7 @@
 //! to a week, and never retries a refusal.
 
 use crate::failed_deployments_store::LiveFailedDeploymentsStore;
-use crate::shared::casts::{ApproxF64, f64_to_i64};
+use crate::shared::casts::ApproxF64;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -742,8 +742,12 @@ impl LiveSyncDeployer {
             #[cfg(any(test, feature = "test-support"))]
             SyncValidation::AuthChainOnly => {
                 let parsed = parse_entity_for_deploy(entity_data, entity_id, auth_chain)?;
-                verify_peer_entity_chain(entity_id, auth_chain, f64_to_i64(parsed.entity_timestamp))
-                    .await
+                verify_peer_entity_chain(
+                    entity_id,
+                    auth_chain,
+                    crate::shared::casts::f64_to_i64(parsed.entity_timestamp),
+                )
+                .await
             }
         }
     }
@@ -1295,8 +1299,10 @@ impl LiveSyncDeployer {
     /// Whether a newer active entity of the same type holds any pointer of `entity_data`, in the
     /// order pointer succession uses (`entity_timestamp`, then the lowercased entity id).
     /// Succession supersedes an entity as a whole, so such an entity can only land as a
-    /// superseded row. An entity a newer deployment of this node's own (`local_entities`) would
+    /// superseded row. A scene a newer scene of this node's own (`local_entities`) would
     /// supersede is never overtaken: the history prune keeps the rows such a scene superseded.
+    /// A wearable or an emote this node accepted has a provenance row too, but the prune keeps
+    /// nothing for it, so it overtakes as a peer's entity does.
     /// A timestamp Postgres cannot hold is never overtaken, so validation judges the entity.
     pub async fn is_overtaken(
         &self,
@@ -1327,12 +1333,12 @@ impl LiveSyncDeployer {
                    AND (d.entity_timestamp, lower(d.entity_id))
                        > (to_timestamp($2 / 1000.0), lower($3)))
              -- Deliberately broader than the prune, which keeps only rows a local scene is the
-             -- deleter of: any newer local deployment on a shared pointer, active or not, keeps
+             -- deleter of: any newer local scene on a shared pointer, active or not, keeps
              -- the entity. That errs toward storing a row the prune may later remove.
              AND NOT EXISTS(
                  SELECT 1 FROM overlapping o
                  JOIN content.local_entities le ON le.entity_id = o.entity_id
-                 WHERE o.entity_type = $4
+                 WHERE $4 = 'scene' AND o.entity_type = $4
                    AND (o.entity_timestamp, lower(o.entity_id))
                        > (to_timestamp($2 / 1000.0), lower($3)))",
         )
@@ -1362,8 +1368,8 @@ impl LiveSyncDeployer {
     }
 }
 
-/// Whether `entity_id` is already deployed at `timestamp_ms` or later: the bloom-guarded
-/// skip in the batch deployer. (The old `LiveDeploymentRepository::is_entity_deployed`.)
+/// Whether `entity_id` is already deployed at `timestamp_ms` or later: the batch deployer's
+/// skip, asked for every record in scope. (The old `LiveDeploymentRepository::is_entity_deployed`.)
 pub async fn is_entity_deployed(
     pool: &PgPool,
     entity_id: &str,

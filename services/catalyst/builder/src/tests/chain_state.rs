@@ -73,8 +73,11 @@ async fn copy_row(
     .unwrap();
 }
 
+/// A database of the test's own. These tests write the copy's one
+/// `shop.mirror_state` row inside transactions that also write other rows,
+/// and concurrent ones over one database deadlock.
 async fn pool() -> Option<PgPool> {
-    let pool = crate::db::scratch::pool(4).await?;
+    let pool = crate::db::scratch::isolated_pool(4).await?;
     super::support::publish_registry_index(&mut pool.acquire().await.unwrap(), false).await;
     Some(pool)
 }
@@ -506,7 +509,7 @@ async fn no_route_reads_or_writes_derived_state_while_the_copy_cannot_tell() {
     let state = std::sync::Arc::new(
         super::support::state(
             pool.clone(),
-            Some(super::support::registry_only_index().await),
+            Some(super::support::index_without_subgraphs().await),
             crate::Settings {
                 writes_enabled: true,
                 ..crate::Settings::default()
@@ -521,6 +524,7 @@ async fn no_route_reads_or_writes_derived_state_while_the_copy_cannot_tell() {
     ];
     let decision_reads = [
         format!("/v1/collections/{collection}"),
+        format!("/v1/collections/{collection}/items"),
         format!("/v1/collections/{collection}/publication"),
     ];
     let owner = address(OWNER_KEY);
@@ -600,13 +604,15 @@ async fn no_route_reads_or_writes_derived_state_while_the_copy_cannot_tell() {
             "{path}: a stale copy serves reads: {body}"
         );
     }
-    let (status, body) = send(&app, "GET", &decision_reads[0], Value::Null).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "the owner reads its own draft from a stale copy, as its own listing does: {body}"
-    );
-    for path in &decision_reads[1..] {
+    for path in &decision_reads[..2] {
+        let (status, body) = send(&app, "GET", path, Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{path}: the owner reads its own draft and its items from a stale copy, as its own listing does: {body}"
+        );
+    }
+    for path in &decision_reads[2..] {
         let (status, body) = send(&app, "GET", path, Value::Null).await;
         assert_eq!(
             status,
@@ -977,6 +983,33 @@ async fn the_collections_index_serves_the_catalogue_with_no_mirror_pass() {
     tx.rollback().await.unwrap();
 }
 
+/// A Sepolia node's builder reads the Polygon catalogue from the index
+/// bound to Amoy, as a mainnet node reads one bound to Polygon: the chain
+/// it asks for is its own ([`crate::network`]), never mainnet's.
+#[tokio::test]
+async fn the_collections_index_serves_an_amoy_builder() {
+    let Some(pool) = pool().await else {
+        return;
+    };
+    let mut tx = pool.begin().await.unwrap();
+    no_mirror_state(&mut tx).await;
+    let amoy = crate::network::AMOY.chain_id;
+    index_owns(&mut tx, amoy, 100, 0).await;
+    let held = random_address();
+    copy_row(&mut tx, "matic", &held, true, &[]).await;
+    let view = chain_state::for_decision(&mut tx, &crate::chain_state::Clock::default(), amoy)
+        .await
+        .unwrap();
+    assert!(
+        chain_state::collection(&mut tx, &view, &held)
+            .await
+            .unwrap()
+            .is_some_and(|facts| facts.is_approved),
+        "the Amoy publication serves the catalogue"
+    );
+    tx.rollback().await.unwrap();
+}
+
 /// What the index owes before the builder answers from it, and that a fresh
 /// mirror pass never stands in for it once the index owns the network.
 #[tokio::test]
@@ -1088,8 +1121,9 @@ async fn a_standard_collection_this_node_published_waits_in_the_committees_queue
         .unwrap();
         queued.push(c.id.to_string());
     }
-    let committee =
-        super::support::committee_index(&super::support::FakeCommittee::with(&[&member])).await;
+    let fake = super::support::FakeCommittee::with(&[&member]);
+    fake.publish(&pool).await;
+    let committee = super::support::index_without_subgraphs().await;
     let app = super::limits::app_over(pool, |state| {
         state.market = Some(committee);
         state.limits = crate::limits::Limits::unbounded();

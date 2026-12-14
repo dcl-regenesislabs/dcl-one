@@ -5,7 +5,7 @@
 //! - Storage: `Decentraland Authoritative Storage Delegation`, the claim world-storage verifies
 //!   (`worlds::storage::delegation`), minted by `worlds::scene_state` and `multiplayer`.
 //! - Credits: `Decentraland Authoritative Delegation` with `Audience: credits`, the claim
-//!   credits-server verifies (sdk-multiplayer-server `src/logic/authoritative-delegation.ts`).
+//!   Shop verifies before paying a scene reward.
 //!   The prefixes differ, so neither claim parses as the other.
 
 use anyhow::{Context, Result};
@@ -193,6 +193,140 @@ fn envelope(authoritative: &Wallet, ephemeral: &Wallet, payload: String) -> Resu
     Ok(BASE64.encode(envelope.to_string()))
 }
 
+/// The longest `x-authoritative-scope` header a verifier reads.
+pub const MAX_SCOPE_HEADER_BYTES: usize = 4096;
+
+/// A verified audience claim: the scene it lets its ephemeral key act for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedClaim {
+    pub scope: DelegationScope,
+    pub assignment: Option<String>,
+    pub expiration: DateTime<Utc>,
+}
+
+/// Verifies an `x-authoritative-scope` header (base64 JSON `{payload, signature}`) carrying an
+/// [`audience_claim_payload`] claim: the prefix line, then each field once and no other line, the
+/// `audience`, an `Ephemeral` that is the request's `signer`, values in their claim formats, an
+/// expiration after `now` and at most `max_ttl` past it, and an EIP-191 signature by one of
+/// `trusted`. The reason never echoes the header.
+pub fn verify_audience_claim(
+    header: &str,
+    audience: &str,
+    signer: &str,
+    trusted: &[String],
+    max_ttl: chrono::Duration,
+    now: DateTime<Utc>,
+) -> std::result::Result<VerifiedClaim, &'static str> {
+    if trusted.is_empty() {
+        return Err("no trusted root is configured");
+    }
+    if header.len() > MAX_SCOPE_HEADER_BYTES {
+        return Err("scope header too large");
+    }
+    let decoded = BASE64
+        .decode(header.trim())
+        .map_err(|_| "scope header is not base64")?;
+    let scope: serde_json::Value =
+        serde_json::from_slice(&decoded).map_err(|_| "scope header is not json")?;
+    let (Some(payload), Some(signature)) = (
+        scope.get("payload").and_then(|v| v.as_str()),
+        scope.get("signature").and_then(|v| v.as_str()),
+    ) else {
+        return Err("scope missing payload or signature");
+    };
+
+    const FIELDS: [&str; 7] = [
+        "Audience: ",
+        "Ephemeral: ",
+        "World: ",
+        "SceneId: ",
+        "Parcel: ",
+        "Expiration: ",
+        "Assignment: ",
+    ];
+    let mut lines = payload.split('\n');
+    if lines.next() != Some(DELEGATION_PREFIX) {
+        return Err("claim has the wrong prefix");
+    }
+    let mut values: [Option<&str>; FIELDS.len()] = [None; FIELDS.len()];
+    for line in lines {
+        let index = FIELDS
+            .iter()
+            .position(|field| line.starts_with(field))
+            .ok_or("claim has an unknown line")?;
+        if values[index]
+            .replace(&line[FIELDS[index].len()..])
+            .is_some()
+        {
+            return Err("claim repeats a field");
+        }
+    }
+    let [
+        Some(claimed_audience),
+        Some(ephemeral),
+        Some(world),
+        Some(scene_id),
+        Some(parcel),
+        Some(expiration),
+        assignment,
+    ] = values
+    else {
+        return Err("claim is missing a field");
+    };
+    if claimed_audience != audience {
+        return Err("claim is for another audience");
+    }
+    if !ephemeral.eq_ignore_ascii_case(signer) {
+        return Err("claim does not name the request signer");
+    }
+    if !(is_claim_world(world) && is_claim_scene_id(scene_id) && is_claim_parcel(parcel)) {
+        return Err("claim location is malformed");
+    }
+    if assignment.is_some_and(|a| !is_claim_assignment(a)) {
+        return Err("claim assignment is malformed");
+    }
+    let expiration = DateTime::parse_from_rfc3339(expiration)
+        .map_err(|_| "claim expiration is unreadable")?
+        .with_timezone(&Utc);
+    if expiration <= now {
+        return Err("claim expired");
+    }
+    if expiration > now + max_ttl {
+        return Err("claim expires too far ahead");
+    }
+    let recovered = recover_personal_signer(payload.as_bytes(), signature)
+        .ok_or("claim signature is unreadable")?;
+    if !trusted.iter().any(|t| t.eq_ignore_ascii_case(&recovered)) {
+        return Err("claim not signed by a trusted root");
+    }
+    Ok(VerifiedClaim {
+        scope: DelegationScope {
+            world: world.to_string(),
+            scene_id: scene_id.to_string(),
+            parcel: parcel.to_string(),
+        },
+        assignment: assignment.map(str::to_string),
+        expiration,
+    })
+}
+
+/// The EIP-191 signer of `message`: 65 hex bytes with `v` in {0, 1, 27, 28}.
+fn recover_personal_signer(message: &[u8], signature: &str) -> Option<String> {
+    let bytes = hex::decode(signature.strip_prefix("0x").unwrap_or(signature)).ok()?;
+    if bytes.len() != 65 {
+        return None;
+    }
+    let parity = match bytes[64] {
+        0 | 27 => false,
+        1 | 28 => true,
+        _ => return None,
+    };
+    alloy_primitives::Signature::from_bytes_and_parity(&bytes[..64], parity)
+        .recover_address_from_msg(message)
+        .ok()
+        .map(|address| format!("{address:#x}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +450,141 @@ mod tests {
         assert_eq!(
             payload,
             "Decentraland Authoritative Storage Delegation\nEphemeral: 0xabc\nWorld: main\nSceneId: bafkreiscene\nParcel: 0,0\nExpiration: 2026-11-28T12:00:00+00:00"
+        );
+    }
+
+    fn verify(
+        header: &str,
+        signer: &str,
+        trusted: &str,
+    ) -> std::result::Result<VerifiedClaim, &'static str> {
+        verify_audience_claim(
+            header,
+            CREDITS_AUDIENCE,
+            signer,
+            &[trusted.to_string()],
+            chrono::Duration::minutes(16),
+            at(),
+        )
+    }
+
+    #[test]
+    fn a_minted_credits_claim_verifies_for_its_own_ephemeral_only() {
+        let root = Wallet::from_hex(KEY).unwrap();
+        let encoded = mint_credits_envelope(
+            &root,
+            &scope(),
+            "assignment-1",
+            std::time::Duration::from_secs(900),
+            at(),
+        )
+        .unwrap();
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&BASE64.decode(&encoded).unwrap()).unwrap();
+        let ephemeral = envelope["ephemeral"]["address"].as_str().unwrap();
+        let header = BASE64.encode(envelope["scope"].to_string());
+
+        let claim = verify(&header, ephemeral, &root.address()).unwrap();
+        assert_eq!(claim.scope.world, "boedo.dcl.eth");
+        assert_eq!(claim.scope.scene_id, "bafkreiscene");
+        assert_eq!(claim.scope.parcel, "-3,4");
+        assert_eq!(claim.assignment.as_deref(), Some("assignment-1"));
+
+        let other = "0x00000000000000000000000000000000000000aa";
+        assert_eq!(
+            verify(&header, other, &root.address()),
+            Err("claim does not name the request signer")
+        );
+        assert_eq!(
+            verify(&header, ephemeral, other),
+            Err("claim not signed by a trusted root")
+        );
+        assert!(
+            verify_audience_claim(
+                &header,
+                "storage",
+                ephemeral,
+                &[root.address()],
+                chrono::Duration::minutes(16),
+                at()
+            )
+            .is_err()
+        );
+        let later = at() + chrono::Duration::minutes(15);
+        assert_eq!(
+            verify_audience_claim(
+                &header,
+                CREDITS_AUDIENCE,
+                ephemeral,
+                &[root.address()],
+                chrono::Duration::minutes(16),
+                later
+            ),
+            Err("claim expired")
+        );
+        assert_eq!(
+            verify_audience_claim(
+                &header,
+                CREDITS_AUDIENCE,
+                ephemeral,
+                &[root.address()],
+                chrono::Duration::minutes(5),
+                at()
+            ),
+            Err("claim expires too far ahead")
+        );
+        assert_eq!(
+            verify_audience_claim(
+                &header,
+                CREDITS_AUDIENCE,
+                ephemeral,
+                &[],
+                chrono::Duration::minutes(16),
+                at()
+            ),
+            Err("no trusted root is configured")
+        );
+    }
+
+    #[test]
+    fn a_tampered_or_storage_claim_is_refused() {
+        let root = Wallet::from_hex(KEY).unwrap();
+        let encoded = mint_credits_envelope(
+            &root,
+            &scope(),
+            "a",
+            std::time::Duration::from_secs(900),
+            at(),
+        )
+        .unwrap();
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&BASE64.decode(&encoded).unwrap()).unwrap();
+        let ephemeral = envelope["ephemeral"]["address"].as_str().unwrap();
+        let mut scope_json = envelope["scope"].clone();
+        let moved = scope_json["payload"]
+            .as_str()
+            .unwrap()
+            .replace("Parcel: -3,4", "Parcel: 0,0");
+        scope_json["payload"] = moved.into();
+        let header = BASE64.encode(scope_json.to_string());
+        assert_eq!(
+            verify(&header, ephemeral, &root.address()),
+            Err("claim not signed by a trusted root")
+        );
+
+        let storage =
+            mint_envelope(&root, &scope(), std::time::Duration::from_secs(900), at()).unwrap();
+        let storage: serde_json::Value =
+            serde_json::from_slice(&BASE64.decode(&storage).unwrap()).unwrap();
+        let header = BASE64.encode(storage["scope"].to_string());
+        let ephemeral = storage["ephemeral"]["address"].as_str().unwrap();
+        assert_eq!(
+            verify(&header, ephemeral, &root.address()),
+            Err("claim has the wrong prefix")
+        );
+        assert_eq!(
+            verify("not base64!", ephemeral, &root.address()),
+            Err("scope header is not base64")
         );
     }
 }

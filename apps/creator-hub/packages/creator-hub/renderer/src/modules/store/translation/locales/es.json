@@ -728,6 +728,13 @@
         "experimental": {
           "label": "Funciones experimentales"
         },
+        "dcl_one_env": {
+          "toggle": "Usar dcl.dev",
+          "help": "Ejecuta Creator Hub contra dcl.dev en lugar de producción: el inicio de sesión, tus NAMEs, la publicación en LAND y Worlds, y Jump in usan dcl.dev. Se aplica al reiniciar. Una opción --env al iniciar tiene prioridad.",
+          "restart_pending": "Reinicia Creator Hub para aplicar este cambio.",
+          "restart": "Reiniciar ahora",
+          "argument_in_use": "Una opción --env al iniciar fija el entorno de esta sesión, así que este interruptor se aplica cuando Creator Hub se inicie sin ella."
+        },
         "dev_asset_catalog": {
           "toggle": "Usar CDN de activos de desarrollo",
           "help": "Carga los smart items desde el CDN de desarrollo en lugar del de producción, para probar activos subidos desde un pull request antes de publicarlos. Reinicia el editor y vuelve a agregar los items después de cambiar esto. Solo en compilaciones de desarrollo."

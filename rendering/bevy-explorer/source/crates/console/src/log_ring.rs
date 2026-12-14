@@ -1,17 +1,23 @@
-//! What `/scene_logs` reads: a scene's lines from the scene's own log ring
-//! (`RendererSceneContext::logs`) and, on request, the client's warnings and errors from the ring
-//! here, fed by [`LogRingLayer`]. Every line of either kind takes its `seq` from one process
-//! counter ([`next_seq`]), so a reader passes the `latestSeq` of its last read as `since` and gets
-//! only newer lines; a reloaded scene's lines take later seqs. `dropped` counts the lines after
-//! its cursor that a ring evicted before it read them, and the client lines the layer could not
-//! record ([`LogRingLayer`]).
+//! What `/scene_logs` reads: one scene's lines (or all loaded scenes' lines with `--all-scenes`)
+//! from each scene's log ring (`RendererSceneContext::logs`) and, on request, the client's logs
+//! from the rings here, fed by [`LogRingLayer`].
+//!
+//! Every line of any kind takes its `seq` from one process counter ([`next_seq`]), so a reader
+//! passes the `latestSeq` of its last read as `since` and gets only newer lines; a reloaded
+//! scene's lines take later seqs.
+//!
+//! Client warnings/errors and client info lines live in separate mutexes so `INFO` traffic never
+//! competes with `WARN`/`ERROR` on web `try_lock`, and no line is duplicated across rings. Raw
+//! truncated lines are stored on write; credential scrubbing and control-character sanitization
+//! run only on the bounded subset selected at read time.
 
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     fmt::Write,
     sync::{
         atomic::{AtomicU64, Ordering::SeqCst},
-        LazyLock, Mutex,
+        Arc, LazyLock, Mutex,
     },
 };
 
@@ -24,11 +30,17 @@ use bevy::{
 };
 use common::{log_fields::Fields, scrub, sync::MutexExt};
 
-/// Client lines the ring keeps.
+/// Client warning/error lines kept for `/scene_logs --client`.
 const CAPACITY: usize = 1000;
 
-/// Bytes of a client line the ring keeps; the rest is cut.
-const MAX_LINE_BYTES: usize = 4096;
+/// Client info lines kept for `/scene_logs --all-scenes --client`.
+const INFO_CAPACITY: usize = 1000;
+
+/// Bytes of a line kept before scrubbing; the rest is cut.
+pub const MAX_LINE_BYTES: usize = 4096;
+
+/// Maximum bytes kept for a scene label in `--all-scenes`.
+const MAX_LABEL_BYTES: usize = 64;
 
 /// The target a scene's own lines are echoed to stdout under (`RendererSceneContext::log` names
 /// it on each echo); the layer leaves them out, since the scene's ring holds them. It is that
@@ -38,18 +50,46 @@ pub const SCENE_ECHO_TARGET: &str = "scene_runner::renderer_context";
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Client lines the layer could not record because the ring was being read or written.
-static SKIPPED: AtomicU64 = AtomicU64::new(0);
-/// The seq of the newest of them.
-static NEWEST_SKIPPED: AtomicU64 = AtomicU64::new(0);
-/// Lines being skipped: they took a seq, or are about to, but are not yet in [`SKIPPED`].
-static SKIPPING: AtomicU64 = AtomicU64::new(0);
+/// Skipped-line counters for a single client ring.
+struct SkipCounters {
+    skipped: AtomicU64,
+    newest: AtomicU64,
+    skipping: AtomicU64,
+}
 
-// a const initialiser: a lazy one would run a `Once`, which the web's page thread could wait on
-static CLIENT: Mutex<ClientRing> = Mutex::new(ClientRing {
-    lines: VecDeque::new(),
-    evicted: 0,
-});
+impl SkipCounters {
+    const fn new() -> Self {
+        Self {
+            skipped: AtomicU64::new(0),
+            newest: AtomicU64::new(0),
+            skipping: AtomicU64::new(0),
+        }
+    }
+
+    /// Counts a line the layer could not record. It takes a seq all the same, so a read's cursor
+    /// bounds how many of these came after it.
+    fn record_skip(&self) {
+        self.skipping.fetch_add(1, SeqCst);
+        self.newest.fetch_max(next_seq(), SeqCst);
+        self.skipped.fetch_add(1, SeqCst);
+        self.skipping.fetch_sub(1, SeqCst);
+    }
+
+    /// The most skipped lines that can have come after `since`, read after `SEQ` gave `latest`.
+    fn after(&self, since: u64, latest: u64) -> u64 {
+        let skipping = self.skipping.load(SeqCst);
+        let newest = self.newest.load(SeqCst);
+        skips_after(since, latest, skipping, newest, self.skipped.load(SeqCst))
+    }
+}
+
+static WARN_SKIPS: SkipCounters = SkipCounters::new();
+static INFO_SKIPS: SkipCounters = SkipCounters::new();
+
+// Const initialisers: a lazy one would run a `Once`, which the web's page thread could wait on.
+// Separate mutexes keep INFO writes from competing with WARN/ERROR on wasm `try_lock`.
+static CLIENT: Mutex<ClientRing> = Mutex::new(ClientRing::new());
+static CLIENT_INFO: Mutex<ClientRing> = Mutex::new(ClientRing::new());
 
 /// The client clock: [`LogRingLayer::new`] starts it as the log is set up, at launch.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -59,23 +99,59 @@ pub fn next_seq() -> u64 {
     SEQ.fetch_add(1, SeqCst) + 1
 }
 
+/// A bounded, credential-scrubbed, single-line scene label shared across lines via `Arc<str>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SceneLabel(Arc<str>);
+
+impl SceneLabel {
+    pub fn new(raw: &str) -> Self {
+        let mut collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let was_cut = cut_to(&mut collapsed, MAX_LABEL_BYTES);
+        let mut scrubbed = scrub::credentials(&collapsed).into_owned();
+        let cut_after = cut_to(&mut scrubbed, MAX_LABEL_BYTES);
+        let mut clean = String::with_capacity(scrubbed.len());
+        for c in scrubbed.chars() {
+            match c {
+                '[' | ']' => {
+                    clean.push('\\');
+                    clean.push(c);
+                }
+                c if is_escaped_format_char(c) => {
+                    let _ = write!(clean, "\\u{{{:x}}}", c as u32);
+                }
+                _ => clean.push(c),
+            }
+        }
+        if (was_cut || cut_after) && !clean.ends_with('…') {
+            clean.push('…');
+        }
+        Self(Arc::from(clean))
+    }
+}
+
+impl std::fmt::Display for SceneLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Where a line comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
-    Scene,
-    /// the client, by the event's tracing target
-    Client(String),
+    /// A scene: `None` for single-scene `/scene_logs`, `Some(label)` for `--all-scenes`.
+    Scene(Option<SceneLabel>),
+    /// The client, by the event's tracing target.
+    Client(Cow<'static, str>),
 }
 
 #[derive(Clone, Debug)]
 pub struct LogLine {
     pub seq: u64,
-    /// a scene's lines are `INFO` (`console.log`) or `ERROR` (what it wrote with
-    /// `console.error` or threw, and what the engine reports about it); the client's are `WARN`
-    /// or `ERROR`
+    /// Scene lines are `INFO` (`console.log`) or `ERROR` (`console.error`/uncaught/system);
+    /// client lines are `WARN`/`ERROR` (in `CLIENT`) or `INFO` (in `CLIENT_INFO`).
     pub level: Level,
     pub source: Source,
-    /// in seconds: a scene line's scene time, a client line's time since launch
+    /// In seconds: a scene line's scene time, a client line's time since launch.
     pub time: f64,
     pub text: String,
 }
@@ -84,33 +160,42 @@ pub struct LogLine {
 #[derive(Debug, Default)]
 pub struct SceneLines {
     pub evicted: u64,
+    /// Optional seq of the oldest line in the scene ring when `lines` was pre-trimmed by `count`.
+    pub oldest: Option<u64>,
+    /// Matching lines omitted before handing `lines` to [`read_many`].
+    pub omitted: usize,
     pub lines: Vec<LogLine>,
 }
 
 /// What a read selects.
 #[derive(Clone, Debug)]
 pub struct LogQuery {
-    /// the client's lines too
+    /// The client's warnings and errors too.
     pub client: bool,
-    /// only lines after this seq
+    /// Also include the client's `INFO` ring (used by `--all-scenes --client`).
+    pub client_info: bool,
+    /// Only lines after this seq.
     pub since: Option<u64>,
-    /// the least severe level read (tracing orders levels by verbosity, so a line is read when
-    /// its level is at most this one)
+    /// The least severe level read (tracing orders levels by verbosity, so a line is read when
+    /// its level is at most this one).
     pub min: Level,
-    /// at most this many lines, the newest
+    /// At most this many lines, the newest.
     pub count: Option<usize>,
+    /// Optional exact rendered byte budget; keeps the newest lines that fit and counts the rest
+    /// in `omitted`.
+    pub max_bytes: Option<usize>,
 }
 
 /// A read: the lines, oldest first, and what the header reports.
 #[derive(Debug)]
 pub struct LogPage {
-    /// the newest seq given out, to any source; 0 before the first line
+    /// The newest seq given out, to any source; 0 before the first line.
     latest_seq: u64,
-    /// lines after `since` that the rings read evicted, and client lines the layer could not
+    /// Lines after `since` that the rings read evicted, and client lines the layer could not
     /// record. Exact without `since`; with it, the most it can be: a ring counts its evictions,
     /// not which of them came after a seq.
     dropped: u64,
-    /// lines the query selected that `count` left out (the oldest)
+    /// Lines the query selected that `count` or `max_bytes` left out (the oldest).
     omitted: usize,
     client: bool,
     lines: Vec<LogLine>,
@@ -122,46 +207,170 @@ struct ClientRing {
     evicted: u64,
 }
 
-/// What a read takes from the client ring while it holds the lock.
+/// What a read takes from a client ring while it holds the lock.
 #[derive(Default)]
 struct ClientRead {
     evicted: u64,
-    /// the seq of the oldest line the ring holds
+    /// The seq of the oldest line the ring holds.
     oldest: Option<u64>,
-    /// lines the layer could not record that can have come after the query's `since`
+    /// Lines the layer could not record that can have come after the query's `since`.
     skipped: u64,
-    /// the lines after the query's `since` of at least its severity
+    /// The lines after the query's `since` of at least its severity.
     matched: usize,
-    /// the newest of them, at most the query's `count`, oldest first: a page keeps no more than
-    /// `count` lines, so no older client line can be among them
+    /// The newest of them, at most the query's `count`, oldest first: a page keeps no more than
+    /// `count` lines, so no older client line can be among them.
     lines: Vec<LogLine>,
 }
 
-/// Cuts `text` to [`MAX_LINE_BYTES`] on a character boundary; whether it cut anything.
-fn cut(text: &mut String) -> bool {
-    let was_long = text.len() > MAX_LINE_BYTES;
-    text.truncate(text.floor_char_boundary(MAX_LINE_BYTES));
+/// Cuts `text` to `limit` bytes on a character boundary; whether it cut anything.
+fn cut_to(text: &mut String, limit: usize) -> bool {
+    let was_long = text.len() > limit;
+    text.truncate(text.floor_char_boundary(limit));
     was_long
 }
 
-/// A client line's text as the ring keeps it: cut to [`MAX_LINE_BYTES`], then with every
-/// credential replaced. The cut comes first, so the scrub never reads more than that of a text
-/// a scene may have chosen (a failed asset's `src`); a text that was cut ends in `…`.
-fn client_text(mut text: String) -> String {
-    let mut was_cut = cut(&mut text);
-    let mut text = scrub::credentials(&text).into_owned();
-    // a replacement can be longer than what it replaces
-    was_cut |= cut(&mut text);
-    if was_cut {
+/// Cuts raw text on write so the ring stays bounded without spending write-path time scrubbing.
+fn cut_for_ring(mut text: String) -> String {
+    if cut_to(&mut text, MAX_LINE_BYTES) {
         text.push('…');
     }
     text
 }
 
+/// Copies a raw line while cutting it to [`MAX_LINE_BYTES`] on a UTF-8 character boundary so
+/// scene-ring readers never clone oversized messages before `page()` scrubs and budgets them.
+pub fn copy_line_text(text: &str) -> String {
+    if text.len() <= MAX_LINE_BYTES {
+        return text.to_owned();
+    }
+    let end = text.floor_char_boundary(MAX_LINE_BYTES);
+    let mut out = String::with_capacity(end + '…'.len_utf8());
+    out.push_str(&text[..end]);
+    out.push('…');
+    out
+}
+
+/// Scrubs credentials and enforces [`MAX_LINE_BYTES`] on a line selected for output.
+/// Cutting happens before scrubbing so an untrusted scene message never scans megabytes.
+fn scrub_line_text(mut text: String) -> String {
+    let mut was_cut = cut_to(&mut text, MAX_LINE_BYTES);
+    let mut text = scrub::credentials(&text).into_owned();
+    // a replacement can be longer than what it replaces
+    was_cut |= cut_to(&mut text, MAX_LINE_BYTES);
+    if was_cut && !text.ends_with('…') {
+        text.push('…');
+    }
+    text
+}
+
+fn is_escaped_format_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{061C}'
+        )
+}
+
+/// Escapes control, line-separator and bidi characters so no scene log can forge unindented lines
+/// or reorder text when pasted, while preserving `\n` as four-space continuations.
+fn sanitize_for_render(text: &str) -> String {
+    let trimmed = text.trim_end();
+    let mut out = String::with_capacity(trimmed.len());
+    let mut chars = trimmed.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                    out.push_str("\n    ");
+                } else {
+                    out.push_str("\\r");
+                }
+            }
+            '\n' => out.push_str("\n    "),
+            '\t' => out.push('\t'),
+            c if is_escaped_format_char(c) => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn sanitize_target(target: Cow<'static, str>) -> Cow<'static, str> {
+    let scrubbed = match scrub::credentials(&target) {
+        Cow::Borrowed(_) => target,
+        Cow::Owned(clean) => Cow::Owned(clean),
+    };
+    if !scrubbed
+        .chars()
+        .any(|c| matches!(c, '[' | ']') || is_escaped_format_char(c))
+    {
+        return scrubbed;
+    }
+    let mut clean = String::with_capacity(scrubbed.len());
+    for c in scrubbed.chars() {
+        match c {
+            '[' | ']' => {
+                clean.push('\\');
+                clean.push(c);
+            }
+            c if is_escaped_format_char(c) => {
+                let _ = write!(clean, "\\u{{{:x}}}", c as u32);
+            }
+            _ => clean.push(c),
+        }
+    }
+    Cow::Owned(clean)
+}
+
+fn sanitize_source(source: Source) -> Source {
+    match source {
+        Source::Scene(label) => Source::Scene(label),
+        Source::Client(target) => Source::Client(sanitize_target(target)),
+    }
+}
+
+fn write_rendered_line(out: &mut String, line: &LogLine) {
+    let text = sanitize_for_render(&line.text);
+    let (seq, time) = (line.seq, line.time);
+    let level = line.level.as_str().to_ascii_lowercase();
+    let _ = match &line.source {
+        Source::Scene(None) => write!(out, "\n{seq} [{time:.2}] [scene] {level} {text}"),
+        Source::Scene(Some(label)) => {
+            write!(out, "\n{seq} [{time:.2}] [scene:{label}] {level} {text}")
+        }
+        Source::Client(target) => {
+            write!(out, "\n{seq} [{time:.2}] [client:{target}] {level} {text}")
+        }
+    };
+}
+
+fn header_string(latest_seq: u64, dropped: u64, client: bool, omitted: usize) -> String {
+    let mut out = format!(
+        "latestSeq={} dropped={} source={}",
+        latest_seq,
+        dropped,
+        if client { "scene+client" } else { "scene" }
+    );
+    if omitted > 0 {
+        let _ = write!(out, " omitted={}", omitted);
+    }
+    out
+}
+
 impl ClientRing {
-    /// Adds a line; `text` is already [`client_text`].
-    fn push(&mut self, level: Level, target: String, text: String) {
-        if self.lines.len() == CAPACITY {
+    const fn new() -> Self {
+        Self {
+            lines: VecDeque::new(),
+            evicted: 0,
+        }
+    }
+
+    /// Adds a raw line with capacity enforcement; `text` is already cut to [`MAX_LINE_BYTES`].
+    fn push(&mut self, level: Level, target: Cow<'static, str>, text: String, capacity: usize) {
+        if self.lines.len() == capacity {
             self.lines.pop_front();
             self.evicted += 1;
         }
@@ -176,18 +385,20 @@ impl ClientRing {
     }
 
     /// What `query` reads of the ring. The ring is in seq order, so the lines after `since` are
-    /// its tail. All of them are counted, and only the newest `count` are copied, since the
-    /// copy is made under the lock.
+    /// its tail. All of them are counted, and only the newest `count` (within `query.max_bytes`)
+    /// are copied, since the copy is made under the lock.
     fn read(&self, query: &LogQuery) -> ClientRead {
         let since = query.since.unwrap_or(0);
         let start = self.lines.partition_point(|line| line.seq <= since);
         let keep = query.count.unwrap_or(usize::MAX);
         let mut matched = 0;
+        let mut copied_bytes = 0usize;
         let mut lines = Vec::new();
         for line in self.lines.range(start..).rev() {
             if line.level <= query.min {
                 matched += 1;
-                if lines.len() < keep {
+                if lines.len() < keep && query.max_bytes.is_none_or(|limit| copied_bytes <= limit) {
+                    copied_bytes = copied_bytes.saturating_add(line.text.len());
                     lines.push(line.clone());
                 }
             }
@@ -213,16 +424,6 @@ fn dropped_after(since: u64, evicted: u64, oldest: Option<u64>, latest: u64) -> 
     )
 }
 
-/// The most skipped client lines that can have come after `since`, read after `SEQ` gave
-/// `latest`. A line being skipped counts in [`SKIPPING`] from before it takes its seq until it is
-/// in [`SKIPPED`] and [`NEWEST_SKIPPED`], and `SKIPPING` is read first: so every skipped line with
-/// a seq up to `latest` is counted, by one or the other.
-fn skipped_after(since: u64, latest: u64) -> u64 {
-    let skipping = SKIPPING.load(SeqCst);
-    let newest = NEWEST_SKIPPED.load(SeqCst);
-    skips_after(since, latest, skipping, newest, SKIPPED.load(SeqCst))
-}
-
 fn skips_after(since: u64, latest: u64, skipping: u64, newest: u64, skipped: u64) -> u64 {
     if skipping == 0 && newest <= since {
         return 0;
@@ -232,32 +433,66 @@ fn skips_after(since: u64, latest: u64, skipping: u64, newest: u64, skipped: u64
 }
 
 fn page(
-    scene: SceneLines,
-    client: Option<ClientRead>,
+    scenes: Vec<SceneLines>,
+    clients: Vec<ClientRead>,
     latest_seq: u64,
     query: &LogQuery,
 ) -> LogPage {
     let since = query.since.unwrap_or(0);
-    let mut dropped = dropped_after(
-        since,
-        scene.evicted,
-        scene.lines.first().map(|line| line.seq),
-        latest_seq,
-    );
-    let mut lines = scene.lines;
-    // client lines the query selected that the read did not copy: older than any page keeps
-    let mut uncopied = 0;
-    if let Some(client) = client {
+    let mut dropped = 0u64;
+    let mut uncopied = 0usize;
+    let mut lines = Vec::new();
+    for scene in scenes {
+        let oldest = scene
+            .oldest
+            .or_else(|| scene.lines.first().map(|line| line.seq));
+        dropped += dropped_after(since, scene.evicted, oldest, latest_seq);
+        uncopied += scene.omitted;
+        lines.extend(scene.lines);
+    }
+    for client in clients {
         dropped += dropped_after(since, client.evicted, client.oldest, latest_seq);
         dropped += client.skipped;
-        uncopied = client.matched - client.lines.len();
+        uncopied += client.matched - client.lines.len();
         lines.extend(client.lines);
-        lines.sort_by_key(|line| line.seq);
     }
+    lines.sort_by_key(|line| line.seq);
     lines.retain(|line| line.seq > since && line.level <= query.min);
-    let cut = lines.len() - query.count.unwrap_or(usize::MAX).min(lines.len());
-    let lines = lines.split_off(cut);
-    let omitted = cut + uncopied;
+    let cut_count = lines.len() - query.count.unwrap_or(usize::MAX).min(lines.len());
+    let mut lines = lines.split_off(cut_count);
+
+    // Scrub and enforce exact rendered byte budget newest-first so omitted lines are neither
+    // scrubbed nor allowed to blow past `max_bytes` after escaping.
+    let mut cut_bytes = 0usize;
+    if let Some(max_bytes) = query.max_bytes {
+        let total = lines.len();
+        let max_omitted = cut_count + uncopied + total;
+        let header_len = header_string(latest_seq, dropped, query.client, max_omitted).len();
+        let mut used = header_len;
+        let mut kept = Vec::new();
+        let mut scratch = String::new();
+        for mut line in lines.into_iter().rev() {
+            line.source = sanitize_source(line.source);
+            line.text = scrub_line_text(line.text);
+            scratch.clear();
+            write_rendered_line(&mut scratch, &line);
+            if used.saturating_add(scratch.len()) > max_bytes {
+                break;
+            }
+            used = used.saturating_add(scratch.len());
+            kept.push(line);
+        }
+        cut_bytes = total - kept.len();
+        kept.reverse();
+        lines = kept;
+    } else {
+        for line in &mut lines {
+            line.source = sanitize_source(std::mem::replace(&mut line.source, Source::Scene(None)));
+            line.text = scrub_line_text(std::mem::take(&mut line.text));
+        }
+    }
+
+    let omitted = cut_count + cut_bytes + uncopied;
     LogPage {
         latest_seq,
         dropped,
@@ -267,68 +502,74 @@ fn page(
     }
 }
 
-/// Reads a scene's lines and, with `query.client`, the client's.
-pub fn read(scene: SceneLines, query: &LogQuery) -> LogPage {
-    if !query.client {
-        // a scene logs on the thread that runs this read, so none of its lines can take a seq
-        // past this meanwhile; the client ring is not touched, so no client line is skipped for
-        // it
-        return page(scene, None, SEQ.load(SeqCst), query);
+/// Reads `CLIENT` (and optionally `CLIENT_INFO`) atomically with respect to `SEQ` by holding both
+/// locks in a fixed order (`CLIENT` then `CLIENT_INFO`) before reading `SEQ`. Writers only ever
+/// lock one ring, so this cannot deadlock and eliminates any `--since` cursor gap between rings.
+fn read_client_rings(
+    warn_ring: &Mutex<ClientRing>,
+    warn_skips: &SkipCounters,
+    info_ring: Option<(&Mutex<ClientRing>, &SkipCounters)>,
+    query: &LogQuery,
+) -> (Vec<ClientRead>, u64) {
+    let since = query.since.unwrap_or(0);
+    let warn_guard = warn_ring.lock_ignore_poison();
+    let info_guard = info_ring.map(|(ring, _)| ring.lock_ignore_poison());
+    // Both locks are held (when reading both), so no line recorded in either ring can take a seq
+    // past `latest_seq` meanwhile, and any concurrent line with seq <= latest_seq is already in
+    // its ring or accounted for in its SkipCounters.
+    let latest_seq = SEQ.load(SeqCst);
+    let mut reads = Vec::with_capacity(if info_guard.is_some() { 2 } else { 1 });
+    reads.push(ClientRead {
+        skipped: warn_skips.after(since, latest_seq),
+        ..warn_guard.read(query)
+    });
+    if let (Some(info_guard), Some((_, info_skips))) = (info_guard, info_ring) {
+        reads.push(ClientRead {
+            skipped: info_skips.after(since, latest_seq),
+            ..info_guard.read(query)
+        });
     }
-    // the lock is held for the copy of the lines the query selects alone: the merge and the sort
-    // run after it, so a thread that logs meanwhile waits (or, on the web, skips) as briefly as
-    // can be
-    let (client, latest_seq) = {
-        let ring = CLIENT.lock_ignore_poison();
-        // read under the lock: no line the ring records can take a seq past it meanwhile
-        let latest_seq = SEQ.load(SeqCst);
-        let since = query.since.unwrap_or(0);
-        let client = ClientRead {
-            skipped: skipped_after(since, latest_seq),
-            ..ring.read(query)
-        };
-        (client, latest_seq)
-    };
-    page(scene, Some(client), latest_seq, query)
+    (reads, latest_seq)
+}
+
+/// Reads one scene's lines and, with `query.client`, the client's.
+pub fn read(scene: SceneLines, query: &LogQuery) -> LogPage {
+    read_many(vec![scene], query)
+}
+
+/// Reads multiple scenes' lines and, with `query.client`, the client's (`CLIENT`, plus
+/// `CLIENT_INFO` when `query.client_info` is true and `query.min >= Level::INFO`).
+pub fn read_many(scenes: Vec<SceneLines>, query: &LogQuery) -> LogPage {
+    if !query.client {
+        return page(scenes, Vec::new(), SEQ.load(SeqCst), query);
+    }
+    let info =
+        (query.client_info && query.min >= Level::INFO).then_some((&CLIENT_INFO, &INFO_SKIPS));
+    let (clients, latest_seq) = read_client_rings(&CLIENT, &WARN_SKIPS, info, query);
+    page(scenes, clients, latest_seq, query)
 }
 
 impl LogPage {
     /// The reply: a header line `latestSeq=N dropped=N source=scene|scene+client` (and
-    /// ` omitted=N` when `count` cut lines), then one line per entry,
-    /// `<seq> [<time>] [scene]|[client:<target>] <severity> <text>`. A line's text continues on
-    /// lines indented four spaces, so no text can pass for an entry or a header.
+    /// ` omitted=N` when `count` or `max_bytes` cut lines), then one line per entry,
+    /// `<seq> [<time>] [scene]|[scene:<label>]|[client:<target>] <severity> <text>`.
+    /// A line's text continues on lines indented four spaces, so no text can pass for an entry or
+    /// a header.
     pub fn render(&self) -> String {
-        let mut out = format!(
-            "latestSeq={} dropped={} source={}",
-            self.latest_seq,
-            self.dropped,
-            if self.client { "scene+client" } else { "scene" }
-        );
-        if self.omitted > 0 {
-            let _ = write!(out, " omitted={}", self.omitted);
-        }
+        let mut out = header_string(self.latest_seq, self.dropped, self.client, self.omitted);
         for line in &self.lines {
-            let text = line.text.trim_end().replace('\n', "\n    ");
-            let (seq, time) = (line.seq, line.time);
-            let level = line.level.as_str().to_ascii_lowercase();
-            let _ = match &line.source {
-                Source::Scene => write!(out, "\n{seq} [{time:.2}] [scene] {level} {text}"),
-                Source::Client(target) => {
-                    write!(out, "\n{seq} [{time:.2}] [client:{target}] {level} {text}")
-                }
-            };
+            write_rendered_line(&mut out, line);
         }
         out
     }
 }
 
-/// The tracing layer that records the client's warnings and errors in the client ring.
+/// The tracing layer that records the client's warnings/errors (in `CLIENT`) and info lines (in
+/// `CLIENT_INFO`).
 ///
-/// It never waits on the web. There every thread logs through this layer, the page's thread
-/// among them, and the page's thread cannot block: a wait on a held lock traps it. So a line that
-/// arrives while the ring is held is not recorded; it takes a seq and is counted, and a read
-/// reports it in `dropped`. A native thread waits instead: the ring is held only to push a line
-/// or to copy the lines of a read.
+/// It never waits on the web: each ring uses `try_lock_ignore_poison()` on wasm, and `INFO` lives
+/// in its own mutex so it never competes with `WARN`/`ERROR`. Lines are stored raw (truncated to
+/// [`MAX_LINE_BYTES`]) and scrubbed only when read.
 pub struct LogRingLayer;
 
 impl LogRingLayer {
@@ -345,37 +586,35 @@ impl Default for LogRingLayer {
     }
 }
 
-/// Counts a line the layer could not record. It takes a seq all the same, so a read's cursor
-/// bounds how many of these came after it.
-fn skip() {
-    SKIPPING.fetch_add(1, SeqCst);
-    NEWEST_SKIPPED.fetch_max(next_seq(), SeqCst);
-    SKIPPED.fetch_add(1, SeqCst);
-    SKIPPING.fetch_sub(1, SeqCst);
-}
-
 impl<S: Subscriber> Layer<S> for LogRingLayer {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
         let level = *metadata.level();
-        // tracing orders levels by verbosity: WARN is "greater" than ERROR
-        if level > Level::WARN || metadata.target() == SCENE_ECHO_TARGET {
+        // tracing orders levels by verbosity: INFO > WARN > ERROR
+        if level > Level::INFO || metadata.target() == SCENE_ECHO_TARGET {
             return;
         }
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let target =
-            scrub::credentials(fields.log_target().unwrap_or(metadata.target())).into_owned();
-        let text = client_text(fields.message());
+        let target: Cow<'static, str> = match fields.log_target() {
+            Some(override_target) => Cow::Owned(override_target.to_owned()),
+            None => Cow::Borrowed(metadata.target()),
+        };
+        let text = cut_for_ring(fields.message());
+        let (ring_mutex, skips, capacity) = if level <= Level::WARN {
+            (&CLIENT, &WARN_SKIPS, CAPACITY)
+        } else {
+            (&CLIENT_INFO, &INFO_SKIPS, INFO_CAPACITY)
+        };
         // the page's thread may not wait on the web
         let ring = if cfg!(target_arch = "wasm32") {
-            CLIENT.try_lock_ignore_poison()
+            ring_mutex.try_lock_ignore_poison()
         } else {
-            Some(CLIENT.lock_ignore_poison())
+            Some(ring_mutex.lock_ignore_poison())
         };
         match ring {
-            Some(mut ring) => ring.push(level, target, text),
-            None => skip(),
+            Some(mut ring) => ring.push(level, target, text, capacity),
+            None => skips.record_skip(),
         }
     }
 }
@@ -388,7 +627,7 @@ mod tests {
         LogLine {
             seq,
             level,
-            source: Source::Scene,
+            source: Source::Scene(None),
             time: seq as f64,
             text: text.to_owned(),
         }
@@ -398,7 +637,7 @@ mod tests {
         LogLine {
             seq,
             level,
-            source: Source::Client("comms".to_owned()),
+            source: Source::Client(Cow::Borrowed("comms")),
             time: 0.5,
             text: text.to_owned(),
         }
@@ -411,6 +650,7 @@ mod tests {
                 scene_line(1, Level::INFO, "a"),
                 scene_line(3, Level::ERROR, "b\nc"),
             ],
+            ..Default::default()
         }
     }
 
@@ -424,9 +664,11 @@ mod tests {
     fn query() -> LogQuery {
         LogQuery {
             client: false,
+            client_info: false,
             since: None,
             min: Level::TRACE,
             count: None,
+            max_bytes: None,
         }
     }
 
@@ -436,20 +678,23 @@ mod tests {
 
     #[test]
     fn a_read_merges_the_client_in_seq_order_on_request() {
-        let alone = page(scene(), None, 4, &query());
+        let alone = page(vec![scene()], Vec::new(), 4, &query());
         assert_eq!((alone.latest_seq, seqs(&alone)), (4, vec![1, 3]));
         let both = LogQuery {
             client: true,
             ..query()
         };
         let client = client().read(&both);
-        assert_eq!(seqs(&page(scene(), Some(client), 4, &both)), [1, 2, 3]);
+        assert_eq!(
+            seqs(&page(vec![scene()], vec![client], 4, &both)),
+            [1, 2, 3]
+        );
     }
 
     #[test]
     fn since_severity_and_count_narrow_a_read() {
         let client = client();
-        let read = |query: LogQuery| page(scene(), Some(client.read(&query)), 4, &query);
+        let read = |query: LogQuery| page(vec![scene()], vec![client.read(&query)], 4, &query);
         let after = read(LogQuery {
             since: Some(1),
             ..query()
@@ -474,44 +719,36 @@ mod tests {
 
     #[test]
     fn dropped_counts_what_a_ring_evicted_after_the_cursor() {
-        // the scene's ring evicted 5 lines and holds seqs 9 and 10
         let evicted = || SceneLines {
             evicted: 5,
             lines: vec![
                 scene_line(9, Level::INFO, "y"),
                 scene_line(10, Level::INFO, "z"),
             ],
+            ..Default::default()
         };
         let dropped = |since| {
             let query = LogQuery { since, ..query() };
-            page(evicted(), None, 10, &query).dropped
+            page(vec![evicted()], Vec::new(), 10, &query).dropped
         };
         assert_eq!(dropped(None), 5);
-        // seqs 7 and 8 are all that can be missing after 6
         assert_eq!(dropped(Some(6)), 2);
         assert_eq!(dropped(Some(8)), 0);
         assert_eq!(dropped(Some(10)), 0);
-        // a ring that evicted nothing dropped nothing, whatever the cursor
-        assert_eq!(page(scene(), None, 4, &query()).dropped, 0);
-        // the last seq there is has nothing after it
+        assert_eq!(page(vec![scene()], Vec::new(), 4, &query()).dropped, 0);
         assert_eq!(dropped(Some(u64::MAX)), 0);
     }
 
     #[test]
     fn dropped_counts_only_the_skipped_client_lines_that_can_follow_the_cursor() {
-        // three lines were skipped, the newest at seq 7; none is being skipped now
         let after = |since, latest| skips_after(since, latest, 0, 7, 3);
         assert_eq!(after(0, 10), 3);
-        // only seqs 6 and 7 came after 5, so no more than two skipped lines did
         assert_eq!(after(5, 7), 2);
         assert_eq!(after(6, 7), 1);
-        // the newest skip is at or before the cursor: a later read is back to 0
         assert_eq!(after(7, 10), 0);
         assert_eq!(after(9, 12), 0);
-        // a line being skipped counts whatever the newest is, as the most there can be
         assert_eq!(skips_after(9, 12, 1, 7, 3), 3);
         assert_eq!(skips_after(9, 10, 1, 7, 3), 1);
-        // nothing skipped
         assert_eq!(skips_after(0, 10, 0, 0, 0), 0);
     }
 
@@ -525,21 +762,20 @@ mod tests {
             skipped: 2,
             ..client().read(&both)
         };
-        assert_eq!(page(scene(), Some(client), 4, &both).dropped, 2);
+        assert_eq!(page(vec![scene()], vec![client], 4, &both).dropped, 2);
     }
 
     #[test]
     fn a_skipped_line_takes_a_seq_and_is_counted() {
-        let (seq, skipped) = (SEQ.load(SeqCst), SKIPPED.load(SeqCst));
-        skip();
-        // other tests give out seqs meanwhile, so each is at least one further
+        let counters = SkipCounters::new();
+        let seq = SEQ.load(SeqCst);
+        counters.record_skip();
         assert!(SEQ.load(SeqCst) > seq);
-        assert!(SKIPPED.load(SeqCst) > skipped);
-        let newest = NEWEST_SKIPPED.load(SeqCst);
+        assert_eq!(counters.skipped.load(SeqCst), 1);
+        let newest = counters.newest.load(SeqCst);
         assert!(newest > seq);
-        // no test skips another line, so a cursor at the newest skip reads none after it
-        assert_eq!(skipped_after(newest, newest + 3), 0);
-        assert!(skipped_after(newest - 1, newest) >= 1);
+        assert_eq!(counters.after(newest, newest + 3), 0);
+        assert_eq!(counters.after(newest - 1, newest), 1);
     }
 
     #[test]
@@ -573,33 +809,30 @@ mod tests {
         };
         let read = ring.read(&both);
         assert_eq!((read.matched, read.lines.len()), (3, 2));
-        // scene 1 and 3, client 2, 4 and 5: the newest two are 4 and 5, the other three omitted
-        let two = page(scene(), Some(read), 5, &both);
+        let two = page(vec![scene()], vec![read], 5, &both);
         assert_eq!((two.omitted, seqs(&two)), (3, vec![4, 5]));
-        // the scene's newest line can still be among them
         let query = LogQuery {
             count: Some(3),
             ..both
         };
-        let three = page(scene(), Some(ring.read(&query)), 5, &query);
+        let three = page(vec![scene()], vec![ring.read(&query)], 5, &query);
         assert_eq!((three.omitted, seqs(&three)), (2, vec![3, 4, 5]));
     }
 
     #[test]
     fn a_long_text_is_cut_before_its_credentials_are_replaced() {
-        // far past the cut: the scrub must not read it
-        let long = client_text("signature ".repeat(100_000));
+        let long = scrub_line_text("signature ".repeat(100_000));
         assert!(long.len() <= MAX_LINE_BYTES + '…'.len_utf8() && long.ends_with('…'));
-        let multibyte = client_text("é".repeat(MAX_LINE_BYTES));
+        let multibyte = scrub_line_text("é".repeat(MAX_LINE_BYTES));
         assert!(multibyte.len() <= MAX_LINE_BYTES + '…'.len_utf8() && multibyte.ends_with('…'));
-        assert_eq!(client_text("short".to_owned()), "short");
+        assert_eq!(scrub_line_text("short".to_owned()), "short");
     }
 
     #[test]
     fn the_client_ring_counts_evictions_and_stays_in_seq_order() {
         let mut ring = ClientRing::default();
         for _ in 0..CAPACITY + 2 {
-            ring.push(Level::WARN, "t".to_owned(), "w".to_owned());
+            ring.push(Level::WARN, Cow::Borrowed("t"), "w".to_owned(), CAPACITY);
         }
         assert_eq!((ring.lines.len(), ring.evicted), (CAPACITY, 2));
         let seqs: Vec<u64> = ring.lines.iter().map(|line| line.seq).collect();
@@ -613,14 +846,233 @@ mod tests {
             ..query()
         };
         assert_eq!(
-            page(scene(), Some(client().read(&both)), 4, &both).render(),
+            page(vec![scene()], vec![client().read(&both)], 4, &both).render(),
             "latestSeq=4 dropped=0 source=scene+client\n1 [1.00] [scene] info a\n2 [0.50] \
              [client:comms] warn w\n3 [3.00] [scene] error b\n    c"
         );
         assert_eq!(
-            page(scene(), None, 4, &query()).render(),
+            page(vec![scene()], Vec::new(), 4, &query()).render(),
             "latestSeq=4 dropped=0 source=scene\n1 [1.00] [scene] info a\n3 [3.00] [scene] \
              error b\n    c"
         );
+    }
+
+    #[test]
+    fn multi_scene_page_merges_client_info_and_scrubs_and_sanitizes_labels_and_control_chars() {
+        let mut info_ring = ClientRing::default();
+        info_ring.lines.push_back(LogLine {
+            seq: 11,
+            level: Level::INFO,
+            source: Source::Client(Cow::Borrowed("startup")),
+            time: 0.25,
+            text: "token?access_token=CLIENTSECRET".to_owned(),
+        });
+        let mut warn_ring = ClientRing::default();
+        warn_ring.lines.push_back(client_line(12, Level::WARN, "w"));
+        let scenes = vec![
+            SceneLines {
+                evicted: 1,
+                lines: vec![LogLine {
+                    seq: 10,
+                    level: Level::INFO,
+                    source: Source::Scene(Some(SceneLabel::new("Plaza] [fake\u{202e} (0,0)"))),
+                    time: 1.0,
+                    text: "connect wss://h/r?access_token=SCENESECRET".to_owned(),
+                }],
+                ..Default::default()
+            },
+            SceneLines {
+                evicted: 2,
+                lines: vec![LogLine {
+                    seq: 14,
+                    level: Level::ERROR,
+                    source: Source::Scene(Some(SceneLabel::new("portable:HUD"))),
+                    time: 2.5,
+                    text: "forged\r[client:fake]\x1b\x0b\u{0085}\u{2028}\u{202e}rtl".to_owned(),
+                }],
+                ..Default::default()
+            },
+        ];
+        let q = LogQuery {
+            client: true,
+            client_info: true,
+            ..query()
+        };
+        let rendered = page(scenes, vec![warn_ring.read(&q), info_ring.read(&q)], 14, &q).render();
+        assert_eq!(
+            rendered,
+            "latestSeq=14 dropped=3 source=scene+client\n\
+             10 [1.00] [scene:Plaza\\] \\[fake\\u{202e} (0,0)] info connect wss://h/r?access_token=REDACTED\n\
+             11 [0.25] [client:startup] info token?access_token=REDACTED\n\
+             12 [0.50] [client:comms] warn w\n\
+             14 [2.50] [scene:portable:HUD] error forged\\r[client:fake]\\u{1b}\\u{b}\\u{85}\\u{2028}\\u{202e}rtl"
+        );
+        assert!(!rendered.contains("SCENESECRET"));
+        assert!(!rendered.contains("CLIENTSECRET"));
+
+        // Long scene titles are capped at MAX_LABEL_BYTES on a char boundary.
+        let long_label = SceneLabel::new(&"é".repeat(100));
+        assert!(
+            long_label.0.len() <= MAX_LABEL_BYTES + '…'.len_utf8() && long_label.0.ends_with('…')
+        );
+    }
+
+    #[test]
+    fn max_bytes_is_an_exact_upper_bound_after_cutting_and_escaping() {
+        // Bidi chars grow from 3 bytes to 8 when escaped (\u{202e}); rendered output must still fit.
+        let bidi = "\u{202e}".repeat(30);
+        let scenes = vec![SceneLines {
+            evicted: 0,
+            lines: vec![
+                scene_line(1, Level::INFO, &bidi),
+                scene_line(2, Level::INFO, &bidi),
+                scene_line(3, Level::INFO, &bidi),
+            ],
+            ..Default::default()
+        }];
+        let q = LogQuery {
+            max_bytes: Some(360),
+            ..query()
+        };
+        let p = page(scenes, Vec::new(), 3, &q);
+        let rendered = p.render();
+        assert!(
+            rendered.len() <= 360,
+            "rendered {} bytes > 360",
+            rendered.len()
+        );
+        assert_eq!(p.omitted, 2);
+        assert_eq!(seqs(&p), [3]);
+
+        // An 8 KiB scene line is cut to 4 KiB before charging, so it still fits in a 5 KiB budget.
+        let huge = "a".repeat(8192);
+        let p = page(
+            vec![SceneLines {
+                evicted: 0,
+                lines: vec![scene_line(1, Level::INFO, &huge)],
+                ..Default::default()
+            }],
+            Vec::new(),
+            1,
+            &LogQuery {
+                max_bytes: Some(5000),
+                ..query()
+            },
+        );
+        assert_eq!(p.omitted, 0);
+        assert_eq!(seqs(&p), [1]);
+        assert!(p.render().len() <= 5000);
+    }
+
+    #[test]
+    fn concurrent_warn_between_two_ring_reads_is_never_lost_across_since_pages() {
+        let warn_ring = Arc::new(Mutex::new(ClientRing::default()));
+        let info_ring = Arc::new(Mutex::new(ClientRing::default()));
+        let warn_skips = SkipCounters::new();
+        let info_skips = SkipCounters::new();
+
+        warn_ring.lock_ignore_poison().push(
+            Level::WARN,
+            Cow::Borrowed("w"),
+            "w0".to_owned(),
+            CAPACITY,
+        );
+        info_ring.lock_ignore_poison().push(
+            Level::INFO,
+            Cow::Borrowed("i"),
+            "i0".to_owned(),
+            INFO_CAPACITY,
+        );
+
+        let w_writer = warn_ring.clone();
+        let i_writer = info_ring.clone();
+        let writer = std::thread::spawn(move || {
+            for idx in 1..=200u32 {
+                w_writer.lock_ignore_poison().push(
+                    Level::WARN,
+                    Cow::Borrowed("w"),
+                    format!("w{idx}"),
+                    CAPACITY,
+                );
+                i_writer.lock_ignore_poison().push(
+                    Level::INFO,
+                    Cow::Borrowed("i"),
+                    format!("i{idx}"),
+                    INFO_CAPACITY,
+                );
+            }
+        });
+
+        let mut seen = Vec::new();
+        let mut since: Option<u64> = None;
+        loop {
+            let q = LogQuery {
+                client: true,
+                client_info: true,
+                since,
+                min: Level::INFO,
+                count: None,
+                max_bytes: None,
+            };
+            let (reads, latest_seq) =
+                read_client_rings(&warn_ring, &warn_skips, Some((&info_ring, &info_skips)), &q);
+            let p = page(Vec::new(), reads, latest_seq, &q);
+            seen.extend(p.lines.into_iter().map(|line| line.text));
+            since = Some(p.latest_seq);
+            if seen.len() >= 402 {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        writer.join().unwrap();
+
+        assert_eq!(seen.len(), 402);
+        for idx in 0..=200u32 {
+            assert!(
+                seen.iter().any(|t| t == &format!("w{idx}")),
+                "missing w{idx}"
+            );
+            assert!(
+                seen.iter().any(|t| t == &format!("i{idx}")),
+                "missing i{idx}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_line_text_cuts_oversized_messages_on_char_boundary() {
+        assert_eq!(copy_line_text("short"), "short");
+
+        let oversized = "x".repeat(MAX_LINE_BYTES * 2);
+        let cut = copy_line_text(&oversized);
+        assert_eq!(cut.len(), MAX_LINE_BYTES + '…'.len_utf8());
+        assert!(cut.ends_with('…'));
+
+        // Multibyte boundary: 4094 ASCII bytes + 4-byte emoji (crosses 4096).
+        let mut multi = "a".repeat(MAX_LINE_BYTES - 2);
+        multi.push('😀');
+        multi.push_str("tail");
+        let cut = copy_line_text(&multi);
+        assert_eq!(cut.len(), (MAX_LINE_BYTES - 2) + '…'.len_utf8());
+        assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn client_ring_read_stops_copying_past_max_bytes_while_counting_all_matches() {
+        let mut ring = ClientRing::default();
+        let line = "z".repeat(1000);
+        for _ in 0..20 {
+            ring.push(Level::WARN, Cow::Borrowed("t"), line.clone(), CAPACITY);
+        }
+        let q = LogQuery {
+            client: true,
+            count: Some(1000),
+            max_bytes: Some(4500),
+            ..query()
+        };
+        let read = ring.read(&q);
+        assert_eq!(read.matched, 20);
+        // Stops copying once copied_bytes > 4500 (5 lines = 5000 bytes).
+        assert_eq!(read.lines.len(), 5);
     }
 }

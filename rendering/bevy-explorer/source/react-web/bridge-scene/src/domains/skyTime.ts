@@ -1,4 +1,4 @@
-// The time of day for the Skybox menu, read from `~system/Runtime.getWorldTime` while the page
+// The time of day for the minimap's Night/Day footer, read from `~system/Runtime.getWorldTime` while the page
 // watches it. The engine sends that state to every scene each frame, so a read is local.
 import { getWorldTime } from '~system/Runtime'
 import type { Ctx } from '../bridge'

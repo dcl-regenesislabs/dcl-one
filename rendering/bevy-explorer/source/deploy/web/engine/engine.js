@@ -229,6 +229,9 @@ export async function initEngine() {
   // Versioned CDN base in prod (set by the host before boot); fall back to this module's own
   // directory — NOT the page path, which is the React app's URL in same-document mode.
   const publicUrl = window.PUBLIC_URL || new URL(".", import.meta.url).href.replace(/\/$/, "");
+  // A host may have started this download already (preloadEngine in the HUD's EngineHost.tsx, whose
+  // ENGINE_WASM_PATH names the same file: change both together); the fetch below then takes that
+  // response.
   const wasmUrl = `${publicUrl}/pkg/webgpu_build_bg.wasm`;
 
   // Fetch manifest for expected WASM size (used when Content-Length is missing due to CDN compression)
@@ -256,14 +259,13 @@ export async function initEngine() {
   console.timeEnd("compileTime")
   setLoadingStepCompleted('compile');
 
-  const initialMemoryPages = 1280; // setting initial memory high causes malloc failures
-  const maximumMemoryPages = 65536;
-  sharedMemory = new WebAssembly.Memory({
-    initial: initialMemoryPages,
-    maximum: maximumMemoryPages,
-    shared: true,
-  });
+  // Step 3: Initialize engine. Given no memory, the glue creates the shared one at the minimum
+  // the module declares, which follows the build: a smaller memory fails to instantiate, and
+  // pages above the minimum are never handed out, since the allocator only takes pages by growing.
+  setLoadingStepActive('init');
+  sharedMemory = (await init({ module_or_path: compiledModule })).memory;
   window.wasm_memory = sharedMemory;
+  console.log("[Main JS] Main application WebAssembly module initialized.");
 
   // Browser-only actions the engine relays here (copypwasmta via src/web.rs, crates/restricted_actions):
   // the engine worker has no clipboard and no window.open. The click or key press that triggered
@@ -291,6 +293,8 @@ export async function initEngine() {
     // scene from a DIFFERENT document (parent of the engine iframe), which can't see
     // this window's session id.
     bridgeSession: window.__bridgeSession,
+    // Set by a host page whose entry url asked for it (`sceneJs`), once the user has agreed.
+    sceneJs: window.__bevySceneJs === true,
     onWorkerCrash: workerCrashHandler("sandbox"),
     onScenePolicyMissing: (message) => {
       window.reportEngineError?.(message, "sandbox policy");
@@ -299,11 +303,6 @@ export async function initEngine() {
   });
   window.terminate_sandbox = sandboxes.terminate;
   window.spawn_and_init_sandbox = sandboxes.spawn;
-
-  // Step 3: Initialize engine
-  setLoadingStepActive('init');
-  await init({ module_or_path: compiledModule, memory: sharedMemory });
-  console.log("[Main JS] Main application WebAssembly module initialized.");
 
   let res = await engine_init();
   console.log(

@@ -453,7 +453,6 @@ pub(crate) fn update_mesh(
                     &h_mesh,
                     false,
                     true,
-                    false,
                     lookup,
                     false,
                     &mut meshes,

@@ -617,13 +617,14 @@ class BatchFailureTest(unittest.TestCase):
         self.assertEqual(parity.blamed_profiles("ERROR avatar entityB failed to load", profiles), ["p2"])
         self.assertEqual(parity.blamed_profiles("nothing useful", profiles), [])
 
-    def test_exit_2_and_a_message_about_the_whole_batch(self):
+    def failed_batch(self, exit_code):
+        """The check's exit and message when the renderer exits `exit_code` with a log naming entityB."""
         def http(url, *args, **kwargs):
             return parity.encode_png(2, 2, bytes(16))
 
         def render(binary, payload, catalyst, log):
             Path(log).write_text("panic: wearable of entityB did not load\n")
-            return 1
+            return exit_code
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(parity, "http", http), \
                 mock.patch.object(parity, "render", render):
@@ -632,9 +633,21 @@ class BatchFailureTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as shown:
                 code = parity.main(["--out", str(Path(folder) / "out"), "--profiles", str(listing),
                                     "--avatar-render", "renderer"])
+        return code, shown.getvalue()
+
+    def test_exit_2_and_a_message_about_the_whole_batch(self):
+        code, shown = self.failed_batch(1)
         self.assertEqual(code, 2)
-        self.assertIn("batch of 2 profile(s) has no pictures", shown.getvalue())
-        self.assertIn("log names p2", shown.getvalue())
+        self.assertIn("batch of 2 profile(s) has no pictures", shown)
+        self.assertIn("log names p2", shown)
+        self.assertIn("run again without that profile", shown)
+
+    def test_a_failed_download_asks_for_the_same_batch_again(self):
+        code, shown = self.failed_batch(4)
+        self.assertEqual(code, 2)
+        self.assertIn("log names p2", shown)
+        self.assertIn("then run again.", shown)
+        self.assertNotIn("without that profile", shown)
 
 
 if __name__ == "__main__":

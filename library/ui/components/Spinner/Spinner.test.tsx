@@ -17,6 +17,13 @@ describe('Spinner', () => {
     })
   })
 
+  describe('when a processing modal asks for the large ring', () => {
+    it('should keep a named 64px progress indicator', () => {
+      render(<Spinner variant="light" size={64} label="Waiting for the MANA" />)
+      expect(screen.getByRole('progressbar', { name: 'Waiting for the MANA' })).toHaveAttribute('data-size', '64')
+    })
+  })
+
   describe('when the variant is thin', () => {
     it('is a named live region that draws its ring as a hidden image, at the given size', () => {
       render(<Spinner variant="thin" size={26} label="Checking the place" className="extra" />)

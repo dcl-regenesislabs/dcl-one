@@ -17,13 +17,14 @@ import { absoluteUrl, publicBase, socialMeta, SCHEMA_ORG, SITE_NAME } from "../l
 
 const primed = new WeakSet<object>();
 
-/** Seeds the page's queries from its loader data, once per loader answer, before the page reads them. */
+/** Seeds the page's queries from its loader data, once per loader answer, before the frame or the page reads them. */
 export function primeShopPageData(data: ShopPageData | null | undefined): void {
-  if (!data || primed.has(data)) return;
-  primed.add(data);
-  // The server's cache only ever holds primed answers; keeping just this document's bounds it. A page
-  // reads its answers in the same synchronous render pass that primed them.
+  if (data && primed.has(data)) return;
+  // The server's cache only ever holds primed answers and every document shares it, so each one starts empty, with
+  // or without data of its own. A document reads its answers in the same synchronous render pass that primed them.
   if (typeof window === "undefined") resetShopQueries();
+  if (!data) return;
+  primed.add(data);
   for (const [key, value, at] of data.queries) primeShopQuery(key, value, at);
 }
 

@@ -17,14 +17,17 @@ pub async fn database_ready(pool: &sqlx::PgPool) -> bool {
 }
 
 /// The pass document of a service whose component map names the server
-/// `httpServer` (social-service-ea).
+/// `httpServer`, as the social-service-ea capture shows
+/// (`tests/fixtures/conformance/social/social/health-ready.json`). Worlds is
+/// the only remaining caller: it answers this document for WCS.
 pub const PASS: &str = r#"{"details":{"httpServer":{"status":"pass"}},"status":"pass"}"#;
 
 /// The pass document of a service whose component map names the server
 /// `server` (asset-bundle-registry).
 pub const SERVER_PASS: &str = r#"{"details":{"server":{"status":"pass"}},"status":"pass"}"#;
 
-/// The three probes answering [`PASS`]; mount it under the old service's prefix.
+/// The three probes answering [`PASS`], which worlds mounts under its own
+/// prefix only; the node's root `/health` is `serve`'s.
 pub fn status_checks_router() -> Router {
     status_checks_router_with(PASS)
 }

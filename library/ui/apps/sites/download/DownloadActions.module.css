@@ -20,20 +20,6 @@
   gap: var(--dcl-space-16);
 }
 
-/* A call to action's label and its platform mark, spaced as the Button spaces an icon. */
-.label {
-  display: flex;
-  align-items: center;
-  gap: var(--dcl-space-12);
-}
-
-/* The icon file is light; source darkens it the same way on the white Epic button. */
-.epic {
-  width: var(--dcl-space-32);
-  height: var(--dcl-space-32);
-  filter: brightness(0);
-}
-
 .alternatives {
   display: flex;
   flex-wrap: wrap;
@@ -70,14 +56,6 @@
   display: block;
 }
 
-/* Source's blank 32px slot where the OS logo would be. */
-.osSlot {
-  display: block;
-  flex-shrink: 0;
-  width: var(--dcl-space-32);
-  height: var(--dcl-space-32);
-}
-
 .separator {
   display: block;
   width: 1px;
@@ -85,14 +63,9 @@
   background: rgba(255, 255, 255, 0.3);
 }
 
-/* The store badge is the primary Button across its column. */
+/* The phone's store download fills its column (Figma's mobile button-download: full width, content centred). */
 .store {
   width: 100%;
-}
-
-.badge {
-  display: block;
-  height: var(--dcl-space-32);
 }
 
 /* Opt-in landing layout: the reference's CTA row and widths on the shared Button. */
@@ -102,12 +75,6 @@
 
 .sourceAction {
   width: 304px;
-}
-
-.sourceEpicIcon {
-  width: 40px;
-  height: 40px;
-  filter: brightness(0);
 }
 
 .sourceAltIcon {
@@ -137,11 +104,5 @@
 }
 
 .sourceStore {
-  width: calc(100% - var(--dcl-space-32));
-  max-width: 345px;
-}
-
-.sourceBadge {
-  display: block;
-  height: 40px;
+  width: 100%;
 }

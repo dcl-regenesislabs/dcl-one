@@ -113,6 +113,18 @@ class WorkflowTest(unittest.TestCase):
                 paths = local.workflow_paths(workflow, event, source=ci.ROOT)
                 self.assertEqual(local.matching_paths([host, sibling, suite], paths), expected)
 
+    def test_the_library_path_crates_the_engine_compiles_start_its_workflows(self):
+        local = load_tool('ci-local')
+        changes = ['library/vendor/basisu/src/lib.rs', 'library/dcl-satellite-tiles/src/lib.rs']
+        for workflow in ('bevy-explorer-ci.yml', 'bevy-explorer-scenes.yml'):
+            with self.subTest(workflow=workflow):
+                paths = local.workflow_paths(workflow, 'push', source=ci.ROOT)
+                for change in changes:
+                    self.assertEqual(local.matching_paths([change], paths), [change], change)
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertTrue(any(change.startswith(entry.rstrip('/') + '/') for entry in ci.INPUTS))
+
     def test_preview_patches_match_the_explorer_pins(self):
         preview = tomllib.loads((ci.ROOT / 'rendering/avatar-preview/Cargo.toml').read_text())
         explorer = tomllib.loads((ci.ROOT / 'rendering/bevy-explorer/source/Cargo.toml').read_text())
@@ -190,7 +202,7 @@ class WorkflowTest(unittest.TestCase):
             'run: python3 tooling/bevy-ci.py guards-plan', 'actions/cache/restore@', 'patched-sources.py verify $NAMES'))
         self.assertLess(guards, restore)
         self.assertLess(restore, verify)
-        for step in ("python3 -m unittest discover -s tooling/tests -p 'test_upstream_*.py' -v",
+        for step in ("-p 'test_upstream_*.py'",
                      'run: python3 tooling/bevy-ci.py guards-plan',
                      "if: steps.guards.outputs.pins != ''",
                      'run: python3 tooling/upstream-drift.py check $PINS',
@@ -394,7 +406,7 @@ class WorkflowTest(unittest.TestCase):
                          'tooling/tests/check_hud_manifest_nix.py'):
                 with self.subTest(event=event, path=name):
                     self.assertTrue(any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns))
-        self.assertIn("-p 'test_hud_shared_inputs.py' -v", workflow)
+        self.assertIn("-p 'test_hud_shared_inputs.py'", workflow)
 
     def test_pure_nix_hud_corpus_runs_after_nix_install_and_before_heavy_builds(self):
         workflow = (ci.ROOT / '.github/workflows/apis-sites-images.yml').read_text()
@@ -436,8 +448,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('run: python3 tooling/patched-sources.py pins\n', jobs['source'])
         self.assertIn('run: python3 tooling/patched-sources.py verify\n', jobs['source'])
         self.assertNotIn('secrets.', jobs['source'])
-        self.assertIn('    needs: source\n', jobs['build'])
+        self.assertIn('    needs: [source, scene-runtime]\n', jobs['build'])
         self.assertIn('cargo build --release --locked', jobs['build'])
+        # A packaged sidecar carries what scenes run in: every system's build takes it from the one
+        # job that builds it, before it compiles.
+        take = jobs['build'].index('uses: ./.github/actions/bevy-explorer-scene-runtime\n')
+        self.assertLess(take, jobs['build'].index('cargo build --release --locked'))
+        self.assertEqual(jobs['build'].count('--package dcl_deno_ipc --features embed-scene-runtime &&'), 3)
+        self.assertIn("          build: 'true'\n", jobs['scene-runtime'])
 
     def test_the_build_jobs_start_beside_the_guards_and_a_failed_check_stops_them(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -457,8 +475,14 @@ class WorkflowTest(unittest.TestCase):
         for name in readers:
             self.assertIn('changes', needs(name), name)
         # The build jobs do not wait for the guards; the jobs that package or publish still do.
-        for name in ('test', 'headless-smoke', 'clippy', 'build-deploy-web'):
+        for name in ('clippy', 'scene-runtime'):
             self.assertEqual(needs(name), {'changes'}, name)
+        # Jobs that run or package the scene runtime wait for the job that builds it.
+        for name in ('test', 'headless-smoke', 'build-deploy-web'):
+            self.assertEqual(needs(name), {'changes', 'scene-runtime'}, name)
+            self.assertIn('uses: ./.github/actions/bevy-explorer-scene-runtime\n', jobs[name], name)
+        self.assertIn("          build: 'true'\n", jobs['scene-runtime'])
+        self.assertEqual(workflow.count("build: 'true'"), 1)
         for name in ('headless-packages', 'images', 'publish-web'):
             self.assertIn('source', needs(name), name)
         # The packages compile beside the web build; only the image assembly waits for it.
@@ -556,11 +580,17 @@ class WorkflowTest(unittest.TestCase):
         development = (ci.ROOT / '.github/workflows/development.yml').read_text(encoding='utf-8')
         self.assertIn('    types: [opened, synchronize, reopened, ready_for_review]\n', development)
 
-    def test_the_headless_smoke_runs_for_thirty_seconds(self):
+    def test_the_headless_smoke_waits_for_the_ticks_to_climb_up_to_120_seconds(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
         job = workflow.split('\n  headless-smoke:\n', 1)[1].split('\n  fmt:\n', 1)[0]
-        # Scenes tick within 11 s of the start; the assert step needs a first tick and a later, higher one.
-        self.assertIn(' --location 52,-52 --server-mode --preview --timeout 30 ', job)
+        self.assertIn(' --location 52,-52 --server-mode --preview --timeout 120 ', job)
+        self.assertIn("""[ "$(grep -cE 'max_tick=([6-9]|[1-9][0-9]+),' smoke.log)" -lt 4 ]""", job)
+        self.assertIn('[ "$last" -le 5 ]', job)
+        self.assertIn('exit "$status"', job)
+        self.assertIn('      - name: Smoke test\n        timeout-minutes: 4\n', job)
+        self.assertIn('kill -TERM "$engine"', job)
+        headless = (ci.ROOT / 'rendering/bevy-explorer/source/src/bin/headless.rs').read_text(encoding='utf-8')
+        self.assertIn('max_tick={max_tick}, t=', headless)
 
     def test_a_same_repository_pull_request_publishes_a_preview(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -600,6 +630,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("verify-engine .cache/bevy-engine ${{ env.BEVY_WEB_OPT == 'optimized' && '--production' || '' }}\n",
                       job)
         self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine --preview-cache ../../../.cache/avatar-preview "
+                      "--scene-runtime-cache ../../../.cache/scene-runtime "
                       "${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }} --shared-build\n", job)
         self.assertIn('          path: .cache/bevy-engine\n'
                       '          key: ${{ steps.engine-cache.outputs.cache-primary-key }}\n', job)
@@ -874,6 +905,14 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {*ci.LANES, 'scenes'})
 
+    def test_trusted_realm_cases_select_the_test_suite_clippy_and_web(self):
+        # The HUD's rule and `common`'s tests both read the table: a change to it alone checks both.
+        before = self.git('rev-parse', 'HEAD')
+        self.write(ci._artifact.TRUSTED_REALM_CASES, '[]')
+        selected = ci.select(before, self.commit())
+        self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]},
+                         {'test', 'clippy', 'web'})
+
     def test_cargo_lock_selects_native_matrix_only_when_the_locked_packages_change(self):
         def lock(*packages, dependencies=()):
             entries = ''.join(f'[[package]]\nname = "{name}"\nversion = "{version}"\n' for name, version in packages)
@@ -995,6 +1034,27 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, set())
+
+    def test_what_scenes_run_in_selects_the_linux_lanes_that_build_or_run_it(self):
+        # The web package carries the scene runtime, the headless engine and the scene tests run
+        # scenes in it and the Test Suite holds it to V8; it is wasm and text, so no other system.
+        for name in ('rendering/bevy-explorer/scene-runtime/js-guest/src/lib.rs',
+                     'rendering/bevy-explorer/scene-runtime/scene_rewrite/tables/7.31.0/Engine',
+                     'rendering/bevy-explorer/scene-runtime/scenes/ui-compare/src/index.ts',
+                     'library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/index.ts',
+                     'library/js-sdk-toolchain/pnpm-lock.yaml',
+                     'apps/bevy-explorer/build-scene-runtime.py'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
+                                  if selected[lane]}, {'test', 'headless', 'web', 'scenes'})
+        # The SDK's other packages are no input of it.
+        before = self.git('rev-parse', 'HEAD')
+        self.write('library/js-sdk-toolchain/packages/@dcl/sdk-commands/src/index.ts', 'changed')
+        selected = ci.select(before, self.commit())
+        self.assertFalse(any(selected[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
 
     def test_the_play_web_host_selects_images_but_no_lane_or_scene(self):
         # Sites compiles the /play web host into its image; no Explorer lane, its web artifact or the scenes read it.
@@ -1440,6 +1500,7 @@ class SelectionTest(unittest.TestCase):
             ci.WORKFLOW: {*ci.LANES, 'native-matrix'},
             'apps/bevy-explorer/README.md': set(),
             'tooling/tests/test_bevy_linux_deps.py': set(),
+            'tooling/bevy-dead-code-check.py': set(),
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -1593,7 +1654,7 @@ class SelectionTest(unittest.TestCase):
             ({f'{vendor}/bevy_dui/upstream.lock.json': '{}'}, '', True),
             ({'tooling/vendor-provenance.py': 'changed'}, '', True),
             ({'tooling/enet-provenance.py': 'changed'}, '', True),
-            ({'tooling/upstream-drift.py': 'changed', 'rendering/bevy-explorer/source/vendor/basisu/x.c': 'x'}, '', False),
+            ({'tooling/upstream-drift.py': 'changed', 'library/vendor/basisu/x.c': 'x'}, '', False),
         ]
         for files, expected, provenance in cases:
             with self.subTest(files=sorted(files)):
@@ -2048,7 +2109,8 @@ class PathListTest(unittest.TestCase):
                                        *ci.PROVENANCE_INPUTS, ci.PATCHES, ci.SOURCE,
                                        *('apps/bevy-explorer/' + name for name in ci.APP_INPUTS)}
         found['tooling/play-artifact.py'] = {*artifact.INPUTS, artifact.SOURCE, artifact.VENDOR,
-                                             artifact.PROTO, artifact.HUD, artifact.BINDINGS}
+                                             artifact.PROTO, artifact.HUD, artifact.BINDINGS,
+                                             *artifact.SCENE_RUNTIME}
         found['tooling/ci-local.py'] = set(local.workflow_paths('bevy-explorer-headless.yml', source=ci.ROOT))
         return found
 

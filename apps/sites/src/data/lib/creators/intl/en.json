@@ -729,6 +729,7 @@
     "save_error": "We couldn't save the item. Please try again.",
     "save_error_locked": "The collection is being published and can't be edited right now.",
     "image_refresh_skipped": "Your rarity change was saved, but the item image couldn't be refreshed. Upload the thumbnail again to update it.",
+    "preview_error": "We couldn't load this item's files for the preview. Please reload the page to try again.",
     "sidebar": {
       "items": "Items",
       "back": "Back to collection",

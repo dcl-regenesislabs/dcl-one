@@ -1,9 +1,8 @@
 // Emitter shape: where a particle starts and which way it is thrown.
 // Exactly one of SHAPE_SPHERE / SHAPE_CONE / SHAPE_BOX is defined, else point.
-#import "embedded://particle_system/shaders/common.wgsl"::{SimParams, Rng, rng_next}
+#import "embedded://particle_system/shaders/common.wgsl"::{SimParams, Rng, rng_next, TAU}
 
 const POINT_RADIUS: f32 = 1.0 / 128.0;
-const TAU: f32 = 6.28318530718;
 
 fn random_unit_vector(rng: ptr<function, Rng>) -> vec3<f32> {
     let z = rng_next(rng) * 2.0 - 1.0;

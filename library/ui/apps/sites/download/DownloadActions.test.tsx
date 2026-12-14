@@ -30,10 +30,17 @@ describe('DownloadActions', () => {
     })
   })
 
-  describe('when no installer runs on the visitor desktop', () => {
-    it('should name the link by its label alone', () => {
-      render(<DownloadActions primary={{ label: 'Download', href: '/download' }} />)
-      expect(screen.getByRole('link', { name: 'Download' })).toBeTruthy()
+  describe('when the installer is for a Mac', () => {
+    it('should name the link by its label and the OS mark', () => {
+      render(
+        <DownloadActions
+          primary={{ label: 'Download for', os: 'macos', osName: 'macOS', href: '/download' }}
+        />
+      )
+      expect(screen.getByRole('link', { name: 'Download for macOS' })).toHaveAttribute(
+        'href',
+        '/download'
+      )
     })
   })
 
@@ -56,11 +63,12 @@ describe('DownloadActions', () => {
 })
 
 describe('StoreBadge', () => {
-  it('should open the store in a new tab named by its label', () => {
-    render(
-      <StoreBadge badge="app_store" label="Download on the App Store" href="https://apps.example" />
-    )
-    const badge = screen.getByRole('link', { name: 'Download on the App Store' })
+  it.each([
+    ['app_store', 'Download on App Store'],
+    ['google_play', 'Download on Google Play']
+  ] as const)('should open the %s store in a new tab named by its store', (store, name) => {
+    render(<StoreBadge badge={store} href="https://store.example" />)
+    const badge = screen.getByRole('link', { name })
     expect(badge.getAttribute('target')).toBe('_blank')
     expect(badge.getAttribute('rel')).toBe('noopener noreferrer')
   })

@@ -333,6 +333,7 @@ mod gateway_tests {
             (Service::AuthApi, "auth-api"),
             (Service::SocialApi, "social-api"),
             (Service::MapApi, "api"),
+            (Service::SatelliteMaps, "satellite-maps"),
             (Service::Opensea, "opensea"),
             (Service::CameraReel, "camera-reel-service"),
             (Service::Events, "events"),

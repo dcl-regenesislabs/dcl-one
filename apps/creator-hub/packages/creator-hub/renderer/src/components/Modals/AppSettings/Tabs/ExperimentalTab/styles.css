@@ -14,3 +14,10 @@
   margin-left: 44px;
   max-width: 480px;
 }
+
+.ExperimentalRestart {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}

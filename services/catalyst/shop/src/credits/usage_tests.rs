@@ -25,8 +25,8 @@ use sqlx::PgPool;
 use super::errors::ApiError;
 use super::store::Credits;
 use super::tests::{
-    MockBroker, OwnDatabase, app, assert_reconciles, available, call, scratch_wallet, seed_wallet,
-    send, signed_headers,
+    MockPayments, OwnDatabase, app, assert_reconciles, available, call, scratch_wallet,
+    seed_wallet, send, signed_headers,
 };
 use super::{RawSettings, Settings, SharedState, State};
 use crate::http::Outbound;
@@ -467,7 +467,7 @@ async fn the_usage_index_resumes_after_a_kill_folds_each_credit_once_and_gates_t
             .await
             .unwrap(),
         0,
-        "without an index the clock alone decides"
+        "without an index no pledge is released"
     );
 
     // The authorize lane over the ready index, then the reconciler's CreditUsed pass.
@@ -492,7 +492,7 @@ async fn the_usage_index_resumes_after_a_kill_folds_each_credit_once_and_gates_t
             Outbound::for_tests(),
             settings,
             Arc::new(market),
-            Arc::new(MockBroker::configured()),
+            Arc::new(MockPayments::default()),
             None,
         )
         .with_gate(Arc::new(super::settlement::FixedGate(Ok(())))),
@@ -776,11 +776,177 @@ async fn the_usage_index_resumes_after_a_kill_folds_each_credit_once_and_gates_t
     db.drop().await;
 }
 
+/// Records that the CreditUsed index of chain 137 has folded past now, so a
+/// sweep bound to it (`Credits::with_usage_index(137)`) lapses every pledge
+/// already past its expiry. It writes the database's one cursor row of that
+/// chain (a manager's row already there keeps its contract): only on a
+/// database of the test's own.
+pub(super) async fn index_folded_past_now(pool: &PgPool) {
+    sqlx::query(
+        "INSERT INTO credits.usage_index_cursor \
+             (chain_id, contract, last_block, folded_block, folded_block_time, folded_at, full_replay_started) \
+         VALUES (137, $1, 100, 100, timezone('UTC', now()) + interval '1 hour', timezone('UTC', now()), true) \
+         ON CONFLICT (chain_id) DO UPDATE SET folded_block_time = EXCLUDED.folded_block_time",
+    )
+    .bind(format!("0x{}", "c".repeat(40)))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The cursor row of a CreditUsed index of `contract` on chain 137 that has
+/// folded through block 1,000 of [`used_credit_index`]'s chain, whose time it
+/// carries.
+async fn folded_through_block_1000(pool: &PgPool, contract: &str) {
+    sqlx::query(
+        "INSERT INTO credits.usage_index_cursor \
+             (chain_id, contract, last_block, folded_block, folded_block_time, folded_at, full_replay_started) \
+         VALUES (137, $1, 1000, 1000, $2, $2, true)",
+    )
+    .bind(contract)
+    .bind(super::store::now() - chrono::Duration::seconds(18_000))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A pledge stays held until the CreditUsed index has read past its expiry;
+/// with no index it is never released by the clock. The credit here was
+/// signed while the index ran and used on chain shortly before it expired;
+/// the node then runs without the index. The maintenance tick keeps the
+/// pledge, so its cents stay unspendable, and once the index is back its fold
+/// debits the use in full.
+#[tokio::test]
+async fn a_pledge_signed_under_the_index_stays_held_while_the_node_runs_without_it() {
+    let Some(db) = OwnDatabase::create("usage_unindexed").await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let buyer = scratch_wallet();
+    seed_wallet(&pool, &buyer.address, "0", "100").await;
+    let pledge = salt();
+    let expired = super::store::now() - chrono::Duration::minutes(1);
+    authorization(&pool, &pledge, &buyer.address, 1_000, "authorized", expired).await;
+    // Its use sits at block 1,500; the index had folded through block 1,000.
+    let index = one_used_credit_index(&pool, &buyer.address, &pledge).await;
+    folded_through_block_1000(&pool, index.settings.contract.as_deref().unwrap()).await;
+
+    let unindexed = Credits::new(pool.clone());
+    super::maintenance::run_once(&unindexed).await.unwrap();
+    assert_eq!(unindexed.expire_stale_authorizations().await.unwrap(), 0);
+    assert_eq!(
+        auth_status(&pool, &pledge).await,
+        "authorized",
+        "past its expiry by the clock, but nothing has read the chain past it"
+    );
+    let held = unindexed.spendable(&buyer.address).await.unwrap();
+    assert_eq!((held.held_cents, held.spendable_cents()), (1_000, 0));
+
+    let out = index.run_pass(None, true).await.unwrap();
+    assert!(
+        out.published && out.consumed == 1 && out.failed == 0,
+        "{out:?}"
+    );
+    assert_eq!(auth_status(&pool, &pledge).await, "consumed");
+    assert!(
+        balance_is(&pool, &buyer.address, "0").await,
+        "the use is debited in full: {}",
+        available(&pool, &buyer.address).await
+    );
+    let unpaid: i64 = sqlx::query_scalar("SELECT count(*) FROM credits.alerts WHERE kind = $1")
+        .bind(super::alerts::UNPAID_CONSUMPTION)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(unpaid, 0);
+    db.drop().await;
+}
+
+/// The bound the sweep reads moves only with a published fold. A pass with
+/// operator-plane writes off reads a use but neither folds nor publishes, a
+/// stop block short of the finalized block folds without publishing, and a
+/// replay clears the published fold: in each case a pledge past its expiry
+/// stays held. A complete pass then publishes, and the pledge lapses.
+#[tokio::test]
+async fn only_a_published_fold_moves_the_expiry_bound() {
+    let Some(db) = OwnDatabase::create("usage_bound").await else {
+        return;
+    };
+    let pool = db.pool.clone();
+    let buyer = scratch_wallet();
+    seed_wallet(&pool, &buyer.address, "0", "150").await;
+    let (used, unused) = (salt(), salt());
+    // Both expire between the chain times of blocks 1,500 and 1,800.
+    let expiry = super::store::now() - chrono::Duration::seconds(16_700);
+    authorization(&pool, &used, &buyer.address, 1_000, "authorized", expiry).await;
+    authorization(&pool, &unused, &buyer.address, 500, "authorized", expiry).await;
+    let index = one_used_credit_index(&pool, &buyer.address, &used).await;
+    folded_through_block_1000(&pool, index.settings.contract.as_deref().unwrap()).await;
+    let sweep = || async {
+        Credits::new(pool.clone())
+            .with_usage_index(137)
+            .expire_stale_authorizations()
+            .await
+            .unwrap()
+    };
+    let folded = || async {
+        super::usage::cursor(&pool, 137)
+            .await
+            .unwrap()
+            .unwrap()
+            .folded_block
+    };
+
+    let out = index.run_pass(None, false).await.unwrap();
+    assert!(
+        !out.published && out.indexed_to == 1_990 && out.consumed == 0,
+        "{out:?}"
+    );
+    assert_eq!(folded().await, Some(1_000), "writes off: nothing folded");
+    assert_eq!(sweep().await, 0, "the use is read, not folded: both held");
+
+    let stopped = super::usage::UsageIndex::new(
+        Credits::new(pool.clone()).with_usage_index(137),
+        Outbound::for_tests(),
+        super::usage::Settings {
+            stop_block: Some(1_800),
+            ..index.settings.clone()
+        },
+    );
+    let out = stopped.run_pass(None, true).await.unwrap();
+    assert!(!out.published && out.consumed == 1, "{out:?}");
+    assert_eq!(auth_status(&pool, &used).await, "consumed");
+    assert_eq!(
+        folded().await,
+        Some(1_000),
+        "a stop block publishes nothing"
+    );
+    assert_eq!(sweep().await, 0);
+    assert_eq!(auth_status(&pool, &unused).await, "authorized");
+
+    super::usage::begin_replay(
+        &pool,
+        &index.settings,
+        index.settings.contract.as_deref().unwrap(),
+        1_000,
+    )
+    .await
+    .unwrap();
+    assert_eq!(folded().await, None);
+    assert_eq!(sweep().await, 0, "a replay holds every pledge");
+    assert_eq!(auth_status(&pool, &unused).await, "authorized");
+
+    let out = index.run_pass(None, true).await.unwrap();
+    assert!(out.published, "{out:?}");
+    assert_eq!(sweep().await, 1, "folded past its expiry: now it lapses");
+    assert_eq!(auth_status(&pool, &unused).await, "expired");
+    assert_eq!(auth_status(&pool, &used).await, "consumed");
+    db.drop().await;
+}
+
 #[test]
 fn the_tick_and_the_sweep_share_one_expiry_bound() {
-    assert!(
-        super::fulfillment::OUTBOX_TICK_SQL.contains(&super::usage::expiry_bound_sql("$1", "$4"))
-    );
+    assert!(super::maintenance::TICK_SQL.contains(&super::usage::expiry_bound_sql("$1", "$4")));
 }
 
 /// `cargo test --lib credits::tests::live -- --ignored`: the CreditUsed
@@ -1227,7 +1393,7 @@ async fn the_credits_jobs_carry_the_usage_index_when_it_is_configured() {
                 Outbound::for_tests(),
                 settings,
                 Arc::new(super::tests::FakeMarket::default()),
-                Arc::new(MockBroker::configured()),
+                Arc::new(MockPayments::default()),
                 None,
             ));
             let jobs = crate::jobs::Jobs::new();

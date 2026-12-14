@@ -16,13 +16,23 @@
  *      receive admin commands through this channel and validate the sender's
  *      wallet address against the scene admin list before applying.
  *
- *   3. On load, each client seeds authoritative state from
- *      VideoScreen.defaultURL (deploy-time value, not writable via CRDT).
+ *   3. On load, each client seeds the authoritative `src` from
+ *      VideoScreen.defaultURL (deploy-time value), read before the first
+ *      await of the panel's start. It never reads VideoPlayer.src for it:
+ *      a visitor can write that component before the bus starts.
  *      A per-frame revert system enforces this state against any raw CRDT
  *      writes injected directly via LiveKit.
  *
  *   4. Late joiners request state from existing participants via a
- *      request/response handshake over the MessageBus.
+ *      request/response handshake over the MessageBus. Only a client that is
+ *      running the scene answers, and only an admin's answer is taken, so the
+ *      handshake finds nothing when no admin's client runs the scene at that
+ *      moment (a browser stops the scene of a hidden tab).
+ *
+ *   5. The server keeps a copy of each screen (`SceneScreenStore`): the client
+ *      of the admin who changes a screen writes it, and every client reads
+ *      the scene's screens when the bus starts. The server takes a write only
+ *      from an owner or admin of the scene.
  *
  * Sending uses communicationsController.send() directly rather than the
  * MessageBus class's emit(), because the class's internal flush queue drops
@@ -34,16 +44,25 @@ import type { Entity, IEngine, PBVideoPlayer } from '@dcl/ecs';
 import { MessageBus } from '@dcl/sdk/message-bus';
 import { send as commsSend } from '~system/CommunicationsController';
 import { getExplorerComponents } from '../components';
-import { getComponents } from '../definitions';
+import { getComponents, LIVEKIT_STREAM_SRC } from '../definitions';
 import type { IPlayersHelper } from '../types';
 import { isPreview } from './fetch-utils';
 import type { SceneAdmin } from './ModerationControl';
-import { getVideoPlayers } from './VideoControl/utils';
+import type { SceneScreenStore } from './scene-screens';
+import { CAST_SRC_PREFIX, getVideoPlayers } from './VideoControl/utils';
 import { clearInterval, setInterval } from './utils';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-type VideoState = Pick<PBVideoPlayer, 'src' | 'playing' | 'volume' | 'loop'>;
+/** The section of the panel that put the room's stream on a screen: its `src` is the same for both. */
+type RoomSource = 'live' | 'dcl-cast';
+const parseRoomSource = (value: unknown): RoomSource | undefined =>
+  value === 'live' || value === 'dcl-cast' ? value : undefined;
+export type VideoSource = 'video-url' | RoomSource;
+type SetVideo = Partial<PBVideoPlayer> & { source?: RoomSource };
+type VideoState = Pick<PBVideoPlayer, 'src' | 'playing' | 'volume' | 'loop'> & {
+  source?: RoomSource;
+};
 
 type AnnouncementState = {
   text: string;
@@ -72,15 +91,44 @@ const MSG = {
 const RESTART_PAUSE_SECONDS = 0.2;
 const REQUEST_RETRY_INTERVAL_MS = 1000;
 const MAX_REQUEST_ATTEMPTS = 10;
+// A change waits this long before it goes to the server, so a dragged slider is one write.
+const STORE_WRITE_DELAY_SECONDS = 0.5;
+const MAX_STORE_WRITE_ATTEMPTS = 3;
+// The waits before each new read of the server's screens after one that got no answer.
+const STORE_READ_RETRY_SECONDS = [2, 4, 8, 16];
 
 // ── Public interface ─────────────────────────────────────────────────────────
 
 export interface AdminMessageBusInstance {
-  emitSetVideo(entity: Entity, props: Partial<PBVideoPlayer>): void;
+  emitSetVideo(entity: Entity, props: SetVideo): void;
+  /** What the screen plays, as every client keeps it from the bus: the one state of every admin's panel. */
+  source(entity: Entity): VideoSource | undefined;
+  /**
+   * The `src` of the screen as every client keeps it from the bus. It starts as the screen's
+   * `VideoScreen.defaultURL` (empty without one) and changes only with a message from an admin.
+   * The bus never takes it from the screen's `VideoPlayer.src`, which a visitor can write.
+   * `undefined`: the bus keeps no state for the screen.
+   */
+  src(entity: Entity): string | undefined;
   emitSetAnnouncement(text: string, author?: string, id?: string): void;
   emitClearAnnouncement(): void;
   emitSyncAdmins(): void;
   updateAdminList(admins: SceneAdmin[]): void;
+}
+
+/**
+ * The deploy-time `src` of each Admin Tools screen: its `VideoScreen.defaultURL`, empty without
+ * one. Call it before the first await of the panel's start, and give the result to
+ * `initAdminMessageBus`.
+ */
+export function readDefaultVideoSources(engine: IEngine): Map<Entity, string> {
+  const { VideoScreen } = getComponents(engine);
+  const defaults = new Map<Entity, string>();
+  for (const vp of getVideoPlayers(engine)) {
+    const entity = vp.entity as Entity;
+    defaults.set(entity, VideoScreen.getOrNull(entity)?.defaultURL || '');
+  }
+  return defaults;
 }
 
 let instance: AdminMessageBusInstance | null = null;
@@ -98,11 +146,13 @@ export function initAdminMessageBus(
   adminToolkitUiEntity: Entity,
   playersHelper?: IPlayersHelper,
   onRefetchAdmins?: () => void,
+  defaultSources: Map<Entity, string> = readDefaultVideoSources(engine),
+  screenStore?: SceneScreenStore,
 ): AdminMessageBusInstance {
   let sceneAdmins = admins;
 
   const { VideoPlayer, SyncComponents } = getExplorerComponents(engine);
-  const { TextAnnouncements, VideoScreen } = getComponents(engine);
+  const { TextAnnouncements } = getComponents(engine);
 
   const authoritativeVideo = new Map<Entity, VideoState>();
   const pendingRestarts = new Map<Entity, { src: string; elapsed: number; skipTick: boolean }>();
@@ -112,6 +162,10 @@ export function initAdminMessageBus(
   // True once we've applied authoritative state from a *remote* admin. Gates the
   // late-joiner REQUEST_STATE retry below (see the retry block for why).
   let receivedRemoteState = false;
+  // Screens an admin's message set since the bus started: newer than the server's answer.
+  const setSinceStart = new Set<Entity>();
+  // Screens this client changed and still has to write to the server: seconds waited, attempts.
+  const unwritten = new Map<Entity, { waited: number; attempts: number }>();
 
   function isAdminWallet(sender: string): boolean {
     if (isPreview()) return true;
@@ -162,18 +216,18 @@ export function initAdminMessageBus(
   }
 
   // ── 2. Seed authoritative state ─────────────────────────────────────────────
-  // VideoPlayer: seeded from VideoScreen.defaultURL (deploy-time, trusted).
+  // VideoPlayer: `src` seeded from `defaultSources` (VideoScreen.defaultURL, deploy-time), never
+  // from the component.
   // TextAnnouncements: seeded as empty (no default announcement at deploy time).
 
   authoritativeAnnouncement = { text: '', author: '', id: '' };
 
   for (const vp of getVideoPlayers(engine)) {
     const entity = vp.entity as Entity;
-    const screen = VideoScreen.getOrNull(entity);
     const video = VideoPlayer.getOrNull(entity);
     if (!video) continue;
 
-    const src = screen?.defaultURL || video.src;
+    const src = defaultSources.get(entity) ?? '';
     authoritativeVideo.set(entity, {
       src,
       playing: video.playing,
@@ -204,11 +258,15 @@ export function initAdminMessageBus(
     ) {
       pendingRestarts.delete(entity);
     }
+    const kept = authoritativeVideo.get(entity);
     const updated: VideoState = {
-      src: payload.src ?? current.src,
+      // A message without a `src` keeps the bus's own: the component can hold a visitor's write.
+      src: payload.src ?? kept?.src ?? current.src,
       playing: restart ? false : (payload.playing ?? current.playing),
       volume: payload.volume ?? current.volume,
       loop: payload.loop ?? current.loop,
+      // A message with a `src` says which section sent it; any other message keeps it.
+      source: payload.src === undefined ? kept?.source : parseRoomSource(payload.source),
     };
     authoritativeVideo.set(entity, updated);
 
@@ -229,6 +287,9 @@ export function initAdminMessageBus(
     }
 
     adminHasActed = true;
+    setSinceStart.add(entity);
+    // The client of the admin who made the change writes it: one write for each change.
+    if (_sender === 'self' && screenStore) unwritten.set(entity, { waited: 0, attempts: 0 });
   });
 
   engine.addSystem(dt => {
@@ -286,14 +347,32 @@ export function initAdminMessageBus(
     const video: SyncStatePayload['video'] = [];
     for (const vp of getVideoPlayers(engine)) {
       const entity = vp.entity as Entity;
-      const screen = VideoScreen.getOrNull(entity);
       const current = VideoPlayer.getOrNull(entity);
       if (!current) continue;
       const restarting = pendingRestarts.has(entity);
-      if (!restarting && current.src === (screen?.defaultURL || '')) continue;
-      const { src, playing, volume, loop } = current;
+      const kept = authoritativeVideo.get(entity);
+      const source = kept?.source;
+      // The bus's `src`, not the component's: the component can hold a visitor's write.
+      const src = kept?.src ?? current.src;
+      const defaultSrc = defaultSources.get(entity) ?? '';
+      const defaultSource =
+        defaultSrc === LIVEKIT_STREAM_SRC
+          ? 'live'
+          : defaultSrc.startsWith(CAST_SRC_PREFIX)
+            ? 'dcl-cast'
+            : undefined;
+      if (!restarting && src === defaultSrc && (source ?? defaultSource) === defaultSource)
+        continue;
+      const { playing, volume, loop } = current;
       // Include the target state so a partial reply cannot stop retries for a missing screen.
-      video.push({ entity: entity as number, src, playing: restarting || playing, volume, loop });
+      video.push({
+        entity: entity as number,
+        src,
+        playing: restarting || playing,
+        volume,
+        loop,
+        source,
+      });
     }
 
     const ta = TextAnnouncements.getOrNull(adminToolkitUiEntity);
@@ -313,11 +392,13 @@ export function initAdminMessageBus(
       const entity = vs.entity as Entity;
       // A snapshot (including our own broadcast) must not collapse a local Restart's two stages.
       if (pendingRestarts.has(entity)) continue;
+      if (sender !== 'self') setSinceStart.add(entity);
       authoritativeVideo.set(entity, {
         src: vs.src,
         playing: vs.playing,
         volume: vs.volume,
         loop: vs.loop,
+        source: parseRoomSource(vs.source),
       });
       const video = VideoPlayer.getMutableOrNull(entity);
       if (!video) continue;
@@ -383,7 +464,101 @@ export function initAdminMessageBus(
     REQUEST_RETRY_INTERVAL_MS,
   );
 
-  // ── 5. Revert system ───────────────────────────────────────────────────────
+  // ── 5. The server's copy ───────────────────────────────────────────────────
+  //
+  // Read once when the bus starts, again after a read with no answer. A screen that an admin's
+  // message set meanwhile keeps that state: it is newer than the answer.
+
+  if (screenStore) {
+    const store = screenStore;
+    let reads = 0;
+    const read = () => {
+      reads += 1;
+      store.read().then(
+        screens => {
+          if (!screens) return retry();
+          for (const stored of screens) {
+            const entity = stored.entity as Entity;
+            if (!authoritativeVideo.has(entity) || setSinceStart.has(entity)) continue;
+            if (pendingRestarts.has(entity)) continue;
+            authoritativeVideo.set(entity, {
+              src: stored.src,
+              playing: stored.playing,
+              volume: stored.volume,
+              loop: stored.loop,
+              source: parseRoomSource(stored.source),
+            });
+            const video = VideoPlayer.getMutableOrNull(entity);
+            if (!video) continue;
+            video.src = stored.src;
+            if (stored.playing !== undefined) video.playing = stored.playing;
+            if (stored.volume !== undefined) video.volume = stored.volume;
+            if (stored.loop !== undefined) video.loop = stored.loop;
+          }
+        },
+        () => retry(),
+      );
+    };
+    // Seconds until the next read; `undefined` while none is due. A system that stays: removing
+    // one while the engine runs its systems makes it skip the next.
+    let nextRead: number | undefined;
+    const retry = () => {
+      nextRead = STORE_READ_RETRY_SECONDS[reads - 1];
+    };
+    engine.addSystem(dt => {
+      if (nextRead === undefined) return;
+      nextRead -= dt;
+      if (nextRead > 0) return;
+      nextRead = undefined;
+      read();
+    });
+    read();
+
+    let writing = false;
+    engine.addSystem(dt => {
+      for (const [entity, pending] of unwritten) {
+        pending.waited += dt;
+        if (writing || pending.waited < STORE_WRITE_DELAY_SECONDS) continue;
+        const kept = authoritativeVideo.get(entity);
+        if (!kept) {
+          unwritten.delete(entity);
+          continue;
+        }
+        unwritten.delete(entity);
+        writing = true;
+        const attempts = pending.attempts + 1;
+        const again = () => {
+          // A newer change of the screen is already waiting with its own attempts.
+          if (attempts < MAX_STORE_WRITE_ATTEMPTS && !unwritten.has(entity)) {
+            unwritten.set(entity, { waited: 0, attempts });
+          }
+        };
+        store
+          .write({
+            entity: entity as number,
+            src: kept.src,
+            // A Restart is paused between its two stages; what it leaves is a playing screen.
+            playing: pendingRestarts.has(entity) || kept.playing,
+            volume: kept.volume === undefined ? undefined : Math.min(1, Math.max(0, kept.volume)),
+            loop: kept.loop,
+            source: kept.source,
+          })
+          .then(
+            stored => {
+              writing = false;
+              if (!stored) again();
+            },
+            () => {
+              writing = false;
+              again();
+            },
+          );
+        break;
+      }
+    });
+  }
+
+  // ── 6. Revert system ───────────────────────────────────────────────────────
   //
   // Attacker CRDT writes bypass SyncComponents (injected directly via LiveKit)
   // but are caught here. Admin commands update authoritativeVideo/Announcement
@@ -414,8 +589,19 @@ export function initAdminMessageBus(
   // ── Instance ───────────────────────────────────────────────────────────────
 
   instance = {
-    emitSetVideo(entity: Entity, props: Partial<PBVideoPlayer>) {
+    emitSetVideo(entity: Entity, props: SetVideo) {
       emitMessage(MSG.SET_VIDEO, { entity, ...props } as Record<string, unknown>);
+    },
+
+    source(entity: Entity) {
+      const { src, source } = authoritativeVideo.get(entity) ?? {};
+      if (!src) return undefined;
+      if (!src.startsWith(CAST_SRC_PREFIX)) return 'video-url';
+      return source ?? (src === LIVEKIT_STREAM_SRC ? 'live' : 'dcl-cast');
+    },
+
+    src(entity: Entity) {
+      return authoritativeVideo.get(entity)?.src;
     },
 
     emitSetAnnouncement(text: string, author?: string, id?: string) {

@@ -116,7 +116,7 @@ export async function lockCollection(address: string, collectionId: string): Pro
 
 /**
  * Stores the collection's on-chain owner: POST /collections/{id}/owner/sync. The answer carries the owner
- * builder-server read from the subgraph, which is still the previous one until the transfer is indexed.
+ * builder read from its chain copy, which is still the previous one until the transfer is indexed.
  */
 export async function syncCollectionOwner(address: string, collectionId: string): Promise<Collection> {
   const remote = await request<RemoteCollection>(address, 'POST', `/collections/${collectionId}/owner/sync`)

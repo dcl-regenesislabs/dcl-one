@@ -151,6 +151,12 @@ pub(crate) const FEED_INVALID_SUBJECT: CounterFamily<0> = CounterFamily::new(
     Some(Unit::Count),
     &[],
 );
+pub(crate) const STATISTICS_MEMBER_RECORDS_DROPPED: CounterFamily<0> = CounterFamily::new(
+    "comms_statistics_member_records_dropped_total",
+    "Member records and removals dropped from statistics updates as malformed, repeated or overridden. Counted when an update is accepted, including changes the reader later ignores behind a revision gap.",
+    Some(Unit::Count),
+    &[],
+);
 pub(crate) const WS_PENDING_EVICTED: CounterFamily<0> = CounterFamily::new(
     "comms_ws_pending_evictions_total",
     "Pending connector handshakes evicted to admit newer sockets.",
@@ -238,6 +244,12 @@ pub(crate) const PRESENCE_REFUSED_ROOMS: GaugeFamily<0> = GaugeFamily::new(
 pub(crate) const PRESENCE_RECOVERY_PASSES: CounterFamily<1> = CounterFamily::new(
     "comms_presence_recovery_passes_total",
     "Completed LiveKit presence recovery passes, by result.",
+    Some(Unit::Count),
+    &["result"],
+);
+pub(crate) const PRESENCE_REHOMED_ROOMS: CounterFamily<1> = CounterFamily::new(
+    "comms_presence_rehomed_rooms_total",
+    "Listed LiveKit rooms no node answered for that the gatekeeper asked LiveKit to re-home, by result.",
     Some(Unit::Count),
     &["result"],
 );
@@ -350,6 +362,7 @@ pub const FAMILIES: &[Descriptor] = &[
     WORK_QUEUED.descriptor,
     FEED_OVERSIZED.descriptor,
     FEED_INVALID_SUBJECT.descriptor,
+    STATISTICS_MEMBER_RECORDS_DROPPED.descriptor,
     WS_PENDING_EVICTED.descriptor,
     WS_PENDING_HELD.descriptor,
     WS_UNATTRIBUTED.descriptor,
@@ -365,6 +378,7 @@ pub const FAMILIES: &[Descriptor] = &[
     ROOM_EVENT_PUBLISH_FAILED.descriptor,
     PRESENCE_REFUSED_ROOMS.descriptor,
     PRESENCE_RECOVERY_PASSES.descriptor,
+    PRESENCE_REHOMED_ROOMS.descriptor,
     WORLD_PRESENCE_DROPPED.descriptor,
     WORLD_PRESENCE_SESSIONS.descriptor,
     WORLD_PRESENCE_WALLETS.descriptor,

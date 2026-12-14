@@ -2,13 +2,22 @@
 // "press E to interact" prompt (screen-space, so it lives in the DOM HUD, not here). Ported from
 // the SDK7 bevy-ui-scene `components/hover-actions`; the bridge just forwards the relevant actions.
 import { PointerEventType, PointerLock, engine } from '@dcl/sdk/ecs'
-import { BevyApi } from '../bevy-api'
+import { BevyApi, type HoverEntry } from '../bevy-api'
 import { relay } from '../system-helpers'
 import type { Ctx } from '../bridge'
 import type { HoverAction } from '@explorer-core/engine/protocol'
 import type { Info } from '@explorer-core/engine/generated'
 
 const TARGET_UI = 1 // HoverTargetType.UI — ignore hovers over engine UI
+
+/**
+ * Whether a pointer entry gets a prompt: a press that wants feedback and whose hover text is not empty.
+ * A scene sets an empty hover text on an entry that should show nothing, such as a pickup spot
+ * with nothing on it yet; an entry with no hover text reads 'Interact'.
+ */
+export function wantsPrompt(entry: HoverEntry): boolean {
+  return entry.eventType === PointerEventType.PET_DOWN && entry.eventInfo?.showFeedback !== false && entry.eventInfo?.hoverText !== ''
+}
 
 function tooFarReason(info: Info | null): 'camera' | 'player' {
   const playerRule = info?.maxDistance != null || info?.maxPlayerDistance != null
@@ -40,7 +49,7 @@ export function registerPointer(ctx: Ctx): void {
       return
     }
     const actions: HoverAction[] = ev.actions
-      .filter((a) => a.eventType === PointerEventType.PET_DOWN && a.eventInfo?.showFeedback !== false)
+      .filter(wantsPrompt)
       .slice(0, 7)
       .map((a) => ({
         button: a.eventInfo?.button ?? 1,

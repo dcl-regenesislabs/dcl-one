@@ -5,6 +5,7 @@ import {
   fetchLandingPlace,
   fetchRecents,
   fetchWhereabouts,
+  placeOnline,
   whereTitle,
   type FriendWhere,
   type LobbyPlace
@@ -29,18 +30,55 @@ export function offlineTitle(dest: LandingDestination): string {
   return dest.parcel.x === 0 && dest.parcel.y === 0 ? 'Genesis Plaza' : `${dest.parcel.x},${dest.parcel.y}`
 }
 
+/** How often an open lobby reads its live counts again. The places service keeps a count and a room
+ *  roster for 30 s, so a faster read would only repeat its answer. */
+export const LIVE_COUNT_REFRESH_MS = 30_000
+/** Spread over the refreshes, so lobbies opened together (a crowd entering at once) do not all ask together. */
+const REFRESH_JITTER = 1 / 6
+
 /** A read that keeps its last good value through failures; `loaded` once a read has finished.
- *  Another key starts empty, so a value never shows under a key it was not read for. */
-function useKept<T>(load: (() => Promise<T>) | null, key: string | null): { value: T | null; loaded: boolean } {
+ *  Another key starts empty, so a value never shows under a key it was not read for.
+ *  With `refreshMs` it reads again that often while the page is shown (and as it is shown again),
+ *  `load` told it is a refresh; a refresh that fails leaves the last value on screen. */
+function useKept<T>(load: ((refresh: boolean) => Promise<T>) | null, key: string | null, refreshMs?: number): { value: T | null; loaded: boolean } {
   const [state, setState] = useState<{ key: string | null; value: T | null; loaded: boolean }>({ key, value: null, loaded: false })
   useEffect(() => {
     if (load == null) return
     let live = true
-    load()
-      .then((value) => live && setState({ key, value, loaded: true }))
-      .catch(() => live && setState((s) => (s.key === key ? { ...s, loaded: true } : { key, value: null, loaded: true })))
+    let reading = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = (refresh: boolean): void => {
+      if (reading) return
+      reading = true
+      load(refresh)
+        .then((value) => live && setState({ key, value, loaded: true }))
+        .catch(() => live && setState((s) => (s.key === key ? { ...s, loaded: true } : { key, value: null, loaded: true })))
+        .finally(() => {
+          reading = false
+        })
+    }
+    const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    const schedule = (): void => {
+      if (refreshMs == null) return
+      timer = setTimeout(() => {
+        if (!hidden()) read(true)
+        schedule()
+      }, refreshMs * (1 + Math.random() * REFRESH_JITTER))
+    }
+    const shown = (): void => {
+      if (live && !hidden()) {
+        clearTimeout(timer)
+        read(true)
+        schedule()
+      }
+    }
+    read(false)
+    schedule()
+    if (refreshMs != null) document.addEventListener('visibilitychange', shown)
     return () => {
       live = false
+      clearTimeout(timer)
+      if (refreshMs != null) document.removeEventListener('visibilitychange', shown)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
@@ -62,21 +100,21 @@ export function useLanding(home: { realm: string | null; parcel: string; pinned:
   const key = dest == null ? null : `${dest.world ?? ''}|${dest.parcel.x},${dest.parcel.y}`
   const place = useKept(() => (dest == null ? Promise.resolve(null) : fetchLandingPlace(dest)), key)
   const placeId = place.value?.id ?? null
-  const live = useKept(placeId == null ? null : () => fetchConnected(placeId), placeId)
+  const live = useKept(placeId == null ? null : () => fetchConnected(placeId), placeId, LIVE_COUNT_REFRESH_MS)
   const connected = live.value?.connected_addresses ?? []
   return {
     dest,
     place: place.value,
     offline: place.loaded && place.value == null,
     loading: dest == null || !place.loaded,
-    online: live.value ? (live.value.connected_addresses?.length ?? live.value.user_count ?? 0) : null,
+    online: live.value ? placeOnline(live.value) : null,
     connected
   }
 }
 
 export function usePlaces(): { recent: LobbyPlace[] | null; recommended: LobbyPlace[] | null } {
-  const recent = useKept(fetchRecents, '')
-  const recommended = useKept(fetchHighlighted, '')
+  const recent = useKept(fetchRecents, '', LIVE_COUNT_REFRESH_MS)
+  const recommended = useKept((refresh) => (refresh ? fetchHighlighted({ fresh: true }) : fetchHighlighted()), '', LIVE_COUNT_REFRESH_MS)
   return { recent: recent.value, recommended: recommended.value }
 }
 

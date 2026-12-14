@@ -1,0 +1,14 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": {
+    "title": "js scene",
+    "description": "An ordinary SDK7 scene, run by the QuickJS guest"
+  },
+  "main": "bin/index.js",
+  "scene": {
+    "parcels": ["1,0"],
+    "base": "1,0"
+  },
+  "requiredPermissions": []
+}

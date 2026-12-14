@@ -42,7 +42,6 @@ use ui_core::{
     ui_actions::{Click, On},
     BODY_TEXT_STYLE, TITLE_TEXT_STYLE,
 };
-use world_ui::TextShapeMaterial;
 
 use super::SystemUiRoot;
 
@@ -717,7 +716,6 @@ fn entity_count(
     mask_mats: Query<(), With<MeshMaterial3d<MaskMaterial>>>,
     uv_mats: Query<(), With<MaterialNode<StretchUvMaterial>>>,
     bound_mats: Query<(), With<MaterialNode<BoundedImageMaterial>>>,
-    textshape_mats: Query<(), With<MeshMaterial3d<TextShapeMaterial>>>,
 ) {
     if f.0.is_multiple_of(100) {
         let entities = q.iter().count();
@@ -736,8 +734,7 @@ fn entity_count(
         let mask_mats = mask_mats.iter().count();
         let uv_mats = uv_mats.iter().count();
         let bound_mats = bound_mats.iter().count();
-        let textshape_mats = textshape_mats.iter().count();
-        debug!("scene {scene_mats} ({highlighted} highlighted, {outlined} outlined), std {std_mats}, mask: {mask_mats}, uv: {uv_mats}, bound: {bound_mats}, text: {textshape_mats}");
+        debug!("scene {scene_mats} ({highlighted} highlighted, {outlined} outlined), std {std_mats}, mask: {mask_mats}, uv: {uv_mats}, bound: {bound_mats}");
     }
 }
 

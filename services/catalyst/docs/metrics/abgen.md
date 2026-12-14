@@ -1,7 +1,7 @@
 # Asset-bundle conversion metrics
 
-While `ABGEN_LAMBDA_FUNCTION` is set, the `abgen-conversion` job hands each entity this node
-published to the abgen function dedicated to its direct invocations (`services/catalyst/src/abgen.rs`, declared in `FAMILIES` there and
+While `ABGEN_LAMBDA_FUNCTION` is set, the `abgen-conversion` job hands each scene, wearable and
+emote this node published, and each scene of a world it hosts, to the abgen function dedicated to its direct invocations (`services/catalyst/src/abgen.rs`, declared in `FAMILIES` there and
 composed into the serve registry in `src/serve_lifecycle.rs`). The series are new: no legacy series
 measures this. A family is absent from the scrape until its first observation.
 
@@ -20,11 +20,13 @@ it loses the lease. Query them with `max(...)` across serve replicas. A growing
 refusing the node's identity (a retried or blocked send keeps its row open and pauses sending, the pause doubling to ten minutes); `last_error` of the oldest open
 row says which. Failed rows are entities whose send got an unexpected answer, that spent their
 claim attempts without a recorded outcome or that had no result after three sends; `last_error` says which. A sustained
-`abgen_conversion_awaiting_rows` at 50 stops sends (10 rows of one owner stop that owner's sends alone) until results appear: the function is slow, at
+`abgen_conversion_awaiting_rows` at 50 stops sends (10 rows of one owner stop that owner's sends alone, 30 wearables and emotes stop item sends alone) until results appear: the function is slow, at
 its concurrency cap or dropping events. A rate of `unknown` verifications means the CDN does not
 answer. Many rows failing with "no result appeared after 3 sends" while the function reports successes
 mean `ABGEN_RESULT_CDN` does not name the function's results (a wrong bucket or prefix answers 403 or
-404 to every check). Alert on `max(abgen_conversion_failed_rows) > 0` and on a growing awaiting gauge.
+404 to every check). A few rows failing that way, wearables or emotes above all, can be entities a
+content server on the function's owner list also holds: the function refuses those without a
+manifest, and the row fails unless that server's pipeline publishes the result. Alert on `max(abgen_conversion_failed_rows) > 0` and on a growing awaiting gauge.
 
 `GET /abgen-conversion/status` reports `enabled`, `open`, `oldestOpenAgeSeconds`,
 `awaitingVerification` and `failed` as JSON counts, read from the table on any replica, for a check

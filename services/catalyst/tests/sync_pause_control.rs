@@ -12,7 +12,6 @@ use axum::extract::Query;
 use axum::routing::get;
 use axum::{Json, Router};
 use catalyst::content::batch_deployer::{BatchDeployer, BatchDeployerConfig};
-use catalyst::content::bloom_filter::BloomFilter;
 use catalyst::content::failed_deployments_store::LiveFailedDeploymentsStore;
 use catalyst::content::sync::orchestrator::{
     SyncControl, SyncDependencies, SyncOrchestratorConfig,
@@ -75,8 +74,6 @@ async fn a_pause_stops_a_running_pointer_changes_stream_at_its_next_poll() {
     let status = Arc::new(SyncStatus::default());
     let repo = Arc::new(LiveDeploymentRepository::new(pool.clone(), status.clone()));
     let client = catalyst::content::sync::test_sync_client(reqwest::Client::new());
-    let mut bloom = BloomFilter::with_capacity(1_000);
-    repo.seed_deployed_entity_ids(&mut bloom).await.unwrap();
     let deployer = Arc::new(BatchDeployer::new(
         BatchDeployerConfig::default(),
         client.clone(),
@@ -89,7 +86,6 @@ async fn a_pause_stops_a_running_pointer_changes_stream_at_its_next_poll() {
             catalyst::content::sync_deployer::SyncValidation::AuthChainOnly,
         )),
         Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-        bloom,
     ));
     let now = chrono::Utc::now().timestamp_millis();
     let orchestrator = SyncOrchestrator::new(

@@ -12,7 +12,7 @@ one consistent provider choice for each authorized request.
 
 ## Decision
 
-The relayer, broker, escrow and NAME routes on every Catalyst replica read
+The relayer, broker and NAME routes on every Catalyst replica read
 the operator's broadcast toggle and signer preference from one
 `shop.relayer_control` row. The row is initialized when its table is created;
 starting a process or repeating a schema migration preserves the operator's
@@ -33,7 +33,7 @@ its external calls. The control does not cancel transactions submitted to a
 chain. The meta-transaction handler captures its provider once after reserving
 quota and passes that choice to dispatch without a second control read. A
 refused authorization releases the reservation and reports `not_sent`.
-Broker, escrow and NAME operations require their configured direct signer and
+Broker and NAME operations require their configured direct signer and
 check enabled independently of the preference. The signer used by
 `shop::credits::settlement::Revoker` is independent of this control.
 

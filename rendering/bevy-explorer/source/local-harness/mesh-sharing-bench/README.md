@@ -16,7 +16,7 @@ one JSON object:
 | `main_world_meshes`, `main_world_mesh_bytes` | the scenes' `Mesh` assets that keep main-world data, and their bytes |
 | `other_meshes`, `other_mesh_bytes` | every other `Mesh` asset whose usage includes `RENDER_WORLD`, for reference |
 | `collision_shapes_built` | collision shapes built from a mesh since start (`gltf_container::collider_shape`) |
-| `collision_shapes_live` | distinct shapes the colliders hold |
+| `collision_shapes_live` | distinct unscaled shapes the glTF colliders hold; a collider rescaled once has dropped its own |
 | `scenes_live`, `live_scenes`, `gltf_containers`, `gltf_containers_loaded` | that a cell has loaded |
 | `process_rss_bytes`, `gpu_bytes` | engine process memory, and GPU memory where the platform reports it (a sanity check) |
 

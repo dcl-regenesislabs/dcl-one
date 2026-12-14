@@ -11,6 +11,10 @@ const tabs = [
   { id: 'support-updates', label: 'Support Updates', icon: 'supportUpdates' }
 ] as const
 
+// `?email` renders the banner after Messenger became ready once the email fallback showed: Email support, Copy email
+// and Chat now together, the tallest banner.
+const withEmail = new URLSearchParams(location.search).has('email')
+
 // The tallest section the page renders (Creator Fund): a description, a list longer than the space and a footer.
 createRoot(document.getElementById('root')!).render(
   <HelpPage
@@ -40,6 +44,17 @@ createRoot(document.getElementById('root')!).render(
         subtitle="Our Support Team is here to help."
         actionLabel="Chat now"
         onAction={() => {}}
+        {...(withEmail && {
+          emailAction: {
+            address: 'support@example.com',
+            label: 'Email support',
+            copyLabel: 'Copy email',
+            copiedLabel: 'Copied',
+            copySuccessAnnouncement: 'Support email copied.',
+            copyFailureAnnouncement: 'Could not copy the support email.',
+            copyFailureHint: 'Copy failed. Try again'
+          }
+        })}
       />
     }
   >

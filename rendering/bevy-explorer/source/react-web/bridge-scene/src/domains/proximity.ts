@@ -1,17 +1,18 @@
 // Proximity tooltips: the engine reports in-range world entities; we project each entity's world
 // position to SCREEN pixels every frame (the hard part the DOM can't do) and relay the coords +
 // actions to React, which renders the same black-pill chips as the hover prompt anchored on them.
-import { PointerEventType, Transform, UiCanvasInformation, engine } from '@dcl/sdk/ecs'
+import { Transform, UiCanvasInformation, engine } from '@dcl/sdk/ecs'
 import { BevyApi, type HoverEntry, type Vec3 } from '../bevy-api'
 import { relay } from '../system-helpers'
 import type { Ctx } from '../bridge'
 import type { HoverAction, ProximityTip } from '@explorer-core/engine/protocol'
 import { projectToScreen, createFovTracker, type Quat } from './project'
 import { proximityKey } from '@explorer-core/engine/pointerKeys'
+import { wantsPrompt } from './pointer'
 
 function toActions(entries: HoverEntry[]): HoverAction[] {
   return entries
-    .filter((a) => a.eventType === PointerEventType.PET_DOWN && a.enabled && a.eventInfo?.showFeedback !== false)
+    .filter((a) => a.enabled && wantsPrompt(a))
     .slice(0, 4)
     .map((a) => ({ button: a.eventInfo?.button ?? 1, text: a.eventInfo?.hoverText ?? 'Interact', enabled: true }))
 }

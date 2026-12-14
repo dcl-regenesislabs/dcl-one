@@ -113,7 +113,7 @@ values left to right. Boards 7 and 8 also use boxes, planes, cylinders, cones an
 | 5 | albedo alpha under blend, unset and opaque modes; `alphaTest` thresholds; every transparency mode on a texture with alpha; blend over other values; the deprecated PBR `alphaTexture`. A black and a white tile sit behind every sphere |
 | 6 | albedo texture and tint, `bumpTexture`, wrap, tiling, offset and filter modes, unlit colour, texture and `alphaTexture`, `castShadows`, a sphere without a Material and one with an empty PBR material |
 | 7 | which way up a texture sits on each shape; wrap and filter modes on images used by one cell each; `bumpTexture` on each shape; the emissive rules (texture without a colour, a black colour, a colour over an albedo texture, an empty `src`); lit and unlit grey ramps |
-| 8 | `bumpTexture` on planes, a sphere and a box rolled about the board's normal, which brings each axis of the normal map under the sun; a glTF cube as it is and with SDK materials put on it through `GltfNodeModifiers`; glTF cubes with emissive materials of their own |
+| 8 | `bumpTexture` on planes, a sphere and a box rolled about the board's normal, which brings each axis of the normal map under the sun; a glTF cube as it is and with SDK materials put on it through `GltfNodeModifiers`; glTF cubes with emissive materials of their own; two glTF quads that reference one image file, one with a repeat sampler and one with a clamp sampler |
 
 Each board has a virtual camera on its normal, 11.5 m out, so two clients at the same board
 render the same frame. The scene starts at board 1; E goes to the next board and F to the
@@ -126,7 +126,8 @@ no light, so the sun and sky of each client at the fixed noon light the boards.
 `assets/checker-*.png` files are 16 px checkers with one dark corner cell. The
 `assets/cube-*.glb` files are generated unit cubes with normals and uvs and no tangents: one
 plain, and six black ones whose material emits (a factor of 0.25, 0.5 and 1, orange, the lava
-texture, and `KHR_materials_emissive_strength` 4).
+texture, and `KHR_materials_emissive_strength` 4). The `assets/quad-*.gltf` files are unit quads with uvs
+from 0 to 2 that reference `assets/orientation.png` by uri and differ only in their sampler.
 
 To compare clients, build it (`pnpm run build-scenes material-fidelity`) and deploy the folder
 to a world, adding the world's name to a copy of `scene.json`.

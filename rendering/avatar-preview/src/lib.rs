@@ -6,6 +6,7 @@
 mod audio;
 mod effect;
 mod host;
+mod spring_bones;
 mod stage;
 
 use assets::EmbedAssetsPlugin;
@@ -110,7 +111,8 @@ pub fn run(canvas: &str, base_domain: Option<&str>, flags: &str) {
             })
             .set(
                 bevy::gltf::GltfPlugin::default()
-                    .with_uri_resolver(std::sync::Arc::new(ipfs::ipfs_path::resolve_content_uri)),
+                    .with_uri_resolver(std::sync::Arc::new(ipfs::ipfs_path::resolve_content_uri))
+                    .with_image_path(std::sync::Arc::new(ipfs::ipfs_path::gltf_image_path)),
             )
             .add_before::<AssetPlugin>(IpfsIoPlugin {
                 preview: false,
@@ -133,7 +135,10 @@ pub fn run(canvas: &str, base_domain: Option<&str>, flags: &str) {
         effect::EffectPlugin,
         audio::PreviewAudioPlugin,
     ));
-    app.insert_resource(AppConfig::default())
+    // the Explorer's settings, with spring bones on: the subjects' hair, tails and capes swing
+    let mut config = AppConfig::default();
+    config.graphics.spring_bones = true;
+    app.insert_resource(config)
         .insert_resource(ShowOutOfBounds(false))
         .insert_resource(AmbientLight {
             color: Color::srgb(0.85, 0.85, 1.0),
@@ -183,7 +188,12 @@ fn setup_stage(mut commands: Commands, orbit: Res<OrbitCamera>, flags: Res<Stage
         },
         host::projection_for(&orbit),
         Transform::from_xyz(0.0, 1.0, 6.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
+        // the subject and the stage (its floors and boundaries)
+        stage::live_layers(),
         PreviewCamera,
+        // the simulation ranks avatars from this camera: the preview's camera is no
+        // `PrimaryCamera`, which would bring in the Explorer's highlight pass
+        avatar::spring_bones::SpringBonesCamera,
     ));
     dress_camera(&mut camera, &flags);
 }
@@ -208,14 +218,21 @@ pub fn dress_camera(camera: &mut EntityCommands, flags: &StageFlags) {
         camera.insert(Msaa::Off);
     }
     // WebGL2 can neither read a depth prepass back in a shader nor make multisampled textures:
-    // no prepasses (so no avatar outline, which edges on them) and FXAA in place of MSAA
+    // no prepasses (so no avatar outline, which edges on them) and FXAA in place of MSAA.
+    // Hardware 2x2 shadow filtering in place of the Gaussian 13-tap: Chrome on Windows compiles
+    // WebGL2 shaders with Direct3D's HLSL compiler, which inlines the 13-tap filter at every call
+    // site, a large part of each lit shader's compile time on a cold start
     if cfg!(feature = "webgl2") {
         camera
             .remove::<(
                 bevy::core_pipeline::prepass::DepthPrepass,
                 bevy::core_pipeline::prepass::NormalPrepass,
             )>()
-            .insert((Msaa::Off, bevy::core_pipeline::fxaa::Fxaa::default()));
+            .insert((
+                Msaa::Off,
+                bevy::core_pipeline::fxaa::Fxaa::default(),
+                bevy::pbr::ShadowFilteringMethod::Hardware2x2,
+            ));
     }
 }
 

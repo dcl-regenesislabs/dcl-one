@@ -1,27 +1,21 @@
-//! The broker's purchase modes, input parsing and calldata builders: the
-//! collection store buy, the marketplace order, the escrow forward, the NAME
-//! register/transfer, the MANA approve and the LandilerEscrow reclaim/release.
+//! The NAME buys' purchase modes, input parsing and calldata builders: the
+//! NAME register/marketplace buy/transfer and the MANA approve, and the
+//! collection store buy the MANA unit quote prices (`mana::quote`).
 use std::str::FromStr;
 
 use alloy_primitives::{Address, B256, Bytes, U256};
-use alloy_sol_types::{SolCall, SolValue};
+use alloy_sol_types::SolCall;
 
 use crate::evm::abi::{
-    ERC721_TRANSFER_TOPIC0, ItemToBuy, approveCall, buyCall, executeOrderCall, reclaimCall,
-    registerCall, releaseCall, safeTransferFromCall,
+    ERC721_TRANSFER_TOPIC0, ItemToBuy, approveCall, buyCall, executeOrderCall, registerCall,
+    safeTransferFromCall,
 };
-use crate::evm::contracts_addrs::{DclContracts, NameContracts};
+use crate::evm::contracts_addrs::NameContracts;
 use crate::evm::errors::ApiError;
 use crate::evm::signer::ReceiptLog;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PurchaseMode {
-    Primary,
-
-    Secondary,
-
-    Trade,
-
     NameMint,
 
     NameSecondary,
@@ -30,9 +24,6 @@ pub enum PurchaseMode {
 impl PurchaseMode {
     pub fn as_str(self) -> &'static str {
         match self {
-            PurchaseMode::Primary => "primary",
-            PurchaseMode::Secondary => "secondary",
-            PurchaseMode::Trade => "trade",
             PurchaseMode::NameMint => "name-mint",
             PurchaseMode::NameSecondary => "name-secondary",
         }
@@ -40,30 +31,9 @@ impl PurchaseMode {
 
     pub fn from_db_str(s: &str) -> Option<Self> {
         match s {
-            "primary" => Some(PurchaseMode::Primary),
-            "secondary" => Some(PurchaseMode::Secondary),
-            "trade" => Some(PurchaseMode::Trade),
             "name-mint" => Some(PurchaseMode::NameMint),
             "name-secondary" => Some(PurchaseMode::NameSecondary),
             _ => None,
-        }
-    }
-
-    pub fn has_forward_leg(self) -> bool {
-        matches!(
-            self,
-            PurchaseMode::Primary | PurchaseMode::Secondary | PurchaseMode::Trade
-        )
-    }
-
-    pub fn parse_wearable(s: &str) -> Result<Self, ApiError> {
-        match s {
-            "primary" => Ok(PurchaseMode::Primary),
-            "secondary" => Ok(PurchaseMode::Secondary),
-            "trade" => Ok(PurchaseMode::Trade),
-            other => Err(ApiError::InvalidTransaction(format!(
-                "invalid mode {other:?}: expected \"primary\", \"secondary\", or \"trade\""
-            ))),
         }
     }
 
@@ -111,43 +81,7 @@ pub fn parse_token_id(raw: &str) -> Result<U256, ApiError> {
     parse_wei_allow_zero("tokenId", raw)
 }
 
-pub fn parse_item_id(raw: &str) -> Result<U256, ApiError> {
-    parse_wei_allow_zero("itemId", raw)
-}
-
-pub fn encode_buyer_data(buyer: Address) -> Bytes {
-    Bytes::from(buyer.abi_encode())
-}
-
-pub fn decode_buyer_data(data: &[u8]) -> Result<Address, ApiError> {
-    if data.len() != 32 {
-        return Err(ApiError::InvalidTransaction(format!(
-            "escrow buyer _data must be exactly 32 bytes (got {})",
-            data.len()
-        )));
-    }
-    Address::abi_decode(data).map_err(|e| {
-        ApiError::InvalidTransaction(format!("could not decode buyer from _data: {e}"))
-    })
-}
-
-pub fn build_primary(
-    contracts: &DclContracts,
-    collection: Address,
-    item_id: U256,
-    price_wei: U256,
-    beneficiary: Address,
-) -> BrokerCall {
-    build_store_buy(
-        contracts.collection_store,
-        collection,
-        item_id,
-        price_wei,
-        beneficiary,
-    )
-}
-
-/// One mint, shared by credit fulfilment and the MANA unit quote.
+/// One CollectionStore mint, as the MANA unit quote prices it.
 pub fn build_store_buy(
     store: Address,
     collection: Address,
@@ -165,25 +99,6 @@ pub fn build_store_buy(
     };
     BrokerCall {
         to: store,
-        data: Bytes::from(call.abi_encode()),
-    }
-}
-
-pub fn build_forward_to_escrow(
-    collection: Address,
-    from_relayer: Address,
-    escrow: Address,
-    token_id: U256,
-    buyer: Address,
-) -> BrokerCall {
-    let call = safeTransferFromCall {
-        from: from_relayer,
-        to: escrow,
-        tokenId: token_id,
-        data: encode_buyer_data(buyer),
-    };
-    BrokerCall {
-        to: collection,
         data: Bytes::from(call.abi_encode()),
     }
 }
@@ -206,23 +121,6 @@ pub fn minted_token_id_from_logs(
         }
     }
     None
-}
-
-pub fn build_secondary(
-    contracts: &DclContracts,
-    collection: Address,
-    token_id: U256,
-    price_wei: U256,
-) -> BrokerCall {
-    let call = executeOrderCall {
-        nftAddress: collection,
-        assetId: token_id,
-        price: price_wei,
-    };
-    BrokerCall {
-        to: contracts.marketplace_v2,
-        data: Bytes::from(call.abi_encode()),
-    }
 }
 
 pub fn validate_name(name: &str) -> Result<(), ApiError> {
@@ -303,36 +201,11 @@ pub fn build_mana_approve(mana_token: Address, spender: Address, amount: U256) -
     }
 }
 
-pub fn build_reclaim(escrow: Address, collection: Address, token_id: U256) -> BrokerCall {
-    let call = reclaimCall {
-        collection,
-        tokenId: token_id,
-    };
-    BrokerCall {
-        to: escrow,
-        data: Bytes::from(call.abi_encode()),
-    }
-}
-pub fn build_release(
-    escrow: Address,
-    collection: Address,
-    token_id: U256,
-    buyer: Address,
-) -> BrokerCall {
-    let call = releaseCall {
-        collection,
-        tokenId: token_id,
-        buyer,
-    };
-    BrokerCall {
-        to: escrow,
-        data: Bytes::from(call.abi_encode()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::evm::contracts_addrs::DclContracts;
 
     fn contracts() -> DclContracts {
         DclContracts::for_chain(137).expect("polygon contracts")
@@ -340,16 +213,6 @@ mod tests {
 
     #[test]
     fn mode_parse_round_trips() {
-        assert_eq!(
-            PurchaseMode::parse_wearable("primary").unwrap(),
-            PurchaseMode::Primary
-        );
-        assert_eq!(
-            PurchaseMode::parse_wearable("secondary").unwrap(),
-            PurchaseMode::Secondary
-        );
-        assert!(PurchaseMode::parse_wearable("tertiary").is_err());
-        assert!(PurchaseMode::parse_wearable("mint").is_err());
         assert_eq!(
             PurchaseMode::parse_name("mint").unwrap(),
             PurchaseMode::NameMint
@@ -359,28 +222,15 @@ mod tests {
             PurchaseMode::NameSecondary
         );
         assert!(PurchaseMode::parse_name("primary").is_err());
-        assert_eq!(
-            PurchaseMode::parse_wearable("trade").unwrap(),
-            PurchaseMode::Trade
-        );
-        for mode in [
-            PurchaseMode::Primary,
-            PurchaseMode::Secondary,
-            PurchaseMode::Trade,
-            PurchaseMode::NameMint,
-            PurchaseMode::NameSecondary,
-        ] {
+        for mode in [PurchaseMode::NameMint, PurchaseMode::NameSecondary] {
             assert_eq!(PurchaseMode::from_db_str(mode.as_str()), Some(mode));
         }
         assert_eq!(PurchaseMode::from_db_str("land-lease"), None);
-        assert!(PurchaseMode::Primary.has_forward_leg());
-        assert!(PurchaseMode::Secondary.has_forward_leg());
-        assert!(
-            PurchaseMode::Trade.has_forward_leg(),
-            "an accepted trade lands on the relayer and must be escrow-forwarded"
+        assert_eq!(
+            PurchaseMode::from_db_str("primary"),
+            None,
+            "the retired wearable buys' rows are not NAME buys"
         );
-        assert!(!PurchaseMode::NameMint.has_forward_leg());
-        assert!(!PurchaseMode::NameSecondary.has_forward_leg());
     }
 
     #[test]
@@ -403,20 +253,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_item_id_allows_zero_and_rejects_garbage() {
-        assert_eq!(parse_item_id("0").unwrap(), U256::ZERO);
-        assert_eq!(parse_item_id("7").unwrap(), U256::from(7u64));
-        assert!(parse_item_id("1.5").is_err());
-        assert!(parse_item_id("nope").is_err());
-    }
-
-    #[test]
     fn wei_and_id_parsers_accept_only_plain_decimal_uint256() {
         const MAX: &str =
             "115792089237316195423570985008687907853269984665640564039457584007913129639935";
         for parse in [
             parse_token_id as fn(&str) -> Result<U256, ApiError>,
-            parse_item_id,
             |raw| parse_wei_allow_zero("priceWei", raw),
         ] {
             assert_eq!(parse(" 7 ").unwrap(), U256::from(7u64));
@@ -432,12 +273,12 @@ mod tests {
     }
 
     #[test]
-    fn primary_targets_collection_store_and_mints_to_relayer() {
+    fn a_store_buy_targets_the_collection_store_and_mints_to_the_beneficiary() {
         let c = contracts();
         let collection = parse_address("c", "0x214ffc0f0103735728dc66b61a22e4f163e275ae").unwrap();
         let relayer = parse_address("r", "0xA1c57f48F0Deb89f569dFbE6E2B7f46D33606fD4").unwrap();
-        let call = build_primary(
-            &c,
+        let call = build_store_buy(
+            c.collection_store,
             collection,
             U256::from(7u64),
             U256::from(123u64),
@@ -453,12 +294,12 @@ mod tests {
     }
 
     #[test]
-    fn primary_calldata_matches_the_hand_computed_collection_store_abi() {
+    fn store_buy_calldata_matches_the_hand_computed_collection_store_abi() {
         let c = contracts();
         let collection = parse_address("c", "0x59a90bad9570ecd08895f132daf7b79696337f61").unwrap();
         let beneficiary = parse_address("b", "0x1111111111111111111111111111111111111111").unwrap();
-        let call = build_primary(
-            &c,
+        let call = build_store_buy(
+            c.collection_store,
             collection,
             U256::from(7u64),
             U256::from(123u64),
@@ -511,31 +352,6 @@ mod tests {
             None,
             "a secondary-market Transfer(other -> relayer) must not be mistaken for the mint"
         );
-    }
-
-    #[test]
-    fn buyer_data_round_trips_through_escrow_decode() {
-        let buyer = parse_address("b", "0x1234567890AbcdEF1234567890aBcdef12345678").unwrap();
-        let data = encode_buyer_data(buyer);
-        assert_eq!(data.len(), 32);
-        assert_eq!(&data[..12], &[0u8; 12]);
-        assert_eq!(decode_buyer_data(&data).unwrap(), buyer);
-        assert!(decode_buyer_data(&data[..31]).is_err());
-    }
-
-    #[test]
-    fn forward_to_escrow_carries_buyer_in_data() {
-        let collection = parse_address("c", "0x214ffc0f0103735728dc66b61a22e4f163e275ae").unwrap();
-        let relayer = parse_address("r", "0xA1c57f48F0Deb89f569dFbE6E2B7f46D33606fD4").unwrap();
-        let escrow = parse_address("e", "0x000000000000000000000000000000000000dEaD").unwrap();
-        let buyer = parse_address("b", "0x1111111111111111111111111111111111111111").unwrap();
-        let call = build_forward_to_escrow(collection, relayer, escrow, U256::from(42u64), buyer);
-        assert_eq!(call.to, collection);
-        let decoded = safeTransferFromCall::abi_decode(&call.data).unwrap();
-        assert_eq!(decoded.from, relayer);
-        assert_eq!(decoded.to, escrow);
-        assert_eq!(decoded.tokenId, U256::from(42u64));
-        assert_eq!(decode_buyer_data(&decoded.data).unwrap(), buyer);
     }
 
     #[test]
@@ -644,41 +460,5 @@ mod tests {
         let decoded = approveCall::abi_decode(&call.data).unwrap();
         assert_eq!(decoded.spender, spender);
         assert_eq!(decoded.amount, U256::MAX);
-    }
-
-    #[test]
-    fn secondary_targets_marketplace_v2_and_encodes_execute_order() {
-        let c = contracts();
-        let collection = parse_address("c", "0x214ffc0f0103735728dc66b61a22e4f163e275ae").unwrap();
-        let call = build_secondary(&c, collection, U256::from(42u64), U256::from(99u64));
-        assert_eq!(call.to, c.marketplace_v2);
-        let decoded = executeOrderCall::abi_decode(&call.data).unwrap();
-        assert_eq!(decoded.nftAddress, collection);
-        assert_eq!(decoded.assetId, U256::from(42u64));
-        assert_eq!(decoded.price, U256::from(99u64));
-    }
-
-    #[test]
-    fn reclaim_targets_escrow_and_encodes() {
-        let escrow = parse_address("e", "0xA1c57f48F0Deb89f569dFbE6E2B7f46D33606fD4").unwrap();
-        let collection = parse_address("c", "0x214ffc0f0103735728dc66b61a22e4f163e275ae").unwrap();
-        let call = build_reclaim(escrow, collection, U256::from(7u64));
-        assert_eq!(call.to, escrow);
-        let decoded = reclaimCall::abi_decode(&call.data).unwrap();
-        assert_eq!(decoded.collection, collection);
-        assert_eq!(decoded.tokenId, U256::from(7u64));
-    }
-
-    #[test]
-    fn release_targets_escrow_and_encodes() {
-        let escrow = parse_address("e", "0xA1c57f48F0Deb89f569dFbE6E2B7f46D33606fD4").unwrap();
-        let collection = parse_address("c", "0x214ffc0f0103735728dc66b61a22e4f163e275ae").unwrap();
-        let buyer = parse_address("b", "0x1111111111111111111111111111111111111111").unwrap();
-        let call = build_release(escrow, collection, U256::from(0u64), buyer);
-        assert_eq!(call.to, escrow);
-        let decoded = releaseCall::abi_decode(&call.data).unwrap();
-        assert_eq!(decoded.collection, collection);
-        assert_eq!(decoded.tokenId, U256::ZERO);
-        assert_eq!(decoded.buyer, buyer);
     }
 }

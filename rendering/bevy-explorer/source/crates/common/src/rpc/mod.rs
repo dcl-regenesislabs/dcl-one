@@ -20,35 +20,28 @@ pub use tokio_util::sync::CancellationToken;
 pub use result_sender::{RpcResultReceiver, RpcResultSender};
 pub use stream_sender::{RpcStreamReceiver, RpcStreamSender};
 
-/// Requests without a body retain the original compact wire layout.
-/// A supplied body adds a named SHA-256 digest field that older engines can ignore.
-#[derive(Debug, Clone, Deserialize)]
+/// A scene's request to sign (`signedFetch`, `getHeaders`): the engine signs it, answering the
+/// headers to add, or, where the caller `takes_performed`, may send it itself and answer the
+/// response. `body` and `content_type` cross only from a server's `signedFetch` (the engine sends
+/// nothing else); `body_hash` always binds the body that is signed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignRequest {
     pub method: String,
     pub uri: String,
-    pub response: RpcResultSender<Result<Vec<(String, String)>, String>>,
-    #[serde(default)]
     pub body_hash: Option<String>,
+    pub body: Option<String>,
+    pub content_type: Option<String>,
+    /// Whether the caller can take [`SignReply::Performed`]; only `signedFetch` can.
+    pub takes_performed: bool,
+    pub response: RpcResultSender<Result<SignReply, String>>,
 }
 
-impl Serialize for SignRequest {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::{SerializeMap, SerializeTuple};
-        if let Some(body_hash) = &self.body_hash {
-            let mut map = serializer.serialize_map(Some(4))?;
-            map.serialize_entry("method", &self.method)?;
-            map.serialize_entry("uri", &self.uri)?;
-            map.serialize_entry("response", &self.response)?;
-            map.serialize_entry("body_hash", body_hash)?;
-            map.end()
-        } else {
-            let mut tuple = serializer.serialize_tuple(3)?;
-            tuple.serialize_element(&self.method)?;
-            tuple.serialize_element(&self.uri)?;
-            tuple.serialize_element(&self.response)?;
-            tuple.end()
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SignReply {
+    /// The signature's headers; the caller sends the request.
+    Headers(Vec<(String, String)>),
+    /// The engine sent the request to the scene's storage service: its answer.
+    Performed(SceneStorageAnswer),
 }
 
 pub trait IpcEndpoint: Send {
@@ -116,7 +109,7 @@ pub struct ResponseContext {
 
 #[derive(Serialize, Deserialize)]
 pub enum IpcMessage {
-    Data(Vec<u8>),
+    Data(#[serde(with = "binary_bytes")] Vec<u8>),
     Closed,
 }
 
@@ -330,6 +323,7 @@ pub enum RpcCall {
         sender: RpcEventSender,
     },
     SendMessageBus {
+        #[serde(with = "binary_bytes")]
         data: Vec<u8>,
         recipient: Option<Address>,
     },
@@ -337,15 +331,16 @@ pub enum RpcCall {
         sender: RpcEventSender,
     },
     SubscribeBinaryBus {
-        sender: RpcStreamSender<(String, Vec<u8>)>,
+        sender: RpcStreamSender<PeerMessage>,
     },
     /// A `CommsApi` topic message, already framed (type byte first), for the scene's room.
     PublishSceneTopic {
+        #[serde(with = "binary_bytes")]
         data: Vec<u8>,
     },
-    /// Topic messages addressed to the scene: (sender address, payload after the type byte).
+    /// Topic messages addressed to the scene; the payload follows the type byte.
     SubscribeSceneTopics {
-        sender: RpcStreamSender<(String, Vec<u8>)>,
+        sender: RpcStreamSender<PeerMessage>,
     },
     TestPlan {
         plan: Vec<String>,
@@ -396,6 +391,63 @@ pub enum RpcCall {
         response: RpcResultSender<VideoTracksActiveStreamsResponse>,
     },
     GrantCredits(GrantCreditsRequest),
+    SceneStorage(SceneStorageRequest),
+}
+
+/// A scene's request to its world storage service (`~system/SceneStorage.request`). Only a server
+/// holding the scene's storage delegation sends it, to the storage service it is configured with;
+/// anywhere else the answer is `Unavailable`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SceneStorageRequest {
+    pub method: String,
+    /// percent-encoded, as sent
+    pub path: String,
+    /// without the leading `?`, percent-encoded, as sent
+    pub query: Option<String>,
+    pub body: Option<Vec<u8>>,
+    pub content_type: Option<String>,
+    pub response: RpcResultSender<SceneStorageAnswer>,
+}
+
+/// The storage service's answer, shaped like the protocol's `SceneStorageResponse`
+/// (`kernel/apis/scene_storage.proto`): `status`, `body` and `content_type`, or only `error`, a
+/// `SceneStorageError` number. Every field is always serialized (positional IPC encoding).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneStorageAnswer {
+    pub status: Option<u32>,
+    pub body: Option<Vec<u8>>,
+    pub content_type: Option<String>,
+    pub error: Option<i32>,
+}
+
+/// The protocol's `SceneStorageError`, numbered as in `kernel/apis/scene_storage.proto`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SceneStorageError {
+    Unavailable = 0,
+    InvalidRequest = 1,
+    RateLimited = 2,
+    Network = 3,
+}
+
+impl SceneStorageAnswer {
+    pub fn answered(status: u16, body: Vec<u8>, content_type: Option<String>) -> Self {
+        Self {
+            status: Some(status.into()),
+            body: Some(body),
+            content_type,
+            error: None,
+        }
+    }
+
+    pub fn refused(error: SceneStorageError) -> Self {
+        Self {
+            status: None,
+            body: None,
+            content_type: None,
+            error: Some(error as i32),
+        }
+    }
 }
 
 /// A scene asks its authoritative server to pay `recipient` Credits from the Credits program
@@ -509,8 +561,46 @@ pub enum RpcUiFocusAction {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadFileResponse {
+    #[serde(with = "binary_bytes")]
     pub content: Vec<u8>,
     pub hash: String,
+}
+
+/// A message from a peer to a scene, as the binary bus and topic streams carry it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PeerMessage {
+    /// The sender's address.
+    pub sender: String,
+    #[serde(with = "binary_bytes")]
+    pub data: Vec<u8>,
+}
+
+impl PeerMessage {
+    pub fn new(sender: impl Into<String>, data: Vec<u8>) -> Self {
+        Self {
+            sender: sender.into(),
+            data,
+        }
+    }
+}
+
+/// A byte buffer as one binary value in the engine's msgpack IPC, and as a sequence of numbers in
+/// a human-readable format. As a msgpack sequence each byte from 0x80 up would take two. Decoding
+/// takes a binary value or a sequence of numbers.
+pub mod binary_bytes {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &Vec<u8>, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            bytes.serialize(serializer)
+        } else {
+            serializer.serialize_bytes(bytes)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        serde_bytes::ByteBuf::deserialize(deserializer).map(serde_bytes::ByteBuf::into_vec)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]

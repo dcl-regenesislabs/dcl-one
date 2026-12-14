@@ -94,6 +94,7 @@ enum Failure {
 
 impl From<sqlx::Error> for Failure {
     fn from(error: sqlx::Error) -> Self {
+        crate::db::read_scope::observe(&error);
         tracing::warn!(%error, "historical marketplace read failed");
         Self::Unavailable
     }
@@ -376,7 +377,7 @@ async fn reviewed_position(db: &mut PgConnection, block: Option<i64>) -> Result<
 fn rpc_endpoint(state: &MarketplaceState, net: ChainNet) -> Option<String> {
     match net {
         ETH => state.chain_rpc_url(ETH),
-        POLYGON => state.polygon_mainnet_rpc_url(),
+        POLYGON => state.polygon_index_rpc_url(),
     }
 }
 

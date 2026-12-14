@@ -1,0 +1,14 @@
+{
+  "query": "profile=default&emote=dance&debug=1",
+  "steps": [
+    { "probe": "(() => { window.__emotes = []; const log = console.log; console.log = (...a) => { log(...a); const line = String(a[0]); if (line.startsWith('-> {\"op\":\"emote\"')) window.__emotes.push(JSON.parse(line.slice(3)).urn); }; return true; })()" },
+    { "update": { "emote": "wave" } },
+    { "waitMs": 4000 },
+    { "update": { } },
+    { "waitMs": 4000 },
+    { "probe": "window.__emotes.map((urn) => urn.match(/wave|dance/)[0])" }
+  ],
+  "expect": [
+    { "step": 5, "equals": ["wave", "dance"] }
+  ]
+}

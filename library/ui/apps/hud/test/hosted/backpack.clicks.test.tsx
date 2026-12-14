@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BackpackPage } from '../../features/backpack/BackpackPage'
 import type { Emote, Outfit, OutfitSlot, Wearable } from '@explorer-core/engine/protocol'
 import type { BackpackState } from '../../features/session/useEngineSession'
 import { SessionProvider } from '../../features/session/SessionContext'
-import { fakeProfileState, fakeSession } from '../harness'
+import { fakeProfileState, fakeSession, soundsPlayed } from '../harness'
 
 const wearable = (over: Partial<Wearable> = {}): Wearable => ({
   urn: 'urn:hat',
@@ -194,5 +194,60 @@ describe('backpack page clicks', () => {
     // Emotes content is shown with no tab click; the wearable grid (Cool Hat) is not.
     expect(screen.getByText('Wave')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Cool Hat' })).not.toBeInTheDocument()
+  })
+})
+
+// The EQUIP and UNEQUIP buttons say their own sounds, under the HUD's sound root (uiSoundRoot.test).
+describe('backpack sounds', () => {
+  /** Returns the sounds played since last asked. */
+  function renderSounding(initialTab: 'wearables' | 'emotes'): () => string[] {
+    const session = fakeSession()
+    const backpack: BackpackState = {
+      ...session.backpack,
+      open: true,
+      list: [wearable(), wearable({ urn: 'urn:worn', name: 'Worn Hat', equipped: true })],
+      equip: vi.fn(),
+      preview: vi.fn()
+    }
+    const emotes = { ...session.emotes, list: [WAVE, { urn: 'urn:clap', name: 'Clap' }] }
+    render(
+      <SessionProvider value={session}>
+        <BackpackPage backpack={backpack} emotes={emotes} profile={fakeProfileState()} onNavigate={vi.fn()} setEngineViewport={vi.fn()} initialTab={initialTab} />
+      </SessionProvider>
+    )
+    return () => soundsPlayed(session)
+  }
+
+  it('a double click that puts a wearable on sounds it; one on a worn item does not', async () => {
+    const played = renderSounding('wearables')
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Cool Hat' }))
+    expect(played()).toEqual(['backpackEquip'])
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Worn Hat' }))
+    expect(played()).toEqual([])
+  })
+
+  it('an emote put in a slot by a double click or by its key sounds; one already in a slot does not on a double click', async () => {
+    const played = renderSounding('emotes')
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Clap' }))
+    expect(played()).toEqual(['backpackEquip'])
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Wave' }))
+    expect(played()).toEqual([])
+    await userEvent.hover(screen.getByRole('button', { name: 'Clap' }))
+    await userEvent.keyboard('3')
+    expect(played()).toEqual(['backpackEquip'])
+  })
+
+  it('a slot key held down sounds once, and the key of the slot an emote is already in does not sound', async () => {
+    const played = renderSounding('emotes')
+    await userEvent.hover(screen.getByRole('button', { name: 'Clap' }))
+    fireEvent.keyDown(document.body, { key: '3' })
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(document.body, { key: '3', repeat: true })
+    expect(played()).toEqual(['backpackEquip'])
+    // Wave is in slot 1: its own key puts nothing on, another slot's does
+    await userEvent.hover(screen.getByRole('button', { name: 'Wave' }))
+    fireEvent.keyDown(document.body, { key: '1' })
+    expect(played()).toEqual([])
+    fireEvent.keyDown(document.body, { key: '2' })
+    expect(played()).toEqual(['backpackEquip'])
   })
 })

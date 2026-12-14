@@ -2,7 +2,7 @@
 //! The credits program's Prometheus families. `catalyst serve` records every
 //! one: the Stripe webhook, the authorize and admin routes and the credits
 //! jobs (`credits-usage-index`, `credits-settlement`,
-//! `credits-purchase-receipts`, the outbox tick) all run there, and serve
+//! `credits-purchase-receipts`, the maintenance tick) all run there, and serve
 //! registers [`FAMILIES`] on its registry (`serve_lifecycle::registry`);
 //! `catalyst index` records none.
 //!

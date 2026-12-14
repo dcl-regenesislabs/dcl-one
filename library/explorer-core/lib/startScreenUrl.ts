@@ -1,3 +1,5 @@
+import { queryString } from './queryString'
+
 // The address-bar parameters that name a place: a link's, and the ones the engine writes once in
 // world (rendering/bevy-explorer/source/src/web.rs update_url_params).
 const DESTINATION_PARAMS = ['position', 'realm', 'world']
@@ -7,7 +9,7 @@ const DESTINATION_PARAMS = ['position', 'realm', 'world']
 export function withoutDestination(search: string): string {
   const q = new URLSearchParams(search)
   for (const name of DESTINATION_PARAMS) q.delete(name)
-  return q.size > 0 ? '?' + q.toString() : ''
+  return q.size > 0 ? '?' + queryString(q) : ''
 }
 
 /** Take the place off this page's address bar. */

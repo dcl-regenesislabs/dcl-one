@@ -44,6 +44,13 @@ describe('RangeSlider', () => {
       fireEvent.blur(low)
       expect(onCommit).toHaveBeenCalledTimes(3)
     })
+
+    it('should not commit on the release of a key that moves nothing, such as the Tab that reached the handle', () => {
+      const onCommit = vi.fn()
+      render(<RangeSlider low={20} high={60} onChange={() => {}} onCommit={onCommit} {...names} />)
+      fireEvent.keyUp(screen.getByRole('slider', { name: 'Minimum price' }), { key: 'Tab' })
+      expect(onCommit).not.toHaveBeenCalled()
+    })
   })
 
   describe('when both handles meet', () => {

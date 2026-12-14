@@ -24,8 +24,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::support::{
-    FakeCommittee, FakeOracle, FakeRegistry, OWNER_KEY, address, call, contents_of, registry_index,
-    save_collection, saved_item, temp_storage, unique, upload,
+    FakeCommittee, FakeOracle, FakeRegistry, OWNER_KEY, address, call, contents_of,
+    index_without_subgraphs, save_collection, saved_item, temp_storage, unique, upload,
 };
 use crate::shared::validator_signature::{SIGNATURE_HEADER, TIMESTAMP_HEADER, sign};
 
@@ -182,7 +182,7 @@ pub(super) async fn node_over(pool: PgPool, options: Options) -> Node {
     let super::support::Node { pool, app, state } = super::support::node_over(
         pool,
         storage.clone(),
-        Some(registry_index(&options.committee, &options.registry).await),
+        Some(index_without_subgraphs().await),
         crate::Settings {
             writes_enabled: options.writes,
             polygon_rpc_url: Some(oracle.url().await),
@@ -207,7 +207,10 @@ pub(super) async fn node_over(pool: PgPool, options: Options) -> Node {
         },
     )
     .await;
-    let app = options.registry.published(&pool, app);
+    options.committee.publish(&pool).await;
+    let app = options
+        .committee
+        .published(&pool, options.registry.published(&pool, app));
     Node {
         pool,
         storage,

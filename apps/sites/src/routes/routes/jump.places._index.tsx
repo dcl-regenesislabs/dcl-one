@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { JumpCard, JumpPage } from "@dcl/one-ui";
 import { redirect } from "react-router";
 import SitesLayout from "@/features/components/chrome/SitesLayout";
@@ -11,6 +12,7 @@ import { cardProps } from "@/features/jump/view";
 import { EVENTS_SECTION, destinationMeta, jumpCanonicalPath, jumpPosition, parcelCard, sectionCard, worldCard } from "../lib/destination-meta";
 import { absoluteUrl, publicBase } from "../lib/social-meta";
 import type { Route } from "./+types/jump.places._index";
+import { parseReferrer, storeReferrer } from "@/core/lib/referrer";
 
 /**
  * The card of the World or parcel the link names, from the catalogue row the loader read; a link naming
@@ -53,10 +55,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   const owner = entity?.metadata?.owner;
   const creator = owner ? await loadCreator(owner, opts).catch(() => null) : parcelCreator;
   const card = place.record ? toPlaceCard(place.record) : genericPlaceCard(target.coordinates, target.realm);
+  const referrer = parseReferrer(new URL(request.url).searchParams.get("referrer"));
   return {
     place: place.record,
     card: cardProps(card, creator),
-    launch: mobileLaunch(detectPlatform(request.headers.get("user-agent")), card),
+    launch: mobileLaunch(detectPlatform(request.headers.get("user-agent")), { ...card, referrer }),
+    referrer,
   };
 }
 
@@ -66,11 +70,14 @@ export function headers() {
 }
 
 export default function JumpPlaces({ loaderData }: Route.ComponentProps) {
-  const { card, launch } = loaderData;
+  const { card, launch, referrer } = loaderData;
+  useEffect(() => {
+    if (referrer) storeReferrer(referrer);
+  }, [referrer]);
   return (
     <SitesLayout active="play" overlayNav>
       <JumpPage>
-        <JumpCard {...card} {...jumpInFor(card.jumpInHref, launch)} />
+        <JumpCard {...card} {...jumpInFor(card.jumpInHref, launch, referrer)} />
       </JumpPage>
     </SitesLayout>
   );

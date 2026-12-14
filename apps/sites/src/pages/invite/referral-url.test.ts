@@ -20,4 +20,11 @@ describe("when building an invite's sign-in link", () => {
       expect(url.searchParams.get("redirectTo")).toBe("/download");
     });
   });
+
+  describe("when directDownload is enabled", () => {
+    it("links straight to /download with the referrer", () => {
+      expect(referralUrl("0xabc", { directDownload: true })).toBe("/download?referrer=0xabc");
+      expect(referralUrl("", { directDownload: true })).toBe("/download");
+    });
+  });
 });

@@ -64,7 +64,10 @@ interface DragState {
 // The page is drawn inside a scaled overlay, so a client px is not a layout px.
 const layoutScale = (el: HTMLDivElement): number => (el.offsetWidth > 0 ? el.getBoundingClientRect().width / el.offsetWidth : 1)
 
-export function useMapCamera(): MapCamera {
+/** `onZoom` is told of each zoom step as it starts, and not of a zoom that was refused. */
+export function useMapCamera(onZoom?: (zoomIn: boolean) => void): MapCamera {
+  const zoomed = useRef(onZoom)
+  zoomed.current = onZoom
   const elRef = useRef<HTMLDivElement | null>(null)
   const resizeObserver = useRef<ResizeObserver | null>(null)
   const view = useRef<MapView>({ x: 0, y: 0, ortho: orthoFor(normalizedZoom(DEFAULT_ZOOM_LEVEL)), width: 1920, height: 1010 })
@@ -231,6 +234,7 @@ export function useMapCamera(): MapCamera {
       const current = levelRef.current
       if ((zoomIn && current >= MAX_ZOOM_LEVEL) || (!zoomIn && current <= 0)) return
       const next = clampZoomLevel(current + (zoomIn ? 1 : -1))
+      zoomed.current?.(zoomIn)
       levelRef.current = next
       setLevel(next)
       const from = zoomValue.current

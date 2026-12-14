@@ -1,4 +1,5 @@
 import { privateKey, privateDomain } from '@/data/lib/creators/queryKeys'
+import { MANA_BALANCE_QUERY_KEY } from '@shop/credits/mana-balance-query'
 import { useEffect, useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { ContractName, getContract } from '@/data/lib/creators/chain/contracts'
@@ -150,7 +151,7 @@ export function usePublishCollection(session: Session | null) {
       usePublishSyncStore.getState().start(collection.id)
       const { contractAddress } = collection
       consolidatePublishedCollection(collection.id, txHash, {
-        waitForTransaction: hash => waitForTransaction(chainId, hash),
+        waitForTransaction: minedThenRefreshMana(queryClient, hash => waitForTransaction(chainId, hash)),
         isCollectionDeployed: contractAddress ? () => isContractDeployed(chainId, contractAddress) : undefined,
         publishCollectionItems: collectionId => publishCollectionItems(address!, collectionId),
         // Not awaited: the forum's retries must not hold the sync's cleanup below.
@@ -200,6 +201,21 @@ export function usePublishCollection(session: Session | null) {
 }
 
 const CONSOLIDATION_TOAST_MS = 20_000
+
+/**
+ * The publish's wait for its transaction to be mined, after which the site header's MANA balances are read again: a
+ * publish paid in MANA moves them, and asking before it is mined would keep the old balance as fresh.
+ */
+export function minedThenRefreshMana(
+  queryClient: QueryClient,
+  wait: (txHash: string) => Promise<boolean>
+): (txHash: string) => Promise<boolean> {
+  return async txHash => {
+    const mined = await wait(txHash)
+    void queryClient.invalidateQueries({ queryKey: [MANA_BALANCE_QUERY_KEY] })
+    return mined
+  }
+}
 
 /** Opens the collection's first review request once it is published; never fails the publish. */
 export async function requestFirstReview(

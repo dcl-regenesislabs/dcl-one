@@ -1,0 +1,577 @@
+/* names-hero, viewport=large-desktop (from 1536px): Transparencies/Black 40 at radius/xl inside a 1px Gradients/Amethyst
+   border, space/48 between the avatar column and the content and on each side. The avatar column (427px) reserves
+   space/64 over the nametag, then space/16 and the avatar cropped at 383px; the content column centres the title
+   (heading/lg), the subtitle (heading/4 in Neutrals/Pearl) and the claim field (up to 785px), space/48 apart.
+   desktop (1024-1535px): avatar 260px, space/24 padding and gap. mobile: stacked. */
+@layer dcl.components {
+  .hero {
+    position: relative;
+    display: flex;
+    box-sizing: border-box;
+    align-items: stretch;
+    gap: var(--dcl-space-48);
+    width: 100%;
+    padding: 0 var(--dcl-space-48);
+    border: 1px solid transparent;
+    border-radius: var(--dcl-radius-xl);
+    background: var(--dcl-transparencies-black-40);
+    background-clip: padding-box;
+  }
+
+  /* The 1px Amethyst border: a gradient can't be a border colour, so it is drawn on the border's ring. */
+  .hero::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    padding: 1px;
+    border-radius: inherit;
+    background: var(--dcl-gradient-amethyst);
+    mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .avatar {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--dcl-space-16);
+    width: 427.138px;
+    padding-top: var(--dcl-space-64);
+  }
+
+  /* Gradients/Avatar Glow behind the avatar: Mythic at the feet, Lavender behind the body; no blur. */
+  .avatar::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(
+        48% 30% at 50% 95%,
+        color-mix(in srgb, var(--dcl-rarities-mythic) 25%, transparent) 0%,
+        color-mix(in srgb, var(--dcl-rarities-mythic) 14%, transparent) 45%,
+        transparent 100%
+      ),
+      radial-gradient(
+        45% 50% at 50% 42%,
+        color-mix(in srgb, var(--dcl-brand-lavender) 35%, transparent) 0%,
+        color-mix(in srgb, var(--dcl-brand-lavender) 19%, transparent) 45%,
+        transparent 100%
+      );
+    pointer-events: none;
+  }
+
+  .crop {
+    position: relative;
+    flex: none;
+    width: 100%;
+    height: 383px;
+    overflow: hidden;
+  }
+
+  /* The avatar's box: the profile's full-body snapshot's (256x512, the avatar from about 10% to 89% of its height)
+     scaled so the avatar stands as tall as the design's 747px figure, its head at the top of the crop, which cuts it
+     at the waist. The live avatar's preview fills the same box, framed as the snapshot is. Decorative: it takes no
+     pointer or touch, so the page scrolls through it. */
+  .stage {
+    position: absolute;
+    top: -100px;
+    left: 50%;
+    width: 473px;
+    height: 946px;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  /* The snapshot at the box's height, centred: a render that isn't 1:2 keeps its own width. */
+  .body {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    height: 100%;
+    max-width: none;
+    transform: translateX(-50%);
+  }
+
+  .content {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--dcl-space-48);
+    min-width: 0;
+    padding: var(--dcl-space-48) var(--dcl-space-48) var(--dcl-space-48) 0;
+  }
+
+  .text {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--dcl-space-12);
+    width: 100%;
+    text-align: center;
+  }
+
+  .title {
+    margin: 0;
+    color: var(--dcl-neutrals-snow);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-heading-lg);
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .subtitle {
+    margin: 0;
+    color: var(--dcl-neutrals-pearl);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-heading-4);
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  /* name-claim-input, viewport=desktop: the field and CLAIM NAME in one row (space/12, CLAIM NAME centred on the
+     field), and space/8 under them the line the field's state gives, across the whole row. The markup reads field,
+     line, CLAIM NAME, which is the mobile order. */
+  .claim {
+    display: grid;
+    grid-template-areas:
+      'field cta'
+      'helper helper';
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--dcl-space-8) var(--dcl-space-12);
+    width: 100%;
+    max-width: 785px;
+  }
+
+  /* input-white: a 4px gap between the field and the box's edge, where the ring is drawn inside the box (Figma's
+     inside stroke), so the box is 56px tall whatever the state. The ring is 3px of White 60 while the field is typed
+     in, 1px on hover, and border/input-error for a NAME that can't be claimed. */
+  .outline {
+    display: flex;
+    grid-area: field;
+    min-width: 0;
+    padding: var(--dcl-space-4);
+    border-radius: 14px;
+    cursor: text;
+  }
+
+  .outline:hover {
+    box-shadow: inset 0 0 0 1px var(--dcl-transparencies-white-60);
+  }
+
+  .outline:focus-within {
+    box-shadow: inset 0 0 0 3px var(--dcl-transparencies-white-60);
+  }
+
+  .outline[data-invalid] {
+    box-shadow: inset 0 0 0 3px var(--dcl-feedback-error);
+  }
+
+  .field {
+    display: flex;
+    box-sizing: border-box;
+    flex: 1 1 0;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    min-width: 0;
+    height: 48px;
+    padding: 0 var(--dcl-space-16);
+    overflow: hidden;
+    border-radius: var(--dcl-radius-md);
+    background: var(--dcl-neutrals-snow);
+  }
+
+  .at {
+    flex: none;
+  }
+
+  .value {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .input,
+  .sizer,
+  .suffix {
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-md-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: normal;
+  }
+
+  .input {
+    flex: none;
+    min-width: 2px;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--dcl-neutrals-shadow);
+    caret-color: var(--dcl-neutrals-shadow);
+  }
+
+  .input::placeholder {
+    color: var(--dcl-neutrals-silver);
+    opacity: 1;
+  }
+
+  .sizer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    visibility: hidden;
+    white-space: pre;
+    pointer-events: none;
+  }
+
+  .suffix {
+    flex: none;
+    color: var(--dcl-neutrals-silver);
+    white-space: nowrap;
+  }
+
+  .cta {
+    grid-area: cta;
+  }
+
+  /* The coin and the amount after the label, the button's own gap apart (8px on lg, 12px on xl). */
+  .price {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    margin-inline-start: var(--button-gap, var(--dcl-space-8));
+    vertical-align: top;
+  }
+
+  /* The line under the field. `.reserve` lays out, unseen, the longest error with an action's line under it, in the
+     same cell as what is shown: the cell is as tall as the taller of the two, so the field and CLAIM NAME stay put
+     from one state to the next, and still grow with the text when it is zoomed. */
+  .helper {
+    display: grid;
+    grid-area: helper;
+    align-self: start;
+    min-width: 0;
+  }
+
+  .reserve,
+  .shown {
+    display: flex;
+    grid-area: 1 / 1;
+    flex-direction: column;
+    gap: var(--dcl-space-4);
+    min-width: 0;
+  }
+
+  .shown[data-tone='error'],
+  .reserve {
+    gap: var(--dcl-space-8);
+  }
+
+  .reserve {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  /* The error's text past its icon (16px and space/4). */
+  .reserve::before {
+    content: attr(data-text);
+    padding-inline-start: calc(16px + var(--dcl-space-4));
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  /* An action's line. */
+  .reserve::after {
+    content: '\00a0';
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  /* The counter, and the line under it, start at the white field's edge rather than its ring's box (4px further
+     out): the ring is clear while the field isn't typed in, so the field's edge is the one that shows. The error
+     and its action keep the box's edge. */
+  .counter,
+  .message {
+    padding-inline-start: var(--dcl-space-4);
+  }
+
+  .counter {
+    color: var(--dcl-text-secondary);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-xs);
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  .message {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dcl-space-4) var(--dcl-space-8);
+    color: var(--dcl-text-primary);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  /* input-white's error feedback: general/warning-error (16px) centred on the text, space/4, then body/sm in
+     feedback/error. */
+  .feedback {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    color: var(--dcl-feedback-error);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  .feedbackIcon {
+    flex: none;
+  }
+
+  /* taken-action: body/sm-strong in Neutrals/Snow, underlined and in capitals, then its 14px icon 2px after it. */
+  .action {
+    display: flex;
+    align-items: flex-start;
+  }
+
+  .action > :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dcl-neutrals-snow);
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-body-sm-strong);
+    font-weight: 600;
+    line-height: 1.5;
+    text-decoration: underline;
+    text-decoration-skip-ink: none;
+    text-transform: uppercase;
+    text-underline-position: from-font;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .action > :is(a, button) svg {
+    flex: none;
+  }
+
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* nametag-preview, size lg: Neutrals/Shadow inside a 2px border/default, radius/full; heading/2 in the nametag cyan
+     (it has no token yet), the 2px cursor in text/secondary while it is typed, then the verified badge. */
+  .nametag {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    padding: 6px var(--dcl-space-16);
+    border: 2px solid var(--dcl-border-default);
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-neutrals-shadow);
+  }
+
+  .nametagText {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .nametagName {
+    color: #34fee6;
+    font-family: 'Inter', sans-serif;
+    font-size: var(--dcl-font-size-heading-2);
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  .nametagName[data-empty] {
+    color: var(--dcl-text-secondary);
+  }
+
+  .nametagCursor {
+    width: 2px;
+    height: 24px;
+    background: var(--dcl-text-secondary);
+  }
+
+  .verified {
+    flex: none;
+  }
+
+  @media (max-width: 1535px) {
+    .hero {
+      gap: var(--dcl-space-24);
+      padding: 0 var(--dcl-space-24);
+    }
+
+    .avatar {
+      width: 260px;
+    }
+
+    .stage {
+      top: -61px;
+      width: 288px;
+      height: 576px;
+    }
+
+    .crop {
+      height: 233px;
+    }
+
+    .content {
+      padding: var(--dcl-space-24) var(--dcl-space-24) var(--dcl-space-24) 0;
+    }
+
+    .claim {
+      min-width: min(560px, 100%);
+    }
+  }
+
+  /* mobile (names-hero 4697:103682): stacked as the title, the subtitle, then space/24, the nametag (size md) over the
+     avatar cropped at the waist in a 315px column, and right under it the field, the line under it (space/8) and
+     CLAIM NAME at full width (space/12); space/32 above, space/16 on the sides and below. */
+  @media (max-width: 1023px) {
+    .hero {
+      flex-direction: column;
+      align-items: stretch;
+      padding: var(--dcl-space-32) var(--dcl-space-16) var(--dcl-space-16);
+      gap: 0;
+    }
+
+    .content {
+      display: contents;
+    }
+
+    .text {
+      order: 1;
+      gap: var(--dcl-space-8);
+    }
+
+    /* The avatar column: 315px wide (narrower on the narrowest phones), centred, its glow behind it; the nametag
+       space/12 over the crop, 218px tall. */
+    .avatar {
+      order: 2;
+      align-self: center;
+      gap: var(--dcl-space-12);
+      width: min(315px, 100%);
+      margin-top: var(--dcl-space-24);
+      padding-top: 0;
+    }
+
+    .crop {
+      height: 218px;
+    }
+
+    /* The design's 551.6px figure at the top of the crop: the snapshot (the avatar 79% of its height) 698px tall. */
+    .stage {
+      top: -74px;
+      width: 349px;
+      height: 698px;
+    }
+
+    .claim {
+      order: 3;
+      grid-template-areas:
+        'field'
+        'helper'
+        'cta';
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0;
+      min-width: 0;
+      max-width: none;
+    }
+
+    .helper {
+      margin-top: var(--dcl-space-8);
+    }
+
+    /* Figma's mobile CTA is the xl button (56px, a 20px coin); the desktop one is lg, in the field's row. Sized here,
+       not by a size prop read from the viewport, so the server's HTML already paints it at its phone size. Through
+       `.claim >` and the attribute, to outrank Button's own `.root[data-size='lg']`. */
+    .claim > .cta[data-size] {
+      --button-height: 56px;
+      --button-gap: var(--dcl-space-12);
+      width: 100%;
+      margin-top: var(--dcl-space-12);
+      padding-inline: var(--dcl-space-32);
+      border-radius: var(--dcl-radius-lg);
+      font-size: var(--dcl-font-size-button-xl);
+    }
+
+    .price img {
+      width: 20px;
+      height: 20px;
+    }
+
+    /* heading/2 on one line, and the subtitle in body/lg. */
+    .title {
+      font-size: var(--dcl-font-size-heading-2);
+      font-weight: 600;
+      line-height: 1.25;
+    }
+
+    .subtitle {
+      font-size: var(--dcl-font-size-body-lg);
+      font-weight: 400;
+      line-height: 1.5;
+    }
+
+    /* nametag-preview size md: heading/5, a 1.5px border, space/4 and 10px of padding, 6px apart, the cursor 18px
+       and the badge 14px. */
+    .nametag {
+      gap: 6px;
+      padding: var(--dcl-space-4) 10px;
+      border-width: 1.5px;
+    }
+
+    .nametagName {
+      font-size: var(--dcl-font-size-heading-5);
+    }
+
+    .nametagCursor {
+      height: 18px;
+    }
+
+    .verified {
+      width: 14px;
+      height: 14px;
+    }
+  }
+}

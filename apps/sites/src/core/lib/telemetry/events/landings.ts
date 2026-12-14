@@ -42,6 +42,9 @@ export type LandingsEvents = {
     stub: boolean;
   };
   cast_token_checked: Record<string, never>;
+  cast_token_unreachable: {
+    reason: string;
+  };
   cast_token_valid: {
     is_world?: boolean;
     place_name?: string;
@@ -54,7 +57,7 @@ export type LandingsEvents = {
   };
   cast_watch_left: Record<string, never>;
   cast_watch_lost: {
-    reason: string;
+    reason: "duplicate" | "ended" | "network" | "removed";
   };
   cast_watch_muted: Record<string, never>;
   cast_watch_refused: {
@@ -63,6 +66,7 @@ export type LandingsEvents = {
   };
   cast_watch_unmuted: Record<string, never>;
   cast_went_live: {
+    rejoin: boolean;
     room_id?: string;
     stub: boolean;
   };

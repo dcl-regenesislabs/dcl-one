@@ -9,13 +9,11 @@
 //! `/wallet/{wallet}/balance`, `/packs`, `/credits/packs`,
 //! `/packs/{sku}/intent`, `/packs/{sku}/mock-purchase`, `/topup/mock-card`,
 //! `/topup/mana[/quote]`, `/credits/checkout`, `/credits/orders/{id}`,
-//! `/credits/authorize[/cancel]`, `/stripe/webhook`, `/cart`,
-//! `/cart/items[/{collection}/{item}]`, `/checkout[/{id}]`, `/prices/quote`,
+//! `/credits/authorize[/cancel]`, `/stripe/webhook`, `/prices/quote`,
 //! `/seasons`, seasonal photo goals and `/captcha`, and
 //! the operator routes `/admin/credits/{grant,revoke}`,
 //! `/admin/users/{a}/block`, `/admin/packs[/{sku}]`, `/admin/purchases`,
-//! `/admin/checkouts[/{id}/{refund,force-fulfill}]`, `/admin/ledger`,
-//! `/admin/grants/{ref}/{reclaim,release}`, `/admin/reconcile`,
+//! `/admin/ledger`, `/admin/reconcile`,
 //! `/admin/test-purchase-email` and
 //! `/admin/studios[/{id}[/budget|/operators[/{address}]]]` behind
 //! `CATALYRST_CREDITS_ADMIN_TOKEN` (`admin.rs`, `studios.rs`); the ops
@@ -26,21 +24,18 @@
 //! changes behind the bearer or one from `CREDITS_WRITE_ADMIN_ADDRESSES`.
 //!
 //! Where each route reads and writes:
-//! - the wallet routes, the cart and the checkout: local (`credits.wallets`,
-//!   `ledger`, `idempotency`, `carts`, `cart_items`, `checkouts`,
-//!   `fulfillment_outbox`); the item prices come from the marketplace items
+//! - the wallet routes and the quote: local (`credits.wallets`, `ledger`,
+//!   `idempotency`); the item prices come from the marketplace items
 //!   mirror and the open-orders readers, the MANA spot from `price::State`
 //!   (`pricing::LocalMarket`; a source that is unset or not ready answers 503,
 //!   a quote miss prices to `null`);
 //! - the packs, intents, orders and the Stripe webhook: local
-//!   (`credits.packs`, `purchases`, `payment_reversals`, `stripe_events`,
+//!   (`credits.packs`, `purchases`, `payment_reversals`,
+//!   `dispute_revocations`, `dispute_wins`, `stripe_events`,
 //!   `purchase_receipts`) plus Stripe's API;
-//! - the MANA top-up, the fulfilment and the escrow ops: the economy module
-//!   (`escrow::EconomyBroker`, the old HTTP hops to `/v1/payments/verify`,
-//!   `/v1/broker/buy`, `/v1/escrow/{reclaim,release}` as handler calls with
-//!   the economy bearer this process holds), the escrow leases in
-//!   `shop.usage_grants` (the old `USAGE_GRANTS_PG_CONNECTION_STRING` side
-//!   pool is the ONE database);
+//! - the MANA top-up: the economy module (`mana_payments::EconomyPayments`,
+//!   the old HTTP hop to `/v1/payments/verify` as a handler call with the
+//!   economy bearer this process holds);
 //! - `/credits/authorize`: local (`credits.authorizations`), off unless
 //!   `CREDITS_ONCHAIN_AUTHORIZE_ENABLED` with `CREDITS_SIGNER_KEY(_FILE)` and
 //!   `CREDITS_MANAGER_CONTRACT`, and minting only while the CreditUsed index
@@ -67,10 +62,9 @@
 //!
 //! Every write is behind `OPS_WRITES_ENABLED` (`writes.rs`, the social
 //! switch's twin; `POST /prices/quote` stays open, a read). Jobs:
-//! `credits-fulfillment-maintenance` (expiry, captcha cleanup and local refunds),
-//! `credits-fulfillment` (broker or mock outbox execution, every
-//! `CHECKOUT_WORKER_INTERVAL_SECS` and on local checkout writes), `credits-escrow-release` (leases past
-//! their unlock, when the broker is configured) and `credits-usage-index`
+//! `credits-fulfillment-maintenance` (authorization expiry and captcha
+//! cleanup, every `CHECKOUT_WORKER_INTERVAL_SECS`; `maintenance.rs`),
+//! `credits-settlement` (on the same interval) and `credits-usage-index`
 //! (with `CREDITS_USAGE_INDEX_ENABLED`, `RPC_ENDPOINT_POLYGON` and
 //! `CREDITS_MANAGER_CONTRACT`; it debits the ledger it folds, as the old
 //! reconciler did, so it is local authority too: it runs in `serve` and
@@ -82,9 +76,8 @@
 //! Not carried: the `ts-rs`
 //! bindings, the per-service `/health`, `/ping` (the content server owns
 //! them), `CREDITS_PG_CONNECTION_STRING`, `MARKET_BASE_URL`,
-//! `PRICE_BASE_URL`, `ECONOMY_BASE_URL`, `CATALYRST_ECONOMY_ADMIN_TOKEN` and
-//! `LANDILER_ESCROW_ADDRESS` (the economy module's own), and
-//! `USAGE_GRANTS_PG_CONNECTION_STRING`.
+//! `PRICE_BASE_URL`, `ECONOMY_BASE_URL` and `CATALYRST_ECONOMY_ADMIN_TOKEN`
+//! (the economy module's own).
 
 pub mod admin;
 pub mod admin_store;
@@ -92,20 +85,20 @@ pub mod alerts;
 pub mod authorize;
 pub mod batch;
 pub mod captcha;
+pub mod card_admission;
 pub mod charge;
-pub mod checkout;
 pub mod daily_summary;
 pub mod digest;
 pub mod dto;
 pub mod errors;
-pub mod escrow;
 pub mod events;
 pub mod feed;
-pub mod fulfillment;
 pub mod goals;
 pub mod handlers;
 pub mod history;
 pub mod ledger_stats;
+pub mod maintenance;
+pub mod mana_payments;
 pub mod metrics;
 pub mod money;
 pub mod orders;
@@ -113,10 +106,10 @@ pub mod packs;
 pub mod pricing;
 pub mod publication;
 pub mod purchase_audit;
-pub mod purchase_intent;
 pub mod receipts;
 pub mod reconcile;
 pub mod reports;
+pub mod scene_rewards;
 pub mod settlement;
 pub mod store;
 pub mod stream;
@@ -134,6 +127,8 @@ mod alerts_tests;
 #[cfg(test)]
 mod daily_summary_tests;
 #[cfg(test)]
+mod dispute_restoration_tests;
+#[cfg(test)]
 mod metrics_tests;
 #[cfg(test)]
 mod publication_tests;
@@ -143,6 +138,8 @@ mod receipts_tests;
 mod reports_tests;
 #[cfg(test)]
 mod revocation_tests;
+#[cfg(test)]
+mod scene_rewards_tests;
 #[cfg(test)]
 mod studio_grants_tests;
 #[cfg(test)]
@@ -169,11 +166,8 @@ pub const DEFAULT_CREDITS_CURRENCY: &str = "usd";
 pub const DEFAULT_MARKETPLACE_MARKUP_BPS: i64 = 2500;
 // Defined in config, which parses them from the environment.
 pub use crate::config::{DEFAULT_CHECKOUT_FULFILLMENT_MODE, DEFAULT_MANA_PRICE_MAX_STALENESS_SECS};
-/// Only authorization expiry is time-bound (10 min TTL); checkout writes kick the worker.
+/// The interval of the maintenance tick (authorization expiry, 10 min TTL) and of the settlement job.
 pub const DEFAULT_CHECKOUT_WORKER_INTERVAL_SECS: u64 = 30;
-pub const DEFAULT_CHECKOUT_MAX_ATTEMPTS: i32 = 5;
-pub const DEFAULT_ESCROW_LOCK_DAYS: i32 = 15;
-pub const DEFAULT_REQUIRE_PURCHASE_INTENT: bool = true;
 pub const DEFAULT_TOPUP_MIN_CONFIRMATIONS: u64 = 64;
 const CHAIN_SEPOLIA: i64 = 11_155_111;
 
@@ -212,6 +206,9 @@ pub struct RawSettings {
     pub stripe_api_base: String,
     /// `CREDITS_CURRENCY` (usd).
     pub credits_currency: String,
+    pub new_account_card_age_days: u32,
+    pub new_account_card_daily_limit_usd_cents: u32,
+    pub new_account_card_weekly_limit_usd_cents: u32,
     /// `MARKETPLACE_MARKUP_BPS` (2500).
     pub marketplace_markup_bps: i64,
     /// `MANA_PRICE_MAX_STALENESS_SECS` (300).
@@ -221,18 +218,11 @@ pub struct RawSettings {
     /// `CREDITS_DAILY_SUMMARY_HOUR_UTC` (9): from this hour the daily
     /// summary reports yesterday (`daily_summary.rs`).
     pub daily_summary_hour_utc: u32,
-    /// `CHECKOUT_FULFILLMENT_MODE` (primary; the legacy secondary | auto run as primary).
+    /// `CHECKOUT_FULFILLMENT_MODE` (primary; the legacy secondary | auto run as primary): the
+    /// charge basis the quote prices.
     pub checkout_fulfillment_mode: String,
-    /// `CREDITS_REQUIRE_PURCHASE_INTENT` (true).
-    pub require_purchase_intent: bool,
-    /// `CHECKOUT_WORKER_INTERVAL_SECS` (30).
+    /// `CHECKOUT_WORKER_INTERVAL_SECS` (30): the maintenance tick and the settlement job.
     pub checkout_worker_interval_secs: u64,
-    /// `CHECKOUT_MAX_ATTEMPTS` (5).
-    pub checkout_max_attempts: i32,
-    /// `ESCROW_LOCK_DAYS` (15).
-    pub escrow_lock_days: i32,
-    /// `CREDITS_MOCK_FULFILLMENT` (false): deliver off-chain, no broker call.
-    pub mock_fulfillment: bool,
     /// `CREDITS_MOCK_CARD` (false): the mock purchase and top-up routes.
     pub mock_card: bool,
     /// `CREDITS_SIGNER_KEY_FILE` (the plain variable is refused): the treasury signer of `/credits/authorize`.
@@ -260,6 +250,12 @@ pub struct RawSettings {
     /// `CREDITS_STUDIO_GRANT_MAX_CENTS` (credits-server's `STUDIO_GRANT_MAX_CENTS`):
     /// the most one studio grant may give; unset or negative refuses grants.
     pub studio_grant_max_cents: Option<i64>,
+    /// `CREDITS_SCENE_REWARDS_ENABLED` (false): scene reward programs pay
+    /// new rewards; receipts already paid are answered either way.
+    pub scene_rewards_enabled: bool,
+    /// `AUTHORITATIVE_SERVER_ADDRESS`: the root a scene's `credits` claim must
+    /// be signed by; unset refuses every scene reward.
+    pub scene_rewards_trusted_root: Option<String>,
     /// `CREDITS_USAGE_INDEX_ENABLED` (false): attach the CreditUsed index.
     pub usage_index_enabled: bool,
     /// `RPC_ENDPOINT_POLYGON` (or `_FILE`): the collections chain's JSON-RPC the index reads.
@@ -284,6 +280,8 @@ pub struct RawSettings {
     pub usage_stop_block: Option<u64>,
     /// `CREDITS_TTL_SECONDS` (300): how long a signed credit stays spendable (upstream `USD_CREDIT_TTL_SECONDS`).
     pub credit_ttl_seconds: u64,
+    /// `CREDITS_PUBLICATION_TTL_SECONDS` (1800): how long a publication credit stays spendable, and so the furthest its co-signed call may expire.
+    pub credit_publication_ttl_seconds: u64,
     /// `CREDITS_CAP_HEADROOM_PCT` (100): the signed value over the quoted MANA need, 100..=150 (upstream `USD_CREDIT_CAP_HEADROOM_PCT`).
     pub credit_cap_headroom_pct: u32,
     /// `CREDITS_ORACLE_BUFFER_BPS` (200): the oracle buffer inside the sizing, at most 1000 (upstream `USD_CREDIT_BUFFER_BPS`).
@@ -318,16 +316,15 @@ impl Default for RawSettings {
             stripe_webhook_secret: None,
             stripe_api_base: stripe::DEFAULT_STRIPE_API_BASE.to_string(),
             credits_currency: DEFAULT_CREDITS_CURRENCY.to_string(),
+            new_account_card_age_days: 7,
+            new_account_card_daily_limit_usd_cents: 3000,
+            new_account_card_weekly_limit_usd_cents: 10000,
             marketplace_markup_bps: DEFAULT_MARKETPLACE_MARKUP_BPS,
             mana_price_max_staleness_secs: DEFAULT_MANA_PRICE_MAX_STALENESS_SECS,
             credits_usd_pegged_feed_max_age_secs: 3_600,
             daily_summary_hour_utc: daily_summary::DEFAULT_HOUR_UTC,
             checkout_fulfillment_mode: DEFAULT_CHECKOUT_FULFILLMENT_MODE.to_string(),
-            require_purchase_intent: DEFAULT_REQUIRE_PURCHASE_INTENT,
             checkout_worker_interval_secs: DEFAULT_CHECKOUT_WORKER_INTERVAL_SECS,
-            checkout_max_attempts: DEFAULT_CHECKOUT_MAX_ATTEMPTS,
-            escrow_lock_days: DEFAULT_ESCROW_LOCK_DAYS,
-            mock_fulfillment: false,
             mock_card: false,
             credits_signer_key: None,
             credits_manager_contract: None,
@@ -339,6 +336,8 @@ impl Default for RawSettings {
             public_url: None,
             daily_studio_deposit_limit_cents: None,
             studio_grant_max_cents: None,
+            scene_rewards_enabled: false,
+            scene_rewards_trusted_root: None,
             usage_index_enabled: false,
             usage_rpc_url: None,
             usage_chain_id: usage::CHAIN_POLYGON,
@@ -351,6 +350,7 @@ impl Default for RawSettings {
             usage_replay_from_block: None,
             usage_stop_block: None,
             credit_ttl_seconds: batch::DEFAULT_TTL_SECONDS,
+            credit_publication_ttl_seconds: publication::DEFAULT_TTL_SECONDS,
             credit_cap_headroom_pct: batch::DEFAULT_CAP_HEADROOM_PCT,
             credit_buffer_bps: batch::DEFAULT_ORACLE_BUFFER_BPS,
             credits_revoker_key: None,
@@ -386,16 +386,15 @@ pub struct Settings {
     pub stripe_webhook_secret: Option<String>,
     pub stripe_api_base: String,
     pub credits_currency: String,
+    pub new_account_card_age_days: u32,
+    pub new_account_card_daily_limit_usd_cents: u32,
+    pub new_account_card_weekly_limit_usd_cents: u32,
     pub marketplace_markup_bps: i64,
     pub mana_price_max_staleness_secs: i64,
     pub credits_usd_pegged_feed_max_age_secs: u64,
     pub daily_summary_hour_utc: u32,
     pub checkout_fulfillment_mode: String,
-    pub require_purchase_intent: bool,
     pub checkout_worker_interval: Duration,
-    pub checkout_max_attempts: i32,
-    pub escrow_lock_days: i32,
-    pub mock_fulfillment: bool,
     pub mock_card: bool,
     pub credits_signer_key: Option<String>,
     pub credits_manager_contract: Option<String>,
@@ -413,11 +412,17 @@ pub struct Settings {
     /// The ceiling on one studio grant, in cents; `None` (unset or negative)
     /// refuses studio grants (`studio_grants.rs`).
     pub studio_grant_max_cents: Option<i64>,
+    /// Whether scene reward programs pay new rewards (`scene_rewards.rs`).
+    pub scene_rewards_enabled: bool,
+    /// The roots a scene's `credits` claim may be signed by, lowercased;
+    /// empty refuses every scene reward.
+    pub scene_rewards_trusted_roots: Vec<String>,
     /// The CreditUsed index (`usage.rs`); its contract is `credits_manager_contract`.
     pub usage: usage::Settings,
     /// Which MANA top-up transfers are credited (`handlers::topup`).
     pub topup: handlers::topup::TopupPolicy,
     pub credit_ttl_seconds: u64,
+    pub credit_publication_ttl_seconds: u64,
     pub credit_cap_headroom_pct: u32,
     pub credit_buffer_bps: u32,
     pub credits_revoker_key: Option<String>,
@@ -611,6 +616,9 @@ impl Settings {
         if !(30..=3600).contains(&raw.credit_ttl_seconds) {
             anyhow::bail!("CREDITS_TTL_SECONDS must be between 30 and 3600");
         }
+        if !(30..=3600).contains(&raw.credit_publication_ttl_seconds) {
+            anyhow::bail!("CREDITS_PUBLICATION_TTL_SECONDS must be between 30 and 3600");
+        }
         let credits_revoker_key = non_empty(raw.credits_revoker_key);
         if credits_revoker_key.is_some() && !usage.is_configured() {
             tracing::warn!(
@@ -701,16 +709,15 @@ impl Settings {
             } else {
                 raw.credits_currency.trim().to_string()
             },
+            new_account_card_age_days: raw.new_account_card_age_days,
+            new_account_card_daily_limit_usd_cents: raw.new_account_card_daily_limit_usd_cents,
+            new_account_card_weekly_limit_usd_cents: raw.new_account_card_weekly_limit_usd_cents,
             marketplace_markup_bps: raw.marketplace_markup_bps,
             mana_price_max_staleness_secs: raw.mana_price_max_staleness_secs,
             credits_usd_pegged_feed_max_age_secs: raw.credits_usd_pegged_feed_max_age_secs,
             daily_summary_hour_utc: raw.daily_summary_hour_utc,
             checkout_fulfillment_mode: parse_fulfillment_mode(&raw.checkout_fulfillment_mode)?,
-            require_purchase_intent: raw.require_purchase_intent,
             checkout_worker_interval: Duration::from_secs(raw.checkout_worker_interval_secs.max(1)),
-            checkout_max_attempts: raw.checkout_max_attempts.max(1),
-            escrow_lock_days: raw.escrow_lock_days,
-            mock_fulfillment: raw.mock_fulfillment,
             mock_card: raw.mock_card,
             credits_signer_key,
             credits_manager_contract,
@@ -724,12 +731,17 @@ impl Settings {
                 .daily_studio_deposit_limit_cents
                 .filter(|c| *c >= 0),
             studio_grant_max_cents: raw.studio_grant_max_cents.filter(|c| *c >= 0),
+            scene_rewards_enabled: raw.scene_rewards_enabled,
+            scene_rewards_trusted_roots: non_empty(raw.scene_rewards_trusted_root)
+                .map(|root| vec![root.trim().to_ascii_lowercase()])
+                .unwrap_or_default(),
             usage,
             topup: handlers::topup::TopupPolicy {
                 start_block: raw.topup_start_block,
                 min_confirmations: raw.topup_min_confirmations,
             },
             credit_ttl_seconds: raw.credit_ttl_seconds,
+            credit_publication_ttl_seconds: raw.credit_publication_ttl_seconds,
             credit_cap_headroom_pct: raw.credit_cap_headroom_pct,
             credit_buffer_bps: raw.credit_buffer_bps,
             credits_revoker_key,
@@ -785,7 +797,6 @@ impl Settings {
     pub fn for_tests() -> Self {
         Self::parse(RawSettings {
             writes_enabled: true,
-            require_purchase_intent: false,
             mana_price_max_staleness_secs: 3600,
             credits_usd_pegged_feed_max_age_secs: 3_600,
             ..RawSettings::default()
@@ -809,8 +820,9 @@ fn append_query(url: &str, query: &str) -> String {
 }
 
 /// The sources a credits state is built over: the marketplace and price
-/// modules (pricing) and the economy module (the broker), each optional so
-/// a test or a node without the data plane can leave them out.
+/// modules (pricing) and the economy module (the top-up's MANA payment
+/// verification), each optional so a test or a node without the data plane
+/// can leave them out.
 pub struct Sources {
     pub market: Option<Arc<crate::market::MarketplaceState>>,
     pub price: Option<Arc<crate::price::State>>,
@@ -821,9 +833,10 @@ pub struct State {
     pub settings: Settings,
     pub credits: Credits,
     pub pricing: Arc<pricing::Pricing>,
-    pub broker: Arc<dyn escrow::Broker>,
+    pub mana_payments: Arc<dyn mana_payments::ManaPayments>,
     pub stripe: Option<stripe::StripeClient>,
     pub captcha: Option<captcha::CaptchaProvider>,
+    pub card_profiles: Arc<dyn card_admission::ProfileHistory>,
     pub quote_cache: handlers::prices::QuoteCache,
     pub eip1654: Option<Arc<dyn Eip1654Validator>>,
     /// The CreditUsed index: the authorize lane's readiness and the fold.
@@ -880,22 +893,22 @@ impl State {
             price: sources.price,
             max_staleness_secs: settings.mana_price_max_staleness_secs,
         });
-        let broker: Arc<dyn escrow::Broker> = match sources.economy {
-            Some(economy) => Arc::new(escrow::EconomyBroker::new(economy)),
-            None => Arc::new(escrow::NoBroker),
+        let mana_payments: Arc<dyn mana_payments::ManaPayments> = match sources.economy {
+            Some(economy) => Arc::new(mana_payments::EconomyPayments::new(economy)),
+            None => Arc::new(mana_payments::NoPayments),
         };
-        let mut state = Self::with_sources(pool, http, settings, market, broker, eip1654);
+        let mut state = Self::with_sources(pool, http, settings, market, mana_payments, eip1654);
         state.dapps_flags = dapps_flags;
         state
     }
 
-    /// The constructor the tests use with a fake market and broker.
+    /// The constructor the tests use with a fake market and MANA payments.
     pub fn with_sources(
         pool: PgPool,
         http: Outbound,
         settings: Settings,
         market: Arc<dyn pricing::Market>,
-        broker: Arc<dyn escrow::Broker>,
+        mana_payments: Arc<dyn mana_payments::ManaPayments>,
         eip1654: Option<Arc<dyn Eip1654Validator>>,
     ) -> Self {
         let stripe = settings.stripe_secret_key.clone().map(|secret| {
@@ -973,6 +986,7 @@ impl State {
                 settings.mana_price_max_staleness_secs,
             ),
         };
+        let card_profiles = Arc::new(card_admission::CanonicalProfiles(http.clone()));
         let goal_flags = goals::flags::Flags::new(settings.goal_flags_source.clone(), http);
         Self {
             goal_flags,
@@ -983,9 +997,10 @@ impl State {
             credits,
             usage,
             pricing,
-            broker,
+            mana_payments,
             stripe,
             captcha,
+            card_profiles,
             quote_cache: handlers::prices::QuoteCache::default(),
             eip1654,
             settings,
@@ -1024,6 +1039,16 @@ impl State {
             .is_some_and(|flags| flags.credits_mana_split())
     }
 
+    /// Whether a card purchase of Credits may start (`market::features::CREDITS_CARD`); paused without the market's
+    /// flags.
+    pub fn card_purchases(&self) -> crate::market::features::CardAccess {
+        self.dapps_flags
+            .as_ref()
+            .map_or(crate::market::features::CardAccess::Paused, |flags| {
+                flags.card_purchases()
+            })
+    }
+
     /// The tests' `dapps` flags in place of the market's.
     pub fn with_dapps_flags(mut self, flags: Arc<crate::market::features::DappsFlags>) -> Self {
         self.dapps_flags = Some(flags);
@@ -1053,26 +1078,17 @@ impl State {
         self.credits.attach_revenue_events(events)
     }
 
-    /// Every node can run expiry, captcha cleanup and local compensation.
-    /// Purchase execution requires a broker or mock fulfillment.
+    /// Every node runs the maintenance tick (authorization expiry and
+    /// captcha cleanup) and the credits jobs below.
     pub fn spawn_jobs(self: &Arc<Self>, jobs: &Jobs) {
         // The balance streams end with the node, so its graceful shutdown
         // never waits on them.
         self.balance_changes.end_on(jobs.root_token().child_token());
-        fulfillment::OutboxWorker {
-            credits: self.credits.clone(),
-            pricing: self.pricing.clone(),
-            broker: self.broker.clone(),
-            max_attempts: self.settings.checkout_max_attempts,
-            escrow_lock_days: self.settings.escrow_lock_days,
-            mock_fulfillment: self.settings.mock_fulfillment,
-        }
-        .spawn(jobs, self.settings.checkout_worker_interval);
-        escrow::ReleaseWorker {
-            credits: self.credits.clone(),
-            broker: self.broker.clone(),
-        }
-        .spawn(jobs, self.settings.checkout_worker_interval);
+        maintenance::spawn(
+            self.credits.clone(),
+            jobs,
+            self.settings.checkout_worker_interval,
+        );
         settlement::spawn_settlement_job(
             jobs,
             self.credits.clone(),
@@ -1096,7 +1112,7 @@ impl State {
         self.spawn_usage_index(jobs);
         if self.settings.writes_enabled {
             tracing::warn!(
-                "OPS_WRITES_ENABLED=true: this node is the authority for the credits ledger, checkouts and authorizations"
+                "OPS_WRITES_ENABLED=true: this node is the authority for the credits ledger and authorizations"
             );
         } else {
             tracing::info!(
@@ -1207,18 +1223,6 @@ impl State {
         report.credit_usages_reconciled = diffs;
         Ok(report)
     }
-
-    /// The fulfilment worker as a value, for a test driving `run_once` by hand.
-    pub fn outbox_worker(&self) -> fulfillment::OutboxWorker {
-        fulfillment::OutboxWorker {
-            credits: self.credits.clone(),
-            pricing: self.pricing.clone(),
-            broker: self.broker.clone(),
-            max_attempts: self.settings.checkout_max_attempts,
-            escrow_lock_days: self.settings.escrow_lock_days,
-            mock_fulfillment: self.settings.mock_fulfillment,
-        }
-    }
 }
 
 /// The old `api_router` (every user route, the admin routes, the 64 KiB body
@@ -1315,14 +1319,6 @@ pub fn router(state: SharedState) -> Router {
         .route("/topup/mana/quote", get(handlers::topup::mana_topup_quote))
         .route("/stripe/webhook", post(handlers::stripe::webhook))
         .route("/webhook", post(handlers::stripe::webhook))
-        .route("/cart", get(handlers::cart::get_cart))
-        .route("/cart/items", post(handlers::cart::add_item))
-        .route(
-            "/cart/items/{collection}/{item_id}",
-            delete(handlers::cart::remove_item),
-        )
-        .route("/checkout", post(handlers::cart::checkout))
-        .route("/checkout/{id}", get(handlers::cart::get_checkout))
         .route("/prices/quote", post(handlers::prices::quote))
         .route("/seasons", get(handlers::users::seasons))
         .route("/season", get(handlers::users::season))
@@ -1337,6 +1333,7 @@ pub fn router(state: SharedState) -> Router {
         .merge(handlers::admin::router())
         .merge(handlers::studios::router())
         .merge(handlers::studio_operators::router())
+        .merge(handlers::scene_rewards::router())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .layer(axum::middleware::from_fn(
             crate::shared::cors::cors_middleware,
@@ -1346,8 +1343,7 @@ pub fn router(state: SharedState) -> Router {
 }
 
 /// The canonical Shop paths of the same handlers ([`crate::paths::ALIASES`]
-/// pairs each with its legacy path), for the `/shop-api` nest: a pack purchase is a `pack-order`, a merchandise purchase a
-/// `checkout`, a credit signature a `credit-authorization`, a price read a
+/// pairs each with its legacy path), for the `/shop-api` nest: a pack purchase is a `pack-order`, a credit signature a `credit-authorization`, a price read a
 /// `credit-quote`; the user-scoped reads live under `/v1/users/{address}`,
 /// the operator routes under `/admin`, the mocks under `/dev` (501 unless
 /// `CREDITS_MOCK_CARD`). Behind the same write gate, with the canonical
@@ -1451,14 +1447,6 @@ pub fn shop_router(state: SharedState) -> Router {
             get(handlers::topup::mana_topup_quote),
         )
         .route("/v1/stripe/webhook", post(handlers::stripe::webhook))
-        .route("/v1/cart", get(handlers::cart::get_cart))
-        .route("/v1/cart/items", post(handlers::cart::add_item))
-        .route(
-            "/v1/cart/items/{collection}/{item_id}",
-            delete(handlers::cart::remove_item),
-        )
-        .route("/v1/checkouts", post(handlers::cart::checkout))
-        .route("/v1/checkouts/{id}", get(handlers::cart::get_checkout))
         .route("/v1/credit-quotes", post(handlers::prices::quote))
         .route("/v1/credit-program/seasons", get(handlers::users::seasons))
         .route("/v1/credit-program/season", get(handlers::users::season))
@@ -1474,6 +1462,7 @@ pub fn shop_router(state: SharedState) -> Router {
         .merge(handlers::admin::shop_router())
         .merge(handlers::studios::router())
         .merge(handlers::studio_operators::router())
+        .merge(handlers::scene_rewards::router())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .layer(axum::middleware::from_fn(
             crate::shared::cors::cors_middleware,
@@ -1503,25 +1492,9 @@ mod schema_tests {
     #[test]
     fn settings_refuse_a_private_or_plaintext_secret_endpoint_and_default_off() {
         let s = Settings::parse(RawSettings::default()).unwrap();
-        assert!(
-            !s.writes_enabled
-                && !s.mock_card
-                && !s.mock_fulfillment
-                && !s.credits_onchain_authorize_enabled
-        );
-        assert!(
-            s.require_purchase_intent,
-            "intent enforcement is the default"
-        );
+        assert!(!s.writes_enabled && !s.mock_card && !s.credits_onchain_authorize_enabled);
         assert_eq!(s.checkout_worker_interval, Duration::from_secs(30));
-        assert_eq!(
-            (
-                s.checkout_max_attempts,
-                s.escrow_lock_days,
-                s.marketplace_markup_bps
-            ),
-            (5, 15, 2500)
-        );
+        assert_eq!(s.marketplace_markup_bps, 2500);
         let err = Settings::parse(RawSettings {
             stripe_secret_key: Some("sk".into()),
             stripe_api_base: "http://127.0.0.1:1".into(),
@@ -1591,6 +1564,39 @@ mod schema_tests {
     }
 
     #[test]
+    fn a_publication_credit_lives_its_own_bounded_ttl() {
+        let defaults = Settings::parse(RawSettings::default()).unwrap();
+        assert_eq!(
+            (
+                defaults.credit_ttl_seconds,
+                defaults.credit_publication_ttl_seconds
+            ),
+            (300, 1800)
+        );
+        for ttl in [29, 3601] {
+            let err = Settings::parse(RawSettings {
+                credit_publication_ttl_seconds: ttl,
+                ..RawSettings::default()
+            })
+            .err()
+            .expect("out of bounds")
+            .to_string();
+            assert!(
+                err.contains("CREDITS_PUBLICATION_TTL_SECONDS"),
+                "{ttl}: {err}"
+            );
+        }
+        for ttl in [30, 3600] {
+            let parsed = Settings::parse(RawSettings {
+                credit_publication_ttl_seconds: ttl,
+                ..RawSettings::default()
+            })
+            .unwrap();
+            assert_eq!(parsed.credit_publication_ttl_seconds, ttl);
+        }
+    }
+
+    #[test]
     fn the_schema_carries_every_credits_table_this_module_names() {
         for table in [
             "wallets",
@@ -1600,10 +1606,8 @@ mod schema_tests {
             "stripe_events",
             "purchases",
             "payment_reversals",
-            "carts",
-            "cart_items",
-            "checkouts",
-            "fulfillment_outbox",
+            "dispute_revocations",
+            "dispute_wins",
             "authorizations",
             "authorization_lines",
             "usage_settlements",
@@ -1617,7 +1621,6 @@ mod schema_tests {
                 "{table}"
             );
         }
-        assert!(crate::db::SCHEMA_SQL.contains("CREATE TABLE shop.usage_grants ("));
         assert!(crate::db::SCHEMA_SQL.contains("CREATE TABLE ops.admin_audit ("));
         assert!(
             crate::db::SCHEMA_SQL

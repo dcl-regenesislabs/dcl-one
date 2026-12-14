@@ -54,13 +54,10 @@
   border-color: var(--base-09);
 }
 
-.TextArea.Field.error textarea {
-  border-color: var(--error-main);
-}
-
+.TextArea.Field.error textarea,
 .TextArea.Field.hovered.error textarea,
 .TextArea.Field.focused.error textarea {
-  border-color: var(--error-light);
+  border-color: var(--error-main);
 }
 
 .TextArea textarea.masked {

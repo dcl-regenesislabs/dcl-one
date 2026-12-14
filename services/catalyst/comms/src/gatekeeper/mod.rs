@@ -43,6 +43,8 @@
 //! mints a place's RTMP ingress credential (`streaming`); the Cast 2.0
 //! routes (`/cast/*`, `streaming::cast`) hand out stream links and the
 //! streamer, watcher and presentation-bot tokens over the same credential.
+//! `/scene-screens` keeps what an admin put on each Admin Tools screen of a
+//! scene, for the clients that start it later (`moderation::screens`).
 //!
 //! The island feed (`admission::cluster`: Pulse's cluster changes turned
 //! into island credentials, the realm-lane fence of configured legacy owners) backs
@@ -549,6 +551,12 @@ crate::shared::send_sync_once! {
         /// The dapps flags document whose `platform_user_moderators` variant
         /// lists the moderator wallets; `serve` attaches it once.
         platform_moderator_flags: std::sync::OnceLock<Arc<crate::shared::feature_flags::Snapshot>>,
+        /// The listed rooms the destinations feed's live rosters read (`live_participants`);
+        /// `None` keeps a failed listing.
+        listed_rooms:
+            crate::shared::cache::TtlMap<(), Option<Arc<std::collections::HashSet<String>>>>,
+        /// The last listing failed: the next failure is not warned again.
+        listing_failing: std::sync::atomic::AtomicBool,
     }
 }
 
@@ -604,6 +612,11 @@ impl CommsState {
             assignments: None,
             island_feed: Mutex::new(Weak::new()),
             platform_moderator_flags: std::sync::OnceLock::new(),
+            listed_rooms: crate::shared::cache::TtlMap::bounded(
+                admission::handlers::LISTED_ROOMS_TTL,
+                1,
+            ),
+            listing_failing: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -932,6 +945,79 @@ impl CommsState {
         Ok(())
     }
 
+    /// Moves rooms LiveKit lists but no node answers for onto a live node. A LiveKit node killed
+    /// before its rooms close leaves them in the shared store, and only a join or `CreateRoom`
+    /// re-homes one; a join never comes while admission waits on the room's roster. A name-only
+    /// `CreateRoom` keeps a live room's SID, metadata and timeouts. Rooms still unsettled after
+    /// `limit` count as failed.
+    pub(crate) async fn rehome_rooms(&self, rooms: Vec<livekit::OccupancyRoom>, limit: Duration) {
+        let total = rooms.len();
+        let settled = std::sync::atomic::AtomicUsize::new(0);
+        let count_many = |result: &'static str, rooms: usize| {
+            settled.fetch_add(rooms, std::sync::atomic::Ordering::Relaxed);
+            crate::metrics::declarations::PRESENCE_REHOMED_ROOMS
+                .handle([result])
+                .increment(rooms as u64);
+        };
+        if tokio::time::timeout(limit, self.rehome_listed(rooms, &count_many))
+            .await
+            .is_err()
+        {
+            let rooms = total - settled.load(std::sync::atomic::Ordering::Relaxed);
+            tracing::warn!(rooms, "re-homing LiveKit rooms ran out of time");
+            count_many("failed", rooms);
+        }
+    }
+
+    async fn rehome_listed(
+        &self,
+        rooms: Vec<livekit::OccupancyRoom>,
+        count_many: &impl Fn(&'static str, usize),
+    ) {
+        use futures::StreamExt;
+        let count = |result| count_many(result, 1);
+        if rooms.is_empty() {
+            return;
+        }
+        let service = self.room_service();
+        // A room that closed after it was listed answers the same 503; re-creating it would
+        // bring back a room LiveKit or a cleanup just ended.
+        let listed = match service.occupancy_rooms().await {
+            Ok(listed) => listed,
+            Err(error) => {
+                tracing::warn!(%error, "listing LiveKit rooms before re-homing them");
+                count_many("failed", rooms.len());
+                return;
+            }
+        };
+        let (rooms, gone): (Vec<_>, Vec<_>) =
+            rooms.into_iter().partition(|room| listed.contains(room));
+        count_many("not_listed", gone.len());
+        futures::stream::iter(rooms)
+            .for_each_concurrent(3, |room| {
+                let service = &service;
+                async move {
+                    let name = room.name.as_str();
+                    match service.create_or_get_room_info(name).await {
+                        Ok(info) if info["sid"].as_str() == Some(room.sid.as_str()) => {
+                            count("ok");
+                            tracing::info!(room = name, "re-homed a LiveKit room no node answered for");
+                        }
+                        // The room closed after the second listing and LiveKit made a new one.
+                        Ok(info) => {
+                            count("sid_changed");
+                            tracing::warn!(room = name, old = room.sid, new = info["sid"].as_str(), "re-homing created a new LiveKit room");
+                        }
+                        Err(error) => {
+                            count("failed");
+                            tracing::warn!(room = name, %error, "re-homing a LiveKit room no node answered for");
+                        }
+                    }
+                }
+            })
+            .await;
+    }
+
     /// RoomService uses the shared unguarded client for the operator's LiveKit API host.
     pub fn room_service(&self) -> livekit::RoomServiceClient<'_> {
         livekit::RoomServiceClient::new(
@@ -1026,6 +1112,39 @@ impl CommsState {
         self.start_island_feed_through(jobs, sockets, gateway);
     }
 
+    /// [`Self::start_island_feed`] under the lease `role`: the subscriber runs, and `term`
+    /// admits sockets, only while this process holds it.
+    pub fn start_island_feed_leased(
+        self: &Arc<Self>,
+        jobs: &Jobs,
+        sockets: Arc<dyn admission::cluster::sockets::IslandSockets>,
+        role: &'static str,
+        term: Arc<dyn admission::cluster::ConnectorTerm>,
+    ) {
+        let gateway: Arc<dyn admission::cluster::subscriber::ClusterGateway> =
+            Arc::new(admission::cluster::gateway::StateGateway::new(self.clone()));
+        self.start_island_feed_leased_through(jobs, sockets, gateway, role, term);
+    }
+
+    pub(crate) fn start_island_feed_leased_through(
+        self: &Arc<Self>,
+        jobs: &Jobs,
+        sockets: Arc<dyn admission::cluster::sockets::IslandSockets>,
+        gateway: Arc<dyn admission::cluster::subscriber::ClusterGateway>,
+        role: &'static str,
+        term: Arc<dyn admission::cluster::ConnectorTerm>,
+    ) {
+        let runtime = admission::cluster::ClusterRuntime::with_gateway(
+            self.bus.clone(),
+            gateway,
+            self.cluster.clone(),
+            self.assignments.clone(),
+        );
+        runtime.subscriber.attach_sockets(sockets);
+        runtime.start_leased(jobs, role, term);
+        *self.island_feed.lock() = Arc::downgrade(&runtime.subscriber);
+    }
+
     /// [`Self::start_island_feed`] minting through `gateway` in place of this state's ban store
     /// and LiveKit API: how a test drives a whole announce-to-island round in process.
     pub(crate) fn start_island_feed_through(
@@ -1099,6 +1218,11 @@ pub(crate) async fn service_token_layer(
 /// social's MLS routes, behind the social writes switch).
 pub fn router(state: SharedState) -> Router {
     room_authority_router(&state)
+        .route(
+            admission::avatar_policy::PATH,
+            post(admission::avatar_policy::authorize)
+                .layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
         .route("/ping", get(admission::handlers::ping))
         .route("/status", get(admission::handlers::status))
         .route(
@@ -1132,6 +1256,10 @@ pub fn router(state: SharedState) -> Router {
             get(moderation::handlers::list_bans)
                 .post(erase(moderation::handlers::ban_user))
                 .delete(erase(moderation::handlers::unban_user)),
+        )
+        .route(
+            moderation::screens::PATH,
+            get(moderation::screens::list).put(erase(moderation::screens::put)),
         )
         .route(
             "/scene-bans/addresses",

@@ -20,6 +20,7 @@ export const PREF = {
   lobbyRecents: 'lobby.recentPlaces',
   lobbyLayout: 'lobby.layout',
   lobbyStagePreset: 'lobby.stagePreset',
+  lobbyStageOffered: 'lobby.stageOffered',
   minimapStyle: 'dcl-minimap-style',
   minimapRotation: 'dcl-minimap-rotation',
   minimapZoom: 'dcl-minimap-zoom',
@@ -35,7 +36,8 @@ export const PREF = {
   launchCount: 'launchCount',
   gpuGuideSeen: 'hud.gpuGuideSeen',
   loginMusicMuted: 'hud.loginMusicMuted',
-  askBeforeLeaving: 'hud.askBeforeLeaving'
+  askBeforeLeaving: 'hud.askBeforeLeaving',
+  launchAllowed: 'hud.launchAllowed'
 } as const
 
 const DB = 'hud-prefs'

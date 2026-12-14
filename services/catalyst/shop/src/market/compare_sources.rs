@@ -129,8 +129,30 @@ pub struct WindowReport {
     pub outcome: Outcome,
 }
 
+/// Wall time in the window reads, including alignment retries and failed
+/// requests. A read can send multiple HTTP requests. Admission, filter
+/// selection and the local comparison are outside these timers.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct WindowReads {
+    pub calls: usize,
+    pub elapsed_us: u64,
+}
+
+impl WindowReads {
+    async fn measure<T>(&mut self, read: impl std::future::Future<Output = T>) -> T {
+        let start = tokio::time::Instant::now();
+        let result = read.await;
+        self.calls += 1;
+        let elapsed = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.elapsed_us = self.elapsed_us.saturating_add(elapsed);
+        result
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Totals {
+    pub rpc_reads: WindowReads,
+    pub portal_reads: WindowReads,
     /// The RPC's logs in the compared prefixes.
     pub rpc_logs: usize,
     /// The portal's logs in the compared prefixes that the exact filters keep.
@@ -253,7 +275,7 @@ pub fn index_for(indexer: &str, net: ChainNet) -> anyhow::Result<Box<dyn ChainIn
             chain_id: net.chain_id(),
         }),
         (chain_walk::INDEXER_COMMITTEE, ChainNet::Matic) => {
-            Box::new(super::committee_index::CommitteeIndex)
+            Box::new(super::committee_index::POLYGON)
         }
         (chain_walk::INDEXER_COLLECTIONS, ChainNet::Matic) => {
             Box::new(super::collections_index::CollectionsIndex::new())
@@ -262,7 +284,7 @@ pub fn index_for(indexer: &str, net: ChainNet) -> anyhow::Result<Box<dyn ChainIn
             Box::new(super::collections_v1::CollectionsV1Index::default())
         }
         (chain_walk::INDEXER_THIRD_PARTY_REGISTRY, ChainNet::Matic) => {
-            Box::new(super::third_party_registry::ThirdPartyRegistryIndex)
+            Box::new(super::third_party_registry::POLYGON)
         }
         (chain_walk::INDEXER_MANA, _) => {
             Box::new(super::mana_transfers::ManaTransfersIndex { net })
@@ -304,7 +326,9 @@ async fn rpc_read(
 ) -> anyhow::Result<AcceptedRead> {
     let before = source.header(to).await?.value;
     let window = source.window(from, to, groups, chunk).await?;
-    let times = source.block_times(&window.logs).await?.value;
+    let times = chain_walk::window_times(source, &window.logs, &before)
+        .await?
+        .value;
     let reached = if window.reached == to {
         None
     } else {
@@ -592,7 +616,7 @@ async fn compare_range(
             *next = hi + 1;
             return Ok(());
         };
-        let mut read = rpc_read(
+        let rpc = rpc_read(
             source,
             chain,
             from,
@@ -600,13 +624,18 @@ async fn compare_range(
             &groups,
             parent.as_deref(),
             &mut chunk,
-        )
-        .await
-        .at(|| format!("rpc window [{from}, {to}]"))?;
+        );
+        let mut read = out
+            .totals
+            .rpc_reads
+            .measure(rpc)
+            .await
+            .at(|| format!("rpc window [{from}, {to}]"))?;
         let rpc_reached = read.reached;
         let mut outcome: Option<Outcome> = None;
         for _ in 0..AGREE {
-            let fetched = compare::fetch(&req.reader, from, read.reached, &filters, ROUNDS).await;
+            let portal = compare::fetch(&req.reader, from, read.reached, &filters, ROUNDS);
+            let fetched = out.totals.portal_reads.measure(portal).await;
             let Some(upper) = fetched.common_upper else {
                 let reason = fetched
                     .stopped
@@ -627,7 +656,7 @@ async fn compare_range(
                 break;
             }
             // The portal stopped at `upper`: read the RPC again up to it.
-            read = rpc_read(
+            let retry = rpc_read(
                 source,
                 chain,
                 from,
@@ -635,9 +664,13 @@ async fn compare_range(
                 &groups,
                 parent.as_deref(),
                 &mut chunk,
-            )
-            .await
-            .at(|| format!("rpc reread [{from}, {upper}]"))?;
+            );
+            read = out
+                .totals
+                .rpc_reads
+                .measure(retry)
+                .await
+                .at(|| format!("rpc reread [{from}, {upper}]"))?;
             if read.reached == upper {
                 outcome = Some(compare::compare(&read, &fetched, out.coverage));
                 break;
@@ -750,4 +783,24 @@ pub async fn command(database_url: &str, http: &crate::http::Outbound, req: Requ
     let report = run(&pool, http, req).await;
     pool.close().await;
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowReads;
+
+    #[tokio::test(start_paused = true)]
+    async fn window_time_includes_failed_reads_and_retries() {
+        let mut reads = WindowReads::default();
+        for result in [Err(()), Ok(7)] {
+            let actual = reads
+                .measure(async {
+                    tokio::time::advance(std::time::Duration::from_micros(125)).await;
+                    result
+                })
+                .await;
+            assert_eq!(actual, result);
+        }
+        assert_eq!((reads.calls, reads.elapsed_us), (2, 250));
+    }
 }

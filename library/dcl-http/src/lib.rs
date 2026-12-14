@@ -429,6 +429,17 @@ pub fn is_private_or_internal_host(host: &str) -> bool {
     is_internal_hostname(&normalized)
 }
 
+/// True for a host string that is a loopback IP literal (`127.0.0.0/8`,
+/// `[::1]`) in the standard notation; never a name. A parsed URL's host is
+/// already normalised (`127.1` is `127.0.0.1` there).
+pub fn is_loopback_literal(host: &str) -> bool {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+        .parse::<IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// True only for an `http`/`https` URL whose host is publicly routable.
 ///
 /// A clicked link reaches an unrestricted URL opener on the viewer's machine
@@ -770,6 +781,8 @@ pub struct Outbound {
     pinned: Arc<Mutex<HashMap<String, Pinned>>>,
     max_redirects: usize,
     allow_private: bool,
+    #[cfg(feature = "test-support")]
+    allow_loopback: bool,
     #[cfg(test)]
     test_pins: Arc<Mutex<HashMap<String, SocketAddr>>>,
 }
@@ -842,6 +855,8 @@ impl Outbound {
             direct,
             pinned: Arc::new(Mutex::new(HashMap::new())),
             allow_private: false,
+            #[cfg(feature = "test-support")]
+            allow_loopback: false,
             #[cfg(test)]
             test_pins: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -862,6 +877,10 @@ impl Outbound {
             ..(*self.cfg).clone()
         })?;
         profile.allow_private = self.allow_private;
+        #[cfg(feature = "test-support")]
+        {
+            profile.allow_loopback = self.allow_loopback;
+        }
         Ok(profile)
     }
 
@@ -894,6 +913,15 @@ impl Outbound {
     /// Tests only: send to private hosts through the direct client, unpinned.
     pub fn allowing_private_hosts(mut self) -> Self {
         self.allow_private = true;
+        self
+    }
+
+    /// Test builds only: a loopback IP literal ([`is_loopback_literal`])
+    /// passes the guard, on every redirect hop; names and every other private
+    /// address stay refused.
+    #[cfg(feature = "test-support")]
+    pub fn admitting_loopback_literals(mut self) -> Self {
+        self.allow_loopback = true;
         self
     }
 
@@ -1022,6 +1050,10 @@ impl Outbound {
                 "scheme {}:// is not http(s)",
                 url.scheme()
             )));
+        }
+        #[cfg(feature = "test-support")]
+        if self.allow_loopback && is_loopback_literal(host) {
+            return Ok(self.direct.clone());
         }
         if !is_safe_http_url(url.as_str()) {
             return Err(SendError::Refused(format!(
@@ -2145,6 +2177,56 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), 200);
+    }
+
+    #[test]
+    fn loopback_literals_are_the_standard_forms_only() {
+        for host in ["127.0.0.1", "127.9.9.9", "[::1]", "::1"] {
+            assert!(is_loopback_literal(host), "{host}");
+        }
+        for host in [
+            "localhost",
+            "127.1",
+            "0x7f000001",
+            "10.0.0.1",
+            "[::ffff:127.0.0.1]",
+            "example.com",
+        ] {
+            assert!(!is_loopback_literal(host), "{host}");
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn admitting_loopback_literals_passes_only_loopback_literals() {
+        let addr = redirect_stub().await;
+        let out = Outbound::new(HttpClientCfg::default())
+            .unwrap()
+            .admitting_loopback_literals();
+        let resp = out.get(format!("http://{addr}/ok")).send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+        for url in [
+            format!("http://localhost:{}/ok", addr.port()),
+            "http://10.0.0.1:9/x".to_string(),
+            "http://169.254.169.254/latest/".to_string(),
+        ] {
+            let err = out.get(&url).send().await.unwrap_err();
+            assert!(matches!(err, SendError::Refused(_)), "{url}: {err}");
+        }
+        let profile = out.provider_profile(None, None).unwrap();
+        assert!(profile.allow_loopback, "a profile keeps the allowance");
+    }
+
+    #[tokio::test]
+    async fn the_default_guard_refuses_a_loopback_literal() {
+        let addr = redirect_stub().await;
+        let err = Outbound::new(HttpClientCfg::default())
+            .unwrap()
+            .get(format!("http://{addr}/ok"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SendError::Refused(_)), "{err}");
     }
 
     #[tokio::test]

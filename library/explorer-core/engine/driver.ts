@@ -62,7 +62,8 @@ export interface LoginDriver {
   /** Fresh sign-in through the engine's remote-wallet flow (SystemApi.loginNew): the engine
    *  opens the auth site in the user's external browser and streams back a verification code
    *  as a 'loginCode' message; resolves when the user approves there. Only the bridge backends
-   *  implement it — its absence means fresh sign-in is a same-origin auth redirect (web). */
+   *  implement it — its absence means fresh sign-in is the web shell's: a same-origin auth
+   *  redirect, or its own wallet sign-in where the origin has no auth site. */
   loginNew?(): Promise<void>
   /** Post a message to the scene (e.g. sendChat). */
   send(msg: PageToScene): void

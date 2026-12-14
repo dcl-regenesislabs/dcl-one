@@ -115,7 +115,7 @@ describe("when Home reads a live event in a busy scene", () => {
 
   it("should batch the public attendee's profile with the other Home profiles", () => {
     const profileRequest = fetchImpl.mock.calls.find(([url]) =>
-      String(url).endsWith("/lambdas/profiles"),
+      String(url).endsWith("/shop-api/v1/profiles/faces"),
     );
     expect(profileRequest?.[1]?.body).toEqual(expect.stringContaining(attendee.toLowerCase()));
     expect(profileRequest?.[1]?.body).not.toEqual(expect.stringContaining("0x9999999999999999999999999999999999999999"));

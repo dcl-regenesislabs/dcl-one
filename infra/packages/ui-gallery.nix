@@ -1,8 +1,8 @@
-{ lib, stdenv, fetchPnpmDeps, pnpmConfigHook, pnpm, nodejs-slim_24 }:
+{ lib, stdenv, fetchPnpmDeps, pnpmConfigHook, pnpm-fleet, pnpm_12, nodejs-slim_24 }:
 let
   # Node 24, the major the Shared UI library run builds the scanned gallery with (setup-node in ui-library.yml): the
   # publish receipt compares both builds byte for byte, so the two move together.
-  pnpm' = pnpm.override { nodejs-slim = nodejs-slim_24; };
+  pnpm' = pnpm-fleet.override { pnpm_12 = pnpm_12.override { nodejs-slim = nodejs-slim_24; }; };
   root = ../..;
   ui = root + /library/ui;
   version = (builtins.fromJSON (builtins.readFile (ui + /package.json))).version;
@@ -14,7 +14,7 @@ let
     pnpm = pnpm';
     src = depsSrc;
     fetcherVersion = 4;
-    hash = "sha256-OpH+YlxUnKeck0km/qgNTB57wmBDcVMk1+WG/rFX/RY=";
+    hash = "sha256-AjE4ZbyjzgdodInsh+EOV02/U3E+HhJHIDuCAjCPMZw=";
   };
   # A changed lockfile renames the fixed-output derivation, so a stale hash fails instead of reusing old modules.
   pnpmDepsKey = builtins.substring 0 12

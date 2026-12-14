@@ -5,10 +5,10 @@
 // LocationFilter}/*.tsx, webapp/src/modules/ui/browse (the LAND section), webapp/src/components/AssetList/
 // AssetList.tsx (infinite scroll)
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
-import { Button, EmptyState, ShopCardSkeleton, ShopManaMark } from "@dcl/one-ui";
+import { Button, EmptyState, GeneralGrid, GeneralMapPin, GeneralSearch, SearchBar, ShopCardSkeleton, ShopFilterBar, ShopLandFilters } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { chainLabel, gasTokenSymbol } from "@shop/model/chain";
@@ -25,16 +25,16 @@ import {
   landSortsFor,
   LAND_PAGE_SIZE,
   type NftResult,
-  type LandCategoryFilter,
   type LandFilters,
-  type LandStatusFilter,
 } from "@shop/land/api";
 import { landChainId } from "@/data/lib/shop/land-chain";
 import LandCard from "./LandCard";
+import { LAND_CHIP_RESET, landChips } from "./landChips";
+import { daysByPeriod, PERIOD_LABEL, PERIOD_OPTIONS } from "@shop/land/rentalTerms";
+import LandManaModal from "./LandManaModal";
+import LandManaNotice from "./LandManaNotice";
 import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";
-import LandPriceChart from "./LandPriceChart";
-import { daysByPeriod, PERIOD_LABEL, PERIOD_OPTIONS } from "@shop/land/rentalTerms";
 import { nearestTile } from "@shop/land/tiles";
 import { fetchTiles, MapNotReadyError, type TilesResult } from "./tiles";
 import { peekShopQuery } from "@shop/discovery/queryCache";
@@ -42,14 +42,6 @@ import { useResource } from "./useResource";
 import "./land.css";
 import "./lands.css";
 
-const STATUS_LABEL: Record<LandStatusFilter, string> = { all: "All land", sale: "Available to buy", rent: "Available to rent" };
-const CATEGORIES: [LandCategoryFilter, string][] = [
-  ["land", "Land"],
-  ["parcel", "Parcels"],
-  ["estate", "Estates"],
-];
-const PLAZA_MIN = "1";
-const PLAZA_MAX = "10";
 
 export type LandsPageProps = {
   client?: ShopClient;
@@ -98,72 +90,20 @@ function landsFiltersFromParams(params: URLSearchParams): LandFilters {
 
 export function landsSearch(f: LandFilters): URLSearchParams {
   const q = new URLSearchParams(landFiltersToSearch(f));
-  if (f.status === "all") q.delete("onlyOnSale");
+  if (f.status === "all" || f.status === "unlisted") q.delete("onlyOnSale");
   if (f.status === "sale") q.set("onlyOnSale", "true");
   return q;
 }
 
-function SearchGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="3" />
-      <path d="M15.5 15.5 21 21" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-    </svg>
-  );
-}
-function TableGlyph() {
-  return (
-    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true">
-      <path fill="currentColor" d="M1.5 0h13A1.5 1.5 0 0 1 16 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 0 12.5v-11A1.5 1.5 0 0 1 1.5 0ZM2 4v3.5h5V4H2Zm7 0v3.5h5V4H9ZM2 9.5V12h5V9.5H2Zm7 0V12h5V9.5H9Z" />
-    </svg>
-  );
-}
-function MarkerGlyph() {
-  return (
-    <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true">
-      <path fill="currentColor" d="M6 0a6 6 0 0 0-6 6c0 4.5 6 10 6 10s6-5.5 6-10a6 6 0 0 0-6-6Zm0 8.5A2.5 2.5 0 1 1 6 3.5a2.5 2.5 0 0 1 0 5Z" />
-    </svg>
-  );
-}
-function FiltersGlyph() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M3 6h11M18 6h3M3 12h3M10 12h11M3 18h13M20 18h1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
-      <circle cx="16" cy="6" r="2" fill="none" stroke="currentColor" strokeWidth="2" />
-      <circle cx="8" cy="12" r="2" fill="none" stroke="currentColor" strokeWidth="2" />
-      <circle cx="18" cy="18" r="2" fill="none" stroke="currentColor" strokeWidth="2" />
-    </svg>
-  );
-}
-function ChevronGlyph({ open }: { open: boolean }) {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ transform: open ? "none" : "rotate(180deg)" }}>
-      <path d="M2 8l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function Box({ title, children }: { title: string; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
-  return (
-    <section className="shop-lb-box" aria-label={title}>
-      <button type="button" className="shop-lb-box__header" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span>{title}</span>
-        <ChevronGlyph open={open} />
-      </button>
-      {open ? <div className="shop-lb-box__body">{children}</div> : null}
-    </section>
-  );
-}
-
+/** Figma `segmented-switch-icon` (map view): the grid and the map, the shown one on a white pill. */
 function ViewToggle({ isMap, onChange }: { isMap: boolean; onChange(isMap: boolean): void }) {
   return (
     <div className="shop-lb-toggle" role="group" aria-label="View">
       <button type="button" aria-label="Grid" title="Grid" aria-pressed={!isMap} onClick={() => onChange(false)}>
-        <TableGlyph />
+        <GeneralGrid size={20} aria-hidden="true" />
       </button>
       <button type="button" aria-label="Map" title="Map" aria-pressed={isMap} onClick={() => onChange(true)}>
-        <MarkerGlyph />
+        <GeneralMapPin size={20} aria-hidden="true" />
       </button>
     </div>
   );
@@ -171,11 +111,14 @@ function ViewToggle({ isMap, onChange }: { isMap: boolean; onChange(isMap: boole
 
 const MAX_PAGE = 50;
 
+/** The rental periods the For Rent filter offers (upstream RentalPeriodFilter). */
+const RENTAL_PERIODS = PERIOD_OPTIONS.map((p) => ({ days: daysByPeriod[p], label: PERIOD_LABEL[p] }));
+
 function landsListingFilters(f: LandFilters, owner: string | null, page = 1): LandFilters {
   return { ...f, owner, page, minEstateSize: f.minEstateSize || (f.category === "parcel" ? "" : "1") };
 }
 
-function useWide(query = "(min-width: 769px)"): boolean {
+function useWide(query = "(min-width: 901px)"): boolean {
   const [wide, setWide] = useState(false);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -224,17 +167,45 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
     setParams(new URLSearchParams(), { replace: false });
   };
 
-  const update = (patch: Partial<LandFilters>, extra: Record<string, string | null> = {}) => {
-    const next: LandFilters = { ...filters, ...patch, page: 1 };
+  // The URL every update builds on: the latest one, including an update this render has not seen yet. A slider
+  // commits a moment after its release, from an older render's closure, and must not undo what came since.
+  const latestParams = useRef(params);
+  latestParams.current = params;
+  // The history entry the last slider release created (by its router key), which the next release may replace.
+  // `pending` waits for the navigation to land, when the entry's key is known.
+  const location = useLocation();
+  const sliderEntry = useRef<{ key: string | null; pending: boolean; slider: string | null }>({ key: null, pending: false, slider: null });
+  // Any other move (Back, Forward, a link) ends the run, even onto the run's own entry.
+  useEffect(() => {
+    const { pending, slider } = sliderEntry.current;
+    sliderEntry.current = pending ? { key: location.key, pending: false, slider } : { key: null, pending: false, slider: null };
+  }, [location.key]);
+
+  const update = (patch: Partial<LandFilters>, extra: Record<string, string | null> = {}, how: { slider?: string } = {}) => {
+    const current = latestParams.current;
+    const next: LandFilters = { ...landsFiltersFromParams(current), ...patch, page: 1 };
     if (patch.status && !landSortsFor(next.status).includes(next.sort)) next.sort = landSortsFor(next.status)[0]!;
+    // Not for Sale has no price filter: its bounds go, so picking another status does not reapply them unseen.
+    if (next.status === "unlisted") {
+      next.minPrice = "";
+      next.maxPrice = "";
+    }
     const q = landsSearch(next);
-    if (isMap) q.set("isMap", "true");
-    if (params.has("owned")) q.set("owned", params.get("owned")!);
+    if (current.get("isMap") === "true") q.set("isMap", "true");
+    if (current.has("owned")) q.set("owned", current.get("owned")!);
     for (const [k, v] of Object.entries(extra)) {
       if (v === null) q.delete(k);
       else q.set(k, v);
     }
-    setParams(q, { replace: false });
+    // A run of slider releases keeps one history entry: a release replaces the entry the previous one created while
+    // that entry is still the current one. Back (another entry, even with the same query) or any other change
+    // starts a new run.
+    // Each slider keeps its own run: the price slider's releases never replace the plaza slider's entry.
+    const run = sliderEntry.current;
+    const replace = !!how.slider && run.key !== null && run.key === location.key && run.slider === how.slider;
+    sliderEntry.current = { key: null, pending: !!how.slider, slider: how.slider ?? null };
+    latestParams.current = q;
+    setParams(q, { replace });
   };
 
   const setView = (map: boolean) => {
@@ -329,6 +300,8 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
     return (
       <div className="shop-lb shop-lb--map">
         <h1 className="shop-lb__sr">LAND</h1>
+        <LandManaModal />
+        <LandManaNotice className="shop-lb-mananote" />
         <section className="shop-lb-map" aria-label="LAND map">
           {tiles.status === "error" ? (
             <div className="shop-land-note shop-land-note--error" role="alert">
@@ -343,6 +316,7 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
           ) : (
             <LandMap
               className="shop-lb-map__atlas"
+              satellite
               tiles={tiles.data?.tiles ?? null}
               layers={{ onSale: mapSale, forRent: mapRent, owned: showOwned ? ownedSets.mine : null, rented: ownedSets.rented }}
               center={center}
@@ -388,6 +362,7 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
   return (
     <div className="shop-lb">
       <h1 className="shop-lb__sr">LAND</h1>
+      <LandManaModal />
       <div className="shop-lb__row">
         <div className={`shop-lb__sidebar${filtersOpen ? " is-open" : ""}`}>
           <div className="shop-lb__sheethead">
@@ -396,58 +371,48 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
               Done
             </button>
           </div>
-          <nav className="shop-lb-cats" aria-label="Categories">
-            <p className="shop-lb-cats__title">Categories</p>
-            <ul>
-              {CATEGORIES.map(([value, label]) => (
-                <li key={value}>
-                  <button
-                    type="button"
-                    className={`shop-lb-cats__item${value === "land" ? "" : " shop-lb-cats__item--sub"}`}
-                    aria-pressed={filters.category === value}
-                    onClick={() => update({ category: value })}
-                  >
-                    {label}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <LandFiltersPanel filters={filters} onChange={update} client={client} />
+          <ShopLandFilters filters={filters} onChange={(patch, how) => update(patch, {}, how)} rentalPeriods={RENTAL_PERIODS} />
           {wide ? <LandWalletNotice /> : null}
         </div>
         <section className="shop-lb__main" aria-label="LAND results" aria-busy={listing.status === "loading"}>
-          <div className="shop-lb-topbar">
-            <form
-              role="search"
-              className="shop-lb-search"
-              onSubmit={(e) => {
-                e.preventDefault();
-                update({ search: searchDraft.trim() });
-              }}
-            >
-              <SearchGlyph />
-              <input type="search" aria-label="Search LAND" placeholder="Search" value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)} />
-            </form>
-            <ViewToggle isMap={false} onChange={setView} />
-          </div>
-          <div className="shop-lb-info">
-            <p className="shop-lb-info__count" role="status">
-              {listing.data ? `${total.toLocaleString("en-US")} ${total === 1 ? "item" : "items"}` : " "}
-            </p>
-            <div className="shop-lb-info__right">
-              <select className="shop-lb-sort" aria-label="Sort by" value={filters.sort} onChange={(e) => update({ sort: e.target.value as LandFilters["sort"] })}>
-                {landSortsFor(filters.status).map((s) => (
-                  <option key={s} value={s}>
-                    {LAND_SORT_LABEL[s]}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="shop-lb-filterbtn" aria-label="Filters" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
-                <FiltersGlyph />
-              </button>
-            </div>
-          </div>
+          <LandManaNotice className="shop-lb-mananote" />
+          <ShopFilterBar
+            total={listing.data ? total : listing.status === "error" ? null : 0}
+            loading={!listing.data && listing.status === "loading"}
+            query={filters.search || undefined}
+            chips={landChips(filters, update)}
+            onClearChips={() => update(LAND_CHIP_RESET)}
+            sort={filters.sort}
+            sortOptions={landSortsFor(filters.status).map((key) => ({ key, label: LAND_SORT_LABEL[key] }))}
+            onSort={(sort) => update({ sort: sort as LandFilters["sort"] })}
+            onOpenFilters={() => setFiltersOpen(true)}
+            search={
+              <div className="shop-lb-tools">
+                <form
+                  role="search"
+                  className="shop-lb-search"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    update({ search: searchDraft.trim() });
+                  }}
+                >
+                  <SearchBar
+                    role="searchbox"
+                    label="Search LAND"
+                    placeholder="Search"
+                    value={searchDraft}
+                    onValueChange={setSearchDraft}
+                    onClear={() => {
+                      setSearchDraft("");
+                      if (filters.search) update({ search: "" });
+                    }}
+                    leading={<GeneralSearch size={20} />}
+                  />
+                </form>
+                <ViewToggle isMap={false} onChange={setView} />
+              </div>
+            }
+          />
           {wide ? null : <LandWalletNotice />}
           {listing.status === "loading" && !listing.data ? (
             <ul className="shop-lb-grid" aria-hidden="true">
@@ -509,130 +474,5 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
         </section>
       </div>
     </div>
-  );
-}
-
-export function LandFiltersPanel({ filters, onChange, client }: { filters: LandFilters; onChange(patch: Partial<LandFilters>): void; client?: ShopClient }) {
-  const [draft, setDraft] = useState(filters);
-  const key = landFiltersToSearch(filters);
-  useEffect(() => setDraft(filters), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const commit = (patch: Partial<LandFilters>) => {
-    setDraft((d) => ({ ...d, ...patch }));
-    onChange(patch);
-  };
-  type RangeKey = "minPrice" | "maxPrice" | "minEstateSize" | "maxEstateSize" | "minDistanceToPlaza" | "maxDistanceToPlaza";
-  const field = (key: RangeKey, label: string, placeholder: string, mana = false) => (
-    <span className={`shop-lb-input${mana ? " shop-lb-input--mana" : ""}`}>
-      {mana ? <ShopManaMark size={14} network="ethereum" /> : null}
-      <input
-        type="number"
-        min={0}
-        inputMode="decimal"
-        aria-label={label}
-        placeholder={placeholder}
-        value={draft[key]}
-        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-        onBlur={() => draft[key] !== filters[key] && commit({ [key]: draft[key] })}
-        onKeyDown={(e) => e.key === "Enter" && commit({ [key]: draft[key] })}
-      />
-    </span>
-  );
-  const nearPlaza = !!(filters.minDistanceToPlaza || filters.maxDistanceToPlaza);
-  return (
-    <aside className="shop-lb-filters" aria-label="Filters">
-      <Box title="Status">
-        <div className="shop-lb-radios shop-lb-radios--status" role="radiogroup" aria-label="Status">
-          {(["all", "sale", "rent"] as const).map((s) => (
-            <label key={s} className="shop-lb-radio">
-              <input type="radio" name="shop-land-status" checked={filters.status === s} onChange={() => commit({ status: s })} />
-              <span>{STATUS_LABEL[s]}</span>
-            </label>
-          ))}
-        </div>
-      </Box>
-      <Box title={filters.status === "rent" ? "Price per day" : "Price"}>
-        <LandPriceChart
-          filters={filters}
-          client={client}
-          min={filters.minPrice}
-          max={filters.maxPrice}
-          onChange={(minPrice, maxPrice) => (minPrice !== filters.minPrice || maxPrice !== filters.maxPrice) && commit({ minPrice, maxPrice })}
-          inputs={
-            <div className="shop-lb-range">
-              <label>
-                <span className="shop-lb-range__label">Min</span>
-                {field("minPrice", "Min price in MANA", "0", true)}
-              </label>
-              <label>
-                <span className="shop-lb-range__label">Max</span>
-                {field("maxPrice", "Max price in MANA", "1000", true)}
-              </label>
-            </div>
-          }
-        />
-      </Box>
-      {filters.category !== "parcel" ? (
-        <Box title="Estate size">
-          <div className="shop-lb-range shop-lb-range--plain">
-            <label>
-              <span className="shop-lb-range__label shop-lb-range__label--case">Min (Parcels)</span>
-              {field("minEstateSize", "Min estate size", "0")}
-            </label>
-            <label>
-              <span className="shop-lb-range__label shop-lb-range__label--case">Max (Parcels)</span>
-              {field("maxEstateSize", "Max estate size", "1000")}
-            </label>
-          </div>
-        </Box>
-      ) : null}
-      {filters.status === "rent" ? (
-        <Box title="Rental period">
-          <div className="shop-lb-radios">
-            {PERIOD_OPTIONS.map((p) => {
-              const days = daysByPeriod[p];
-              const on = filters.rentalDays.includes(days);
-              return (
-                <label key={p} className="shop-lb-square">
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    onChange={() => commit({ rentalDays: on ? filters.rentalDays.filter((d) => d !== days) : [...filters.rentalDays, days].sort((a, b) => a - b) })}
-                  />{" "}
-                  {PERIOD_LABEL[p]}
-                </label>
-              );
-            })}
-          </div>
-        </Box>
-      ) : null}
-      <Box title="Location">
-        <div className="shop-lb-radios">
-          <label className="shop-lb-switch">
-            <input type="checkbox" checked={filters.adjacentToRoad} onChange={(e) => commit({ adjacentToRoad: e.target.checked })} />
-            <span>Adjacent to road</span>
-          </label>
-          <label className="shop-lb-switch">
-            <input
-              type="checkbox"
-              checked={nearPlaza}
-              onChange={(e) => commit(e.target.checked ? { minDistanceToPlaza: PLAZA_MIN, maxDistanceToPlaza: PLAZA_MAX } : { minDistanceToPlaza: "", maxDistanceToPlaza: "" })}
-            />
-            <span>Near a plaza</span>
-          </label>
-          {nearPlaza ? (
-            <div className="shop-lb-range shop-lb-range--plain">
-              <label>
-                <span className="shop-lb-range__label shop-lb-range__label--case">Min distance</span>
-                {field("minDistanceToPlaza", "Min distance to plaza", PLAZA_MIN)}
-              </label>
-              <label>
-                <span className="shop-lb-range__label shop-lb-range__label--case">Max distance</span>
-                {field("maxDistanceToPlaza", "Max distance to plaza", PLAZA_MAX)}
-              </label>
-            </div>
-          ) : null}
-        </div>
-      </Box>
-    </aside>
   );
 }

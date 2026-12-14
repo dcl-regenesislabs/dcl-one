@@ -13,7 +13,7 @@ import {
 import { getMaticChainId } from '@/data/lib/creators/publishCollection'
 import { SellItemError } from '@/data/lib/creators/sales'
 
-// Role lists this tab saved: builder-server reports minters and managers from the subgraph, which lags the
+// Role lists this tab saved: the builder reports minters and managers from its chain copy, which lags the
 // transaction by a while, so a refetch in between must not bring the old list back. Keyed by wallet too,
 // so switching accounts in the tab never shows the previous one's save.
 const savedInSession = new Map<string, string[]>()

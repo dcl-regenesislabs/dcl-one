@@ -11,10 +11,11 @@ import fs from 'fs-extra'
 import { FileDescriptorStandardOption, runCommand } from '../utils/shellCommand'
 import { PROTO_COMPILER_PATH, TS_PROTO_PLUGIN_PATH } from './protoConst'
 
-// MapPin, then the components only the Bevy Explorer implements and no scene here uses:
-// GltfNode, GltfNodeState, UiScrollResult, UiCanvas, GlobalLight, AvatarMovementInfo,
-// AvatarMovement, UiLayoutFeedback, ExplorerConfiguration.
-const NON_EXPOSED_LIST: number[] = [1097, 1200, 1201, 1202, 1203, 1206, 1500, 1501, 1504, 1505]
+// MapPin, then the components only the Bevy Explorer implements, which a release of the SDK
+// does not export:
+// GltfNode, GltfNodeState, UiScrollResult, UiCanvas, GlobalLight, PostProcessing,
+// AvatarMovementInfo, AvatarMovement, UiLayoutFeedback, ExplorerConfiguration.
+const NON_EXPOSED_LIST: number[] = [1097, 1200, 1201, 1202, 1203, 1206, 1226, 1500, 1501, 1504, 1505]
 
 /**
  * @param componentPath - Argument of execution '--component-path'

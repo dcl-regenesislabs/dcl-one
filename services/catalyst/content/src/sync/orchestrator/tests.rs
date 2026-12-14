@@ -220,7 +220,6 @@ async fn the_bootstrap_signal_settles_on_a_transition_that_already_happened() {
 #[tokio::test]
 async fn bootstrap_callbacks_require_success_and_keep_parent_cancellation_scope() {
     use crate::batch_deployer::BatchDeployerConfig;
-    use crate::bloom_filter::BloomFilter;
     use crate::failed_deployments_store::LiveFailedDeploymentsStore;
     use crate::jobs::Jobs;
     use crate::sync_deployer::{LiveSyncDeployer, SyncValidation};
@@ -255,7 +254,6 @@ async fn bootstrap_callbacks_require_success_and_keep_parent_cancellation_scope(
                 SyncValidation::AuthChainOnly,
             )),
             Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-            BloomFilter::with_capacity(1),
         ));
         let orchestrator = Arc::new(SyncOrchestrator::new(
             SyncOrchestratorConfig::default(),
@@ -597,7 +595,6 @@ async fn test_orchestrator_control(
     std::path::PathBuf,
 ) {
     use crate::batch_deployer::BatchDeployerConfig;
-    use crate::bloom_filter::BloomFilter;
     use crate::failed_deployments_store::LiveFailedDeploymentsStore;
     use crate::sync_deployer::{LiveSyncDeployer, SyncValidation};
 
@@ -617,7 +614,6 @@ async fn test_orchestrator_control(
             SyncValidation::AuthChainOnly,
         )),
         Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-        BloomFilter::with_capacity(1_000),
     ));
     let orchestrator = Arc::new(SyncOrchestrator::new(
         config,

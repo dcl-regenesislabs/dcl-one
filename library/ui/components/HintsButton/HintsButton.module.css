@@ -55,12 +55,15 @@
   width: 20px;
   height: 19px;
 }
+/* Inline, so a cap stays in a sentence's line; a key name longer than a letter (Ctrl, F11) widens it. */
 .keyCap {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  min-width: 18px;
   height: 18px;
+  padding: 0 2px;
+  vertical-align: middle;
   box-sizing: border-box;
   border: 1.5px solid var(--dcl-neutrals-snow);
   border-radius: var(--dcl-radius-xs);

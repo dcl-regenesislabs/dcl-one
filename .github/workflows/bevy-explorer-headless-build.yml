@@ -18,6 +18,7 @@ permissions:
   actions: read
 jobs:
   build:
+    needs: scene-runtime
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.build-matrix) }}
@@ -90,10 +91,14 @@ jobs:
           done
       - name: Restore the path dependencies' cached file times
         run: python "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
+      - name: Take the scene runtime from its job
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Build the local headless app
         # below the job limit on the optional row: a step limit fails the job, the job limit cancels it
         timeout-minutes: ${{ matrix.platform == 'linux-arm64' && 130 || 100 }}
-        run: python ../../../apps/bevy-explorer/build-headless.py --target ${{ matrix.target }}
+        run: python ../../../apps/bevy-explorer/build-headless.py --target ${{ matrix.target }} --scene-runtime-cache ../../../.cache/scene-runtime
       - name: Record the path dependencies' file times for the cache
         run: python "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Stamp snapshot version
@@ -110,6 +115,36 @@ jobs:
           strip target/${{ matrix.target }}/release/headless target/${{ matrix.target }}/release/dcl_deno_ipc
           strip ../../../apps/bevy-explorer/dist/headless/${{ matrix.target }}/headless \
             ../../../apps/bevy-explorer/dist/headless/${{ matrix.target }}/dcl_deno_ipc
+      - name: Verify the ARM64 scene host in its runtime image
+        if: matrix.platform == 'linux-arm64'
+        working-directory: apps/bevy-explorer
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          image="bevy-headless-arm64:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          probe="scene-probe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          engine="scene-engine-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker logs "$engine" 2>&1 || true; docker rm -f "$engine" "$probe" >/dev/null 2>&1 || true' EXIT
+          cp dist/headless/"$TARGET"/{headless,dcl_deno_ipc,LICENSE} dist/headless/
+          docker build --build-arg "VCS_REF=$GITHUB_SHA" -f Dockerfile.headless -t "$image" .
+          test "$(docker image inspect "$image" --format '{{.Architecture}}')" = arm64
+          # Match the scene pod's UID and writable mounts. Keep Docker's default seccomp profile.
+          flags=(--user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges
+            --network none --tmpfs /data:rw,nosuid,nodev,noexec,uid=65532,gid=65532,size=1g
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m)
+          timeout 90 docker run --name "$probe" --init "${flags[@]}" --entrypoint /usr/local/bin/dcl_deno_ipc \
+            "$image" --sandbox-self-test --require | tee scene-probe.json
+          jq -e '.holds and .ubuntuCaBundleReadable and .status.seccomp and .status.noNewPrivs' scene-probe.json
+          # Keep stdin open as the supervisor does. The engine's timeout ends this network-isolated boot.
+          docker run --name "$engine" -di "${flags[@]}" "$image" --orchestrated \
+            --scene-host-sandbox require --realm http://127.0.0.1:1 --timeout 20
+          test "$(timeout 90 docker wait "$engine")" = 0
+          docker logs "$engine" | sed -n 's/^@bevy-ctl //p' | jq -se '
+            any(.[]; .type == "starting" and .sceneHostSandbox.mode == "require") and
+            any(.[]; .type == "scene-host-sandbox" and .mode == "require" and .seccomp and .noNewPrivs and
+                (.landlock == "fullyEnforced" or .landlock == "partiallyEnforced"))'
       - name: Smoke test
         if: matrix.platform != 'macos-amd64'
         shell: bash
@@ -172,3 +207,16 @@ jobs:
         shell: bash
     # a cold Linux ARM64 build runs on a 4-core runner
     timeout-minutes: ${{ matrix.platform == 'linux-arm64' && 150 || 100 }}
+  scene-runtime:
+    # What scenes run in is wasm and text: built once on Linux, and every platform's sidecar is
+    # compiled with it inside (.github/actions/bevy-explorer-scene-runtime).
+    name: Scene runtime
+    runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04 || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the scene runtime, or find it built
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          build: 'true'
+          place: --native

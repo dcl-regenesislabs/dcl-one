@@ -4,6 +4,7 @@
 
 mod diagnostics;
 mod dust;
+mod fire;
 mod materials;
 pub mod presets;
 
@@ -12,29 +13,29 @@ use std::f32::consts::PI;
 use bevy::{
     app::Propagate,
     asset::embedded_asset,
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
     image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     math::Affine2,
     pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver},
     prelude::*,
     render::{
         camera::Exposure,
-        view::{ColorGrading, NoFrustumCulling, RenderLayers},
+        view::{NoFrustumCulling, RenderLayers},
     },
     scene::SceneInstanceReady,
 };
 use common::{
     sets::{PostUpdateSets, SceneSets},
-    structs::{sun_cascades, AppConfig, StageCamera, StageLight, MIN_CASCADE},
+    structs::{sun_cascades, AppConfig, StageLight, MIN_CASCADE},
 };
 use scene_runner::{initialize_scene::SuperUserScene, renderer_context::RendererSceneContext};
-use system_bridge::{settings::NewCameraEvent, LobbyStage, SystemApi};
+use system_bridge::{LobbyStage, SystemApi};
 use texture_camera::TextureLayersCache;
 
 use self::{
     materials::{
-        order, BlobMaterial, DustMaterial, FloorExtension, FloorMaterial, FloorUniform,
-        MistMaterial, MistUniform, RockExtension, RockMaterial, RockUniform, VignetteMaterial,
+        order, BackdropMaterial, BackdropUniform, BlobMaterial, DustMaterial, FireMaterial,
+        FloorExtension, FloorMaterial, FloorUniform, MistMaterial, MistUniform, PropExtension,
+        PropMaterial, PropUniform, RockExtension, RockMaterial, RockUniform, VignetteMaterial,
         VignetteUniform,
     },
     presets::{mirrored_rotation, StagePreset},
@@ -94,22 +95,33 @@ impl Plugin for LobbyStagePlugin {
                 .chain()
                 .in_set(SceneSets::RestrictedActions),
         )
-        .add_systems(PostUpdate, fit_stage.in_set(PostUpdateSets::CameraFit))
+        .add_systems(Update, flicker_lights)
+        .add_systems(
+            PostUpdate,
+            (fit_stage, seat_props).in_set(PostUpdateSets::CameraFit),
+        )
         .add_observer(moss_rocks)
+        .add_observer(dim_prop_ambient)
         .add_observer(layer_scene);
         diagnostics::register(app);
     }
 }
 
 fn add_materials(app: &mut App) {
+    embedded_asset!(app, "lobby_backdrop.wgsl");
+    embedded_asset!(app, "lobby_fire.wgsl");
     embedded_asset!(app, "lobby_floor.wgsl");
+    embedded_asset!(app, "lobby_prop.wgsl");
     embedded_asset!(app, "lobby_rock.wgsl");
     embedded_asset!(app, "lobby_mist.wgsl");
     embedded_asset!(app, "lobby_dust.wgsl");
     embedded_asset!(app, "lobby_blob.wgsl");
     embedded_asset!(app, "lobby_vignette.wgsl");
     app.add_plugins((
+        MaterialPlugin::<BackdropMaterial>::default(),
+        MaterialPlugin::<FireMaterial>::default(),
         MaterialPlugin::<FloorMaterial>::default(),
+        MaterialPlugin::<PropMaterial>::default(),
         MaterialPlugin::<RockMaterial>::default(),
         MaterialPlugin::<MistMaterial>::default(),
         MaterialPlugin::<DustMaterial>::default(),
@@ -133,11 +145,32 @@ struct Stage {
     camera: Option<Entity>,
 }
 
+/// With its picture, whose shape the backdrop is fitted to.
 #[derive(Component)]
-struct Backdrop;
+struct Backdrop(Handle<Image>);
+
+/// A light whose intensity follows (seconds, source intensity) keys, looping.
+#[derive(Component)]
+struct Flicker {
+    keys: &'static [(f32, f32)],
+    /// Lumens for a source intensity of 1.
+    lumens: f32,
+}
 
 #[derive(Component)]
 struct StageFloor;
+
+/// A prop whose surfaces take this share of the view's ambient light.
+#[derive(Component)]
+struct PropAmbient(f32);
+
+/// A prop's place and size as its look gives them, in the stage's frame; `seat_props` places it
+/// from these.
+#[derive(Component)]
+struct PropSeat {
+    position: Vec3,
+    scale: Vec3,
+}
 
 #[derive(Component)]
 struct Vignette;
@@ -146,6 +179,12 @@ struct Vignette;
 struct Mossy {
     moss: LinearRgba,
     mask: f32,
+}
+
+fn flicker_lights(time: Res<Time>, mut lights: Query<(&Flicker, &mut PointLight)>) {
+    for (flicker, mut light) in &mut lights {
+        light.intensity = presets::flicker(flicker.keys, time.elapsed_secs()) * flicker.lumens;
+    }
 }
 
 fn take_requests(
@@ -198,7 +237,6 @@ fn sync_stage(
     cache: Res<TextureLayersCache>,
     roots: Query<(Entity, &StageRequest, &GlobalTransform), SystemRoot>,
     cameras: Query<CameraItem, With<Camera3d>>,
-    mut new_cameras: EventWriter<NewCameraEvent>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut builder: StageAssets,
@@ -223,7 +261,6 @@ fn sync_stage(
         .as_ref()
         .and_then(|(_, render_layer, ..)| camera_for(*render_layer))
         .map(|(c, ..)| c);
-    let mut released = Vec::new();
     let mut built = false;
     for (entity, mut stage) in &mut stages {
         let keep = wanted.as_ref().is_some_and(|(want, render_layer, ..)| {
@@ -233,22 +270,12 @@ fn sync_stage(
                 && want.feet.world_vec_to_vec3() == stage.feet
         });
         if !keep {
-            released.extend(stage.camera);
             commands.entity(entity).despawn();
             continue;
         }
         built = true;
         if stage.camera != wanted_camera {
-            released.extend(stage.camera);
             stage.camera = wanted_camera;
-            if let Some(camera) = wanted_camera {
-                unprocessed(&mut commands, camera);
-            }
-        }
-    }
-    for camera in released {
-        if Some(camera) != wanted_camera && cameras.contains(camera) {
-            processed(&mut commands, &mut new_cameras, camera);
         }
     }
 
@@ -282,7 +309,6 @@ fn sync_stage(
         Quat::IDENTITY
     };
     let exposure = exposure.copied().unwrap_or_default().exposure();
-    unprocessed(&mut commands, camera);
 
     let root = commands
         .spawn((
@@ -317,32 +343,11 @@ fn sync_stage(
     );
 }
 
-/// The stage is lit to come out as its source draws it, with no post-processing: no tonemapping,
-/// grading or bloom on the camera that shows it (the engine's defaults crush its darkened rim).
-fn unprocessed(commands: &mut Commands, camera: Entity) {
-    commands
-        .entity(camera)
-        .try_insert((StageCamera, Tonemapping::None, ColorGrading::default()))
-        .try_remove::<Bloom>();
-}
-
-/// A camera the stage no longer shows gets the engine's processing back, and the settings
-/// re-applied over it.
-fn processed(
-    commands: &mut Commands,
-    new_cameras: &mut EventWriter<NewCameraEvent>,
-    camera: Entity,
-) {
-    commands
-        .entity(camera)
-        .try_remove::<StageCamera>()
-        .try_insert(platform::default_camera_components());
-    new_cameras.write(NewCameraEvent(camera));
-}
-
 #[derive(bevy::ecs::system::SystemParam)]
 struct StageAssets<'w> {
     standard: ResMut<'w, Assets<StandardMaterial>>,
+    backdrop: ResMut<'w, Assets<BackdropMaterial>>,
+    fire: ResMut<'w, Assets<FireMaterial>>,
     floor: ResMut<'w, Assets<FloorMaterial>>,
     mist: ResMut<'w, Assets<MistMaterial>>,
     dust: ResMut<'w, Assets<DustMaterial>>,
@@ -355,6 +360,12 @@ struct StageAssets<'w> {
 /// divides by pi.
 pub fn key_light_illuminance(intensity: f32, exposure: f32) -> f32 {
     intensity * PI / exposure
+}
+
+/// A point light's lumens for a source intensity, by the same rule: a surface a metre away comes
+/// out at the intensity times its albedo. The light spreads its lumens over the whole sphere.
+fn point_light_lumens(intensity: f32, exposure: f32) -> f32 {
+    intensity * 4.0 * PI * PI / exposure
 }
 
 impl StageAssets<'_> {
@@ -372,22 +383,54 @@ impl StageAssets<'_> {
     ) {
         let unit_rect = meshes.add(Rectangle::new(1.0, 1.0));
 
-        let backdrop = asset_server.load(preset.backdrop);
-        commands.spawn((
-            Backdrop,
+        let picture: Handle<Image> = asset_server.load(preset.backdrop);
+        let mut backdrop = commands.spawn((
+            Backdrop(picture.clone()),
             Mesh3d(unit_rect.clone()),
-            MeshMaterial3d(self.standard.add(StandardMaterial {
-                base_color_texture: Some(backdrop),
-                unlit: true,
-                cull_mode: None,
-                ..Default::default()
-            })),
             Transform::from_translation(BACKDROP_POSITION),
             NotShadowCaster,
             NotShadowReceiver,
             layers.clone(),
             ChildOf(root),
         ));
+        match &preset.snow {
+            None => {
+                backdrop.insert(MeshMaterial3d(self.standard.add(StandardMaterial {
+                    base_color_texture: Some(picture),
+                    unlit: true,
+                    cull_mode: None,
+                    ..Default::default()
+                })));
+            }
+            Some(snow) => {
+                let mask = asset_server
+                    .load_with_settings(snow.mask, |settings: &mut ImageLoaderSettings| {
+                        settings.is_srgb = false
+                    });
+                let flakes = asset_server.load_with_settings(
+                    snow.texture,
+                    |settings: &mut ImageLoaderSettings| {
+                        settings.is_srgb = false;
+                        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                            address_mode_u: ImageAddressMode::Repeat,
+                            address_mode_v: ImageAddressMode::Repeat,
+                            ..ImageSamplerDescriptor::linear()
+                        });
+                    },
+                );
+                backdrop.insert(MeshMaterial3d(self.backdrop.add(BackdropMaterial {
+                    backdrop: BackdropUniform {
+                        snow_color: snow.color.to_linear().to_vec4(),
+                        snow_glow: snow.glow.to_linear().to_vec4(),
+                        // the picture's shape is set once it has loaded (`fit_stage`)
+                        snow: Vec4::new(snow.speed, snow.tiling, 1.0, snow.wind),
+                    },
+                    picture,
+                    mask,
+                    snow: flakes,
+                })));
+            }
+        }
 
         let ground = asset_server.load_with_settings(
             "embedded://lobby_stage/ground.jpg",
@@ -500,22 +543,66 @@ impl StageAssets<'_> {
 
         for prop in preset.props {
             let mut entity = commands.spawn((
-                SceneRoot(
-                    asset_server.load(format!("embedded://lobby_stage/{}.glb#Scene0", prop.model)),
-                ),
                 Transform::from_translation(prop.position + Vec3::Y * FLOOR_Y)
                     .with_rotation(mirrored_rotation(prop.rotation))
-                    .with_scale(Vec3::splat(prop.scale)),
+                    .with_scale(prop.scale),
+                PropSeat {
+                    position: prop.position + Vec3::Y * FLOOR_Y,
+                    scale: prop.scale,
+                },
+                Visibility::default(),
                 layers.clone(),
                 ChildOf(root),
             ));
-            if let Some((_, moss, mask)) =
-                ROCK_MOSS.iter().find(|(model, _, _)| *model == prop.model)
-            {
-                entity.insert(Mossy {
-                    moss: moss.to_linear(),
-                    mask: *mask,
-                });
+            if preset.prop_ambient < 1.0 {
+                entity.insert(PropAmbient(preset.prop_ambient));
+            }
+            if let Some(model) = prop.model {
+                entity.insert(SceneRoot(
+                    asset_server.load(format!("embedded://lobby_stage/{model}.glb#Scene0")),
+                ));
+                if let Some((_, moss, mask)) = ROCK_MOSS.iter().find(|(rock, _, _)| *rock == model)
+                {
+                    entity.insert(Mossy {
+                        moss: moss.to_linear(),
+                        mask: *mask,
+                    });
+                }
+            }
+            let prop_entity = entity.id();
+            for light in prop.lights {
+                let lumens = point_light_lumens(1.0, exposure);
+                let mut entity = commands.spawn((
+                    PointLight {
+                        color: light.color,
+                        intensity: light.intensity * lumens,
+                        range: light.range,
+                        shadows_enabled: false,
+                        ..Default::default()
+                    },
+                    Transform::from_translation(light.position),
+                    layers.clone(),
+                    ChildOf(prop_entity),
+                ));
+                if let Some(keys) = light.flicker {
+                    entity.insert(Flicker { keys, lumens });
+                }
+            }
+            for prop_fire in prop.fires {
+                let glow = asset_server.load("embedded://lobby_stage/fire_glow.png");
+                commands.spawn((
+                    Mesh3d(meshes.add(fire::mesh(prop_fire.emitter))),
+                    MeshMaterial3d(self.fire.add(FireMaterial {
+                        fire: fire::uniform(prop_fire.emitter),
+                        glow,
+                    })),
+                    Transform::from_translation(prop_fire.position),
+                    NoFrustumCulling,
+                    NotShadowCaster,
+                    NotShadowReceiver,
+                    layers.clone(),
+                    ChildOf(prop_entity),
+                ));
             }
         }
 
@@ -588,6 +675,38 @@ fn layer_scene(
     }
 }
 
+fn dim_prop_ambient(
+    trigger: Trigger<SceneInstanceReady>,
+    props: Query<&PropAmbient>,
+    children: Query<&Children>,
+    surfaces: Query<&MeshMaterial3d<StandardMaterial>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut prop_materials: ResMut<Assets<PropMaterial>>,
+    mut commands: Commands,
+) {
+    let Ok(ambient) = props.get(trigger.target()) else {
+        return;
+    };
+    for entity in children.iter_descendants(trigger.target()) {
+        let Ok(material) = surfaces.get(entity) else {
+            continue;
+        };
+        let Some(base) = standard.get(&material.0) else {
+            continue;
+        };
+        let dimmed = prop_materials.add(PropMaterial {
+            base: base.clone(),
+            extension: PropExtension {
+                prop: PropUniform { ambient: ambient.0 },
+            },
+        });
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(dimmed));
+    }
+}
+
 fn moss_rocks(
     trigger: Trigger<SceneInstanceReady>,
     rocks: Query<&Mossy>,
@@ -620,6 +739,102 @@ fn moss_rocks(
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
             .insert(MeshMaterial3d(rock));
+    }
+}
+
+/// The widest frame a look's props and backdrop are composed for.
+const COMPOSED_ASPECT: f32 = 1.89;
+/// Metres behind the avatar a prop placed again stops: past the podium's back edge.
+const SEAT_BEHIND_AVATAR: f32 = 0.8;
+
+/// Where a prop stands and how large in a frame `wider` times wider, for its height, than the one
+/// its look is composed for.
+///
+/// The backdrop is as wide as the frame while the props keep their size in the frame's height, so
+/// a wider frame slides the props over the backdrop's picture. The prop moves along the floor and
+/// is resized to stand as far from the frame's centre line and below its top edge, and look as
+/// large, as in a composed frame of the same width. It stops [`SEAT_BEHIND_AVATAR`] short of the
+/// avatar: there it keeps its place across the frame and the size it would have had nearer, so it
+/// stands a little higher and looks a little smaller.
+///
+/// `camera` and `flat_forward` are in the stage's frame, whose origin the avatar stands over;
+/// `pitch` is how far the camera looks below the horizon.
+fn seat(
+    position: Vec3,
+    scale: Vec3,
+    camera: Vec3,
+    flat_forward: Vec3,
+    pitch: f32,
+    half_fov: f32,
+    wider: f32,
+) -> (Vec3, Vec3) {
+    let height = camera.y - FLOOR_Y;
+    let to_prop = (position - camera) * Vec3::new(1.0, 0.0, 1.0);
+    let depth = to_prop.dot(flat_forward);
+    if wider <= 1.0 + 1e-4 || height <= 0.0 || depth <= 0.0 {
+        return (position, scale);
+    }
+    // the prop's foot below the frame's top edge, as a share of the view's half height
+    let top = half_fov.tan();
+    let foot = (pitch - (height / depth).atan()).tan();
+    let seated_foot = top - wider * (top - foot);
+    let below = pitch - seated_foot.atan();
+    if below <= 0.0 || below >= PI * 0.5 {
+        return (position, scale);
+    }
+    let avatar_depth = (-camera * Vec3::new(1.0, 0.0, 1.0)).dot(flat_forward);
+    let nearest = avatar_depth + SEAT_BEHIND_AVATAR;
+    let wanted = height / below.tan();
+    let nearer = wanted.max(nearest) / depth;
+    let resized = wanted / depth * wider;
+    let across = to_prop - flat_forward * depth;
+    let ground = camera + flat_forward * (depth * nearer) + across * (nearer * wider);
+    let seated = Vec3::new(
+        ground.x,
+        FLOOR_Y + (position.y - FLOOR_Y) * resized,
+        ground.z,
+    );
+    (seated, scale * resized)
+}
+
+fn seat_props(
+    stages: Query<(&Stage, &GlobalTransform, &Children)>,
+    cameras: Query<(&GlobalTransform, &Projection)>,
+    mut props: Query<(&PropSeat, &mut Transform)>,
+) {
+    for (stage, stage_transform, children) in &stages {
+        if !stage.preset.seat_props {
+            continue;
+        }
+        let Some((camera, Projection::Perspective(projection))) =
+            stage.camera.and_then(|c| cameras.get(c).ok())
+        else {
+            continue;
+        };
+        let to_stage = stage_transform.affine().inverse();
+        let position = to_stage.transform_point3(camera.translation());
+        let forward = to_stage.transform_vector3(camera.forward().as_vec3());
+        let flat_forward = (forward * Vec3::new(1.0, 0.0, 1.0)).normalize_or_zero();
+        let pitch = (-forward.normalize_or_zero().y).asin();
+        let wider = projection.aspect_ratio / COMPOSED_ASPECT;
+        for child in children.iter() {
+            let Ok((prop, mut transform)) = props.get_mut(child) else {
+                continue;
+            };
+            let (translation, scale) = seat(
+                prop.position,
+                prop.scale,
+                position,
+                flat_forward,
+                pitch,
+                projection.fov * 0.5,
+                wider,
+            );
+            if transform.translation != translation || transform.scale != scale {
+                transform.translation = translation;
+                transform.scale = scale;
+            }
+        }
     }
 }
 
@@ -727,11 +942,15 @@ fn fit_stage(
     stages: Query<(&Stage, &GlobalTransform, &Children)>,
     cameras: Query<(&GlobalTransform, &Projection)>,
     mut backdrops: Query<
-        (&mut Transform, &MeshMaterial3d<StandardMaterial>),
-        (With<Backdrop>, Without<StageFloor>, Without<Stage>),
+        (
+            &mut Transform,
+            &Backdrop,
+            Option<&MeshMaterial3d<BackdropMaterial>>,
+        ),
+        (Without<StageFloor>, Without<Stage>),
     >,
     floors: Query<&MeshMaterial3d<FloorMaterial>, With<StageFloor>>,
-    standard: Res<Assets<StandardMaterial>>,
+    mut backdrop_materials: ResMut<Assets<BackdropMaterial>>,
     mut floor_materials: ResMut<Assets<FloorMaterial>>,
     images: Res<Assets<Image>>,
 ) {
@@ -748,14 +967,24 @@ fn fit_stage(
         let Some(backdrop) = children.iter().find(|c| backdrops.contains(*c)) else {
             continue;
         };
-        let Ok((mut transform, material)) = backdrops.get_mut(backdrop) else {
+        let Ok((mut transform, Backdrop(picture), snowy)) = backdrops.get_mut(backdrop) else {
             continue;
         };
-        let texture_aspect = standard
-            .get(&material.0)
-            .and_then(|m| m.base_color_texture.as_ref())
-            .and_then(|t| images.get(t))
+        let texture_aspect = images
+            .get(picture)
             .map(|image| image.width() as f32 / image.height() as f32);
+        // the snow's tile stays square whatever the picture's shape; `get_mut` marks the material
+        // modified, which re-prepares it
+        if let (Some(aspect), Some(material)) = (texture_aspect, snowy) {
+            if backdrop_materials
+                .get(&material.0)
+                .is_some_and(|m| m.backdrop.snow.z != aspect)
+            {
+                if let Some(material) = backdrop_materials.get_mut(&material.0) {
+                    material.backdrop.snow.z = aspect;
+                }
+            }
+        }
         let Some(fit) = fit(
             camera,
             projection.fov,
@@ -863,53 +1092,119 @@ mod tests {
         assert_eq!(world.query::<&StageRequest>().iter(&world).count(), 0);
     }
 
-    /// Whichever of the stage and the bloom setting reaches a new camera first, the stage's
-    /// camera ends without bloom; once released it is processed again and follows the setting.
+    const LOBBY_HALF_FOV: f32 = 0.228_638;
+
+    /// The system scene's lobby camera in the stage's frame, and its pitch.
+    fn lobby_camera() -> (Vec3, f32) {
+        let pitch = (1.0f32 / 6.0).atan() - (0.1 * LOBBY_HALF_FOV.tan()).atan();
+        (Vec3::new(0.0, 0.8, 6.0), pitch)
+    }
+
     #[test]
-    fn the_stage_camera_keeps_no_bloom_and_gets_it_back_when_released() {
-        use bevy::ecs::system::RunSystemOnce;
-        use common::structs::BloomSetting;
-        use system_bridge::settings::AppSetting;
-
-        let bloom = |commands: &mut Commands, camera: Entity| {
-            BloomSetting::On.apply_to_camera(&(), commands.reborrow(), camera)
-        };
-        for stage_first in [true, false] {
-            let mut world = World::new();
-            world.init_resource::<Events<NewCameraEvent>>();
-            let camera = world.spawn(Camera3d::default()).id();
-            world
-                .run_system_once(move |mut commands: Commands| {
-                    if stage_first {
-                        unprocessed(&mut commands, camera);
-                        bloom(&mut commands, camera);
-                    } else {
-                        bloom(&mut commands, camera);
-                        unprocessed(&mut commands, camera);
-                    }
-                })
-                .unwrap();
-            let entity = world.entity(camera);
-            assert!(entity.contains::<StageCamera>());
-            assert!(!entity.contains::<Bloom>(), "stage first: {stage_first}");
-            assert_eq!(entity.get::<Tonemapping>(), Some(&Tonemapping::None));
-
-            world
-                .run_system_once(
-                    move |mut commands: Commands, mut new_cameras: EventWriter<NewCameraEvent>| {
-                        processed(&mut commands, &mut new_cameras, camera);
-                    },
-                )
-                .unwrap();
-            let entity = world.entity(camera);
-            assert!(!entity.contains::<StageCamera>());
-            assert_ne!(entity.get::<Tonemapping>(), Some(&Tonemapping::None));
-            assert_eq!(world.resource::<Events<NewCameraEvent>>().len(), 1);
-            world
-                .run_system_once(move |mut commands: Commands| bloom(&mut commands, camera))
-                .unwrap();
-            assert!(world.entity(camera).contains::<Bloom>());
+    fn props_keep_their_seats_in_a_composed_frame() {
+        let (camera, pitch) = lobby_camera();
+        let position = Vec3::new(-2.66, FLOOR_Y, -2.55);
+        for wider in [1.0, 0.8] {
+            let (seated, scale) = seat(
+                position,
+                Vec3::splat(1.1),
+                camera,
+                Vec3::NEG_Z,
+                pitch,
+                LOBBY_HALF_FOV,
+                wider,
+            );
+            assert_eq!(seated, position);
+            assert_eq!(scale, Vec3::splat(1.1));
         }
+    }
+
+    /// A prop the rule would bring up to the podium stops behind the avatar, with its place across
+    /// the frame as the rule gives it and no larger than it would have been nearer.
+    #[test]
+    fn a_seated_prop_stays_behind_the_avatar() {
+        let (camera, pitch) = lobby_camera();
+        let wider = 1.164;
+        let position = Vec3::new(1.05, FLOOR_Y, -1.2);
+        let (seated, scale) = seat(
+            position,
+            Vec3::ONE,
+            camera,
+            Vec3::NEG_Z,
+            pitch,
+            LOBBY_HALF_FOV,
+            wider,
+        );
+        assert!((seated.z + SEAT_BEHIND_AVATAR).abs() < 1e-5, "{seated}");
+        let depth = |p: Vec3| camera.z - p.z;
+        let across = |p: Vec3| (p.x - camera.x) / depth(p);
+        assert!((across(seated) - wider * across(position)).abs() < 1e-4);
+        assert!(scale.x / depth(seated) < wider / depth(position));
+        assert!(scale.x < wider);
+        // a prop the rule leaves farther than that is not held
+        let far = Vec3::new(-2.66, FLOOR_Y, -2.55);
+        let (seated, _) = seat(
+            far,
+            Vec3::ONE,
+            camera,
+            Vec3::NEG_Z,
+            pitch,
+            LOBBY_HALF_FOV,
+            wider,
+        );
+        assert!(
+            seated.z < -SEAT_BEHIND_AVATAR - 1e-3 && seated.z > far.z,
+            "{seated}"
+        );
+    }
+
+    /// In a frame 1.15 times wider for its height, a pixel is 1/1.15 of what it is in a composed
+    /// frame of that width: the prop's place across the frame, its drop from the top edge and
+    /// its size, measured in the view's half height, all grow by 1.15.
+    #[test]
+    fn props_keep_their_place_and_size_in_a_wider_frame() {
+        let (camera, pitch) = lobby_camera();
+        let wider = 1.15;
+        let top = LOBBY_HALF_FOV.tan();
+        let depth = |p: Vec3| camera.z - p.z;
+        let across = |p: Vec3| (p.x - camera.x) / depth(p);
+        let foot = |p: Vec3| (pitch - ((camera.y - FLOOR_Y) / depth(p)).atan()).tan();
+        for position in [
+            Vec3::new(-2.66, FLOOR_Y, -2.55),
+            Vec3::new(-1.2, FLOOR_Y, -2.4),
+            Vec3::new(2.06, FLOOR_Y, -2.63),
+        ] {
+            let (seated, scale) = seat(
+                position,
+                Vec3::ONE,
+                camera,
+                Vec3::NEG_Z,
+                pitch,
+                LOBBY_HALF_FOV,
+                wider,
+            );
+            assert!((seated.y - FLOOR_Y).abs() < 1e-6);
+            // level ground: the bearing's tangent is the place across the frame near enough
+            assert!(
+                (across(seated) - wider * across(position)).abs() < 1e-4,
+                "{position}"
+            );
+            assert!(((top - foot(seated)) - wider * (top - foot(position))).abs() < 1e-4);
+            let apparent = scale.x / depth(seated);
+            assert!((apparent - wider / depth(position)).abs() < 1e-5);
+        }
+        // a prop sunk in the floor stays sunk by its share
+        let sunk = Vec3::new(1.34, FLOOR_Y - 0.21, -1.25);
+        let (seated, scale) = seat(
+            sunk,
+            Vec3::ONE,
+            camera,
+            Vec3::NEG_Z,
+            pitch,
+            LOBBY_HALF_FOV,
+            wider,
+        );
+        assert!((seated.y - (FLOOR_Y - 0.21 * scale.x)).abs() < 1e-6);
     }
 
     #[test]
@@ -977,7 +1272,7 @@ mod tests {
         assert!(!preset.props.is_empty());
         for prop in preset.props {
             let along = prop.position.dot(fit.blend_axis);
-            assert_eq!(opacity(along), 1.0, "{} at {}", prop.model, prop.position);
+            assert_eq!(opacity(along), 1.0, "{:?} at {}", prop.model, prop.position);
         }
     }
 
@@ -1087,10 +1382,59 @@ mod tests {
             .add(VignetteMaterial {
                 vignette: VignetteUniform::default(),
             });
-        world.spawn((Mesh3d(rect), MeshMaterial3d(vignette), NoFrustumCulling));
+        world.spawn((
+            Mesh3d(rect.clone()),
+            MeshMaterial3d(vignette),
+            NoFrustumCulling,
+        ));
+
+        let picture = world.resource_mut::<Assets<Image>>().add(Image::default());
+        let backdrop = world
+            .resource_mut::<Assets<BackdropMaterial>>()
+            .add(BackdropMaterial {
+                backdrop: BackdropUniform {
+                    snow_color: Vec4::ONE,
+                    snow_glow: Vec4::ONE,
+                    snow: Vec4::new(0.02, 1.5, 1.78, 0.01),
+                },
+                picture: picture.clone(),
+                mask: picture.clone(),
+                snow: picture.clone(),
+            });
+        world.spawn((Mesh3d(rect), MeshMaterial3d(backdrop)));
+        let emitter = presets::PRESETS
+            .iter()
+            .flat_map(|preset| preset.props)
+            .flat_map(|prop| prop.fires)
+            .map(|fire| fire.emitter)
+            .next()
+            .unwrap();
+        let flames = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(fire::mesh(emitter));
+        let fire_material = world
+            .resource_mut::<Assets<FireMaterial>>()
+            .add(FireMaterial {
+                fire: fire::uniform(emitter),
+                glow: picture,
+            });
+        world.spawn((
+            Mesh3d(flames),
+            MeshMaterial3d(fire_material),
+            NoFrustumCulling,
+        ));
+
+        let dimmed = world
+            .resource_mut::<Assets<PropMaterial>>()
+            .add(PropMaterial {
+                base: StandardMaterial::default(),
+                extension: PropExtension::default(),
+            });
+        let ball = world.resource_mut::<Assets<Mesh>>().add(Sphere::new(0.5));
+        world.spawn((Mesh3d(ball), MeshMaterial3d(dimmed)));
 
         let compiled = compile_pipelines(&mut app);
-        assert!(compiled >= 6, "only {compiled} pipelines compiled");
+        assert!(compiled >= 8, "only {compiled} pipelines compiled");
     }
 
     #[test]
@@ -1121,7 +1465,8 @@ mod tests {
         let server = app.world().resource::<AssetServer>().clone();
         let mut models: Vec<String> = presets::PRESETS
             .iter()
-            .flat_map(|p| p.props.iter().map(|prop| prop.model.to_owned()))
+            .flat_map(|p| p.props.iter().filter_map(|prop| prop.model))
+            .map(str::to_owned)
             .collect();
         models.push("podium".to_owned());
         models.sort();
@@ -1139,6 +1484,11 @@ mod tests {
             .iter()
             .map(|p| server.load(p.backdrop))
             .collect();
+        for snow in presets::PRESETS.iter().filter_map(|p| p.snow.as_ref()) {
+            images.push(server.load(snow.mask));
+            images.push(server.load(snow.texture));
+        }
+        images.push(server.load("embedded://lobby_stage/fire_glow.png"));
         images.push(server.load("embedded://lobby_stage/ground.jpg"));
         images.push(server.load("embedded://lobby_stage/blob_shadow.png"));
 
@@ -1166,7 +1516,7 @@ mod tests {
         for (model, handle) in &gltfs {
             let gltf = loaded.get(handle).unwrap();
             assert!(gltf.default_scene.is_some(), "{model}");
-            assert_eq!(gltf.materials.len(), 1, "{model}");
+            assert!(!gltf.materials.is_empty(), "{model}");
         }
     }
 }

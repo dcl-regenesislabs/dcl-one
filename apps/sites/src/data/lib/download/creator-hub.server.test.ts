@@ -171,7 +171,7 @@ describe("heroDownloads", () => {
 
   it("offers a Mac visitor the Apple Silicon build first, with the Intel and Windows builds after it", async () => {
     const downloads = heroDownloads(await latest(), MAC);
-    expect(downloads?.primary).toMatchObject({ osKey: "macos", arch: "arm64" });
+    expect(downloads?.primary).toMatchObject({ osKey: "macos", arch: "arm64", archLabel: "Apple silicon" });
     expect(downloads?.primary.url).toContain("mac-arm64.dmg");
     expect(downloads?.others.map((o) => `${o.osKey}-${o.arch}`)).toEqual(["macos-amd64", "windows-amd64"]);
   });

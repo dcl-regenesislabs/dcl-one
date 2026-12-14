@@ -16,7 +16,6 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use catalyst::content::batch_deployer::{BatchDeployer, BatchDeployerConfig};
-use catalyst::content::bloom_filter::BloomFilter;
 use catalyst::content::failed_deployments_store::LiveFailedDeploymentsStore;
 use catalyst::content::sync::orchestrator::{
     SyncControl, SyncDependencies, SyncOrchestratorConfig,
@@ -172,8 +171,8 @@ async fn spawn_held_peer(now: i64) -> HeldPeer {
     }
 }
 
-/// A node over `pool` and the storage root `temp`, as the integrator wires it: bloom seeded
-/// from the deployments the database already holds, one status handle, ONE storage root.
+/// A node over `pool` and the storage root `temp`, as the integrator wires it: one status
+/// handle, ONE storage root.
 async fn node(
     pool: &PgPool,
     temp: &std::path::Path,
@@ -207,8 +206,6 @@ async fn node_with(
     let status = Arc::new(SyncStatus::default());
     let repo = Arc::new(LiveDeploymentRepository::new(pool.clone(), status.clone()));
     let client = catalyst::content::sync::test_sync_client(reqwest::Client::new());
-    let mut bloom = BloomFilter::with_capacity(1_000);
-    repo.seed_deployed_entity_ids(&mut bloom).await.unwrap();
     let deployer = Arc::new(BatchDeployer::new(
         BatchDeployerConfig::default(),
         client.clone(),
@@ -221,7 +218,6 @@ async fn node_with(
             catalyst::content::sync_deployer::SyncValidation::AuthChainOnly,
         )),
         Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
-        bloom,
     ));
     let orchestrator = SyncOrchestrator::new(
         config,

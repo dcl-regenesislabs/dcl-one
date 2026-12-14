@@ -20,7 +20,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const answer = (query: string) => ({ query, total: 1, posts: [{ slug: `${query}-post`, href: `/blog/x/${query}-post`, title: query, description: "", image: null, hue: 0 }] });
+const answer = (query: string) => ({ query, total: 1, posts: [{ slug: `${query}-post`, href: `/blog/x/${query}-post`, title: query, description: "", image: null }] });
 
 type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
 

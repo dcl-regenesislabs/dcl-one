@@ -9,6 +9,9 @@ export type RailButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'tit
   portrait?: boolean
   /** The selected look, for the button whose panel is open; it is the button's pressed state. */
   active?: boolean
+  /** The ring the circle draws: `selected`, a 2px white ring while `active`; `none`, never one; `voice`, a
+   *  3px grey ring at all times, for a voice button that is on. Defaults to `selected`. */
+  ring?: 'selected' | 'none' | 'voice'
   /** A count on the top right corner. Nothing shows at zero or without it. */
   badge?: number
   /** Above it the badge reads `+max`. Without it, a count above 99 reads `99+`. */
@@ -37,6 +40,7 @@ export function RailButton({
   icon,
   portrait = false,
   active = false,
+  ring = 'selected',
   badge,
   badgeMax,
   badgeTone = 'ruby',
@@ -51,7 +55,13 @@ export function RailButton({
   children,
   ...rest
 }: RailButtonProps) {
-  const classes = [styles.root, portrait && styles.portrait, active && styles.active, className]
+  const classes = [
+    styles.root,
+    portrait && styles.portrait,
+    ring === 'selected' && active && styles.active,
+    ring === 'voice' && styles.voice,
+    className
+  ]
     .filter(Boolean)
     .join(' ')
   return (

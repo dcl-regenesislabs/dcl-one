@@ -181,6 +181,387 @@ impl Database {
     }
 }
 #[tokio::test]
+async fn existing_trade_item_keys_follow_their_assets_after_upgrade() {
+    let Some(db) = Database::with_schema("").await else {
+        return;
+    };
+    let pool = &db.pool;
+    catalyst_db::apply_schema(pool).await.unwrap();
+    sqlx::raw_sql(
+        "DROP TRIGGER trade_item_parent_contract ON shop.trade_assets_item;
+        DROP FUNCTION shop.trade_item_parent_contract();
+        ALTER TABLE shop.trade_assets_item DROP COLUMN contract_address;
+        ALTER TABLE shop.trade_assets DROP CONSTRAINT trade_assets_id_contract_key;
+        DELETE FROM meta.schema_steps WHERE step='0119_shop_trade_item_contract';",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    // Before 0119 every item-detail update journals its old and new assets.
+    sqlx::raw_sql(
+        "CREATE OR REPLACE FUNCTION shop.note_trade_listing_asset_details_moved() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            IF (SELECT count(*) FROM (SELECT 1 FROM new_rows LIMIT 10001) x) > 10000 THEN
+                INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('ethereum', 'rebuild'), ('matic', 'rebuild');
+            ELSE
+                INSERT INTO shop.trade_listing_dirty (network, kind, asset_id)
+                SELECT n.network, 'asset', w.asset_id
+                FROM (SELECT o.asset_id FROM old_rows o UNION SELECT n.asset_id FROM new_rows n) w
+                CROSS JOIN (VALUES ('ethereum'), ('matic')) AS n(network);
+            END IF;
+            RETURN NULL;
+        END;
+        $$;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let asset: uuid::Uuid = sqlx::query_scalar("WITH t AS (
+        INSERT INTO shop.trades(network,chain_id,signature,hashed_signature,checks,signer,type,expires_at,effective_since)
+        VALUES ('MATIC',137,'signature','hash','{}','seller','public_item_order',now(),now()) RETURNING id),
+        a AS (INSERT INTO shop.trade_assets(trade_id,direction,asset_type,contract_address)
+        SELECT id,'sent',4,'first' FROM t RETURNING id)
+        INSERT INTO shop.trade_assets_item(asset_id,item_id) SELECT id,'7' FROM a RETURNING asset_id")
+        .fetch_one(pool).await.unwrap();
+    let journal = "SELECT id, network, kind FROM shop.trade_listing_dirty ORDER BY id";
+    let before: Vec<(i64, String, String)> = sqlx::query_as(journal).fetch_all(pool).await.unwrap();
+    assert!(!before.is_empty());
+    let changes = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert_eq!(changes.steps, ["0119_shop_trade_item_contract"]);
+    let after: Vec<(i64, String, String)> = sqlx::query_as(journal).fetch_all(pool).await.unwrap();
+    assert_eq!(after, before);
+    sqlx::query("UPDATE shop.trade_assets_item SET item_id='8' WHERE asset_id=$1")
+        .bind(asset)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM shop.trade_listing_dirty WHERE id>$1 AND kind='asset' AND asset_id=$2",
+        )
+        .bind(before.last().unwrap().0)
+        .bind(asset)
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        2
+    );
+    let key =
+        "SELECT contract_address FROM shop.trade_assets_item WHERE asset_id=$1 AND item_id='8'";
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(key)
+            .bind(asset)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        "first"
+    );
+    sqlx::query("UPDATE shop.trade_assets SET contract_address='second' WHERE id=$1")
+        .bind(asset)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(key)
+            .bind(asset)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        "second"
+    );
+    sqlx::query("DELETE FROM shop.trade_assets WHERE id=$1")
+        .bind(asset)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        sqlx::query_scalar::<_, String>(key)
+            .bind(asset)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.close().await;
+}
+
+/// `shop.nft` from before its autovacuum settings: the step sets on an
+/// existing database what the bootstrap's `WITH (...)` declares, and a second
+/// migration applies nothing.
+#[tokio::test]
+async fn the_nft_autovacuum_settings_reach_an_existing_database() {
+    let Some(db) = Database::with_schema("").await else {
+        return;
+    };
+    let pool = &db.pool;
+    catalyst_db::apply_schema(pool).await.unwrap();
+    let options = || async move {
+        let mut options: Vec<String> = sqlx::query_scalar(
+            "SELECT coalesce(reloptions, '{}') FROM pg_class WHERE oid = 'shop.nft'::regclass",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        options.sort();
+        options
+    };
+    let fresh = options().await;
+    assert_eq!(
+        fresh,
+        [
+            "autovacuum_analyze_scale_factor=0",
+            "autovacuum_analyze_threshold=10000",
+            "autovacuum_vacuum_insert_scale_factor=0",
+            "autovacuum_vacuum_insert_threshold=10000",
+            "autovacuum_vacuum_scale_factor=0",
+            "autovacuum_vacuum_threshold=10000",
+        ]
+    );
+    sqlx::raw_sql(
+        "ALTER TABLE shop.nft RESET (autovacuum_vacuum_scale_factor, autovacuum_vacuum_threshold,
+             autovacuum_vacuum_insert_scale_factor, autovacuum_vacuum_insert_threshold,
+             autovacuum_analyze_scale_factor, autovacuum_analyze_threshold);
+        DELETE FROM meta.schema_steps WHERE step='0122_shop_nft_autovacuum';",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(options().await.is_empty());
+    let changes = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert_eq!(changes.steps, ["0122_shop_nft_autovacuum"]);
+    assert_eq!(options().await, fresh);
+    assert!(
+        schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.close().await;
+}
+
+/// LAND offers that predate `map_mana`: the step adds the column and keeps
+/// the rows, and the object pass then adds the map's indexes over it.
+#[tokio::test]
+async fn the_land_offers_gain_their_map_column_on_upgrade() {
+    let Some(db) = Database::with_schema("").await else {
+        return;
+    };
+    let pool = &db.pool;
+    catalyst_db::apply_schema(pool).await.unwrap();
+    sqlx::raw_sql(
+        "DROP INDEX shop.land_listing_map_expires_idx, shop.land_listing_map_effective_idx,
+             shop.land_listing_map_mirrored_idx, shop.land_listing_map_verdict_idx;
+        ALTER TABLE shop.land_listing DROP COLUMN map_mana;
+        DELETE FROM meta.schema_steps WHERE step='0121_shop_land_listing_map_mana';
+        INSERT INTO shop.land_listing (kind, token_address, token_id, category, owner, order_id, legacy_expires_at, generation)
+        VALUES ('legacy', '0x01', 1, 'parcel', '0x02', 'o1', 1, 1);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let changes = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert_eq!(changes.steps, ["0121_shop_land_listing_map_mana"]);
+    let (rows, column, indexes): (i64, bool, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM shop.land_listing),
+                EXISTS (SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'shop' AND table_name = 'land_listing' AND column_name = 'map_mana'),
+                (SELECT count(*) FROM pg_indexes WHERE schemaname = 'shop' AND indexname LIKE 'land_listing_map_%')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((rows, column, indexes), (1, true, 4));
+    assert!(
+        schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.close().await;
+}
+
+/// A database from before the profile ownership index, already holding a
+/// 4,096-byte `wearable_id`: the migration builds the index concurrently
+/// over it (it holds bounded columns only); a second long row still writes;
+/// an index prebuilt concurrently with the layout's definition is kept, and
+/// one prebuilt without `transferred_block >= 0` is built again.
+#[tokio::test]
+async fn the_nft_owner_items_index_reaches_an_existing_database_with_long_wearable_ids() {
+    let Some(db) = Database::with_schema("").await else {
+        return;
+    };
+    let pool = &db.pool;
+    catalyst_db::apply_schema(pool).await.unwrap();
+    let long_row = |token: i64| {
+        format!(
+            "INSERT INTO shop.nft (network, contract_address, token_id, owner, wearable_id, minted_block, minted_at, \
+                 transferred_block, transferred_log, transferred_at) \
+             SELECT 'ethereum', '0x00000000000000000000000000000000000000e1', {token}, '0x00000000000000000000000000000000000000aa', \
+                 string_agg(md5((k * {token})::text), '' ORDER BY k), 1, 0, 1, 0, 0 FROM generate_series(1, 128) k"
+        )
+    };
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP INDEX shop.nft_owner_items_idx; {};",
+        long_row(1)
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    let valid = "SELECT coalesce((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('shop.nft_owner_items_idx')), false)";
+    assert!(
+        !sqlx::query_scalar::<_, bool>(valid)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    );
+    let changes = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert!(changes.steps.is_empty(), "{:?}", changes.steps);
+    assert_eq!(
+        changes.built_concurrently,
+        [schema_migrate::Object::Index(
+            "shop.nft_owner_items_idx".into()
+        )]
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(valid)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        "the migration built the index over the long row"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(long_row(2)))
+        .execute(pool)
+        .await
+        .unwrap();
+    // An operator's concurrent prebuild of the layout's definition: kept.
+    sqlx::query("DROP INDEX shop.nft_owner_items_idx")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE INDEX CONCURRENTLY nft_owner_items_idx ON shop.nft (owner, network, contract_address, item_id) \
+         INCLUDE (transferred_block, transferred_log, token_id) WHERE owner IS NOT NULL AND transferred_block >= 0",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(
+        schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(valid)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    );
+    // A prebuild without `transferred_block >= 0`: built again to the layout's.
+    sqlx::raw_sql(
+        "DROP INDEX shop.nft_owner_items_idx; \
+         CREATE INDEX nft_owner_items_idx ON shop.nft (owner, network, contract_address, item_id) \
+         INCLUDE (transferred_block, transferred_log, token_id) WHERE owner IS NOT NULL",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let rebuilt = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert_eq!(
+        rebuilt.built_concurrently,
+        [schema_migrate::Object::Index(
+            "shop.nft_owner_items_idx".into()
+        )]
+    );
+    let def: String =
+        sqlx::query_scalar("SELECT pg_get_indexdef('shop.nft_owner_items_idx'::regclass)")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(def.contains("transferred_block >= 0"), "{def}");
+    db.close().await;
+}
+
+/// A database from before the place catalogue's source and local-upstream
+/// indexes: the migration builds both concurrently, with no step, and a
+/// second migration finds nothing to do.
+#[tokio::test]
+async fn the_place_source_indexes_reach_an_existing_database_concurrently() {
+    let Some(db) = Database::with_schema("").await else {
+        return;
+    };
+    let pool = &db.pool;
+    catalyst_db::apply_schema(pool).await.unwrap();
+    sqlx::raw_sql(
+        "DROP INDEX explore.place_source_fetched_idx; DROP INDEX explore.place_local_upstream_idx; \
+         INSERT INTO explore.place (id, base_position, raw, origin) VALUES \
+           ('derived-0-0', '0,0', '{\"source\": \"content\"}', 'local'), \
+           ('left-upstream', '1,1', '{\"local\": true}', 'upstream');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let changes = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    assert!(changes.steps.is_empty(), "{:?}", changes.steps);
+    let mut built = changes.built_concurrently.clone();
+    built.sort_by_key(|o| format!("{o:?}"));
+    assert_eq!(
+        built,
+        [
+            schema_migrate::Object::Index("explore.place_local_upstream_idx".into()),
+            schema_migrate::Object::Index("explore.place_source_fetched_idx".into()),
+        ]
+    );
+    let valid: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid IN \
+           (to_regclass('explore.place_source_fetched_idx'), to_regclass('explore.place_local_upstream_idx'))",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(valid, 2);
+    let partial: bool = sqlx::query_scalar(
+        "SELECT indpred IS NOT NULL FROM pg_index \
+         WHERE indexrelid = 'explore.place_source_fetched_idx'::regclass",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(
+        !partial,
+        "place_source_fetched_idx must not be partial: the planner uses an expression's \
+         statistics only from a non-partial index, and without them a node that derives \
+         most scenes reads the derive's primary-key lookups through a partial one"
+    );
+    assert!(
+        schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.close().await;
+}
+
+#[tokio::test]
 async fn pending_builder_terms_acceptance_survives_claim_upgrade_and_replay() {
     let Some(db) = Database::with_schema("").await else {
         return;
@@ -495,10 +876,29 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0111_shop_escrow_name_write_ahead",
             "0112_shop_escrow_reclaim_retry",
             "0113_world_admission_redemption",
+            "0114_explore_place_removal_deployer",
             "0115_job_projection_revisions",
             "0116_rate_limit_buckets_unlogged",
             "0117_land_authz_token_rank",
             "0118_builder_terms_forward_claim",
+            "0119_shop_trade_item_contract",
+            "0120_stripe_dispute_identity",
+            "0121_shop_land_listing_map_mana",
+            "0122_shop_nft_autovacuum",
+            "0123_shop_land_listing_geography",
+            "0124_player_report_evidence_namespace",
+            "0125_shop_land_listing_minted_at",
+            "0126_credits_card_admission",
+            "0127_credits_card_evidence",
+            "0128_shop_account_listing_legacy_price",
+            "0129_content_deleter_queue_any_status",
+            "0130_shop_campaign_content",
+            "0131_onboarding_checkpoints_retired",
+            "0132_land_authz_token_right_time",
+            "0133_blob_handoff_pins_expiry_index",
+            "0134_shop_account_listing_token_right_guard",
+            "0135_shop_land_data_time",
+            "0136_shop_account_listing_authz_event_guard",
         ])
         .collect();
     let done = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)

@@ -88,6 +88,18 @@ pub use indexer::{Cursor, HEAD_LAG_BLOCKS, READY_WINDOW, index_ready};
 // leave one minute for pass execution. Sustained failures age out the fold.
 const LAMBDAS_FOLD_WINDOW: chrono::Duration = chrono::Duration::minutes(10);
 
+/// Maximum pause between healthy indexing passes.
+pub const MAX_INDEX_INTERVAL_SECS: u64 = 240;
+/// Deadline for a pass refreshing an already published index, through publication.
+pub(crate) const LIVE_PASS_TIME_LIMIT: Duration = Duration::from_secs(60);
+/// Scene rewards allow the maximum pause, live pass and historical repair.
+pub const SCENE_REWARD_FOLD_WINDOW: Duration = Duration::from_secs(330);
+
+/// Keep the index pause within the freshness windows of its consumers.
+pub fn index_interval(seconds: u64) -> Duration {
+    Duration::from_secs(seconds.clamp(30, MAX_INDEX_INTERVAL_SECS))
+}
+
 fn index_schedule(interval: Duration) -> PeriodicCfg {
     PeriodicCfg::every(interval)
         .with_jitter(Duration::from_secs(15))
@@ -258,8 +270,13 @@ pub struct LandAuthzState {
     pub(crate) replay_requested: AtomicBool,
     // Retry range hint only; losing it on restart cannot advance durable progress.
     pub(crate) retry_upper: AtomicU64,
+    // Independent of the live walk. Only reuse a repair hint for the same first missing block.
+    pub(crate) transfer_retry: parking_lot::Mutex<Option<(u64, u64)>>,
     // Fetches remaining until the next batch probe; durable progress stays in PostgreSQL.
     pub(crate) single_timestamp_headers: AtomicUsize,
+    /// This process's walk of the token time fill ([`indexer::fill_token_times`]).
+    /// Losing it on restart costs one more walk, which writes nothing.
+    pub(crate) token_time_fill: parking_lot::Mutex<indexer::TokenTimeFill>,
 }
 
 pub type SharedState = Arc<LandAuthzState>;
@@ -359,7 +376,9 @@ impl LandAuthzState {
             settings,
             replay_requested: AtomicBool::new(false),
             retry_upper: AtomicU64::new(u64::MAX),
+            transfer_retry: parking_lot::Mutex::new(None),
             single_timestamp_headers: AtomicUsize::new(0),
+            token_time_fill: parking_lot::Mutex::new(indexer::TokenTimeFill::default()),
         }
     }
 
@@ -412,6 +431,98 @@ impl LandAuthzState {
                 None
             }
         }
+    }
+
+    /// Any role over `parcels` at the current publication or `lookback`
+    /// before the database clock. One statement observes readiness, both
+    /// histories and all role legs at the same snapshot. Transfers clear
+    /// token approvals and update operators, as in the current-rights fold.
+    /// Missing history or a publication older than [`SCENE_REWARD_FOLD_WINDOW`]
+    /// (330 seconds: the maximum pause, live pass and repair) is unknown.
+    pub async fn holds_role_on(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        parcels: &[(i32, i32)],
+        wallet: &str,
+        lookback: chrono::Duration,
+    ) -> Result<Option<bool>, sqlx::Error> {
+        let xs: Vec<i32> = parcels.iter().map(|p| p.0).collect();
+        let ys: Vec<i32> = parcels.iter().map(|p| p.1).collect();
+        sqlx::query_scalar(
+            r#"WITH ready AS MATERIALIZED (
+                SELECT folded_block FROM land_authz.index_cursor c
+                WHERE network = $1 AND land_registry = $2 AND estate_registry = $3
+                  AND full_replay_started AND history_timestamps_ready
+                  AND folded_block IS NOT NULL
+                  AND folded_at BETWEEN timezone('UTC', now()) - make_interval(secs => $8)
+                                    AND timezone('UTC', now())
+                  AND COALESCE((SELECT max(e.block_number) FROM land_authz.authz_event e)
+                               <= c.folded_block, true)),
+            lands AS MATERIALIZED (
+                SELECT DISTINCT t.token_id FROM unnest($4::int[], $5::int[]) AS c(x, y)
+                JOIN land_authz.token_right t ON t.token_address = $2 AND t.x = c.x AND t.y = c.y),
+            times AS (SELECT 9223372036854775807::bigint AS at
+                      UNION ALL SELECT extract(epoch FROM now())::bigint - $7::bigint),
+            tokens AS (
+                SELECT $2::text AS registry, token_id, at FROM lands CROSS JOIN times
+                UNION
+                SELECT $3::text, m.estate_id, at FROM lands l CROSS JOIN times
+                CROSS JOIN LATERAL (
+                    SELECT e.kind, e.estate_id FROM land_authz.authz_event e
+                    WHERE e.token_address = $3 AND e.token_id = l.token_id
+                      AND e.kind IN ('add_land', 'remove_land') AND e.block_time <= at
+                      AND e.block_number <= (SELECT folded_block FROM ready)
+                    ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1) m
+                WHERE m.kind = 'add_land'),
+            legs AS MATERIALIZED (
+                SELECT k.registry, k.at,
+                    (SELECT e.account FROM land_authz.authz_event e
+                     WHERE e.token_address = k.registry AND e.token_id = k.token_id
+                       AND e.kind = 'transfer' AND e.block_time <= k.at
+                       AND e.block_number <= (SELECT folded_block FROM ready)
+                     ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1) AS owner,
+                    (SELECT CASE WHEN e.kind = 'approval' THEN e.operator END
+                     FROM land_authz.authz_event e
+                     WHERE e.token_address = k.registry AND e.token_id = k.token_id
+                       AND e.kind IN ('approval', 'transfer') AND e.block_time <= k.at
+                       AND e.block_number <= (SELECT folded_block FROM ready)
+                     ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1) AS operator,
+                    (SELECT CASE WHEN e.kind = 'update_operator' THEN e.operator END
+                     FROM land_authz.authz_event e
+                     WHERE e.token_address = k.registry AND e.token_id = k.token_id
+                       AND e.kind IN ('update_operator', 'transfer') AND e.block_time <= k.at
+                       AND e.block_number <= (SELECT folded_block FROM ready)
+                     ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1) AS update_operator
+                FROM tokens k)
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM ready)
+                AND cardinality($4::int[]) > 0
+                AND (SELECT count(*) FROM lands) = cardinality($4::int[])
+                AND NOT EXISTS (SELECT 1 FROM legs WHERE owner IS NULL)
+            THEN EXISTS (
+                SELECT 1 FROM legs g
+                WHERE lower(g.owner) = $6 OR lower(g.operator) = $6 OR lower(g.update_operator) = $6
+                    OR (SELECT e.approved FROM land_authz.authz_event e
+                        WHERE e.token_address = g.registry AND e.account = g.owner AND e.operator = $6
+                          AND e.kind = 'update_manager' AND e.block_time <= g.at
+                          AND e.block_number <= (SELECT folded_block FROM ready)
+                        ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1)
+                    OR (SELECT e.approved FROM land_authz.authz_event e
+                        WHERE e.token_address = g.registry AND e.account = g.owner AND e.operator = $6
+                          AND e.kind = 'approved_for_all' AND e.block_time <= g.at
+                          AND e.block_number <= (SELECT folded_block FROM ready)
+                        ORDER BY e.block_number DESC, e.log_index DESC LIMIT 1))
+            END"#,
+        )
+        .bind(&self.settings.network)
+        .bind(&self.settings.land_registry)
+        .bind(&self.settings.estate_registry)
+        .bind(&xs)
+        .bind(&ys)
+        .bind(wallet)
+        .bind(lookback.num_seconds())
+        .bind(SCENE_REWARD_FOLD_WINDOW.as_secs_f64())
+        .fetch_one(conn)
+        .await
     }
 
     /// One indexed coordinate lookup on the caller's connection, including the

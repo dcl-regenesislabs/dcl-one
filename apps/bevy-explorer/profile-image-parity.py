@@ -709,6 +709,10 @@ def parse_arguments(argv=None):
     return args
 
 
+# avatar_render's exit when every failure was a file it could not download, which a later run may pass
+DOWNLOAD_FAILED_EXIT = 4
+
+
 def blamed_profiles(log_text, profiles):
     """The labels of the profiles whose entity id a renderer log names."""
     return [p['label'] for p in profiles if p['entity'] in log_text]
@@ -758,10 +762,12 @@ def run(args):
                     # the renderer stops the whole batch when one avatar fails: no profile has a picture
                     log = out / 'avatar_render.log'
                     named = blamed_profiles(log.read_text(errors='replace'), profiles) if log.exists() else []
+                    # 4: every failure was a download that may pass, so the same batch may pass later
+                    then = 'run again' if code == DOWNLOAD_FAILED_EXIT else 'run again without that profile'
                     print(f'avatar_render exited {code} and the batch of {len(profiles)} profile(s) has no pictures: it stops '
                           f'every entry when one avatar fails. '
                           + (f"The log names {', '.join(named)} (see {profiles_file}); " if named else 'The log names no profile; ')
-                          + f'read {log}, then run again without that profile.', file=sys.stderr)
+                          + f'read {log}, then {then}.', file=sys.stderr)
                     return 2
             labels = [p['label'] for p in profiles]
         else:

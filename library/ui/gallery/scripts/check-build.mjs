@@ -53,15 +53,6 @@ const TIMEOUT = 20_000
 const CSP_REPORTS = '/.csp-reports'
 // A report is posted after the load that caused it, so the last page gets this long to send its own.
 const CSP_REPORT_WAIT = 500
-const BROWSERS = [
-  process.env.BROWSER_PATH,
-  process.env.CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser'
-]
-
 function normalizePrefix(prefix) {
   if (!prefix.startsWith('/') || prefix.includes('..') || prefix.includes('\\'))
     throw new Error('--prefix must be an absolute URL path such as /nested/prefix/')
@@ -366,7 +357,7 @@ async function checkGallery({ dist, prefix = '/', hosted = false, csp, browser }
       ? new Error(`Content-Security-Policy violation: ${server.violations[0]}`)
       : undefined
   try {
-    session = await openSession(browser ?? (await findBrowser(BROWSERS)))
+    session = await openSession(browser ?? (await findBrowser()))
     const checkRequests = () => {
       const blocked = violation()
       if (blocked) throw blocked

@@ -65,11 +65,9 @@ impl FunctionArn {
                 (1..=128).contains(&q.len()) && q.chars().all(|c| name_char(c) || c == '$')
             });
         if !valid {
-            return Err(
-                "ABGEN_LAMBDA_FUNCTION is not a Lambda function ARN \
+            return Err("ABGEN_LAMBDA_FUNCTION is not a Lambda function ARN \
                  (arn:aws:lambda:<region>:<account>:function:<name>)"
-                    .to_string(),
-            );
+                .to_string());
         }
         Ok(Self {
             arn: raw.to_string(),
@@ -183,7 +181,11 @@ impl std::fmt::Debug for CredentialSource {
 impl CredentialSource {
     /// The first source `env` names; an error when it names none.
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
-        let set = |key: &str| env(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let set = |key: &str| {
+            env(key)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
         if let Some(uri) = set("AWS_CONTAINER_CREDENTIALS_FULL_URI") {
             check_credentials_uri(&uri).map_err(anyhow::Error::msg)?;
             return Ok(Self::Container {
@@ -461,7 +463,8 @@ fn canonical_uri(path: &str) -> String {
 }
 
 fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
     mac.update(message);
     mac.finalize().into_bytes().to_vec()
 }
@@ -633,8 +636,8 @@ mod tests {
     /// independent implementation with the fixed key, date and body.
     #[test]
     fn the_invocation_request_signs_to_the_known_answer() {
-        let function = FunctionArn::parse("arn:aws:lambda:us-east-1:000000000000:function:example")
-            .unwrap();
+        let function =
+            FunctionArn::parse("arn:aws:lambda:us-east-1:000000000000:function:example").unwrap();
         assert_eq!(
             function.path(),
             "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-1%3A000000000000%3Afunction%3Aexample/invocations"
@@ -686,15 +689,19 @@ mod tests {
     #[test]
     fn the_body_is_exactly_the_two_fields() {
         assert_eq!(
-            payload("bafyexample", "https://node.example.org/worlds-content-server"),
+            payload(
+                "bafyexample",
+                "https://node.example.org/worlds-content-server"
+            ),
             r#"{"entityId":"bafyexample","contentServerUrl":"https://node.example.org/worlds-content-server"}"#
         );
     }
 
     #[test]
     fn only_a_lambda_function_arn_parses() {
-        let ok = FunctionArn::parse(" arn:aws:lambda:eu-west-2:000000000000:function:example-fn_1 ")
-            .unwrap();
+        let ok =
+            FunctionArn::parse(" arn:aws:lambda:eu-west-2:000000000000:function:example-fn_1 ")
+                .unwrap();
         assert_eq!(ok.region(), "eu-west-2");
         assert_eq!(
             ok.arn,
@@ -774,7 +781,10 @@ mod tests {
         let invoker = invoker(&fake.origin);
         assert_eq!(invoker.invoke("{}".into()).await, Outcome::Sent);
         fake.answer(429);
-        assert!(matches!(invoker.invoke("{}".into()).await, Outcome::Retry(_)));
+        assert!(matches!(
+            invoker.invoke("{}".into()).await,
+            Outcome::Retry(_)
+        ));
         fake.answer(403);
         assert_eq!(
             invoker.invoke("{}".into()).await,
@@ -863,11 +873,15 @@ mod tests {
         let client = Outbound::for_tests();
         let file = std::env::temp_dir().join(format!("abgen-token-{}", uuid::Uuid::new_v4()));
         std::fs::write(&file, "token-example\n").unwrap();
-        let (credentials, expires) =
-            fetch_container(&client, &endpoint.url, file.to_str()).await.unwrap();
+        let (credentials, expires) = fetch_container(&client, &endpoint.url, file.to_str())
+            .await
+            .unwrap();
         std::fs::remove_file(&file).unwrap();
         assert_eq!(credentials.access_key_id, "AKIDEXAMPLE");
-        assert_eq!(credentials.session_token.as_deref(), Some("session-example"));
+        assert_eq!(
+            credentials.session_token.as_deref(),
+            Some("session-example")
+        );
         assert_eq!(expires.to_rfc3339(), "2030-01-01T00:00:00+00:00");
         assert_eq!(
             endpoint.authorization.lock().as_slice(),
@@ -891,9 +905,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(error, "the container credentials endpoint answered 500");
         let endpoint = Endpoint::start(200, "not json".into()).await;
-        assert!(fetch_container(&Outbound::for_tests(), &endpoint.url, None)
-            .await
-            .is_err());
+        assert!(
+            fetch_container(&Outbound::for_tests(), &endpoint.url, None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -906,14 +922,30 @@ mod tests {
             cached: tokio::sync::Mutex::new(None),
         };
         let expiry: DateTime<Utc> = "2030-01-01T00:00:00Z".parse().unwrap();
-        source.get(&client, expiry - chrono::Duration::hours(1)).await.unwrap();
-        source.get(&client, expiry - chrono::Duration::minutes(30)).await.unwrap();
+        source
+            .get(&client, expiry - chrono::Duration::hours(1))
+            .await
+            .unwrap();
+        source
+            .get(&client, expiry - chrono::Duration::minutes(30))
+            .await
+            .unwrap();
         assert_eq!(endpoint.hits(), 1, "cached while the expiry is far");
-        source.get(&client, expiry - chrono::Duration::minutes(2)).await.unwrap();
+        source
+            .get(&client, expiry - chrono::Duration::minutes(2))
+            .await
+            .unwrap();
         assert_eq!(endpoint.hits(), 2, "read again inside the refresh margin");
         source.clear().await;
-        source.get(&client, expiry - chrono::Duration::hours(1)).await.unwrap();
-        assert_eq!(endpoint.hits(), 3, "read again after the credentials were refused");
+        source
+            .get(&client, expiry - chrono::Duration::hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            endpoint.hits(),
+            3,
+            "read again after the credentials were refused"
+        );
     }
 
     #[test]
@@ -963,11 +995,19 @@ mod tests {
         let both = [
             keys[0],
             keys[1],
-            ("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://127.0.0.1:1/credentials"),
-            ("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "/var/run/example/token"),
+            (
+                "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                "http://127.0.0.1:1/credentials",
+            ),
+            (
+                "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+                "/var/run/example/token",
+            ),
         ];
         match CredentialSource::from_env(&env(&both)).unwrap() {
-            CredentialSource::Container { uri, token_file, .. } => {
+            CredentialSource::Container {
+                uri, token_file, ..
+            } => {
                 assert_eq!(uri, "http://127.0.0.1:1/credentials");
                 assert_eq!(token_file.as_deref(), Some("/var/run/example/token"));
             }

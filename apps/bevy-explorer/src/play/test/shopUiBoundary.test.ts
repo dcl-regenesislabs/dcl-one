@@ -22,7 +22,8 @@ const ALLOWED = [
   /^\.\.\/assets\//,
   // Its host's credits mark (the test below holds it to that one name).
   /^@shop-host$/,
-  /^@shop\/(model\/|checkout\/lib\/currency$|discovery\/cardPrice$|discovery\/lib\/price-slider$)/
+  // Pure price scales: the catalogue's credits slider and the LAND browse's MANA slider (the LAND and NAME filters).
+  /^@shop\/(model\/|checkout\/lib\/currency$|discovery\/cardPrice$|discovery\/lib\/price-slider$|land\/priceSlider$)/
 ]
 
 // `import x from '…'`, `import '…'` and `export … from '…'`, across lines.

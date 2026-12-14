@@ -2,8 +2,8 @@ import type { ReactNode } from 'react'
 import { GeneralInfoButton, GeneralWarning, GeneralWarningError } from '../../../foundations/icons'
 import styles from './Notice.module.css'
 
-// TODO(figma-ds): the design system's alert is not in library/ui yet; the Events pages share this one,
-// drawn as the What's On design's <Alert> (standard variant: tinted surface, dark ink, leading icon).
+// TODO(figma-ds): the design system's alert is components/Alert; the Events pages still share this one,
+// drawn as the What's On design's <Alert> (standard variant: tinted surface, dark ink, leading icon), until they move.
 
 type NoticeTone = 'error' | 'warning' | 'info' | 'success'
 

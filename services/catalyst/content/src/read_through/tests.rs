@@ -256,7 +256,6 @@ impl Node {
         let (storage, tmp) = temp_storage(tag).await;
         let validation = if validated {
             SyncValidation::Content(Arc::new(crate::validator::Sources::new(
-                pool.clone(),
                 storage.clone(),
                 crate::http::Outbound::for_tests(),
                 None,
@@ -1013,7 +1012,6 @@ async fn read_through_is_off_by_default_and_needs_a_source() {
             storage.clone(),
             crate::sync::test_sync_client(reqwest::Client::new()),
             Arc::new(crate::validator::Sources::new(
-                pool.clone(),
                 storage.clone(),
                 crate::http::Outbound::for_tests(),
                 None,
@@ -1074,6 +1072,27 @@ async fn read_through_is_off_by_default_and_needs_a_source() {
         "a worlds source naming this node is refused"
     );
     let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn missing_values_reads_doc_pointers_without_parsing_json() {
+    let docs = vec![EntityDoc {
+        id: "bafkreiabc".into(),
+        pointers: vec!["0,0".into(), "URN:DeCeNtRaLaNd:Off-Chain:Test".into()],
+        json: bytes::Bytes::from_static(b"not-valid-json"),
+    }];
+    let missing = missing_values(
+        false,
+        &[
+            "0,0".into(),
+            "urn:decentraland:off-chain:test".into(),
+            "1,1".into(),
+            "1,1".into(),
+        ],
+        &docs,
+        &Denylist::default(),
+    );
+    assert_eq!(missing, vec!["1,1"]);
 }
 
 #[test]

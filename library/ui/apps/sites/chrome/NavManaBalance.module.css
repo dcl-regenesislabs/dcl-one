@@ -1,0 +1,44 @@
+/* The header's MANA balance, drawn like NavCreditsBalance: a 20px mark beside a body/md-strong label. */
+@layer dcl.components {
+  .root {
+    composes: text626f64792f6d642d7374726f6e67 from '../../../foundations/typography/text-styles.module.css';
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    flex-shrink: 0;
+    color: var(--dcl-text-primary);
+    white-space: nowrap;
+    text-decoration: none;
+    border-radius: 4px;
+    outline: none;
+    transition: opacity 0.15s ease;
+  }
+
+  a.root {
+    position: relative;
+    cursor: pointer;
+  }
+
+  /* The visible balance is 24px tall; the tap area reaches 44px. */
+  a.root::before {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+
+  a.root:hover {
+    opacity: 0.8;
+  }
+
+  .root:focus-visible {
+    outline: 2px solid var(--dcl-primary-primary);
+    outline-offset: 2px;
+  }
+
+  /* The mark at 20px, as NavBar's .balanceIcon sizes its own. */
+  .root svg {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+  }
+}

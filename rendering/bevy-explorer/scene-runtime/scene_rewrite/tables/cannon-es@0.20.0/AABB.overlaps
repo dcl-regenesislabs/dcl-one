@@ -1,0 +1,1 @@
+E(L0){let L1=this.lowerBound,L2=this.upperBound,L3=L0.lowerBound,L4=L0.upperBound,L5=L3.x<=L2.x&&L2.x<=L4.x||L1.x<=L4.x&&L4.x<=L2.x,L6=L3.y<=L2.y&&L2.y<=L4.y||L1.y<=L4.y&&L4.y<=L2.y,L7=L3.z<=L2.z&&L2.z<=L4.z||L1.z<=L4.z&&L4.z<=L2.z;return L5&&L6&&L7}

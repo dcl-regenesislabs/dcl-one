@@ -25,7 +25,7 @@ async function show(session: EngineSession): Promise<void> {
 }
 
 describe('after sign-in', () => {
-  afterEach(() => resetPopups())
+  afterEach(() => act(() => resetPopups()))
 
   it.each([false, true])('attribution for support during Verifying follows accepted login (%s)', async (authenticated) => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)

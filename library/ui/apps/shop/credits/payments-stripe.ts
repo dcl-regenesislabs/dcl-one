@@ -6,6 +6,7 @@
 // can be read-replica lag, so the poll keeps waiting. At the deadline it distinguishes confirmed payment
 // awaiting Credits from a timeout with no payment confirmation.
 
+import { cardLimitMessage, newAccountCardLimit } from "@shop/model/card-limits";
 import { isShopApiError } from "@shop/api/client";
 import type { ShopClient } from "@shop/api/shop";
 import type { ReviewToken } from "@shop/model/review";
@@ -22,7 +23,15 @@ function buyerTimezone(): string | undefined {
 /** `review`, when given, is read after the order request is signed and right before it is sent (the Shop client). */
 export async function createPackCheckoutReal(packId: string, client: ShopClient, source: PackOrderSource = "website", review?: ReviewToken): Promise<CheckoutSession> {
   const timezone = buyerTimezone();
-  const { orderId, url } = await client.packs.order({ packId, ...(timezone ? { timezone } : {}), source }, review ? { review } : undefined);
+  let checkout: Awaited<ReturnType<typeof client.packs.order>>;
+  try {
+    checkout = await client.packs.order({ packId, ...(timezone ? { timezone } : {}), source }, review ? { review } : undefined);
+  } catch (error) {
+    const limit = isShopApiError(error) ? newAccountCardLimit(error.body) : null;
+    if (limit && error instanceof Error) error.message = cardLimitMessage(limit);
+    throw error;
+  }
+  const { orderId, url } = checkout;
   if (!orderId) throw new Error("Checkout did not return an order");
   return { orderId, ...(url ? { url } : {}), mock: false };
 }

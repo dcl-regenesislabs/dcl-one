@@ -57,6 +57,7 @@ export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { le
   close: () => void
   /** Whether the keyboard opened the menu. */
   byKeyboard: React.RefObject<boolean>
+  place: () => void
 } {
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
@@ -133,7 +134,7 @@ export function useAnchoredMenu(anchor: (button: DOMRect, scale: number) => { le
       off()
     }
   }, [open, close, dismiss])
-  return { open, at, button, menu, toggle, close, byKeyboard }
+  return { open, at, button, menu, toggle, close, byKeyboard, place }
 }
 
 // 46px left of the kebab and 13px above it, in the HUD's scaled pixels

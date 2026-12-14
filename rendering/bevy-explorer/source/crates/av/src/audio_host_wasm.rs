@@ -10,7 +10,7 @@ use once_cell::sync::OnceCell;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     js_sys::Float32Array, AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState,
-    AudioScheduledSourceNode, GainNode, StereoPannerNode,
+    AudioScheduledSourceNode, GainNode,
 };
 
 pub type InstanceId = u32;
@@ -27,16 +27,20 @@ pub enum AudioCommand {
     DropBuffer {
         id: AssetId<bevy_kira_audio::AudioSource>,
     },
+    /// Plays a loaded sound with each output channel at its gain from the first sample: a page
+    /// gain node starts at 1, and the frame's `Set` can reach the page after the sound has begun.
     Start {
         instance: InstanceId,
         buffer: AssetId<bevy_kira_audio::AudioSource>,
         offset: Option<f32>,
+        left: f32,
+        right: f32,
     },
-    /// Per-frame gain and pan (`pan` in the panner's -1..1 range).
+    /// Per-frame gain of each output channel.
     Set {
         instance: InstanceId,
-        gain: f32,
-        pan: f32,
+        left: f32,
+        right: f32,
     },
     SetPlayback {
         instance: InstanceId,
@@ -96,12 +100,14 @@ pub fn audio_host_main() {
                     instance,
                     buffer,
                     offset,
+                    left,
+                    right,
                 } => {
                     let Some(buffer) = buffers.get(&buffer) else {
                         debug!("audio {instance}: buffer {buffer:?} not loaded");
                         continue;
                     };
-                    if let Some(graph) = Graph::start(&context, buffer, offset) {
+                    if let Some(graph) = Graph::start(&context, buffer, offset, left, right) {
                         if let Some(prev) = graphs.insert(instance, graph) {
                             prev.stop(context.current_time());
                         }
@@ -109,12 +115,12 @@ pub fn audio_host_main() {
                 }
                 AudioCommand::Set {
                     instance,
-                    gain,
-                    pan,
+                    left,
+                    right,
                 } => {
                     if let Some(graph) = graphs.get(&instance) {
-                        graph.gain_node.gain().set_value(gain);
-                        graph.panner_node.pan().set_value(pan);
+                        graph.left.gain().set_value(left);
+                        graph.right.gain().set_value(right);
                     }
                 }
                 AudioCommand::SetPlayback {
@@ -137,21 +143,39 @@ pub fn audio_host_main() {
     });
 }
 
+/// The mono source feeds one gain per output channel, merged into the stereo output: the engine
+/// sets both gains, as the native mixer pans.
 struct Graph {
     source_node: AudioBufferSourceNode,
-    gain_node: GainNode,
-    panner_node: StereoPannerNode,
+    left: GainNode,
+    right: GainNode,
 }
 
 impl Graph {
-    fn start(context: &AudioContext, buffer: &AudioBuffer, offset: Option<f32>) -> Option<Self> {
+    fn start(
+        context: &AudioContext,
+        buffer: &AudioBuffer,
+        offset: Option<f32>,
+        left_gain: f32,
+        right_gain: f32,
+    ) -> Option<Self> {
         let source_node = context.create_buffer_source().ok()?;
         source_node.set_buffer(Some(buffer));
-        let gain_node = context.create_gain().ok()?;
-        let panner_node = context.create_stereo_panner().ok()?;
-        source_node.connect_with_audio_node(&gain_node).ok()?;
-        gain_node.connect_with_audio_node(&panner_node).ok()?;
-        panner_node
+        let left = context.create_gain().ok()?;
+        let right = context.create_gain().ok()?;
+        left.gain().set_value(left_gain);
+        right.gain().set_value(right_gain);
+        let merger = context
+            .create_channel_merger_with_number_of_inputs(2)
+            .ok()?;
+        source_node.connect_with_audio_node(&left).ok()?;
+        source_node.connect_with_audio_node(&right).ok()?;
+        left.connect_with_audio_node_and_output_and_input(&merger, 0, 0)
+            .ok()?;
+        right
+            .connect_with_audio_node_and_output_and_input(&merger, 0, 1)
+            .ok()?;
+        merger
             .connect_with_audio_node(&context.destination())
             .ok()?;
 
@@ -165,16 +189,17 @@ impl Graph {
 
         Some(Self {
             source_node,
-            gain_node,
-            panner_node,
+            left,
+            right,
         })
     }
 
     fn stop(&self, now: f64) {
-        self.gain_node
-            .gain()
-            .linear_ramp_to_value_at_time(0.0, now + 0.01)
-            .report();
+        for gain in [&self.left, &self.right] {
+            gain.gain()
+                .linear_ramp_to_value_at_time(0.0, now + 0.01)
+                .report();
+        }
         let node: &AudioScheduledSourceNode = self.source_node.as_ref();
         node.stop_with_when(now + 0.01).report();
     }

@@ -394,10 +394,18 @@ fn the_derived_table_matches_the_confirmed_rule() {
                     ) | (AssetKind::Name, SaleKind::PrimaryNameRegistration)
                 );
                 if eligible {
-                    let want = if session.has_wallet() {
-                        vec![Credits, Mana]
-                    } else {
-                        vec![Credits]
+                    // MANA second where the session can pay it, written out rather than read from
+                    // `pays_mana_on`: a web3 wallet anywhere, a web2 account only on Polygon (its
+                    // in-app signer holds no gas), a signed-out session nowhere.
+                    let mana_chain = line
+                        .venue(Mana)
+                        .map_or(line.asset().chain_id, |venue| venue.chain_id);
+                    let want = match (session, mana_chain) {
+                        (Session::Web3 { .. }, _) => vec![Credits, Mana],
+                        (Session::Web2 { .. }, ChainId::POLYGON) => vec![Credits, Mana],
+                        (Session::Web2 { .. }, ChainId::ETHEREUM) => vec![Credits],
+                        (Session::SignedOut, _) => vec![Credits],
+                        (_, chain) => panic!("{case}: no expectation for chain {chain}"),
                     };
                     assert_eq!(got.allowed, want, "{case}");
                     assert_eq!(got.default, Some(Credits), "{case}");
@@ -405,7 +413,21 @@ fn the_derived_table_matches_the_confirmed_rule() {
                 } else {
                     assert_eq!(got.allowed, vec![Mana], "{case}");
                     assert_eq!(got.default, Some(Mana), "{case}");
-                    assert_eq!(got.guidance.is_some(), !session.has_wallet(), "{case}");
+                    // a wallet is asked for where the session can't pay the MANA, written out: never
+                    // from a web3 wallet, always signed out, and from a web2 account off Polygon (every
+                    // Polygon line here goes through the relay; a Polygon legacy order, which doesn't,
+                    // asks a web2 account too, in its own test below)
+                    let mana_chain = line
+                        .venue(Mana)
+                        .map_or(line.asset().chain_id, |venue| venue.chain_id);
+                    let asks = match (session, mana_chain) {
+                        (Session::Web3 { .. }, _) => false,
+                        (Session::Web2 { .. }, ChainId::POLYGON) => false,
+                        (Session::Web2 { .. }, ChainId::ETHEREUM) => true,
+                        (Session::SignedOut, _) => true,
+                        (_, chain) => panic!("{case}: no expectation for chain {chain}"),
+                    };
+                    assert_eq!(got.guidance.is_some(), asks, "{case}");
                     assert!(!got.reasons.contains(&Reason::CreditsFirst), "{case}");
                     assert!(guard_method(&line, Credits).is_err(), "{case}");
                 }
@@ -941,6 +963,54 @@ fn a_negative_broker_debit_is_refused() {
     );
 }
 
+/// A wearable resale on the Polygon marketplace's legacy order book: the buyer's own wallet sends its
+/// `executeOrder`, so the relay doesn't take it.
+fn polygon_legacy_order_facts(b: &Book, session: Session) -> Facts {
+    Facts {
+        session,
+        offer: Offer::LegacyOrder {
+            venue: b.legacy,
+            nft: b.collection,
+            token_id: n(TOKEN),
+            price: ManaWei::from_mana(20),
+        },
+        contract: Lookup::Found(ContractRole::Collection),
+        item: Lookup::Found(item_record(b, ChainId::POLYGON, ItemKind::Wearable)),
+        token: Lookup::Found(token_record(ChainId::POLYGON, b.collection, b.reseller)),
+    }
+}
+
+#[test]
+fn a_web2_account_is_asked_for_a_wallet_and_gas_on_a_polygon_legacy_order_but_not_on_a_trade() {
+    let b = book();
+    // the same resale through the relayed `accept`: a web2 account pays its MANA with no wallet
+    let trade = derive(wearable_resale_facts(
+        &b,
+        web2(&b),
+        b.reseller,
+        ItemKind::Wearable,
+    ));
+    assert_eq!(eligibility(&trade).allowed, vec![Mana]);
+    assert_eq!(eligibility(&trade).guidance, None);
+    // a legacy order is the buyer's own transaction: a wallet, and its gas on Polygon too
+    let legacy = derive(polygon_legacy_order_facts(&b, web2(&b)));
+    assert_eq!(eligibility(&legacy).allowed, vec![Mana]);
+    assert_eq!(
+        eligibility(&legacy).guidance,
+        Some(WalletGuidance {
+            chain_id: ChainId::POLYGON,
+            native_gas_required: true,
+            account: Some(b.buyer)
+        })
+    );
+    // a web3 wallet sends it itself: no guidance
+    let web3 = derive(polygon_legacy_order_facts(
+        &b,
+        Session::Web3 { wallet: b.buyer },
+    ));
+    assert_eq!(eligibility(&web3).guidance, None);
+}
+
 fn buy_resale_call(b: &Book) -> ExternalCall {
     ExternalCall::LegacyExecuteOrder {
         venue: b.legacy,
@@ -1471,7 +1541,7 @@ fn a_partial_credit_is_its_parts_share_of_the_lines_mana_price() {
     let Ok(Quote::Credits { quoted }) = quote(&hat[0], Credits, Some(&rate())) else {
         panic!("a store mint has a credits quote");
     };
-    let Ok(Quote::Mana { amount: price }) = quote(&hat[0], Mana, Some(&rate())) else {
+    let Ok(Quote::Mana { amount: price, .. }) = quote(&hat[0], Mana, Some(&rate())) else {
         panic!("a store mint has a MANA quote");
     };
     let (p, q) = (price.get(), U256::from(quoted.get() as u64));
@@ -1636,7 +1706,7 @@ fn a_partial_credit_for_a_couponed_listing_is_its_share_of_the_discounted_mana()
     })];
     let ppm = n(u64::from(coupon().discount_ppm));
     let kept = signed - signed * ppm / n(1_000_000);
-    let Ok(Quote::Mana { amount }) = quote(&order[0], Mana, Some(&rate())) else {
+    let Ok(Quote::Mana { amount, .. }) = quote(&order[0], Mana, Some(&rate())) else {
         panic!("a MANA listing has a MANA quote");
     };
     assert_eq!(amount.get(), kept, "price - floor(price * ppm / 1e6)");
@@ -2159,7 +2229,20 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
     let mana_wei = |milli: u64| {
         Ok(Quote::Mana {
             amount: ManaWei::new(n(milli) * n(10).pow(n(15))),
+            usd_cents: None,
         })
+    };
+    // A USD-pegged trade's MANA quote also carries its USD price: the cents its
+    // credits quote is, from the same function.
+    let pegged_mana = |milli: u64, cents| {
+        Ok(Quote::Mana {
+            amount: ManaWei::new(n(milli) * n(10).pow(n(15))),
+            usd_cents: Some(UsdCents::new(cents)),
+        })
+    };
+    let usd_cents_of = |q: Result<Quote, Refusal>| match q {
+        Ok(Quote::Mana { usd_cents, .. }) => usd_cents,
+        other => panic!("a MANA quote: {other:?}"),
     };
 
     let pegged = order_with(usd(100), None);
@@ -2170,8 +2253,8 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
     );
     assert_eq!(
         quote(&pegged, Mana, Some(&rate())),
-        mana_wei(2_000),
-        "$1 at $0.50 per MANA"
+        pegged_mana(2_000, 100),
+        "$1 at $0.50 per MANA, and its $1"
     );
     assert_eq!(
         quote(&pegged, Mana, None),
@@ -2187,6 +2270,11 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
         None,
     );
     assert_eq!(quote(&odd, Credits, None), credits(124), "cents round up");
+    assert_eq!(
+        usd_cents_of(quote(&odd, Mana, Some(&rate()))),
+        Some(UsdCents::new(124)),
+        "the MANA quote's cents round up as the credits quote's do"
+    );
 
     let legacy = order_with(
         TradeAsset {
@@ -2196,7 +2284,11 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
         },
         None,
     );
-    assert_eq!(quote(&legacy, Mana, None), mana_wei(3_000));
+    assert_eq!(
+        quote(&legacy, Mana, None),
+        mana_wei(3_000),
+        "a trade priced in MANA carries no USD price"
+    );
     assert_eq!(quote(&legacy, Credits, Some(&rate())), credits(150));
 
     let discounted = order_with(usd(100), Some(coupon()));
@@ -2205,7 +2297,11 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
         credits(70),
         "the coupon lowers the signed price at settlement"
     );
-    assert_eq!(quote(&discounted, Mana, Some(&rate())), mana_wei(1_400));
+    assert_eq!(
+        quote(&discounted, Mana, Some(&rate())),
+        pegged_mana(1_400, 70),
+        "the coupon lowers the USD price it carries too"
+    );
 
     // The coupon applies to the signed USD amount first, as the contract does
     // (`amount - floor(amount * ppm / 1e6)`), and only that converts: 7 USD-wei
@@ -2223,16 +2319,24 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
         Some(half),
     );
     let thirty_cents = ManaUsdRate::new(n(30_000_000), 8).unwrap();
+    let Ok(Quote::Credits { quoted: tiny_cents }) = quote(&tiny, Credits, None) else {
+        panic!("a USD-pegged trade has a credits quote");
+    };
     assert_eq!(
         quote(&tiny, Mana, Some(&thirty_cents)),
         Ok(Quote::Mana {
-            amount: ManaWei::new(n(13))
+            amount: ManaWei::new(n(13)),
+            usd_cents: Some(tiny_cents)
         })
     );
 
     let mint = derive(store_mint_facts(&b, web3(&b), ItemKind::Wearable));
     assert_eq!(quote(&mint, Credits, Some(&rate())), credits(115));
-    assert_eq!(quote(&mint, Mana, None), mana_wei(2_300));
+    assert_eq!(
+        quote(&mint, Mana, None),
+        mana_wei(2_300),
+        "a mint carries no USD price"
+    );
     let name = derive(name_registration_facts(&b, web3(&b), Lookup::Absent));
     assert_eq!(
         quote(&name, Credits, Some(&rate())),
@@ -2250,6 +2354,22 @@ fn quotes_come_from_the_offer_and_the_rate_only() {
         quote(&resale, Credits, Some(&rate())),
         Err(Refusal::MethodNotAllowed { .. })
     ));
+    assert_eq!(
+        usd_cents_of(quote(&resale, Mana, Some(&rate()))),
+        Some(UsdCents::new(100)),
+        "a USD-pegged resale paid in MANA carries its $1, though it offers no credits"
+    );
+    assert_eq!(
+        usd_cents_of(quote(&name, Mana, Some(&rate()))),
+        None,
+        "a NAME carries no USD price"
+    );
+    let parcel = derive(parcel_resale_facts(&b, web3(&b)));
+    assert_eq!(
+        usd_cents_of(quote(&parcel, Mana, Some(&rate()))),
+        None,
+        "a legacy order carries no USD price"
+    );
     assert_eq!(
         priced(&[cart(mint.clone(), Credits), cart(pegged, Credits)]).unwrap()[1].quotes,
         vec![Quote::Credits {
@@ -2286,8 +2406,13 @@ fn a_cart_never_reroutes_a_line() {
     };
     *price = ManaWei::ZERO;
     let free = derive(free);
+    // A web2 account pays MANA alone on this Polygon mint (a relayed payment), in a group of its own.
+    let web2_mana = priced(&[cart(web2_primary.clone(), Mana)]).unwrap();
+    assert_eq!(web2_mana[0].key.method, Mana);
+    // A session that can't pay MANA (signed out) is refused it, never moved to Credits.
+    let signed_out_primary = derive(store_mint_facts(&b, Session::SignedOut, ItemKind::Wearable));
     let refused = priced(&[
-        cart(web2_primary.clone(), Mana),
+        cart(signed_out_primary, Mana),
         cart(web2_primary.clone(), Credits),
         cart(free, Credits),
     ])

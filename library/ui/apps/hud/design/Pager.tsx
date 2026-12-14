@@ -2,6 +2,8 @@
 import { MaskIcon, Pager as SharedPager, type PagerProps } from '@dcl/one-ui'
 import arrowLeftIcon from '../assets/backpack/icon-arrow-left.webp'
 
-export function Pager(props: Omit<PagerProps, 'arrowIcon'>): React.JSX.Element | null {
+export function Pager(
+  props: Omit<Extract<PagerProps, { variant?: 'backpack' | 'shop' }>, 'arrowIcon'>
+): React.JSX.Element | null {
   return <SharedPager {...props} arrowIcon={<MaskIcon src={arrowLeftIcon} size={12} />} />
 }

@@ -12,7 +12,8 @@ import { type ShopClient } from "../api/shop";
 
 export type { NftResult };
 
-export type LandStatusFilter = "all" | "sale" | "rent";
+/** `unlisted`: LAND with no open sale order (the Status filter's "Not for Sale"). */
+export type LandStatusFilter = "all" | "sale" | "rent" | "unlisted";
 export type LandCategoryFilter = "land" | "parcel" | "estate";
 
 export type LandSort =
@@ -88,7 +89,8 @@ export function landFiltersFromSearch(search: string): LandFilters {
   const q = new URLSearchParams(search);
   const onlyOnSale = q.get("onlyOnSale");
   const onlyOnRent = q.get("onlyOnRent");
-  const status: LandStatusFilter = onlyOnRent === "true" ? "rent" : onlyOnSale === "false" ? "all" : "sale";
+  const status: LandStatusFilter =
+    onlyOnRent === "true" ? "rent" : q.get("notOnSale") === "true" ? "unlisted" : onlyOnSale === "false" ? "all" : "sale";
   const section = q.get("section");
   const category: LandCategoryFilter = section === "parcels" || section === "parcel" ? "parcel" : section === "estates" || section === "estate" ? "estate" : "land";
   const sort = q.get("sortBy") as LandSort | null;
@@ -98,8 +100,9 @@ export function landFiltersFromSearch(search: string): LandFilters {
     category,
     sort: sort && landSortsFor(status).includes(sort) ? sort : landSortsFor(status)[0]!,
     search: q.get("search") ?? "",
-    minPrice: price(q.get("minPrice")),
-    maxPrice: price(q.get("maxPrice")),
+    // LAND not for sale has no price: a bound in its URL is dropped, so leaving Not for Sale does not bring it back.
+    minPrice: status === "unlisted" ? "" : price(q.get("minPrice")),
+    maxPrice: status === "unlisted" ? "" : price(q.get("maxPrice")),
     minEstateSize: num(q.get("minEstateSize")),
     maxEstateSize: num(q.get("maxEstateSize")),
     adjacentToRoad: q.get("adjacentToRoad") === "true",
@@ -116,6 +119,10 @@ export function landFiltersToSearch(f: LandFilters): string {
   const q = new URLSearchParams();
   if (f.status === "rent") q.set("onlyOnRent", "true");
   if (f.status === "all") q.set("onlyOnSale", "false");
+  if (f.status === "unlisted") {
+    q.set("onlyOnSale", "false");
+    q.set("notOnSale", "true");
+  }
   if (f.category !== "land") q.set("section", f.category === "parcel" ? "parcels" : "estates");
   if (f.sort !== landSortsFor(f.status)[0]) q.set("sortBy", f.sort);
   if (f.search) q.set("search", f.search);
@@ -151,9 +158,11 @@ export function landNftsQuery(f: LandFilters): Record<string, string | number | 
   if (f.owner) query.owner = f.owner.toLowerCase();
   if (f.status === "sale") query.isOnSale = true;
   if (f.status === "rent") query.isOnRent = true;
+  if (f.status === "unlisted") query.isOnSale = false;
   if (f.search.trim()) query.search = f.search.trim();
-  const minPrice = manaParam(f.minPrice);
-  const maxPrice = manaParam(f.maxPrice);
+  // LAND not for sale has no price: a price bound would empty the list.
+  const minPrice = f.status === "unlisted" ? undefined : manaParam(f.minPrice);
+  const maxPrice = f.status === "unlisted" ? undefined : manaParam(f.maxPrice);
   if (minPrice) query.minPrice = minPrice;
   if (maxPrice) query.maxPrice = maxPrice;
   if (f.minEstateSize) query.minEstateSize = f.minEstateSize;

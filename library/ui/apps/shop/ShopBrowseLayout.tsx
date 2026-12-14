@@ -1,12 +1,11 @@
 // from: shop@94584a5c:app/src/pages/Assets.styles.ts, app/src/styles/browseLayout.styles.ts (the sidebar + main
 //       grid and its mobile bottom-sheet drawer, closed on Escape or the scrim, body scroll locked while open)
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type CSSProperties, type ReactNode } from 'react'
 
 import { t } from '../../../shop/discovery/intl'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
-import { Modal } from '../../components/Modal/Modal'
-import { Button } from '../../components/Button/Button'
+import { ShopFiltersSheet } from '../../components/ShopFilters/ShopFilters'
 import styles from './ShopBrowseLayout.module.css'
 
 export function ShopBrowseLayout({
@@ -15,7 +14,8 @@ export function ShopBrowseLayout({
   children,
   open,
   onClose,
-  testId = 'browse'
+  testId = 'browse',
+  sidebarWidth
 }: {
   sidebar: ReactNode
   sidebarTop?: ReactNode
@@ -23,6 +23,8 @@ export function ShopBrowseLayout({
   open: boolean
   onClose: () => void
   testId?: string
+  /** The filters column's width on desktop, in px: 265 by default, 291 for the design's filter-names. */
+  sidebarWidth?: number
 }) {
   const mobile = useMediaQuery('(max-width: 900px)')
   useEffect(() => {
@@ -36,26 +38,30 @@ export function ShopBrowseLayout({
   }, [open, onClose])
 
   return (
-    <div data-shop-browse="root" className={styles.root} data-testid={testId}>
+    <div
+      data-shop-browse="root"
+      className={styles.root}
+      data-testid={testId}
+      style={
+        sidebarWidth !== undefined
+          ? ({ '--shop-browse-sidebar': `${sidebarWidth}px` } as CSSProperties)
+          : undefined
+      }
+    >
       <div data-shop-browse="sidebar-column" className={styles.col}>
         {sidebarTop}
         {mobile || open ? (
-          <Modal
-            layout="sheet"
+          <ShopFiltersSheet
             open={open}
             title={t('assets.filters')}
             closeLabel={t('assets.closeFilters')}
+            actionLabel={t('assets.showItems')}
             onClose={onClose}
             data-open={open || undefined}
             data-testid="browse-sidebar"
-            actions={
-              <Button className={styles.showItems} onClick={onClose}>
-                {t('assets.showItems')}
-              </Button>
-            }
           >
             {sidebar}
-          </Modal>
+          </ShopFiltersSheet>
         ) : (
           <aside
             className={styles.sidebar}

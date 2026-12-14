@@ -67,7 +67,7 @@ const createCards: CreateCardData[] = [
   {
     id: "design-unique-wearables",
     title: "Design Unique Wearables",
-    description: "In Decentraland, Wearables go beyond clothing. Think floating elements, glowing fabrics, robot prosthetics, alien bodies—anything is possible!",
+    description: "In Decentraland, Wearables go beyond clothing. Think floating elements, glowing fabrics, robot prosthetics, alien bodies. Anything is possible!",
     image: "https://images.ctfassets.net/ea2ybdmmn1kv/3Cu7b7wDmHMxdlnV1kPIHK/af575947c309275575ee1f456042596a/PNG_1.png",
     imageBackground: "https://images.ctfassets.net/ea2ybdmmn1kv/5tQ56AeW3FWfsnDIgIr1ix/1ff51b5358a8ddf13a4bb4bddaf36601/BG_1.png",
     tabs: [
@@ -78,7 +78,7 @@ const createCards: CreateCardData[] = [
         skills: ["3D MODELING", "IMAGINATIVE FASHION SENSE"],
         links: [
           { label: "Creating Wearables", url: docsUrl("creator/wearables-and-emotes/wearables/creating-wearables") },
-          { label: "Wearables in the Marketplace", url: "/shop/browse?section=wearables&vendor=decentraland&page=1&sortBy=newest&status=on_sale" },
+          { label: "Wearables in the Shop", url: "/shop/items?category=wearable" },
           { label: "Publishing Wearables", url: docsUrl("creator/wearables-and-emotes/publishing/publishing-collections") },
           { label: "Wearable Tutorials", url: "https://www.youtube.com/watch?v=zl43Fw7zROQ&list=PLEl6fe1igtKBFDcxaC64Uxamo7kQUi5mf&pp=iAQB" }
         ]
@@ -92,7 +92,7 @@ const createCards: CreateCardData[] = [
           { label: "Portable Experience Docs", url: docsUrl("creator/sdk7/projects/portable-experiences") },
           { label: "SDK 7 Docs", url: docsUrl("creator/sdk7/getting-started/sdk-101") },
           { label: "Smart Wearables Docs", url: docsUrl("creator/sdk7/projects/smart-wearables") },
-          { label: "Smart Wearables in the Marketplace", url: "/shop/browse?assetType=item&section=wearables&vendor=decentraland&page=1&sortBy=newest&status=on_sale&onlySmart=true" }
+          { label: "Smart Wearables in the Shop", url: "/shop/items?category=wearable&smart=true" }
         ]
       }
     ]
@@ -113,7 +113,7 @@ const createCards: CreateCardData[] = [
           { label: "Creating Emotes", url: docsUrl("creator/wearables-and-emotes/emotes/creating-emotes") },
           { label: "Emote Tutorials", url: "https://www.youtube.com/watch?v=-iWslh4uQIk&list=PLAcRraQmr_GN8LcnnQk2BByo9L2Orvp9c&pp=iAQB" },
           { label: "Publishing Emotes", url: docsUrl("creator/wearables-and-emotes/publishing/publishing-collections") },
-          { label: "Emotes in the Marketplace", url: "/shop/browse?assetType=item&section=emotes&vendor=decentraland&page=1&sortBy=newest&status=on_sale" }
+          { label: "Emotes in the Shop", url: "/shop/items?category=emote" }
         ]
       }
     ]
@@ -128,7 +128,7 @@ const createCards: CreateCardData[] = [
       {
         title: "Create Scenes",
         descriptionTitle: "Build and Publish Your First Scene",
-        descriptionSubTitle: "Open the Scene Editor in the Creator Hub, drop items into place, and publish your scene to a World or LAND — the docs below walk you through every step.",
+        descriptionSubTitle: "Open the Scene Editor in the Creator Hub, drop items into place, and publish your scene to a World or LAND. The docs below walk you through every step.",
         skills: ["CREATOR HUB", "NO CODE NEEDED"],
         links: [
           { label: "About the Scene Editor", url: docsUrl("creator/scene-editor/get-started/about-editor") },
@@ -261,19 +261,19 @@ const faqItems: FaqData[] = [
   },
   {
     question: "How do I become a Decentraland creator?",
-    answer: "Anyone can be a Decentraland creator, all it takes is a little knowhow and endless creative ideas! Depending on what you want to create, the knowledge you need to know differs. If you just want to create cool virtual scenes for yourself or to host events, and learning programming and 3D modeling isn't in your plans, then you can get started creating scenes right away by downloading Decentraland's Creator Hub.\n\nFor those familiar with or willing to learn 3D modeling and/or programming, all the technical specs and procedures you need to know to create in Decentraland can be found on the Creator Docs page, and there are many tutorials available online for creating Wearables, Emotes, and experiences.\nWearables & Emotes\nThe process of creating Wearables & Emotes involves asset creation in a 3D modeling program like Blender, submission to the Curation Committee who ensure that your creation is technically sound and complies with Decentraland's content policy (this includes a publication fee of 25 USD per item, which goes to the DAO to fund community grants; for a limited time, the Decentraland Foundation covers 20 USD, so you pay only 5 USD per item). Finally, once your creation is approved, it is officially published in the Marketplace! You'll receive 97.5% of all primary sales and earn 2.5% royalties on any secondary sales.\nExperiences\nIf you're interested in designing experiences, download Decentraland's Creator Hub and you can start creating immersive scenes and games which you can then publish to Worlds or LAND in Decentraland's open-world Genesis City. You retain all control over your content, can edit or remove it whenever you wish, and keep all proceeds of any funds you may generate through your experiences."
+    answer: "Anyone can be a Decentraland creator, all it takes is a little knowhow and endless creative ideas! Depending on what you want to create, the knowledge you need to know differs. If you just want to create cool virtual scenes for yourself or to host events, and learning programming and 3D modeling isn't in your plans, then you can get started creating scenes right away by downloading Decentraland's Creator Hub.\n\nFor those familiar with or willing to learn 3D modeling and/or programming, all the technical specs and procedures you need to know to create in Decentraland can be found on the Creator Docs page, and there are many tutorials available online for creating Wearables, Emotes, and experiences.\nWearables & Emotes\nThe process of creating Wearables & Emotes involves asset creation in a 3D modeling program like Blender, submission to the Curation Committee who ensure that your creation is technically sound and complies with Decentraland's content policy (this includes the publication fee of 25 USD per item, which goes to the DAO to fund community grants; for a limited time, the Decentraland Foundation covers 20 USD, so you pay only 5 USD per item). Finally, once your creation is approved, it is officially published in the Marketplace! You'll receive 97.5% of all primary sales and earn 2.5% royalties on any secondary sales.\nExperiences\nIf you're interested in designing experiences, download Decentraland's Creator Hub and you can start creating immersive scenes and games which you can then publish to Worlds or LAND in Decentraland's open-world Genesis City. You retain all control over your content, can edit or remove it whenever you wish, and keep all proceeds of any funds you may generate through your experiences."
   },
   {
     question: "Is it possible to monetize my creations?",
-    answer: "Yes, of course! Decentraland creators are able to monetize their skills in many ways.\n\nWearable and Emote creators publish their creations in the Marketplace, paying a publication fee of 25 USD per item, which goes to the DAO to fund community grants (for a limited time, the Decentraland Foundation covers 20 USD, so creators pay only 5 USD per item), and as a result earn 97.5% of the profits on all primary sales and 2.5% royalties on any secondary sales.\nSome scene creators monetize their experiences, the revenue of which they are able to keep fully for themselves."
+    answer: "Yes, of course! Decentraland creators are able to monetize their skills in many ways.\n\nWearable and Emote creators publish their creations in the Marketplace with a publication fee of 25 USD per item, which goes to the DAO to fund community grants (for a limited time, the Decentraland Foundation covers 20 USD, so creators pay only 5 USD per item), and as a result earn 97.5% of the profits on all primary sales and 2.5% royalties on any secondary sales.\nSome scene creators monetize their experiences, the revenue of which they are able to keep fully for themselves."
   },
   {
     question: "Do I need to own LAND to create experiences in Decentraland?",
-    answer: "No, owning LAND is not necessary to create scenes or interactive experiences in Decentraland. Anyone is free to create content using Decentraland's SDK 7 or no-code Editor. Then, if you want to publish your creations so that you and others can explore and enjoy them, there are multiple options available to you, in addition to owning LAND.\nWorlds\nWorlds are your personal 3D space in the metaverse. The exist separately from the open-world map of Decentraland's Genesis City and are perfect for those looking to experiment with 3D creation or host their own virtual space.\n\nGetting your own World is easy: when you claim a Decentraland NAME (100 MANA) you not only get a unique username that can be used across Web3, but also 100 Voting Power (used in Decentraland governance), and of course your own World to use as you wish. Learn more here.\n\nRent LAND\nIf you're interested in publishing your content in Decentraland's open-world Genesis City but don't want to commit to a LAND purchase, you don't have to! It's easy to rent LAND for the short or long term in the Marketplace where you can pay by card, bank transfer, or cryptocurrency. Browse rentals and see what's available!\n\nCommunity Connections, Community Grants, and Open Calls for Creators\nIf someone is passionate about sharing their creations with the community, in Decentraland there will always be a way to make it happen. The creator community is very welcoming and open to lending a hand. If you're just getting started, you can meet many creators in the Community Building Discord.\nIf you want to build an experience that benefits the community, but need the resources to make it happen, you can always try applying for a Community Grant in the DAO. You may also apply to one of the Open  Calls that happen periodically through the year to build experiences and scenes for various Decentraland events such as the annual music, art, and fashion festivals. Stay tuned to Decentraland socials or subscribe to the weekly newsletter to stay updated!"
+    answer: "No, owning LAND is not necessary to create scenes or interactive experiences in Decentraland. Anyone is free to create content using Decentraland's SDK 7 or no-code Editor. Then, if you want to publish your creations so that you and others can explore and enjoy them, there are multiple options available to you, in addition to owning LAND.\nWorlds\nWorlds are your personal 3D space in the metaverse. They exist separately from the open-world map of Decentraland's Genesis City and are perfect for those looking to experiment with 3D creation or host their own virtual space.\n\nGetting your own World is easy: when you claim a Decentraland NAME (100 MANA) you not only get a unique username that can be used across Web3, but also 100 Voting Power (used in Decentraland governance), and of course your own World to use as you wish.\n\nRent LAND\nIf you're interested in publishing your content in Decentraland's open-world Genesis City but don't want to commit to a LAND purchase, you don't have to! It's easy to rent LAND for the short or long term in the Marketplace where you can pay by card, bank transfer, or cryptocurrency. Browse rentals and see what's available!\n\nCommunity Connections, Community Grants, and Open Calls for Creators\nIf someone is passionate about sharing their creations with the community, in Decentraland there will always be a way to make it happen. The creator community is very welcoming and open to lending a hand. If you're just getting started, you can meet many creators in the Community Building Discord.\nIf you want to build an experience that benefits the community, but need the resources to make it happen, you can always try applying for a Community Grant in the DAO. You may also apply to one of the Open Calls that happen periodically through the year to build experiences and scenes for various Decentraland events such as the annual music, art, and fashion festivals. Stay tuned to Decentraland socials or subscribe to the weekly newsletter to stay updated!"
   },
   {
     question: "Do I need cryptocurrency or a digital wallet to use Decentraland?",
-    answer: "You do not need to own cryptocurrency to enjoy Decentraland as it is free to use. If you decide to purchase a community-made creation from the Marketplace, there are multiple payment options available, such as credit/debit card and bank transfer in addition to various cryptocurrencies.\n\nAs for owning a digital wallet, if you don't already have one, you don't need to get one yourself if you don't want to. When you sign-in to Decentraland for the first time-creating your account-a digital wallet will be created for you behind the scenes, it's as simple as that!\n\nThis digital wallet is part of your Decentraland account and is used to store any digital assets you acquire, such as free Wearables you might claim in-world or a fun Emote you purchase in the Marketplace."
+    answer: "You do not need to own cryptocurrency to enjoy Decentraland as it is free to use. If you decide to purchase a community-made creation from the Marketplace, there are multiple payment options available, such as credit/debit card and bank transfer in addition to various cryptocurrencies.\n\nAs for owning a digital wallet, if you don't already have one, you don't need to get one yourself if you don't want to. When you sign in to Decentraland for the first time, creating your account, a digital wallet will be created for you behind the scenes. It's as simple as that!\n\nThis digital wallet is part of your Decentraland account and is used to store any digital assets you acquire, such as free Wearables you might claim in-world or a fun Emote you purchase in the Marketplace."
   }
 ];
 
@@ -297,7 +297,7 @@ const copy = {
     highlight: "Learn",
     title: "from Community Tutorials",
     watchMore: "Want to see more?",
-    watchMoreButton: "visit our youtube channel",
+    watchMoreButton: "Visit our YouTube channel",
     watchMoreUrl: "https://www.youtube.com/@decentraland_foundation/videos",
     yourTutorial: "Think your tutorial should be featured here?",
     yourTutorialButton: "Submit tutorial for review",
@@ -307,7 +307,7 @@ const copy = {
   faqs: {
     subtitle: "Learn more about Decentraland",
     title: "Frequently Asked\nQuestions",
-    cta: "see more",
+    cta: "See all FAQs",
     ctaUrl: docsUrl("player/faqs"),
   },
 };

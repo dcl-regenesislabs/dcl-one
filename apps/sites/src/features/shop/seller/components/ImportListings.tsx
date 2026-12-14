@@ -15,11 +15,14 @@ import { Link } from "react-router";
 import { Button, EmptyState } from "@dcl/one-ui";
 import { CENTS_PER_CREDIT, formatUsd, parseManaWei, usdCents } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
+import type { ChainId } from "@shop/model/chain";
+import { primaryListingUses, usdCentsToUsdWei } from "../../market/lib/trades";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { LoadFailure, Loading, ManaAmount, useShopProvider, useWalletBlock, writeFailureText } from "../../market/components/kit";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { useImportable } from "../hooks";
-import { countConfirmations, importListing, RelistFailedError, type ImportItem, type ImportPhase } from "../lib/import";
+import { countConfirmations, importListing, IMPORTED_LISTING_TERM_MS, RelistFailedError, type ImportItem, type ImportPhase } from "../lib/import";
 
 const PHASE_TEXT: Record<ImportPhase["step"], string> = {
   cancelling: "Taking the old listing down: confirm in your wallet",
@@ -34,8 +37,8 @@ type Outcome = { state: "done" } | { state: "failed"; message: string; unlisted:
 
 export function ImportListingsView({ creations, owned }: { creations: ImportItem[]; owned: ImportItem[] }) {
   // Resales (tokens the account owns) are the Marketplace's (market/access.tsx): their panel and its "Change price"
-  // only with it; a creator's own listings are the Shop's and always shown.
-  const marketplace = useMarketplace();
+  // only for a seller, a web3 wallet; a creator's own listings are the Shop's and always shown.
+  const marketplace = useMarketplace("web3");
   const qc = useQueryClient();
   const { account } = useShopWallet();
   const provider = useShopProvider();
@@ -67,15 +70,28 @@ export function ImportListingsView({ creations, owned }: { creations: ImportItem
 
   async function run() {
     const review = attempts.begin();
-    if (!provider) return;
+    if (!provider || !account) return;
     setRunning(true);
     for (const item of chosen) {
       const price = priceOf(item)!;
       setOutcomes((o) => ({ ...o, [item.oldTradeId]: { state: "working", phase: "Starting" } }));
       try {
+        // One listing per item, as confirmed here: every unit left, at this price, paid to this account.
+        const expiresAtMs = Date.now() + IMPORTED_LISTING_TERM_MS;
+        const confirmed = confirmIntent({
+          kind: "listing",
+          account,
+          chainId: item.chainId as ChainId,
+          asset: { kind: "item", contract: item.contractAddress, itemId: BigInt(item.itemId ?? "0") },
+          price: { kind: "usdPegged", wei: BigInt(usdCentsToUsdWei(price * CENTS_PER_CREDIT)) },
+          beneficiary: account,
+          uses: primaryListingUses(item.available),
+          expiresAtMs,
+        });
         await importListing(item, price, {
-          provider,
+          provider: intentProvider(provider, confirmed, () => review.live()),
           review,
+          expiresAtMs,
           cancelOld: outcomes[item.oldTradeId]?.state === "failed" && (outcomes[item.oldTradeId] as { unlisted: boolean }).unlisted ? false : true,
           onPhase: (p) => setOutcomes((o) => ({ ...o, [item.oldTradeId]: { state: "working", phase: p.step === "indexing" ? `${PHASE_TEXT.indexing} (attempt ${p.attempt} of ${p.of})` : PHASE_TEXT[p.step] } })),
         });

@@ -3,3 +3,11 @@ logo-pattern.webp and custom-welcome-background.webp are copied byte for byte fr
 skeleton-sweep.webp is the band of light of the Explorer HUD's loading placeholders. It is not a decentraland-ui2 file, and the paragraph above does not cover it.
 
 slider-handle.webp is the pin handle of the Explorer HUD's thick slider. It is not a decentraland-ui2 file, and the first paragraph does not cover it.
+
+thumb-shadow.svg is the blurred shadow under the web shop card's thumbnail, exported from the DCL-ONE design system's item-card. It is not a decentraland-ui2 file, and the first paragraph does not cover it.
+
+notifications-empty.webp is the empty-inbox illustration of the notifications panels, shared by the Sites inbox and the Explorer HUD. It is not a decentraland-ui2 file, and the first paragraph does not cover it.
+
+credits-coin.svg is the DCL-ONE design system's full-colour Credits coin (shop/credits-coin), the one the web Shop's cards draw beside a Credits price. It is not a decentraland-ui2 file, and the first paragraph does not cover it.
+
+general-alert.svg is the DCL-ONE design system's general/alert icon (taken there from the Creator Tools library), the icon of its alert; Alert draws it as a mask in the tone's colour. It is not a decentraland-ui2 file, and the first paragraph does not cover it.

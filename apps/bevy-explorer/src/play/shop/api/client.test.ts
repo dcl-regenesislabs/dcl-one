@@ -13,7 +13,6 @@ import { hostApiOptions, identitySigner } from "./host";
 import type { ShopSigner, TransportRequest } from "@shop/api/signer";
 
 const SHOP_UI_ROUTES: readonly [route: string, legacyAliases: string[]][] = [
-  ["DELETE /shop-api/v1/cart/items/{}/{}", ["DELETE /credits/cart/items/{}/{}"]],
   ["DELETE /shop-api/v1/lists/{}", ["DELETE /marketplace-api/v1/lists/{}"]],
   ["DELETE /shop-api/v1/lists/{}/access", ["DELETE /marketplace-api/v1/lists/{}/access"]],
   ["DELETE /shop-api/v1/lists/{}/picks/{}", ["DELETE /marketplace-api/v1/lists/{}/picks/{}"]],
@@ -24,10 +23,12 @@ const SHOP_UI_ROUTES: readonly [route: string, legacyAliases: string[]][] = [
   ["GET /shop-api/v1/accounts", ["GET /marketplace-api/v1/accounts"]],
   ["GET /shop-api/v1/activity", ["GET /marketplace-api/v1/activity"]],
   ["GET /shop-api/v1/bids", ["GET /marketplace-api/v1/bids"]],
+  ["GET /shop-api/v1/campaign-collections", ["GET /marketplace-api/v1/campaign-collections"]],
+  ["GET /shop-api/v1/campaign-images/{}", []],
+  ["GET /shop-api/v1/campaigns/active", ["GET /marketplace-api/v1/campaigns/active"]],
+  ["GET /shop-api/v1/campaigns/{}", ["GET /marketplace-api/v1/campaigns/{}"]],
   ["GET /shop-api/v1/captcha", ["GET /credits/captcha"]],
-  ["GET /shop-api/v1/cart", ["GET /credits/cart"]],
   ["GET /shop-api/v1/catalog", ["GET /marketplace-api/v1/catalog"]],
-  ["GET /shop-api/v1/checkouts/{}", ["GET /credits/checkout/{}"]],
   ["GET /shop-api/v1/collections", ["GET /marketplace-api/v1/collections"]],
   ["GET /shop-api/v1/contracts", ["GET /marketplace-api/v1/contracts"]],
   ["GET /shop-api/v1/coupons", ["GET /marketplace-api/v1/coupons"]],
@@ -105,8 +106,6 @@ const SHOP_UI_ROUTES: readonly [route: string, legacyAliases: string[]][] = [
   ["GET /shop-api/v3/catalog/unified", ["GET /marketplace-api/v3/catalog/unified"]],
   ["PATCH /shop-api/v1/rentals-listings/{}", ["PATCH /signatures-api/v1/rentals-listings/{}", "PATCH /v1/rentals-listings/{}"]],
   ["POST /shop-api/v1/captcha", ["POST /credits/captcha"]],
-  ["POST /shop-api/v1/cart/items", ["POST /credits/cart/items"]],
-  ["POST /shop-api/v1/checkouts", ["POST /credits/checkout"]],
   ["POST /shop-api/v1/coupons", ["POST /marketplace-api/v1/coupons"]],
   ["POST /shop-api/v1/credit-authorizations", ["POST /credits/credits/authorize"]],
   ["POST /shop-api/v1/credit-authorizations/batch", ["POST /credits/credits/authorize/batch"]],

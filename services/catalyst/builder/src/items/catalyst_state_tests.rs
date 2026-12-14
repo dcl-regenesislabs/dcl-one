@@ -9,9 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::tests::support::{
-    FakeCommittee, FakeRegistry, address, call, registry_index, temp_storage,
-};
+use crate::tests::support::{FakeRegistry, address, call, index_without_subgraphs, temp_storage};
 
 const MANAGER_KEY: &str = "0x9101010101010101010101010101010101010101010101010101010101010101";
 const OWNER_KEY: &str = "0x9202020202020202020202020202020202020202020202020202020202020202";
@@ -26,7 +24,6 @@ struct Node {
 
 async fn node() -> Option<Node> {
     let pool = crate::tests::support::own_pool(4).await?;
-    let committee = FakeCommittee::with(&[]);
     let registry = FakeRegistry::up();
     let provider = format!(
         "urn:decentraland:matic:collections-thirdparty:held{}",
@@ -40,7 +37,7 @@ async fn node() -> Option<Node> {
         denylist.clone(),
         dcl_http::Outbound::for_tests(),
         dcl_http::Outbound::for_tests(),
-        Some(registry_index(&committee, &registry).await),
+        Some(index_without_subgraphs().await),
         None,
         std::sync::Arc::default(),
         crate::Settings {

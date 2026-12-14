@@ -28,6 +28,7 @@
 #
 # Usage: REPO=o/r PR_NUMBER=10 RUN_ID=1 RUN_URL=... HEAD_SHA=... RUN_FILE=run.json \
 #          JOBS_FILE=jobs.json ARTIFACTS_FILE=artifacts.json bash explorer-ci-sections.sh
+# Optional: PREVIEW_QUERY, the preview link's query.
 set -euo pipefail
 
 : "${REPO:?REPO is required}"
@@ -39,6 +40,24 @@ set -euo pipefail
 : "${JOBS_FILE:?JOBS_FILE is required}"
 : "${ARTIFACTS_FILE:?ARTIFACTS_FILE is required}"
 OUT_DIR="${OUT_DIR:-.}"
+# The preview link's launch options, one per line: `gateway` names dcl.dev's one host, the rest are what it does not carry.
+PREVIEW_HOST='dcl.dev'
+PREVIEW_PARAMS=(
+  "position=0,-2"
+  "gateway=https://$PREVIEW_HOST"
+  "ethereumRpc=wss://$PREVIEW_HOST/rpc"
+  "socialRpc=wss://$PREVIEW_HOST/social-rpc"
+  "reels=https://$PREVIEW_HOST/reels"
+  "imposterSource=https://$PREVIEW_HOST/bvimposters"
+  "pulseServer=dcl-one-poc-rt.decentraland.zone"
+  "featureFlags=https://feature-flags.decentraland.org"
+)
+DEFAULT_PREVIEW_QUERY=$(printf '%s\n' "${PREVIEW_PARAMS[@]}" | jq -rRs '
+  [split("\n")[] | select(. != "") | capture("^(?<name>[^=]+)=(?<value>.*)$") | "\(.name)=\(.value | @uri)"]
+  | join("&")' | tr -d '\r')
+# The repository's BEVY_PREVIEW_QUERY replaces the whole query; anything but url characters keeps the default.
+PREVIEW_QUERY="${PREVIEW_QUERY:-$DEFAULT_PREVIEW_QUERY}"
+[[ "$PREVIEW_QUERY" =~ ^[A-Za-z0-9%\&=._~:,/-]+$ ]] || PREVIEW_QUERY="$DEFAULT_PREVIEW_QUERY"
 
 WEB_JOB='Web engine, HUD and bridge scene'
 WEB_PACKAGE_JOB='Web package for the CDN'
@@ -221,7 +240,7 @@ if [ -n "${url:-}${conclusion:-}" ] && [ "$conclusion" != skipped ]; then
       fi
     fi
     if [ -n "$version" ]; then
-      preview="[preview](https://cdn.decentraland.org/@dcl-regenesislabs/bevy-explorer-web/$version/index.html?position=0%2C-2&baseDomain=decentraland.zone)"
+      preview="[preview](https://cdn.decentraland.org/@dcl-regenesislabs/bevy-explorer-web/$version/index.html?$PREVIEW_QUERY)"
     fi
   fi
   case "$conclusion" in

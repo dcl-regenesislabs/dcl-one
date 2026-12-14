@@ -12,7 +12,8 @@
 //!   coordinates and owner (`token_right`), its estate (`estate_land`), the
 //!   estate's owner and the name of its latest data document
 //!   (`estate_data_event`). A LAND in an estate takes the estate's owner
-//!   and name, as the atlas does.
+//!   and name, as the atlas does. A pass that continues the last one's
+//!   rows reads only the tokens the log touched since ([`read_land_since`]).
 //! - **Listings, names and rentals** ([`LandMarket`], given the snapshot's
 //!   connection and the grid's chain): Shop's readers,
 //!   handed in by `serve` (Shop sits above Explore): the legacy order of
@@ -21,7 +22,9 @@
 //!   open-trade rule, closed by the `shop.trade_chain_state` verdicts; not
 //!   ready while the trade-events index is not current), the LAND data names
 //!   (`shop.land_data`) and this node's open rental listings
-//!   (`signatures.*`). Shop decides whether its sources are ready.
+//!   (`signatures.*`). Shop decides whether its sources are ready. A pass
+//!   that continues the last one's rows asks Shop only for what changed
+//!   since ([`LandMarket::snapshot_since`], [`LandMarketSnapshot::patched`]).
 //!
 //! The rules ([`compose`]): a tile is every LAND token; its type is the
 //! road or plaza of `special_tiles.json` at its coordinates, else `owned` with
@@ -116,6 +119,61 @@ pub struct LandMarketSnapshot {
     pub data: Vec<LandData>,
 }
 
+impl LandMarketSnapshot {
+    /// These rows, an earlier read's, with `changes` (a
+    /// [`LandMarket::snapshot_since`] read that is not `complete`) applied:
+    /// each order and name it carries replaces the held one of its token or
+    /// joins them, and its trades and rentals replace them all.
+    pub fn patched(&self, changes: LandMarketSnapshot) -> LandMarketSnapshot {
+        let key = |contract: &str, token: &str| (contract.to_ascii_lowercase(), token.to_string());
+        let mut orders: BTreeMap<(String, String), LandOrder> = self
+            .orders
+            .iter()
+            .map(|o| (key(&o.contract_address, &o.token_id), o.clone()))
+            .collect();
+        for o in changes.orders {
+            orders.insert(key(&o.contract_address, &o.token_id), o);
+        }
+        let mut data: BTreeMap<(String, String), LandData> = self
+            .data
+            .iter()
+            .map(|d| (key(&d.contract_address, &d.token_id), d.clone()))
+            .collect();
+        for d in changes.data {
+            data.insert(key(&d.contract_address, &d.token_id), d);
+        }
+        LandMarketSnapshot {
+            orders: orders.into_values().collect(),
+            trades: changes.trades,
+            rentals: changes.rentals,
+            data: data.into_values().collect(),
+        }
+    }
+}
+
+/// What a read covered of Shop's LAND and Estate orders and names: the nft
+/// index's rewrite counts and the newest position of each (`None`: no
+/// row). Handed back to [`LandMarket::snapshot_since`] with the rows it
+/// came with; only Shop reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarketGeneration {
+    pub rewrites: (i32, i32),
+    pub orders: Option<(i64, i32)>,
+    pub data: Option<(i64, i32)>,
+}
+
+/// A [`LandMarket::snapshot_since`] read.
+#[derive(Debug, Clone)]
+pub struct LandMarketRead {
+    /// `rows` is every row, as [`LandMarket::snapshot`] reads them.
+    pub complete: bool,
+    /// Otherwise what changed since the held generation, for
+    /// [`LandMarketSnapshot::patched`].
+    pub rows: LandMarketSnapshot,
+    /// What the rows cover; `None` makes the next read whole.
+    pub generation: Option<MarketGeneration>,
+}
+
 #[derive(Debug)]
 pub enum LandMarketError {
     /// A source the grid needs is not published: no grid is built.
@@ -138,6 +196,30 @@ pub trait LandMarket: Send + Sync {
         estate: &'a str,
         now: chrono::DateTime<chrono::Utc>,
     ) -> BoxFuture<'a, Result<LandMarketSnapshot, LandMarketError>>;
+
+    /// [`Self::snapshot`] continued from `held`, the generation of an
+    /// earlier read of the same chain and registries whose rows the caller
+    /// keeps: only what changed since, when the source can tell (`complete`
+    /// false), readiness checked as for a whole read. The default reads
+    /// everything and returns no generation, so every read is whole.
+    fn snapshot_since<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        chain_id: i64,
+        land: &'a str,
+        estate: &'a str,
+        now: chrono::DateTime<chrono::Utc>,
+        held: Option<MarketGeneration>,
+    ) -> BoxFuture<'a, Result<LandMarketRead, LandMarketError>> {
+        let _ = held;
+        Box::pin(async move {
+            Ok(LandMarketRead {
+                complete: true,
+                rows: self.snapshot(conn, chain_id, land, estate, now).await?,
+                generation: None,
+            })
+        })
+    }
 
     /// The marks of what [`Self::snapshot`] would read, on `conn` at `now`:
     /// cheap enough to read every few seconds, moving whenever a row it
@@ -229,6 +311,8 @@ pub struct EstateRow {
     pub owner: Option<String>,
     /// Its latest data document's name.
     pub name: Option<String>,
+    /// Its latest data document's description.
+    pub description: Option<String>,
     pub updated_at: Option<i64>,
 }
 
@@ -239,9 +323,11 @@ struct EstateRead {
     owner: Option<String>,
     updated_at: Option<i64>,
     name: Option<String>,
+    description: Option<String>,
 }
 
 /// What [`read_land`] read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandSnapshot {
     pub lands: Vec<LandRow>,
     pub estates: HashMap<String, EstateRow>,
@@ -523,10 +609,12 @@ pub fn compose(
 /// The atlas's `applyTrades`: a trade selling an estate prices every tile
 /// of the estate, one selling a LAND outside any estate prices its tile;
 /// the signer must own the token. It replaces a tile's price when the tile
-/// has none or the trade is newer than what priced it (the legacy order's
-/// creation, else the tile's `updatedAt`), drops the order's expiry and
-/// stamps the tile with the trade's creation. Oldest first, so the newest
-/// open trade of a token decides.
+/// has none (or 0) or the trade is newer than what priced it (the legacy
+/// order's creation, else the tile's `updatedAt`), drops the order's expiry
+/// and stamps the tile with the trade's creation. Oldest first, so the
+/// newest open trade of a token decides; at equal creation the smaller id
+/// first, and one trade's received legs from the lowest amount up
+/// ([`wei_order`]), so the tiles depend on the set of rows, not their order.
 fn apply_trades(
     land_registry: &str,
     estate_registry: &str,
@@ -547,7 +635,11 @@ fn apply_trades(
         }
     }
     let mut sorted: Vec<&LandTrade> = trades.iter().collect();
-    sorted.sort_by(|a, b| (a.created_at_ms, a.id.as_str()).cmp(&(b.created_at_ms, b.id.as_str())));
+    sorted.sort_by(|a, b| {
+        (a.created_at_ms, a.id.as_str())
+            .cmp(&(b.created_at_ms, b.id.as_str()))
+            .then_with(|| wei_order(&a.price, &b.price))
+    });
     let mut priced_at: HashMap<String, i64> = HashMap::new();
     for trade in sorted {
         let contract = trade.contract_address.to_ascii_lowercase();
@@ -591,32 +683,106 @@ fn apply_trades(
     }
 }
 
+/// Two wei amounts in canonical decimal (no sign, no leading zeros, as
+/// `numeric::text` writes them) compared as numbers: by length, then digits.
+fn wei_order(a: &str, b: &str) -> std::cmp::Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// Non-empty estate descriptions keyed by estate id.
+pub fn estate_descriptions(land: &LandSnapshot) -> HashMap<String, String> {
+    land.estates
+        .iter()
+        .filter_map(|(id, row)| {
+            non_empty(row.description.as_ref()).map(|description| (id.clone(), description))
+        })
+        .collect()
+}
+
 /// The grid's JSON body, `{ok, data}` with the tiles in key order, so an
 /// unchanged grid serializes to the same bytes.
 pub fn canonical_body(tiles: &HashMap<String, Tile>) -> Vec<u8> {
-    let sorted: BTreeMap<&String, &Tile> = tiles.iter().collect();
-    serde_json::to_vec(&serde_json::json!({ "ok": true, "data": sorted })).expect("tiles serialize")
+    canonical_body_with_estates(tiles, &HashMap::new())
 }
 
+/// Like [`canonical_body`], carrying non-empty estate descriptions in
+/// `estateDescriptions` (omitted when empty) so `explore_api.map_grid`
+/// persists them across replicas and restarts. Descriptions share the stored
+/// body and digest with the tiles (accepted tradeoff: rare on-chain estate
+/// description edits bump the grid revision, and mixed old/new binaries during
+/// a rolling deploy may briefly alternate revisions until all pods match).
+pub fn canonical_body_with_estates(
+    tiles: &HashMap<String, Tile>,
+    estate_descriptions: &HashMap<String, String>,
+) -> Vec<u8> {
+    #[derive(serde::Serialize)]
+    struct CanonicalGrid<'a> {
+        ok: bool,
+        data: BTreeMap<&'a String, &'a Tile>,
+        #[serde(
+            rename = "estateDescriptions",
+            skip_serializing_if = "BTreeMap::is_empty"
+        )]
+        estate_descriptions: BTreeMap<&'a String, &'a String>,
+    }
+    let doc = CanonicalGrid {
+        ok: true,
+        data: tiles.iter().collect(),
+        estate_descriptions: estate_descriptions.iter().collect(),
+    };
+    serde_json::to_vec(&doc).expect("tiles serialize")
+}
+
+/// Every LAND token of registry `$1` with coordinates, its estate and the
+/// time of its last rights event. The time stored with the row is taken while
+/// it is its position's (`updated_time_block = updated_block`) and positive.
+/// Otherwise the event at the position is read by primary key
+/// (`land_authz.authz_event`): a row not filled yet, one an older binary
+/// folded, and one whose event had no time when it was folded (the
+/// block-time repair sets it on the event later). Either way the value is
+/// the event's time, 0 read as unknown.
 const LANDS_SQL: &str = "\
 SELECT p.token_id::text AS token_id, p.x, p.y, p.owner, el.estate_token_id::text AS estate_id,
-       NULLIF(pe.block_time, 0) AS updated_at
+       CASE WHEN p.updated_time_block = p.updated_block AND p.updated_time > 0 THEN p.updated_time
+            ELSE (SELECT NULLIF(pe.block_time, 0) FROM land_authz.authz_event pe
+                  WHERE pe.block_number = p.updated_block AND pe.log_index = p.updated_log) END AS updated_at
 FROM land_authz.token_right p
 LEFT JOIN land_authz.estate_land el ON el.land_token_id = p.token_id
-LEFT JOIN land_authz.authz_event pe ON pe.block_number = p.updated_block AND pe.log_index = p.updated_log
 WHERE p.token_address = $1 AND p.x IS NOT NULL AND p.y IS NOT NULL";
 
+/// Every estate of registry `$1` holding a LAND, with the time of its last
+/// rights event, read as [`LANDS_SQL`] reads it, and the name and description
+/// of its newest document at or before block `$2`.
 const ESTATES_SQL: &str = "\
-SELECT e.token_id::text AS token_id, e.owner, NULLIF(ee.block_time, 0) AS updated_at, d.name
+SELECT e.token_id::text AS token_id, e.owner,
+       CASE WHEN e.updated_time_block = e.updated_block AND e.updated_time > 0 THEN e.updated_time
+            ELSE (SELECT NULLIF(ee.block_time, 0) FROM land_authz.authz_event ee
+                  WHERE ee.block_number = e.updated_block AND ee.log_index = e.updated_log) END AS updated_at,
+       d.name, d.description
 FROM land_authz.token_right e
-LEFT JOIN land_authz.authz_event ee ON ee.block_number = e.updated_block AND ee.log_index = e.updated_log
 LEFT JOIN LATERAL (
-    SELECT dd.name FROM land_authz.estate_data_event dd
+    SELECT dd.name, dd.description FROM land_authz.estate_data_event dd
     WHERE dd.token_address = e.token_address AND dd.estate_id = e.token_id AND dd.block_number <= $2
     ORDER BY dd.block_number DESC, dd.log_index DESC LIMIT 1
 ) d ON true
 WHERE e.token_address = $1
   AND EXISTS (SELECT 1 FROM land_authz.estate_land el WHERE el.estate_token_id = e.token_id)";
+
+/// The tokens the land-authz log touched past block `$1`, every event the
+/// fold may have applied (it folds past the published block before it
+/// publishes): their rights (`approval`, `transfer`, `update_operator`, by
+/// token) and estate memberships (`add_land`, `remove_land`: the LAND
+/// `token_id` and its estate). A range of the log's primary key.
+const TOUCHED_SQL: &str = "\
+SELECT token_address, kind, token_id::text AS token_id, estate_id::text AS estate_id
+FROM land_authz.authz_event
+WHERE block_number > $1 AND token_id IS NOT NULL
+  AND kind IN ('approval', 'transfer', 'update_operator', 'add_land', 'remove_land')";
+
+/// The estates of registry `$1` with a data document in blocks (`$2`, `$3`].
+const DOCUMENTED_SQL: &str = "\
+SELECT DISTINCT estate_id::text FROM land_authz.estate_data_event
+WHERE block_number > $2 AND block_number <= $3 AND token_address = $1";
 
 /// Every LAND token of `land_registry` and every estate of
 /// `estate_registry` holding one, on `conn`: the published snapshot of the
@@ -644,20 +810,175 @@ pub async fn read_land(
         .context("reading the estates")?;
     Ok(LandSnapshot {
         lands,
-        estates: estates
-            .into_iter()
-            .map(|e| {
-                (
-                    e.token_id,
-                    EstateRow {
-                        owner: e.owner,
-                        name: e.name,
-                        updated_at: e.updated_at,
-                    },
-                )
-            })
-            .collect(),
+        estates: estates.into_iter().map(EstateRead::into_entry).collect(),
     })
+}
+
+impl EstateRead {
+    fn into_entry(self) -> (String, EstateRow) {
+        (
+            self.token_id,
+            EstateRow {
+                owner: self.owner,
+                name: self.name,
+                description: self.description,
+                updated_at: self.updated_at,
+            },
+        )
+    }
+}
+
+/// What a [`read_land`] covered: the land-authz cursor's network and
+/// registries, the count of its log's rewrites (`index_cursor.rewrites`) and
+/// the published block it read at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandGeneration {
+    pub network: String,
+    pub land_registry: String,
+    pub estate_registry: String,
+    pub rewrites: i64,
+    pub folded_block: i64,
+}
+
+impl LandGeneration {
+    /// This generation's cursor on `conn` (the snapshot), with the
+    /// registries and published block the snapshot found.
+    pub async fn read(
+        conn: &mut PgConnection,
+        network: &str,
+        land_registry: &str,
+        estate_registry: &str,
+        folded_block: i64,
+    ) -> anyhow::Result<Self> {
+        use anyhow::Context as _;
+        let rewrites: i64 =
+            sqlx::query_scalar("SELECT rewrites FROM land_authz.index_cursor WHERE network = $1")
+                .bind(network)
+                .fetch_one(&mut *conn)
+                .await
+                .context("reading the land-authz log's rewrites")?;
+        Ok(Self {
+            network: network.to_string(),
+            land_registry: land_registry.to_string(),
+            estate_registry: estate_registry.to_string(),
+            rewrites,
+            folded_block,
+        })
+    }
+
+    /// Whether a read at this generation can continue rows read at `held`
+    /// ([`read_land_since`]): the same network and registries, no rewrite of
+    /// the log in between (a rewind, a replay, the block-time repair), and a
+    /// published block no older.
+    pub fn continues(&self, held: &LandGeneration) -> bool {
+        self.same_source(held)
+            && self.rewrites == held.rewrites
+            && self.folded_block >= held.folded_block
+    }
+
+    /// The same network and registries, so of the same chain and tokens.
+    pub fn same_source(&self, other: &LandGeneration) -> bool {
+        self.network == other.network
+            && self.land_registry == other.land_registry
+            && self.estate_registry == other.estate_registry
+    }
+}
+
+/// What [`read_land`] reads at `folded_block` on `conn`, from `held`, the
+/// rows read at `since`, an earlier generation this one continues
+/// ([`LandGeneration::continues`]).
+///
+/// Between two rewrites the log only grows past the cursor, and the rights
+/// and memberships are its fold: a fold applies the events past the block
+/// published when it starts, which is `since` or later, so a token whose
+/// row changed has an event past `since` ([`TOUCHED_SQL`]). Estate names
+/// change only with a document in (`since`, `folded_block`]. Those LAND
+/// tokens and estates are read again, and every estate a touched LAND held
+/// before too, as losing its last LAND drops it. The rest stand as held.
+/// The cost is one range of each log plus a primary-key read per touched
+/// token, however many tokens the registries hold.
+pub async fn read_land_since(
+    conn: &mut PgConnection,
+    land_registry: &str,
+    estate_registry: &str,
+    folded_block: i64,
+    held: &LandSnapshot,
+    since: i64,
+) -> anyhow::Result<LandSnapshot> {
+    use anyhow::Context as _;
+    use std::collections::BTreeSet;
+    let touched: Vec<(String, String, String, Option<String>)> = sqlx::query_as(TOUCHED_SQL)
+        .bind(since)
+        .fetch_all(&mut *conn)
+        .await
+        .context("reading the land-authz events past the held block")?;
+    let mut lands: BTreeSet<String> = BTreeSet::new();
+    let mut estates: BTreeSet<String> = BTreeSet::new();
+    for (address, kind, token, estate) in touched {
+        let address = address.to_ascii_lowercase();
+        match kind.as_str() {
+            "add_land" | "remove_land" if address == estate_registry => {
+                lands.insert(token);
+                estates.extend(estate);
+            }
+            "approval" | "transfer" | "update_operator" if address == land_registry => {
+                lands.insert(token);
+            }
+            "approval" | "transfer" | "update_operator" if address == estate_registry => {
+                estates.insert(token);
+            }
+            _ => {}
+        }
+    }
+    let documented: Vec<String> = sqlx::query_scalar(DOCUMENTED_SQL)
+        .bind(estate_registry)
+        .bind(since)
+        .bind(folded_block)
+        .fetch_all(&mut *conn)
+        .await
+        .context("reading the estate documents past the held block")?;
+    estates.extend(documented);
+    let mut next = LandSnapshot {
+        lands: Vec::with_capacity(held.lands.len()),
+        estates: held.estates.clone(),
+    };
+    for row in &held.lands {
+        if lands.contains(&row.token_id) {
+            estates.extend(row.estate_id.clone());
+        } else {
+            next.lands.push(row.clone());
+        }
+    }
+    if !lands.is_empty() {
+        let ids: Vec<String> = lands.into_iter().collect();
+        let rows: Vec<LandRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{LANDS_SQL} AND p.token_id = ANY($2::text[]::numeric[])"
+        )))
+        .bind(land_registry)
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await
+        .context("reading the touched LAND tokens")?;
+        next.lands.extend(rows);
+    }
+    if !estates.is_empty() {
+        let ids: Vec<String> = estates.into_iter().collect();
+        for id in &ids {
+            next.estates.remove(id);
+        }
+        let rows: Vec<EstateRead> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{ESTATES_SQL} AND e.token_id = ANY($3::text[]::numeric[])"
+        )))
+        .bind(estate_registry)
+        .bind(folded_block)
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await
+        .context("reading the touched estates")?;
+        next.estates
+            .extend(rows.into_iter().map(EstateRead::into_entry));
+    }
+    Ok(next)
 }
 
 #[cfg(test)]
@@ -726,6 +1047,7 @@ mod tests {
                 EstateRow {
                     owner: Some("0xbbb".into()),
                     name: Some("Seven".into()),
+                    description: None,
                     updated_at: Some(1_700_000_050),
                 },
             )]
@@ -957,6 +1279,58 @@ mod tests {
         );
     }
 
+    /// One trade's two received legs (same id, same creation) price the
+    /// tile alike in either input order: from the lowest amount up, so the
+    /// lowest prices it, unless it rounds to 0 whole MANA, which a later leg
+    /// at the same time replaces (1 wei and 2 MANA price it at 2). Distinct
+    /// trades keep their order: at equal creation the smaller id prices it.
+    #[test]
+    fn one_trades_legs_price_the_tile_alike_in_either_order() {
+        let at = NOW_MS - 1_000;
+        let wei = |id: &str, amount: &str| LandTrade {
+            price: amount.into(),
+            ..trade(id, LAND, "103", "0xaaa", 0, at)
+        };
+        for (legs, want) in [
+            (
+                vec![
+                    trade("t-two", LAND, "103", "0xaaa", 10, at),
+                    trade("t-two", LAND, "103", "0xaaa", 20, at),
+                ],
+                10.0,
+            ),
+            (
+                vec![
+                    wei("t-two", "1"),
+                    trade("t-two", LAND, "103", "0xaaa", 2, at),
+                ],
+                2.0,
+            ),
+            (
+                vec![
+                    trade("t-b", LAND, "103", "0xaaa", 40, at),
+                    trade("t-a", LAND, "103", "0xaaa", 30, at),
+                ],
+                30.0,
+            ),
+        ] {
+            let mut reversed = legs.clone();
+            reversed.reverse();
+            let body = |trades: Vec<LandTrade>| {
+                let market = LandMarketSnapshot {
+                    trades,
+                    ..Default::default()
+                };
+                let tiles = compose(LAND, ESTATE, &land(), &market, NOW_MS);
+                (tiles["10,14"].price, canonical_body(&tiles))
+            };
+            let (price, forward) = body(legs.clone());
+            let (_, backward) = body(reversed);
+            assert_eq!(price, Some(want), "{legs:?}");
+            assert!(forward == backward, "{legs:?}: the same tile either way");
+        }
+    }
+
     #[test]
     fn a_rental_listing_follows_the_estate_and_expires() {
         let rental = |contract: &str, token: &str, expiration_ms: i64| LandRental {
@@ -998,6 +1372,7 @@ mod tests {
                 EstateRow {
                     owner: Some("0x9a6e".into()),
                     name: Some("Roads".into()),
+                    description: None,
                     updated_at: None,
                 },
             )]
@@ -1029,5 +1404,112 @@ mod tests {
         assert_eq!(a, b);
         let expired = canonical_body(&compose(LAND, ESTATE, &land(), &market, NOW_MS + 2000));
         assert_ne!(a, expired, "an expiry changes the body");
+    }
+
+    /// A read that is not complete writes its orders and names over the held
+    /// ones by token (the registry's case aside) and replaces the trades and
+    /// rentals whole.
+    #[test]
+    fn a_patch_writes_orders_and_names_over_by_token_and_replaces_the_rest() {
+        let name = |contract: &str, token: &str, name: &str| LandData {
+            contract_address: contract.into(),
+            token_id: token.into(),
+            name: Some(name.into()),
+            updated_at: Some(1),
+        };
+        let rental = |token: &str| LandRental {
+            contract_address: LAND.into(),
+            token_id: token.into(),
+            expiration_ms: NOW_MS,
+            updated_at_ms: 1,
+            periods: vec![],
+        };
+        let held = LandMarketSnapshot {
+            orders: vec![
+                order(LAND, "1", "0xa", 10, NOW_MS),
+                order(ESTATE, "1", "0xa", 20, NOW_MS),
+            ],
+            trades: vec![trade("t1", LAND, "1", "0xa", 5, 1)],
+            rentals: vec![rental("1")],
+            data: vec![name(LAND, "1", "One"), name(ESTATE, "2", "Two")],
+        };
+        let patched = held.patched(LandMarketSnapshot {
+            orders: vec![
+                order(
+                    &LAND.to_ascii_uppercase().replace("0X", "0x"),
+                    "1",
+                    "0xb",
+                    11,
+                    NOW_MS,
+                ),
+                order(LAND, "3", "0xc", 30, NOW_MS),
+            ],
+            trades: vec![],
+            rentals: vec![rental("2")],
+            data: vec![name(ESTATE, "2", "Two, renamed")],
+        });
+        let prices: Vec<(String, &str, &str)> = patched
+            .orders
+            .iter()
+            .map(|o| {
+                (
+                    o.contract_address.to_ascii_lowercase(),
+                    o.token_id.as_str(),
+                    o.price.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            prices,
+            vec![
+                (ESTATE.to_string(), "1", "20000000000000000000"),
+                (LAND.to_string(), "1", "11000000000000000000"),
+                (LAND.to_string(), "3", "30000000000000000000"),
+            ]
+        );
+        assert!(patched.trades.is_empty(), "the trades are the read's");
+        assert_eq!(patched.rentals, vec![rental("2")]);
+        assert_eq!(
+            patched.data,
+            vec![name(ESTATE, "2", "Two, renamed"), name(LAND, "1", "One")]
+        );
+    }
+
+    #[test]
+    fn estate_descriptions_keeps_only_non_empty_values() {
+        let mut land = LandSnapshot::default();
+        land.estates.insert(
+            "1".into(),
+            EstateRow {
+                owner: None,
+                name: Some("Named".into()),
+                description: Some("Hello world".into()),
+                updated_at: None,
+            },
+        );
+        land.estates.insert(
+            "2".into(),
+            EstateRow {
+                owner: None,
+                name: Some("Empty".into()),
+                description: Some(String::new()),
+                updated_at: None,
+            },
+        );
+        land.estates.insert(
+            "3".into(),
+            EstateRow {
+                owner: None,
+                name: Some("Null".into()),
+                description: None,
+                updated_at: None,
+            },
+        );
+        assert_eq!(
+            estate_descriptions(&land),
+            HashMap::from([("1".to_string(), "Hello world".to_string())])
+        );
+        land.estates.remove("1");
+        assert!(estate_descriptions(&land).is_empty());
     }
 }

@@ -2,10 +2,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use bevy::log::debug;
 use common::{
-    rpc::{RpcCall, RpcStreamReceiver, RpcStreamSender},
+    rpc::{PeerMessage, RpcCall, RpcStreamReceiver, RpcStreamSender},
     util::AsH160,
 };
-use serde::{Deserialize, Serialize};
 
 use dcl_types::{CommsMessageType, RpcCalls, SceneResourceCounters};
 
@@ -35,13 +34,7 @@ pub(crate) fn try_spend_budget(state: &mut impl State) -> bool {
     true
 }
 
-#[derive(Serialize, Deserialize)]
-pub struct MessageBusMessage {
-    sender: String,
-    data: Vec<u8>,
-}
-
-struct BinaryBusReceiver(RpcStreamReceiver<(String, Vec<u8>)>);
+struct BinaryBusReceiver(RpcStreamReceiver<PeerMessage>);
 
 pub async fn op_comms_send_string(
     state: Rc<RefCell<impl State>>,
@@ -112,7 +105,7 @@ pub async fn op_comms_recv_binary(
 
     if !state.has::<BinaryBusReceiver>() {
         let (sx, rx) =
-            RpcStreamSender::<(String, Vec<u8>)>::channel_with_capacity(MAX_NETWORK_MESSAGE_QUEUE);
+            RpcStreamSender::<PeerMessage>::channel_with_capacity(MAX_NETWORK_MESSAGE_QUEUE);
         state
             .borrow_mut::<RpcCalls>()
             .push(RpcCall::SubscribeBinaryBus { sender: sx })?;
@@ -121,7 +114,7 @@ pub async fn op_comms_recv_binary(
 
     let mut bytes_in = 0u64;
     let rx = state.borrow_mut::<BinaryBusReceiver>();
-    while let Ok((sender, data)) = rx.0.try_recv() {
+    while let Ok(PeerMessage { sender, data }) = rx.0.try_recv() {
         bytes_in += data.len() as u64;
         let sender = sender.into_bytes();
         let mut response = vec![sender.len() as u8];

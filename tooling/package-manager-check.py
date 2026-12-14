@@ -12,7 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {'.git', 'node_modules', 'target', 'dist', '.cache', '.agent-work'}
 LOCKFILES = {'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock'}
 # Test scenes that install as a creator's project does, with npm.
-CREATOR_SCENES = ('library/js-sdk-toolchain/test/snapshots/package-lock.json',)
+CREATOR_SCENES = ('library/js-sdk-toolchain/test/snapshots/package-lock.json',
+                  'rendering/bevy-explorer/scene-runtime/rewrite-inputs/installs/7.21.1c/package-lock.json',
+                  'rendering/bevy-explorer/scene-runtime/rewrite-inputs/installs/7.24.3/package-lock.json',
+                  'rendering/bevy-explorer/scene-runtime/rewrite-inputs/installs/7.30.2c/package-lock.json',
+                  'rendering/bevy-explorer/scene-runtime/scenes/js-scene/package-lock.json',
+                  'rendering/bevy-explorer/scene-runtime/scenes/js-scene-local-sdk/package-lock.json')
 # Scenes that stand in for a creator's project, whose scripts run npm as a creator's do.
 CREATOR_PROJECTS = ('library/dcl-scene-build/testdata/', 'library/js-sdk-toolchain/test/snapshots/',
                     'library/js-sdk-toolchain/test/build-ecs/fixtures/')

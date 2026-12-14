@@ -14,6 +14,7 @@ export const GLIDE_POSE = { forward: ANIM + 'Gliding_AvatarForwardRig.glb', idle
 const GLIDE_START = ANIM + 'Gliding_AvatarStartRig.glb';
 const GLIDE_END = ANIM + 'Gliding_AvatarEndRig.glb';
 const LONG_FALL = ANIM + 'Long_Fall_Loop.glb';
+export const SLIDE = ANIM + 'Slide.glb';
 const HARD_LANDING = { enter: ANIM + 'Hard_Landing_Enter.glb', loop: ANIM + 'Hard_Landing_Loop.glb', exit: ANIM + 'Hard_Landing_Exit.glb' };
 const DOUBLE_JUMP = (t: string) => ANIM + `DoubleJump_${t}.glb`;
 const TIERS = ['Jump', 'Jog_Jump', 'Run_Jump'];
@@ -30,6 +31,11 @@ const GLIDER_CLOSING: Record<string, string> = {
   [clip('Jog_Jump', 'End')]: ANIM + 'Gliding_Jog_Jump_EndRig.glb',
   [clip('Run_Jump', 'End')]: ANIM + 'Gliding_Run_Jump_EndRig.glb',
 };
+// The clips on whose first frame the glider's closing sound plays: the glide's End and the landings with the glider
+// open, whose glider starts closing there, and the hard landing, which a stunned touchdown while the glider opens plays
+// with no glider in it.
+export const GLIDER_CLOSE_SOUND_CLIPS: ReadonlySet<string> =
+  new Set([GLIDE_END, ...Object.values(GLIDER_CLOSING), HARD_LANDING.enter]);
 
 // A transition (destination, conditions, duration: s when fixed, else a fraction of the source state's length).
 const tr = (to: string, when: Condition[], duration: number, fixed: boolean, o: Partial<Transition> = {}): Transition =>
@@ -38,6 +44,9 @@ const GROUNDED: Condition = ['IsGrounded', 'if'];
 const AIRBORNE: Condition = ['IsGrounded', 'ifNot'];
 const STUNNED: Condition = ['IsStunned', 'if'];
 const NOT_GLIDING: Condition = ['IsGliding', 'ifNot'];
+// The slide blend from which the slide leads a fall: Long Fall starts only below it, and a fall state starts on the
+// slide at it or above (animation-parameters.ts, fallClip).
+export const SLIDE_LEADS = 0.5;
 const DEST = 'destination', SRC = 'source';
 
 const s = (frames: number) => frames / 60; // the clips are 60 fps
@@ -55,7 +64,7 @@ export const CHARACTER_ANIMATOR: AnimatorController = {
     [clip('Jog_Jump', 'Fall_Loop')]: looped(s(40)), [clip('Jog_Jump', 'End')]: once(s(24)),
     [clip('Run_Jump', 'Start')]: once(s(14)), [clip('Run_Jump', 'Mid')]: once(s(24)),
     [clip('Run_Jump', 'Fall_Loop')]: looped(s(40)), [clip('Run_Jump', 'End')]: once(s(22)),
-    [LONG_FALL]: looped(s(48)),
+    [LONG_FALL]: looped(s(48)), [SLIDE]: looped(s(40)),
     [GLIDER_CLOSING[clip('Jump', 'End')]]: once(s(16)),
     [GLIDER_CLOSING[clip('Jog_Jump', 'End')]]: once(s(24)),
     [GLIDER_CLOSING[clip('Run_Jump', 'End')]]: once(s(22)),
@@ -106,16 +115,21 @@ export const CHARACTER_ANIMATOR: AnimatorController = {
         tr('Down', [], 0.21651052, false, { exitTime: 0.5, interruption: DEST }),
       ],
     },
-    // The fall loops' tree, Jump_Fall_Loop at 1.7. The scene has no slide (SlideBlend 0).
+    // The fall loops' tree, Jump_Fall_Loop at 1.7. The tree holds no slide: the scene plays the fall loop the state
+    // starts on, or the slide over it while the slide blend leads (animation-parameters.ts). The slide's clip is as
+    // long as the fall loops, so the fall loops' tree times the state whichever plays. Long Fall waits while the slide
+    // blend is SLIDE_LEADS or more.
     Down: {
-      tag: 'Jumping', motion: tierTree('Fall_Loop', [1.7, 2, 3]),
+      tag: 'Jumping', motion: { scene: 'fall', tree: tierTree('Fall_Loop', [1.7, 2, 3]) },
       transitions: [
         tr('Grounded', [GROUNDED], 0.062423754, false),
-        tr('Long Fall', [['IsLongFall', 'if'], ['SlideBlend', 'less', 0.5]], 0.33667788, false, { interruption: SRC }),
+        tr('Long Fall', [['IsLongFall', 'if'], ['SlideBlend', 'less', SLIDE_LEADS]], 0.33667788, false, { interruption: SRC }),
       ],
     },
+    // The long fall loop, or the slide as in Down. It starts only while SlideBlend is below SLIDE_LEADS.
     'Long Fall': {
-      tag: 'Jumping', motion: { clip: LONG_FALL },
+      tag: 'Jumping',
+      motion: { scene: 'fall', tree: { param: 'SlideBlend', children: [{ clip: LONG_FALL, at: 0 }, { clip: SLIDE, at: 1 }] } },
       transitions: [
         tr('Hard Landing', [GROUNDED, STUNNED], 0.058513165, true),
         tr('Down', [['IsLongFall', 'ifNot'], AIRBORNE], 0.25, true),

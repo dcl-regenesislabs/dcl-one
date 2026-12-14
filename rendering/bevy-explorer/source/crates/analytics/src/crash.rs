@@ -112,7 +112,7 @@ mod tests {
     // One static for the whole test binary: this is the only test that touches it.
     #[test]
     fn crash_batch_needs_consent_and_carries_the_snapshot() {
-        let common = SegmentEventCommonExplorerFields::new("s".into(), "1.0".into(), None);
+        let common = SegmentEventCommonExplorerFields::new("s".into(), "1.0".into(), None, "dev");
         let set = |consent, feature_flags, settings| {
             *SNAPSHOT.lock_ignore_poison() = Some(Snapshot {
                 user_id: "u".into(),

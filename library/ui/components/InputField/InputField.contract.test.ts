@@ -10,8 +10,8 @@ describe('InputField public contracts', () => {
         'dangerouslySetInnerHTML'
       )
       expectTypeOf<Exclude<InputExplorerNamesProps, { appearance: 'hud' }>>().not.toHaveProperty('children')
-      expectTypeOf<Exclude<InputExplorerNamesProps, { appearance: 'hud' }>>().not.toHaveProperty('labelHidden')
-      expectTypeOf<InputExplorerNamesProps>().not.toHaveProperty('labelHidden')
+      // Figma's input-white and textarea-white show their title, which `labelHidden` hides as the title boolean does.
+      expectTypeOf<Exclude<InputExplorerNamesProps, { appearance: 'hud' }>>().toHaveProperty('labelHidden')
       expectTypeOf<InputExplorerNamesProps>().not.toHaveProperty('dangerouslySetInnerHTML')
     })
   })

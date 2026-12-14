@@ -240,7 +240,7 @@ describe("events meta", () => {
     let tags: MetaDescriptor[];
 
     beforeEach(() => {
-      const live: LiveNowData = { events: [event()], places: [] };
+      const live: LiveNowData = { events: [event()] };
       const upcoming = [event({ id: "7f1c2c5e-3d0b-4c7a-9a43-0d6d1e8a9b11", name: "Trivia Night" })];
       tags = eventsMeta(args(eventsState([[eventsPageKeys.live(), live], [eventsPageKeys.upcoming(), upcoming]]), "/events"));
     });

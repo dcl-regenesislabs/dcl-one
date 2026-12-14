@@ -66,8 +66,9 @@ jobs:
           bump_each_commit_patch_pattern: "/^(patch|fix).+/"
           search_commit_body: true
           user_format_type: "json"
-          # The bundle also holds the Creator Hub atoms (the `@atoms` alias in build.js).
-          change_path: "apps/creator-hub/packages/inspector apps/creator-hub/packages/creator-hub/renderer/src/atoms library/ui/components/Tooltip library/ui/package.json"
+          # The bundle also holds the Creator Hub atoms (the `@atoms` alias in build.js) and the UI foundations
+          # (build.js resolves the bare `@dcl/one-ui` to library/ui/foundations/index.ts).
+          change_path: "apps/creator-hub/packages/inspector apps/creator-hub/packages/creator-hub/renderer/src/atoms library/ui/foundations library/ui/components/Tooltip library/ui/package.json"
 
       # With no `@dcl/inspector@X.Y.Z` tag, semantic-version counts from 0.0.0, and a release on main
       # would publish 0.1.0 as the npm `latest`. Tag the last released version first (cut-over runbook).
@@ -173,6 +174,9 @@ jobs:
 
       - name: protoc
         run: make protoc
+
+      - name: Check out shared UI media
+        run: git lfs pull --include 'library/ui/assets/**,library/ui/apps/sites/assets/**,library/ui/foundations/**'
 
       - name: build
         run: make build-inspector
@@ -297,8 +301,8 @@ jobs:
           previous_version: ${{ needs.version.outputs.previous_version }}
           current_version: ${{ needs.version.outputs.version }}
           # The same paths as change_path in the version job: each one that bumps the version has a section here.
-          paths: 'apps/creator-hub/packages/inspector,apps/creator-hub/packages/creator-hub/renderer/src/atoms,library/ui/components/Tooltip,library/ui/package.json'
-          section_names: 'Inspector Changes,Shared UI Changes,Tooltip Changes,UI Library Package Changes'
+          paths: 'apps/creator-hub/packages/inspector,apps/creator-hub/packages/creator-hub/renderer/src/atoms,library/ui/foundations,library/ui/components/Tooltip,library/ui/package.json'
+          section_names: 'Inspector Changes,Shared UI Changes,UI Foundations Changes,Tooltip Changes,UI Library Package Changes'
           release_title: '@dcl/inspector'
           github_token: ${{ secrets.GITHUB_TOKEN }}
           tag_prefix: '@dcl/inspector@'

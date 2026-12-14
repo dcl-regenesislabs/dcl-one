@@ -1,26 +1,34 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { HTMLAttributes, KeyboardEvent, ReactElement, RefObject } from 'react'
-import { GeneralInfoButton } from '../../foundations/icons/general'
+import type { HTMLAttributes, KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react'
+import { GeneralCheck, GeneralInfoButton } from '../../foundations/icons/general'
 import {
   HudDropdown,
   HudSortDropdown,
   type HudDropdownProps,
   type HudSortDropdownProps
 } from './HudDropdown'
+import { viewportShift } from '../../hooks/viewportShift'
 import styles from './Dropdown.module.css'
 
 export type DropdownOption<T extends string = string> = {
   value: T
   label: string
+  /** `white` only: a note after the label, in smaller regular type, in the trigger and the list. */
+  detail?: string
   disabled?: boolean
+  /** A decorative 16px picture before the label, in the option and in the trigger once chosen, such as a flag. */
+  icon?: string
 }
 
 type DropdownCommon<T extends string> = Omit<
   HTMLAttributes<HTMLDivElement>,
   'children' | 'onChange' | 'defaultValue'
 > & {
-  /** The visible label above the control, which is also its accessible name. */
-  label: string
+  /**
+   * The visible label above the control, which is also its accessible name: text, or elements such as a form's
+   * own required mark.
+   */
+  label: Exclude<ReactNode, undefined | null | boolean>
   labelHidden?: boolean
   options: readonly DropdownOption<T>[]
   placeholder?: string
@@ -36,8 +44,24 @@ type DropdownCommon<T extends string> = Omit<
   /**
    * `light` (the default) is the Figma Dropdown. `dark` is not in Figma: a translucent black field and a
    * raised dark list that marks the chosen option with a ruby fill, as the Places filters draw it.
+   * `secondary` is Figma's dropdown-secondary, a secondary filter such as the Shop's "Sort by Newest": the label
+   * inside the trigger before the value, no container until hovered or open, and its dropdown-panel (a blurred dark
+   * panel whose chosen option has a check) under it.
+   * `language` is the Sites footer's language selector (use `LanguageDropdown`): the chosen option's flag and label
+   * on the page with no field, and a list that opens above it.
+   * `white` is Figma's dropdown-field (Top layout) over a White dropdown-trigger: the title above, a 48px white
+   * trigger with its chevron, and the White dropdown-panel 8px under it.
+   * `semiTransparent` is Figma's dropdown-trigger in its Semi-transparent theme (a 48px White 5 field in a White 40
+   * border), over a dark or blurred surface; its list is the dark variant's.
    */
-  variant?: 'light' | 'dark'
+  variant?: 'light' | 'dark' | 'secondary' | 'white' | 'semiTransparent' | 'language'
+  /** `white` only: the description under the title, as Figma's Show description shows it. */
+  description?: ReactNode
+  /**
+   * The control's `id`, for a label element outside the component (`<label htmlFor>`) when its own is hidden:
+   * a click on that label presses the control. `label` still gives the accessible name.
+   */
+  controlId?: string
 }
 
 export type DropdownSingleProps<T extends string> = DropdownCommon<T> & {
@@ -109,10 +133,7 @@ function useInViewport(
       const at = from.getBoundingClientRect()
       if (below.bottom > viewport.clientHeight - GUTTER && at.top > viewport.clientHeight - at.bottom)
         element.dataset.side = 'top'
-      const room = viewport.clientWidth - GUTTER
-      const shift =
-        below.right > room ? Math.max(room - below.right, GUTTER - below.left) : below.left < GUTTER ? GUTTER - below.left : 0
-      element.style.setProperty('--dropdown-shift', `${shift}px`)
+      element.style.setProperty('--dropdown-shift', `${viewportShift(below, GUTTER)}px`)
     }
     place()
     window.addEventListener('resize', place)
@@ -192,6 +213,8 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
     helpLabel = 'More information',
     name,
     variant = 'light',
+    description,
+    controlId,
     multiple,
     value,
     onChange,
@@ -214,14 +237,26 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
 
   const chosen: readonly T[] = multiple ? value : value === null ? [] : [value]
   const chosenOptions = options.filter((option) => chosen.includes(option.value))
+  const icon = multiple ? undefined : chosenOptions[0]?.icon
   const text = multiple
     ? (valueText?.(chosenOptions) ?? chosenOptions.map((option) => option.label).join(', '))
     : (chosenOptions[0]?.label ?? '')
+  const white = variant === 'white'
+  const detail = white && !multiple ? chosenOptions[0]?.detail : undefined
+  const descriptionId = `${id}-description`
+  const hasDescription = white && description != null && typeof description !== 'boolean' && description !== ''
 
   const enabled = (index: number) => options[index] !== undefined && !options[index].disabled
   const seek = (index: number, step: 1 | -1) => {
     for (let at = index; at >= 0 && at < options.length; at += step) if (enabled(at)) return at
     return -1
+  }
+  // The language list wraps from its last option to its first and back, as the Sites footers always did.
+  const wraps = variant === 'language'
+  const step = (at: number, by: 1 | -1) => {
+    const next = seek(at + by, by)
+    if (next >= 0) return next
+    return wraps ? seek(by === 1 ? 0 : options.length - 1, by) : at
   }
   const show = (at?: number) => {
     const first = options.findIndex((option, index) => chosen.includes(option.value) && enabled(index))
@@ -289,8 +324,8 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
     }
     typed.current = { text: '', at: 0 }
     const moves: Record<string, () => void> = {
-      ArrowDown: () => (open ? setActive((at) => (seek(at + 1, 1) >= 0 ? seek(at + 1, 1) : at)) : show()),
-      ArrowUp: () => (open ? setActive((at) => (seek(at - 1, -1) >= 0 ? seek(at - 1, -1) : at)) : show()),
+      ArrowDown: () => (open ? setActive((at) => step(at, 1)) : show()),
+      ArrowUp: () => (open ? setActive((at) => step(at, -1)) : show()),
       Home: () => (open ? setActive(seek(0, 1)) : show(seek(0, 1))),
       End: () => (open ? setActive(seek(options.length - 1, -1)) : show(seek(options.length - 1, -1))),
       Enter: () => (open ? choose(active) : show()),
@@ -310,12 +345,18 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
       data-disabled={disabled || undefined}
       data-variant={variant}
     >
-      <span className={labelHidden && !help ? styles.hidden : styles.header}>
+      {/* A secondary dropdown shows its label inside the trigger, so the one above it only names the field. */}
+      <span className={(labelHidden || variant === 'secondary') && !help ? styles.hidden : styles.header}>
         <span id={labelId} className={labelHidden ? styles.hidden : styles.label} onClick={() => trigger.current?.focus()}>
           {label}
         </span>
         {help && <Help id={`${id}-bubble`} text={help} label={helpLabel} onActivate={close} />}
       </span>
+      {hasDescription && (
+        <span id={descriptionId} className={styles.description}>
+          {description}
+        </span>
+      )}
       {help && (
         <span id={helpId} className={styles.hidden}>
           {help}
@@ -323,6 +364,7 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
       )}
       <button
         ref={trigger}
+        id={controlId}
         type="button"
         role="combobox"
         className={styles.control}
@@ -331,7 +373,7 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
         aria-expanded={open}
         aria-controls={listId}
         aria-labelledby={labelId}
-        aria-describedby={help ? helpId : undefined}
+        aria-describedby={[hasDescription && descriptionId, help && helpId].filter(Boolean).join(' ') || undefined}
         aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
         onClick={event => {
           event.currentTarget.focus()
@@ -341,12 +383,35 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
         onBlur={close}
         onKeyDown={keyDown}
       >
+        {variant === 'secondary' && (
+          <span className={styles.prefix} aria-hidden="true">
+            {label}
+          </span>
+        )}
         <span className={styles.value} data-placeholder={text === '' || undefined}>
+          {icon && <img className={styles.icon} src={icon} alt="" width={16} height={16} />}
           {text === '' ? placeholder : text}
+          {detail && <span className={styles.detail}>{` ${detail}`}</span>}
         </span>
-        {variant === 'dark' ? (
+        {variant === 'language' ? (
+          <svg className={styles.languageChevron} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41Z" />
+          </svg>
+        ) : white ? (
+          <svg className={styles.chevron} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6.16393 9.97507L7.03825 9.15396C7.25683 8.94868 7.60656 8.94868 7.82514 9.15396L11.6066 12.7053C11.8251 12.9106 12.1749 12.9106 12.3934 12.7053L16.1749 9.17449C16.3934 8.96921 16.7432 8.96921 16.9617 9.17449L17.8361 9.9956C18.0546 10.2009 18.0546 10.5293 17.8361 10.7346L12.3934 15.846C12.1749 16.0513 11.8251 16.0513 11.6066 15.846L6.16393 10.7346C5.94536 10.5293 5.94536 10.2009 6.16393 9.97507Z" />
+          </svg>
+        ) : variant === 'dark' ? (
           <svg className={styles.caret} viewBox="0 0 10 5" aria-hidden="true" focusable="false">
             <path d="M0 0h10L5 5z" />
+          </svg>
+        ) : variant === 'semiTransparent' ? (
+          <svg className={styles.chevron} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M4.10929 5.98338L4.69217 5.43597C4.83789 5.29912 5.07104 5.29912 5.21676 5.43597L7.73771 7.80352C7.88342 7.94037 8.11658 7.94037 8.26229 7.80352L10.7832 5.44966C10.929 5.31281 11.1621 5.31281 11.3078 5.44966L11.8907 5.99707C12.0364 6.13392 12.0364 6.35288 11.8907 6.48974L8.26229 9.89736C8.11658 10.0342 7.88342 10.0342 7.73771 9.89736L4.10929 6.48974C3.96357 6.35288 3.96357 6.13392 4.10929 5.98338Z" />
+          </svg>
+        ) : variant === 'secondary' ? (
+          <svg className={styles.secondaryChevron} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M4.10929 5.98338L4.69217 5.43597C4.83789 5.29912 5.07104 5.29912 5.21676 5.43597L7.73771 7.80352C7.88342 7.94037 8.11658 7.94037 8.26229 7.80352L10.7832 5.44966C10.929 5.31281 11.1621 5.31281 11.3078 5.44966L11.8907 5.99707C12.0364 6.13392 12.0364 6.35288 11.8907 6.48974L8.26229 9.89736C8.11658 10.0342 7.88342 10.0342 7.73771 9.89736L4.10929 6.48974C3.96357 6.35288 3.96357 6.13392 4.10929 5.98338Z" />
           </svg>
         ) : (
           <svg className={styles.arrow} viewBox="0 0 12 6" aria-hidden="true" focusable="false">
@@ -379,10 +444,26 @@ function FigmaDropdown<T extends string = string>(props: WithoutAppearance<Dropd
             onPointerMove={() => enabled(index) && index !== active && setActive(index)}
             onClick={() => choose(index)}
           >
-            <span className={styles.optionLabel}>{option.label}</span>
-            <svg className={styles.check} viewBox="0 0 14 10" aria-hidden="true" focusable="false">
-              <path d="M1.5 5.2 5 8.5 12.5 1.5" />
-            </svg>
+            {option.icon && <img className={styles.icon} src={option.icon} alt="" width={16} height={16} />}
+            <span className={styles.optionLabel}>
+              {option.label}
+              {white && option.detail && <span className={styles.detail}>{` ${option.detail}`}</span>}
+            </span>
+            {white ? (
+              <GeneralCheck className={styles.whiteCheck} size={24} aria-hidden="true" focusable="false" />
+            ) : variant === 'secondary' ? (
+              <svg className={styles.secondaryCheck} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M19.4442 6.25109C19.7533 6.55583 19.7631 7.05155 19.466 7.36817L9.12714 18.3901C8.81534 18.7225 8.28927 18.7276 7.97102 18.4014L3.54499 13.8645C3.24184 13.5537 3.24184 13.0579 3.54499 12.7472L4.21778 12.0575C4.53172 11.7357 5.04912 11.7357 5.36306 12.0575L8.51955 15.2931L17.6138 5.59808C17.9214 5.27019 18.4387 5.26005 18.7589 5.57564L19.4442 6.25109Z"
+                />
+              </svg>
+            ) : (
+              <svg className={styles.check} viewBox="0 0 14 10" aria-hidden="true" focusable="false">
+                <path d="M1.5 5.2 5 8.5 12.5 1.5" />
+              </svg>
+            )}
           </div>
         ))}
       </div>

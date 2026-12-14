@@ -2,8 +2,8 @@ import { createRoot } from 'react-dom/client'
 import { Button } from '@dcl/one-ui'
 import '../../foundations/foundations.css'
 
-const rounds = [24, 28, 34] as const
-const looks = ['text', 'outline', 'dark'] as const
+const rounds = [24, 28, 32, 34] as const
+const looks = ['text', 'outline', 'dark', 'translucent'] as const
 const iconSizes = [14, 16, 20, 24] as const
 
 /** An inline SVG drawn at 30px, so a forced icon size shows. */

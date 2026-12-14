@@ -37,74 +37,77 @@
     {
       "id": "api_auxiliary:GET:/health/live",
       "owner": "auxiliary-http",
-      "status": "reviewed",
-      "result": "Compared the pinned framework GET/HEAD liveness body and the gateway-prefixed local handler.",
+      "status": "known_gap",
+      "result": "Not carried: the node serves no /health/live of the social API, at the root or under /social-api; the path answers as an unknown path. Each process answers one health endpoint, and the social service's readiness is the social-rpc check of the node's root /health (services/catalyst/src/serve_health.rs).",
       "evidence": [
         {
-          "path": "services/catalyst/social/src/communities/mod.rs",
-          "scope": "Pinned @dcl/http-server status-checks.js compared with health_router; source accepts HEAD for registered GET routes."
-        },
-        {
           "path": "services/catalyst/social/src/communities/tests/social_api_parity.rs",
-          "test": "the_probes_answer_under_the_gateway_prefix_only",
-          "scope": "Local stable-state health responses, MIME and prefix mounting; seeded production captures are supplementary evidence."
+          "test": "the_social_api_serves_no_probes_of_its_own",
+          "scope": "social_api_host, the router social::router nests at /social-api, and the communities router at the root answer the three status-check paths with the unknown-path 404."
         },
         {
-          "path": "services/catalyst/social/src/communities/tests/body_limit.rs",
-          "test": "real_http_body_precedence_and_all_body_readers_match_configured_source",
-          "scope": "Common social-api boundary replay: 39 actual source HTTP cases at cap64 compare complete status/body/application headers through real Hyper, outer drain and trailing-slash normalization. Covers 21 source body readers, unknown/method/auth precedence and header-only declared rejection; it does not execute every operation body."
+          "path": "services/catalyst/social/src/lib.rs",
+          "scope": "social::router nests social_api_host at /social-api and merges no probe router."
+        },
+        {
+          "path": "services/catalyst/src/serve_health.rs",
+          "scope": "The root /health registers social-rpc as a required check (the social RPC's initial fanout subscription)."
         }
       ],
-      "gaps": [],
-      "remaining_verification": "Verify deployment prefix routing. Startup/initializing/unready states and component failure probes have not been replayed against the unified serve lifecycle; healthy-response matching alone does not prove lifecycle equivalence."
+      "gaps": [
+        "Not carried: /health/live under /social-api. A probe of it gets 404; probe the node's root /health, whose social-rpc check is the service's readiness."
+      ],
+      "remaining_verification": "List the deployment probes and monitors that read this path and move them to the node's root /health."
     },
     {
       "id": "api_auxiliary:GET:/health/ready",
       "owner": "auxiliary-http",
-      "status": "reviewed",
-      "result": "Compared the pinned framework healthy/listening response, health MIME and httpServer detail with the gateway-prefixed local handler; local response is constant after serve binds.",
+      "status": "known_gap",
+      "result": "Not carried: the node serves no /health/ready of the social API, at the root or under /social-api; the path answers as an unknown path. Each process answers one health endpoint, and the social service's readiness is the social-rpc check of the node's root /health (services/catalyst/src/serve_health.rs).",
       "evidence": [
         {
-          "path": "services/catalyst/social/src/communities/mod.rs",
-          "scope": "Pinned @dcl/http-server status-checks.js compared with health_router; source accepts HEAD for registered GET routes."
-        },
-        {
           "path": "services/catalyst/social/src/communities/tests/social_api_parity.rs",
-          "test": "the_probes_answer_under_the_gateway_prefix_only",
-          "scope": "Local stable-state health responses, MIME and prefix mounting; seeded production captures are supplementary evidence."
+          "test": "the_social_api_serves_no_probes_of_its_own",
+          "scope": "social_api_host, the router social::router nests at /social-api, and the communities router at the root answer the three status-check paths with the unknown-path 404."
         },
         {
-          "path": "services/catalyst/social/src/communities/tests/body_limit.rs",
-          "test": "real_http_body_precedence_and_all_body_readers_match_configured_source",
-          "scope": "Common social-api boundary replay: 39 actual source HTTP cases at cap64 compare complete status/body/application headers through real Hyper, outer drain and trailing-slash normalization. Covers 21 source body readers, unknown/method/auth precedence and header-only declared rejection; it does not execute every operation body."
+          "path": "services/catalyst/social/src/lib.rs",
+          "scope": "social::router nests social_api_host at /social-api and merges no probe router."
+        },
+        {
+          "path": "services/catalyst/src/serve_health.rs",
+          "scope": "The root /health registers social-rpc as a required check (the social RPC's initial fanout subscription)."
         }
       ],
-      "gaps": [],
-      "remaining_verification": "Verify deployment prefix routing. Startup/initializing/unready states and component failure probes have not been replayed against the unified serve lifecycle; healthy-response matching alone does not prove lifecycle equivalence."
+      "gaps": [
+        "Not carried: /health/ready under /social-api. A probe of it gets 404; probe the node's root /health, whose social-rpc check is the service's readiness."
+      ],
+      "remaining_verification": "List the deployment probes and monitors that read this path and move them to the node's root /health."
     },
     {
       "id": "api_auxiliary:GET:/health/startup",
       "owner": "auxiliary-http",
-      "status": "reviewed",
-      "result": "Compared the pinned framework healthy/listening response, health MIME and httpServer detail with the gateway-prefixed local handler; local response is constant after serve binds.",
+      "status": "known_gap",
+      "result": "Not carried: the node serves no /health/startup of the social API, at the root or under /social-api; the path answers as an unknown path. Each process answers one health endpoint, and the social service's readiness is the social-rpc check of the node's root /health (services/catalyst/src/serve_health.rs).",
       "evidence": [
         {
-          "path": "services/catalyst/social/src/communities/mod.rs",
-          "scope": "Pinned @dcl/http-server status-checks.js compared with health_router; source accepts HEAD for registered GET routes."
-        },
-        {
           "path": "services/catalyst/social/src/communities/tests/social_api_parity.rs",
-          "test": "the_probes_answer_under_the_gateway_prefix_only",
-          "scope": "Local stable-state health responses, MIME and prefix mounting; seeded production captures are supplementary evidence."
+          "test": "the_social_api_serves_no_probes_of_its_own",
+          "scope": "social_api_host, the router social::router nests at /social-api, and the communities router at the root answer the three status-check paths with the unknown-path 404."
         },
         {
-          "path": "services/catalyst/social/src/communities/tests/body_limit.rs",
-          "test": "real_http_body_precedence_and_all_body_readers_match_configured_source",
-          "scope": "Common social-api boundary replay: 39 actual source HTTP cases at cap64 compare complete status/body/application headers through real Hyper, outer drain and trailing-slash normalization. Covers 21 source body readers, unknown/method/auth precedence and header-only declared rejection; it does not execute every operation body."
+          "path": "services/catalyst/social/src/lib.rs",
+          "scope": "social::router nests social_api_host at /social-api and merges no probe router."
+        },
+        {
+          "path": "services/catalyst/src/serve_health.rs",
+          "scope": "The root /health registers social-rpc as a required check (the social RPC's initial fanout subscription)."
         }
       ],
-      "gaps": [],
-      "remaining_verification": "Verify deployment prefix routing. Startup/initializing/unready states and component failure probes have not been replayed against the unified serve lifecycle; healthy-response matching alone does not prove lifecycle equivalence."
+      "gaps": [
+        "Not carried: /health/startup under /social-api. A probe of it gets 404; probe the node's root /health, whose social-rpc check is the service's readiness."
+      ],
+      "remaining_verification": "List the deployment probes and monitors that read this path and move them to the node's root /health."
     },
     {
       "id": "api_auxiliary:OPTIONS:/*",
@@ -833,18 +836,38 @@
         },
         {
           "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
-          "test": "cyclic_scan_reconsiders_duration_edits_new_backdated_rows_and_recurrence_changes",
-          "scope": "Target PostgreSQL collector cycles revisit late/backdated keys, duration edits and appended recurrence windows; durable receipts retain counter idempotence. Native scheduling is an implementation difference, not a source timing capture."
+          "test": "the_pending_set_follows_every_writer_schedule",
+          "scope": "Target PostgreSQL writers journal every change (late or backdated inserts, duration edits, appended recurrence dates, promotions, receipts written or removed elsewhere, resets of the derived tables); after each drain the pending set equals the event's expansion, and durable receipts retain counter idempotence. Native scheduling is an implementation difference, not a source timing capture."
         },
         {
           "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
-          "test": "failed_and_cancelled_pages_retain_the_cursor_and_roll_back_receipts_with_counters",
-          "scope": "Actual PostgreSQL failure and cancellation barriers preserve the current cursor and atomic producer receipt/counter transaction; restart replays committed receipts safely."
+          "test": "an_uncommitted_receipt_defers_its_key_until_it_resolves",
+          "scope": "Actual PostgreSQL: each credit inserts its producer receipt in one savepoint, and the pass changes each credited community's counters once in the same transaction; another writer's uncommitted receipt defers that key while the rest is credited, and its commit or rollback resolves it without a double credit."
         },
         {
           "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
-          "test": "pass_shares_one_deadline_and_receipt_budget_across_pages_without_losing_progress",
-          "scope": "The existing leased collector shares one three-second pass deadline across at most1024 source-key pages and100 new occurrences; a real occupied pool and100+100+5 effects exercise resume. Production freshness remains unverified."
+          "test": "a_long_series_drains_in_windows_and_is_credited_to_its_end",
+          "scope": "The collector credits at most 100 occurrences a pass; a 5,000-date series drains in windows under forced head shrinks and is credited to its end, each occurrence once. Production freshness remains unverified."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "a_slow_head_is_shrunk_across_passes_and_the_journal_moves_on",
+          "scope": "Actual PostgreSQL, scan_ended with the three-second pass budget and a 600 ms statement timeout: a journal head slower than the timeout is shrunk across passes (the drain's chunk persists between passes) and goes to the tail with half its window, and the entry behind it is drained from the second pass on. Production timings remain unverified."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "a_failed_pass_credits_nothing_and_the_next_credits_once",
+          "scope": "Actual PostgreSQL: a credit pass that fails (its statement timeout) commits no receipt and no counter; the next pass credits the occurrence once, and a third credits nothing."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "a_failing_drain_still_lets_the_pass_credit",
+          "scope": "Actual PostgreSQL: a journal entry the drain fails on every pass holds the journal but not the credit; the pass credits what is due and then returns the drain's error."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "under_a_held_horizon_a_pass_writes_each_community_once",
+          "scope": "Actual PostgreSQL with an old snapshot held open for the whole run: 5,050 occurrences of two communities are credited 100 a pass on one long-lived session, no pass reaching the statement timeout; each pass writes each credited community's counters once, and the receipt checks probe the receipt index per key. Production horizons remain unverified."
         },
         {
           "path": "services/catalyst/camera-reel/src/tests.rs",
@@ -1688,18 +1711,38 @@
         },
         {
           "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
-          "test": "cyclic_scan_reconsiders_duration_edits_new_backdated_rows_and_recurrence_changes",
-          "scope": "Target PostgreSQL collector cycles revisit late/backdated keys, duration edits and appended recurrence windows; durable receipts retain counter idempotence. Native scheduling is an implementation difference, not a source timing capture."
+          "test": "the_pending_set_follows_every_writer_schedule",
+          "scope": "Target PostgreSQL writers journal every change (late or backdated inserts, duration edits, appended recurrence dates, promotions, receipts written or removed elsewhere, resets of the derived tables); after each drain the pending set equals the event's expansion, and durable receipts retain counter idempotence. Native scheduling is an implementation difference, not a source timing capture."
         },
         {
           "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
-          "test": "failed_and_cancelled_pages_retain_the_cursor_and_roll_back_receipts_with_counters",
-          "scope": "Actual PostgreSQL failure and cancellation barriers preserve the current cursor and atomic producer receipt/counter transaction; restart replays committed receipts safely."
+          "test": "an_uncommitted_receipt_defers_its_key_until_it_resolves",
+          "scope": "Actual PostgreSQL: each credit inserts its producer receipt in one savepoint, and the pass changes each credited community's counters once in the same transaction; another writer's uncommitted receipt defers that key while the rest is credited, and its commit or rollback resolves it without a double credit."
         },
         {
           "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
-          "test": "pass_shares_one_deadline_and_receipt_budget_across_pages_without_losing_progress",
-          "scope": "The existing leased collector shares one three-second pass deadline across at most1024 source-key pages and100 new occurrences; a real occupied pool and100+100+5 effects exercise resume. Production freshness remains unverified."
+          "test": "a_long_series_drains_in_windows_and_is_credited_to_its_end",
+          "scope": "The collector credits at most 100 occurrences a pass; a 5,000-date series drains in windows under forced head shrinks and is credited to its end, each occurrence once. Production freshness remains unverified."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "a_slow_head_is_shrunk_across_passes_and_the_journal_moves_on",
+          "scope": "Actual PostgreSQL, scan_ended with the three-second pass budget and a 600 ms statement timeout: a journal head slower than the timeout is shrunk across passes (the drain's chunk persists between passes) and goes to the tail with half its window, and the entry behind it is drained from the second pass on. Production timings remain unverified."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "a_failed_pass_credits_nothing_and_the_next_credits_once",
+          "scope": "Actual PostgreSQL: a credit pass that fails (its statement timeout) commits no receipt and no counter; the next pass credits the occurrence once, and a third credits nothing."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "a_failing_drain_still_lets_the_pass_credit",
+          "scope": "Actual PostgreSQL: a journal entry the drain fails on every pass holds the journal but not the credit; the pass credits what is due and then returns the drain's error."
+        },
+        {
+          "path": "services/catalyst/social/src/communities/ranking_scan_tests.rs",
+          "test": "under_a_held_horizon_a_pass_writes_each_community_once",
+          "scope": "Actual PostgreSQL with an old snapshot held open for the whole run: 5,050 occurrences of two communities are credited 100 a pass on one long-lived session, no pass reaching the statement timeout; each pass writes each credited community's counters once, and the receipt checks probe the receipt index per key. Production horizons remain unverified."
         },
         {
           "path": "services/catalyst/camera-reel/src/tests.rs",

@@ -30,6 +30,19 @@ impl AuthChainErrorBody {
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("The card provider refused this purchase; start a new checkout")]
+    CardProviderRejected,
+    #[error(
+        "New-account card limit reached ({daily} cents per day, {weekly} cents per week; {remaining} cents remaining)"
+    )]
+    NewAccountCardLimit {
+        daily: i64,
+        weekly: i64,
+        remaining: i64,
+    },
+    /// `dapps-shop-credits-card` is off: no card purchase starts (`market::features::CREDITS_CARD`).
+    #[error("card purchases are paused")]
+    CardPurchasesPaused,
     #[error("Claim would exceed a mana cap (weekly: {weekly})")]
     ClaimCap { weekly: bool },
     #[error("{message}")]
@@ -137,13 +150,15 @@ impl ApiError {
             }
             Self::Unauthorized(_) | Self::ClaimBlocked { .. } => StatusCode::UNAUTHORIZED,
             Self::PaymentRequired(_) => StatusCode::PAYMENT_REQUIRED,
-            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::Forbidden(_) | Self::NewAccountCardLimit { .. } | Self::CardPurchasesPaused => {
+                StatusCode::FORBIDDEN
+            }
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Locked(_) => StatusCode::LOCKED,
             Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotImplemented(_) => StatusCode::NOT_IMPLEMENTED,
-            Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
+            Self::BadGateway(_) | Self::CardProviderRejected => StatusCode::BAD_GATEWAY,
             Self::ServiceUnavailable(_) | Self::SourceUnavailable { .. } => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -183,6 +198,31 @@ impl From<crate::shared::signed_fetch::SignedFetchError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if let Self::NewAccountCardLimit {
+            daily,
+            weekly,
+            remaining,
+        } = &self
+        {
+            let message = self.to_string();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "ok": false, "error": message, "message": message,
+                    "code": "NEW_ACCOUNT_CARD_LIMIT", "dailyLimitUsdCents": daily,
+                    "weeklyLimitUsdCents": weekly, "remainingUsdCents": remaining
+                })),
+            )
+                .into_response();
+        }
+        if let Self::CardPurchasesPaused = self {
+            let message = self.to_string();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": message, "message": message, "code": "CARD_PURCHASES_PAUSED" })),
+            )
+                .into_response();
+        }
         if let Self::ClaimBlocked { message, reason } = self {
             let mut body = json!({"ok":false,"message":message,"isBlockedForClaiming":true});
             if let Some(reason) = reason {

@@ -1,0 +1,148 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+/* Figma `credits-pack` (4731:91007), as the purchase modal's Buy Credits step draws it. Desktop: 84px tall, radius/lg,
+ * Transparencies/White 10 (White 20 on hover and once picked), the picked one ringed by `payment-option`'s 2px
+ * Gradients/Button Primary stroke inside its edge; centred, space/8 apart, the 20px Credits coin and the heading/4 figure
+ * (price lg) beside the body/md price in Text/Secondary on brand. viewport=mobile (up to 599.95px): 64px tall, with the
+ * 16px coin and a body/md-strong figure (price md). It fills its cell: the packs share the row. */
+@layer dcl.components {
+  .root {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--dcl-space-8);
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    height: 84px;
+    padding: 0 var(--dcl-space-8);
+    border-radius: var(--dcl-radius-lg);
+    background: var(--dcl-transparencies-white-10);
+    color: var(--dcl-text-primary);
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+
+  .root[data-checked] {
+    background: var(--dcl-transparencies-white-20);
+  }
+
+  @media (hover: hover) {
+    .root:hover:not([data-disabled]) {
+      background: var(--dcl-transparencies-white-20);
+    }
+  }
+
+  /* Gradients/Button Primary (#ff7439 to #ff2d55, top to bottom), drawn as a 2px ring over the pack's edge. */
+  .root[data-checked]::after {
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: linear-gradient(
+      180.67deg,
+      var(--dcl-primary-alt-primary-alt) 2.82%,
+      var(--dcl-brand-ruby) 97.47%
+    );
+    content: '';
+    -webkit-mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,
+      linear-gradient(var(--dcl-neutrals-black) 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .root:has(.input:focus-visible) {
+    outline: 2px solid var(--dcl-text-primary);
+    outline-offset: 2px;
+  }
+
+  .root[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+
+  .input {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: 0;
+    clip-path: inset(50%);
+  }
+
+  .credits {
+    composes: text68656164696e672f34 from '../../foundations/typography/text-styles.module.css';
+    display: flex;
+    gap: var(--dcl-space-4);
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  .coin {
+    display: block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+
+  .usd {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary-on-brand);
+    white-space: nowrap;
+  }
+
+  .unit {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* viewport=mobile. */
+  @media (max-width: 599.95px) {
+    .root {
+      height: 64px;
+    }
+
+    .credits {
+      font-size: var(--dcl-font-size-body-md-strong);
+      line-height: 1.5;
+    }
+
+    .coin {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .root {
+      border: 1px solid CanvasText;
+    }
+
+    .root[data-checked] {
+      border: 2px solid Highlight;
+    }
+
+    .root[data-checked]::after {
+      display: none;
+    }
+
+    .root:has(.input:focus-visible) {
+      outline-color: Highlight;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .root {
+      transition: none;
+    }
+  }
+}

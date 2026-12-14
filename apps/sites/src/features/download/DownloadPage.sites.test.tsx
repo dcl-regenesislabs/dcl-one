@@ -110,7 +110,7 @@ describe("legacy download Clicks (inventory 2.1.a)", () => {
   });
 
   it("row 23: the phone layout's Google Play badge on Android", async () => {
-    expect(await clickOf(/Get it on Google Play/, true)).toMatchObject({
+    expect(await clickOf("Download on Google Play", true)).toMatchObject({
       place: "download-page",
       event: "Download",
       download_target: "google_play",
@@ -119,7 +119,7 @@ describe("legacy download Clicks (inventory 2.1.a)", () => {
   });
 
   it("row 24: the phone layout's App Store badge elsewhere", async () => {
-    expect(await clickOf(/Download on the App Store/)).toMatchObject({
+    expect(await clickOf("Download on App Store")).toMatchObject({
       place: "download-page",
       event: "Download",
       download_target: "app_store",
@@ -134,7 +134,7 @@ describe("the Google Play departure", () => {
     render(<DownloadPage primary={WINDOWS} secondary={MACOS} android downloads={null} sid="s1" googlePlay={googlePlay} />);
     const hrefs = [
       screen.getByRole("link", { name: "Google Play" }).getAttribute("href"),
-      screen.getByRole("link", { name: /Get it on Google Play/ }).getAttribute("href"),
+      screen.getByRole("link", { name: "Download on Google Play" }).getAttribute("href"),
     ];
     for (const href of hrefs) {
       const params = new URL(href!).searchParams;
@@ -151,6 +151,6 @@ describe("the Google Play departure", () => {
 
   it("keeps the site's own tag without a campaign", () => {
     render(<DownloadPage primary={WINDOWS} secondary={MACOS} android downloads={null} sid="s1" />);
-    expect(screen.getByRole("link", { name: /Get it on Google Play/ }).getAttribute("href")).toBe(googlePlayHref());
+    expect(screen.getByRole("link", { name: "Download on Google Play" }).getAttribute("href")).toBe(googlePlayHref());
   });
 });

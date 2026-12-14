@@ -1,35 +1,13 @@
 @layer dcl.components {
-  /* from: shop@2d3bf62:app/src/components/SaleTag/SaleTag.styles.ts; the card's placement from AssetCard.styles.ts (SaleBadge) */
+  /* The badge is ShopDiscountBadge's; this only places it. In a column it keeps its own width. */
   .root {
-    display: inline-flex;
     align-self: flex-start;
-    align-items: center;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 4px;
-    background:
-      linear-gradient(#ffc9d5, #ffc9d5) padding-box,
-      linear-gradient(157.44deg, #ffbc5b 0%, #ff2d55 50.52%, #c640cd 100%) border-box;
-    border: 0.5px solid transparent;
-    color: #161518;
-    font-family: var(--shop-sans, Inter, system-ui, sans-serif);
-    font-weight: 400;
-    font-size: 12px;
-    line-height: 12px;
-    white-space: nowrap;
   }
-  .root[data-size='lg'] {
-    font-size: 20px;
-    line-height: 20px;
-  }
-  .percent {
-    font-weight: 700;
-    color: #ec303a;
-  }
+  /* Over a card's thumbnail: 6px inside its bottom left, as ShopCard's own discount badge. */
   :global([data-rarity]) .root {
     position: absolute;
-    bottom: 10px;
-    left: 10px;
+    bottom: 6px;
+    left: 6px;
     z-index: 4;
   }
 }

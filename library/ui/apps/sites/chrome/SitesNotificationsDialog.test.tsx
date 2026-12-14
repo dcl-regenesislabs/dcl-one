@@ -260,6 +260,14 @@ describe('SitesNotificationsDialog', () => {
           expect(screen.getByRole('heading', { name: 'No Notifications Yet' })).toBeVisible()
         })
 
+        it('should place the empty state in the panel region under the header, with no list', () => {
+          const region = screen.getByRole('region', { name: 'Notifications' })
+          expect(region).toContainElement(
+            screen.getByRole('heading', { name: 'No Notifications Yet' })
+          )
+          expect(region.querySelector('ul')).toBeNull()
+        })
+
         it('should link to the Decentraland Foundation Community', () => {
           expect(
             screen.getByRole('link', { name: 'Decentraland Foundation Community' })

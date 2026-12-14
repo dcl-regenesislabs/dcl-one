@@ -975,6 +975,49 @@ async fn a_scene_over_the_parcel_cap_gets_no_pod() {
     assert!(h.controller.guards.known_too_large(SCENE_A));
 }
 
+/// A 100 by 100 square, over Pulse's default parcel budget: refused at the default cap, hosted
+/// once `MULTIPLAYER_MAX_SCENE_PARCELS` allows it, with a one-rect grant.
+#[tokio::test]
+async fn a_scene_over_pulse_s_parcel_budget_is_hosted_when_the_cap_allows_it() {
+    let square: Vec<String> = (1..101)
+        .flat_map(|x| (2..102).map(move |y| format!("{x},{y}")))
+        .collect();
+    let guards = |max_parcels| {
+        Guards::new(
+            "main",
+            "",
+            6,
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        )
+        .with_max_parcels(max_parcels)
+    };
+
+    let mut h = harness().await;
+    h.world
+        .lock()
+        .footprints
+        .insert(SCENE_A.into(), square.clone());
+    h.controller.guards = guards(catalyst_multiplayer::guards::DEFAULT_MAX_SCENE_PARCELS);
+    let target = Target::of("main", SCENE_A, &GenesisRoomRealm::default()).unwrap();
+    assert_eq!(
+        h.controller.ensure(&target, false).await,
+        Start::Refused(catalyst_multiplayer::guards::Refusal::TooManyParcels)
+    );
+    assert!(h.pod(SCENE_A).is_none());
+
+    let mut h = harness().await;
+    h.world.lock().footprints.insert(SCENE_A.into(), square);
+    h.controller.guards = guards(10_000);
+    h.controller.handle_event(&join(SCENE_A)).await;
+    assert!(h.pod(SCENE_A).is_some(), "the square is hosted");
+    let token = h.token_for(SCENE_A);
+    let (status, body) = h.mint(&token, everything(0)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let grant = body["pulseGrant"]["payload"].as_str().unwrap();
+    assert!(grant.contains("\nRects: 1,2,100,101\n"), "{grant}");
+}
+
 fn name_of(scene: &str) -> String {
     assignment::pod_name(&format!("scene:main:{scene}"), scene)
 }

@@ -325,10 +325,9 @@ Expiration: <RFC 3339, UTC>
   the way the engine splits a scene's parcels: take the parcels in `(x, y)` order; from each
   parcel not yet covered, extend `y2` while the next parcel up is uncovered, then extend `x2` one
   whole column at a time while every parcel of the next column from `y1` to `y2` is uncovered.
-  Their total area + 4 is at most `PULSE_SCENE_LISTENER_MAX_PARCELS` (4 is what Pulse charges a
-  realm), so a handshake that announces the whole grant is within the budget. The controller's
-  `MULTIPLAYER_MAX_SCENE_PARCELS` mirrors that setting (default 4096), so the largest hosted
-  scene is 4092 parcels by default.
+  Pulse does not price their area against `PULSE_SCENE_LISTENER_MAX_PARCELS`; the map bounds it
+  (99,534 parcels). The largest hosted scene is the controller's own
+  `MULTIPLAYER_MAX_SCENE_PARCELS` (default 4096).
 - The payload is at most 1536 bytes, which keeps the handshake inside Pulse's 4096-byte
   message. Pulse refuses a larger grant with disconnect reason 20. A scene of about 3,500 parcels
   in an irregular shape takes 53 rectangles and about 920 bytes.
@@ -376,21 +375,21 @@ Field 3 is `reserved`. `SceneListenerGrant` and field 5 exist only in dcl-one, n
 **Scope rules.**
 - Handshake: the AoI must name exactly the grant's realm, and every parcel rectangle must lie
   inside the grant's rectangles. Otherwise Pulse refuses the session with disconnect reason 20.
-- `SceneListenerUpdate`: the update is validated and, unless its source IP is trusted (below),
-  priced against the parcel budget as sent, overlaps counted per rectangle (otherwise disconnect
-  19). Rectangles outside the grant are then
-  clipped to it, overlaps are counted once; the update is applied
-  and `pulse_scene_listener_aoi_clipped_total` counts it; an update clipped to nothing leaves the
-  listener observing nothing.
-- `PULSE_SCENE_LISTENER_MAX_PARCELS` applies to a granted listener on handshakes and updates. The
-  authoritative host's exemption never reaches it. `PULSE_IP_LIMITER_WHITELIST` waives the budget
-  for a granted listener as for any other, up to a 4096-byte encoded AoI; a handshake or update
-  from such an address is still refused (disconnect 19) when the granted parcels its rectangles
-  cover, overlaps counted per rectangle, exceed the budget.
+- `SceneListenerUpdate`: the update is validated as sent (otherwise disconnect 19). Rectangles
+  outside the grant are then clipped to it; parcels named by more than one rectangle are
+  observed once; the update is applied and `pulse_scene_listener_aoi_clipped_total` counts it;
+  an update clipped to nothing leaves the listener observing nothing.
+- `PULSE_SCENE_LISTENER_MAX_PARCELS` does not apply to a granted listener: the authoritative key
+  signed its grant, so it gets the authoritative host's exemption, on handshakes and updates, for
+  an encoded AoI up to 4096 bytes. Its grant bounds it instead: a handshake or update whose
+  rectangles cover more granted parcels than the grant names, overlaps counted per rectangle, is
+  refused with disconnect 19. Disjoint rectangles never do, and clipping and expansion work stay
+  within the grant's area, at most the map's 99,534 parcels per message. A larger encoded AoI is
+  priced against the budget like anyone else's, as it is for the host.
 
-The engine announces its scene's exact parcels, so a one-scene listener's AoI is the grant's
-rectangles. A scene whose grant fits 1536 bytes stays well inside the engine's announcement
-budget and is never announced as a bounding box, which the grant would refuse.
+The engine announces its scene's exact parcels as disjoint rectangles, so a one-scene listener's
+AoI is the grant's rectangles. It never announces a granted scene as a bounding box, which the
+grant would refuse. A grant of at most 1536 bytes encodes as an AoI well under 4096 bytes.
 
 **Disconnect reasons.** `SceneListenerGrantRejected = 20` in
 `comms::pulse::hardening::DisconnectReason` covers a presented grant that is malformed, expired,
@@ -401,9 +400,10 @@ with `AuthFailed` (3).
 
 **Configured listeners.** `AUTHORITATIVE_SERVER_ADDRESS` signs grants and is also admitted as a
 listener itself, without a grant: it is the shared scene host, unscoped and exempt from the
-parcel budget up to a 4096-byte encoded AoI. `PULSE_SCENE_LISTENER_WALLETS` lists further wallets
-admitted without a grant, unscoped and within the parcel budget. Pulse matches both on the wallet
-that roots the handshake's `auth_chain`. A grant presented by a configured listener is ignored:
+parcel budget up to a 4096-byte encoded AoI, as a granted listener is.
+`PULSE_SCENE_LISTENER_WALLETS` lists further wallets admitted without a grant, unscoped and
+within the parcel budget. Pulse matches both on the wallet that roots the handshake's
+`auth_chain`. A grant presented by a configured listener is ignored:
 it neither scopes nor refuses the session, and gives it no expiry. A pod's engine signs with its
 own guest wallet, which is never configured, so it is admitted only by its grant.
 

@@ -6,7 +6,7 @@ Sign in only with a throwaway wallet. The preview runs the pull request's code, 
 
 Only the website is the pull request's: the services and the Explorer are dcl.dev's. A new upload removes the pull request's earlier previews, and closing it removes the rest (`sites-preview-cleanup.yml`).
 
-The workflow runs on `pull_request`, so anyone who can push a branch can change it and read `VERCEL_TOKEN`. A Vercel token reaches its whole team: keep the previews in a team that holds nothing else.
+The workflow runs on `pull_request`, so anyone who can push a branch can change it and read `VERCEL_TOKEN`. Create the token for the preview project alone, so it reaches nothing else in the team.
 
 ## Enable it
 

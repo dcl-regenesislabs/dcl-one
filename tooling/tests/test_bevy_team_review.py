@@ -24,6 +24,7 @@ class TeamReviewTests(unittest.TestCase):
         }
         self.project = {42: "Ready for Team Review"}
         self.app = "bevy-review"
+        self.key = b"R" * 32
         self.files = [{"filename": "rendering/bevy-explorer/source/crates/example/src/lib.rs"}]
         self.comments = []
         self.reviews = []
@@ -35,12 +36,11 @@ class TeamReviewTests(unittest.TestCase):
             "pulls/42/reviews": self.reviews,
         }
 
-    def record(self, login, app=None, edited=False):
+    def record(self, login, app=None, signed_for=None, signed_login=None):
+        signature = review.assignment_signature(signed_for or self.pr["id"], signed_login or login, self.key)
         self.comments.append({
-            "body": f"<!-- bevy-team-review: {login} -->",
+            "body": f"<!-- bevy-team-review: {login} {signature} -->",
             "performed_via_github_app": {"slug": app or self.app},
-            "created_at": "2026-12-14T00:00:00Z",
-            "updated_at": "2026-12-14T00:01:00Z" if edited else "2026-12-14T00:00:00Z",
         })
 
     def decision(self, login, state="APPROVED", sha="current"):
@@ -52,7 +52,7 @@ class TeamReviewTests(unittest.TestCase):
             patch.object(review, "api", return_value={"users": self.requested}),
             patch.object(review, "post") as writes,
         ):
-            status = review.evaluate(self.pr, self.project, self.paths, self.app, dry_run)
+            status = review.evaluate(self.pr, self.project, self.paths, self.app, self.key, dry_run)
         return status, [call.args for call in writes.call_args_list]
 
     def test_selects_from_pool_once_excluding_author(self):
@@ -72,14 +72,29 @@ class TeamReviewTests(unittest.TestCase):
         self.assertIn(chosen, status.description)
         self.assertEqual(writes, [])
 
-    def test_edited_or_mismatched_app_assignment_blocks_approval(self):
-        for name, edited in (("dalkia", True), ("unrelated-developer", False), ("alejandro-jimenez-dcl", False)):
-            with self.subTest(name=name, edited=edited):
-                self.comments.clear()
-                self.record(name, edited=edited)
-                self.decision(name)
-                with self.assertRaises(ValueError):
-                    self.evaluate()
+    def test_invalid_assignment_signature_blocks_approval(self):
+        self.record("dalkia", signed_for="PR_other_review")
+        self.decision("dalkia")
+        with self.assertRaisesRegex(ValueError, "invalid signature"):
+            self.evaluate()
+        self.comments.clear()
+        self.record("alejandro-jimenez-dcl", signed_login="dalkia")
+        self.decision("alejandro-jimenez-dcl")
+        with self.assertRaisesRegex(ValueError, "invalid signature"):
+            self.evaluate()
+
+    def test_existing_assignment_survives_roster_changes_and_cosmetic_comment_edits(self):
+        self.record("dalkia")
+        self.comments[0]["body"] += "\nCorrected the visible text."
+        self.decision("dalkia")
+        with patch.object(review, "REVIEWERS", ("alejandro-jimenez-dcl", "mikhail-dcl")):
+            self.assertEqual(self.evaluate(), (review.Status("success", "Approved by dalkia"), []))
+
+    def test_author_excluded_across_draws(self):
+        for author in review.REVIEWERS:
+            for number in range(30):
+                with self.subTest(author=author, number=number):
+                    self.assertNotEqual(review.draw_reviewer(f"PR_{number}", author, self.key), author)
 
     def test_requires_selected_person_on_current_revision(self):
         self.record("dalkia")
@@ -104,12 +119,19 @@ class TeamReviewTests(unittest.TestCase):
         self.decision("dalkia")
         self.assertEqual(self.evaluate()[0].state, "success")
 
-    def test_outside_project_or_paths_passes_without_assigning(self):
+    def test_rust_pull_request_requires_project_membership(self):
         self.project.clear()
-        self.assertEqual(self.evaluate(), (review.OUTSIDE, []))
-        self.project[42] = "Ready for Team Review"
+        self.assertEqual(self.evaluate(), (review.Status("pending", "Add or restore this pull request in Project 133"), []))
+
+    def test_outside_paths_pass_without_assigning_and_renames_stay_in_scope(self):
+        self.project.clear()
         self.files[:] = [{"filename": "rendering/bevy-explorer/source/Cargo.toml.bak"}]
         self.assertEqual(self.evaluate(), (review.OUTSIDE, []))
+        self.project[42] = "Ready for Team Review"
+        self.pr["files"] = {
+            "pageInfo": {"hasNextPage": False},
+            "nodes": [{"path": self.files[0]["filename"], "changeType": "RENAMED"}],
+        }
         self.files[0]["previous_filename"] = "rendering/bevy-explorer/source/Cargo.toml"
         self.assertEqual(self.evaluate(dry_run=True)[0].state, "pending")
 
@@ -124,7 +146,7 @@ class TeamReviewTests(unittest.TestCase):
         self.assertEqual(status.state, "pending")
 
     def test_reconcile_deduplicates_status_from_graphql_bot(self):
-        self.project.clear()
+        self.pr["changedFiles"] = 0
         creator = {"__typename": "Bot", "login": self.app}
         self.pr["commits"] = {"nodes": [{"commit": {
             "oid": self.pr["headRefOid"],
@@ -137,16 +159,63 @@ class TeamReviewTests(unittest.TestCase):
             patch.object(review, "project_statuses", return_value=self.project),
             patch.object(review, "post") as writes,
         ):
-            review.reconcile(self.app, dry_run=False)
+            review.reconcile(self.app, self.key, dry_run=False)
             writes.assert_not_called()
             creator["__typename"] = "User"
-            review.reconcile(self.app, dry_run=False)
+            review.reconcile(self.app, self.key, dry_run=False)
         self.assertEqual(writes.call_count, 1)
 
     def test_truncated_file_list_does_not_clear_required_review(self):
         self.pr["changedFiles"] = 3001
         self.files[:] = [{"filename": "outside-the-rust-area"}]
         self.assertEqual(self.evaluate()[0].state, "error")
+
+    def test_project_outage_blocks_rust_prs_and_reports_failed_run(self):
+        with (
+            patch.object(review, "open_pulls", return_value=[self.pr]),
+            patch.object(review, "pages", return_value=iter(self.files)),
+            patch.object(review, "project_statuses", side_effect=ValueError("project unavailable")),
+            patch.object(review, "current_status", return_value=review.Status("success", "Approved by dalkia")),
+            patch.object(review, "publish") as publish,
+        ):
+            with self.assertRaisesRegex(SystemExit, "Could not read Project 133"):
+                review.reconcile(self.app, self.key, dry_run=False)
+        publish.assert_called_once_with("current", review.PROJECT_UNAVAILABLE)
+
+    def test_unexpected_pr_error_preserves_other_pr_statuses(self):
+        other = dict(self.pr, number=43, headRefOid="other", changedFiles=0)
+        with (
+            patch.object(review, "open_pulls", return_value=[self.pr, other]),
+            patch.object(review, "pages", side_effect=KeyError("malformed response")),
+            patch.object(review, "project_statuses", return_value=self.project),
+            patch.object(review, "current_status", return_value=None),
+            patch.object(review, "publish") as publish,
+        ):
+            review.reconcile(self.app, self.key, dry_run=False)
+        self.assertEqual([call.args for call in publish.call_args_list], [
+            ("current", review.Status("error", "Could not verify the Bevy Rust reviewer")),
+            ("other", review.OUTSIDE),
+        ])
+
+    def test_pull_snapshot_failure_invalidates_a_previously_passing_review(self):
+        pulls = [{"head": {"sha": "approved"}}, {"head": {"sha": "outside"}}]
+        creator = {"type": "Bot", "login": f"{self.app}[bot]"}
+
+        def combined_status(endpoint, *fields):
+            description = "Approved by dalkia" if endpoint.endswith("/approved/status") else review.OUTSIDE.description
+            return [{"statuses": [{
+                "context": review.STATUS_CONTEXT, "state": "success", "creator": creator, "description": description,
+            }]}]
+
+        with (
+            patch.object(review, "open_pulls", side_effect=ValueError("pull snapshot unavailable")),
+            patch.object(review, "pages", return_value=pulls),
+            patch.object(review, "api", side_effect=combined_status),
+            patch.object(review, "publish") as publish,
+        ):
+            with self.assertRaisesRegex(SystemExit, "Could not read pull requests"):
+                review.reconcile(self.app, self.key, dry_run=False)
+        publish.assert_called_once_with("approved", review.PULLS_UNAVAILABLE)
 
     def test_project_parser_keeps_only_active_items_in_this_repository(self):
         def item(number, repo, archived=False):

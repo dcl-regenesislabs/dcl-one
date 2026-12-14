@@ -4,19 +4,21 @@
 import argparse
 from collections import defaultdict
 from dataclasses import dataclass
+import hmac
 import json
 import os
 from pathlib import Path
 from random import Random
 import re
 import subprocess
+import sys
 import time
 
 REPOSITORY = "decentraland/dcl-one"
 REVIEWERS = ("alejandro-jimenez-dcl", "mikhail-dcl", "dalkia")
 STATUS_CONTEXT = "Bevy Rust team review"
 TEAM_REVIEW_OR_LATER = {"Ready for Team Review", "Ready for Final Signoff", "Ready to Merge"}
-ASSIGNMENT = re.compile(r"<!-- bevy-team-review: ([a-zA-Z0-9-]+) -->")
+ASSIGNMENT = re.compile(r"<!-- bevy-team-review: ([a-z0-9-]+) ([a-f0-9]{64}) -->")
 APPROVAL_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 PROJECT_QUERY = """
 query($endCursor: String) {
@@ -46,6 +48,10 @@ query($endCursor: String, $context: String!) {
       nodes {
         id number headRefOid isDraft changedFiles
         author { login }
+        files(first: 25) {
+          pageInfo { hasNextPage }
+          nodes { path changeType }
+        }
         commits(last: 1) {
           nodes {
             commit {
@@ -74,9 +80,9 @@ def api(endpoint, *arguments):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def pages(endpoint):
+def pages(endpoint, *fields):
     for page in api(f"repos/{REPOSITORY}/{endpoint}", "--paginate", "--slurp", "--method", "GET",
-                    "-F", "per_page=100"):
+                    "-F", "per_page=100", *fields):
         yield from page
 
 
@@ -126,18 +132,45 @@ def touches_rust(files, paths):
     return False
 
 
-def assigned_reviewer(comments, app_slug):
+def rust_scope(pr, paths):
+    files = pr.get("files")
+    if files is not None:
+        if touches_rust(({"filename": file["path"]} for file in files["nodes"]), paths):
+            return True
+        # GraphQL provides the new path only. REST supplies previous_filename for renames.
+        if (not files["pageInfo"]["hasNextPage"]
+                and len(files["nodes"]) == pr["changedFiles"]
+                and all(file["changeType"] not in {"RENAMED", "COPIED"} for file in files["nodes"])):
+            return False
+    if touches_rust(pages(f"pulls/{pr['number']}/files"), paths):
+        return True
+    if pr["changedFiles"] > 3000:
+        return None
+    return False
+
+
+def draw_reviewer(pr_id, author, key):
+    eligible = sorted(login for login in REVIEWERS if login != author)
+    seed = hmac.digest(key, f"review-draw:{pr_id}".encode(), "sha256")
+    return Random(seed).choice(eligible)
+
+
+def assignment_signature(pr_id, login, key):
+    return hmac.digest(key, f"review-assignment:{pr_id}:{login}".encode(), "sha256").hex()
+
+
+def assigned_reviewer(comments, app_slug, pr_id, key):
     reviewers = set()
     for comment in comments:
         if (comment.get("performed_via_github_app") or {}).get("slug") != app_slug:
             continue
-        if match := ASSIGNMENT.search(comment["body"]):
-            if not comment.get("created_at") or comment["created_at"] != comment.get("updated_at"):
-                raise ValueError("The App's reviewer selection was edited.")
-            login = match[1].lower()
-            if login not in REVIEWERS:
-                raise ValueError(f"Recorded reviewer {login} is outside the rotation.")
-            reviewers.add(login)
+        body = comment["body"]
+        if "<!-- bevy-team-review:" not in body:
+            continue
+        match = ASSIGNMENT.search(body)
+        if not match or not hmac.compare_digest(match[2], assignment_signature(pr_id, match[1], key)):
+            raise ValueError("The App's reviewer selection has an invalid signature.")
+        reviewers.add(match[1])
     if len(reviewers) > 1:
         raise ValueError("The App recorded conflicting reviewer selections.")
     return next(iter(reviewers), None)
@@ -159,30 +192,40 @@ class Status:
 
 
 OUTSIDE = Status("success", "No Bevy Rust team review required")
+PROJECT_UNAVAILABLE = Status("error", "Could not read Project 133")
+PULLS_UNAVAILABLE = Status("error", "Could not refresh pull request data")
 
 
-def evaluate(pr, project, paths, app_slug, dry_run):
+def evaluate(pr, project, paths, app_slug, key, dry_run):
     number = pr["number"]
-    if number not in project or not pr["changedFiles"]:
+    if not pr["changedFiles"]:
         return OUTSIDE
-    if not touches_rust(pages(f"pulls/{number}/files"), paths):
-        if pr["changedFiles"] > 3000:
-            return Status("error", "Changed file list exceeds GitHub's 3,000-file limit")
+    scope = rust_scope(pr, paths)
+    if scope is None:
+        return Status("error", "Changed file list exceeds GitHub's 3,000-file limit")
+    if not scope:
         return OUTSIDE
+    if project is None:
+        return PROJECT_UNAVAILABLE
+    if number not in project:
+        return Status("pending", "Add or restore this pull request in Project 133")
+    if key is None:
+        if project[number] not in TEAM_REVIEW_OR_LATER:
+            return Status("pending", "Waiting for Ready for Team Review or an existing assignment")
+        return Status("pending", "Assignment key required to preview the reviewer")
 
-    reviewer = assigned_reviewer(pages(f"issues/{number}/comments"), app_slug)
+    pr_id = pr["id"]
+    reviewer = assigned_reviewer(pages(f"issues/{number}/comments"), app_slug, pr_id, key)
     author = ((pr["author"] or {}).get("login") or "").lower()
-    eligible = [name for name in REVIEWERS if name != author]
-    # Seed the draw with the immutable PR ID so an edited or deleted comment cannot change it.
-    selected = Random(pr["id"]).choice(eligible)
-    if reviewer is not None and reviewer != selected:
-        raise ValueError("The recorded reviewer does not match the pull request's selection.")
+    if reviewer is not None and reviewer == author:
+        raise ValueError("The recorded reviewer is the pull request author.")
     if reviewer is None:
         if project[number] not in TEAM_REVIEW_OR_LATER:
             return Status("pending", "Waiting for Ready for Team Review")
-        reviewer = selected
+        reviewer = draw_reviewer(pr_id, author, key)
         if not dry_run:
-            body = (f"<!-- bevy-team-review: {reviewer} -->\n"
+            signature = assignment_signature(pr_id, reviewer, key)
+            body = (f"<!-- bevy-team-review: {reviewer} {signature} -->\n"
                     f"The Bevy Rust team review for this pull request is assigned to `{reviewer}`.")
             post(f"issues/{number}/comments", "-f", f"body={body}")
 
@@ -198,10 +241,13 @@ def evaluate(pr, project, paths, app_slug, dry_run):
 
 
 def current_status(pr, app_slug):
-    commits = pr["commits"]["nodes"]
-    if not commits or commits[0]["commit"]["oid"] != pr["headRefOid"]:
+    commits = (pr.get("commits") or {}).get("nodes") or []
+    if not commits:
         return None
-    context = (commits[0]["commit"]["status"] or {}).get("context")
+    commit = (commits[0] or {}).get("commit") or {}
+    if commit.get("oid") != pr["headRefOid"]:
+        return None
+    context = (commit.get("status") or {}).get("context")
     if not context:
         return None
     creator = context["creator"] or {}
@@ -220,18 +266,60 @@ def combined_status(statuses):
     return Status("success", "All PRs sharing this revision satisfy the team review check")
 
 
-def reconcile(app_slug, dry_run):
-    project = project_statuses()
+def publish(sha, status):
+    post(f"statuses/{sha}", "-f", f"context={STATUS_CONTEXT}", "-f",
+         f"state={status.state}", "-f", f"description={status.description}")
+
+
+def invalidate_prior_approvals(app_slug):
+    # The REST listing is independent of the GraphQL PR snapshot. Only invalidate statuses
+    # that could have granted a merge based on an approval we can no longer verify.
+    heads = {pr["head"]["sha"] for pr in pages("pulls", "-f", "state=open", "-f", "base=main")}
+    for sha in sorted(heads):
+        try:
+            pages_of_statuses = api(f"repos/{REPOSITORY}/commits/{sha}/status",
+                                    "--paginate", "--slurp", "--method", "GET", "-F", "per_page=100")
+            for status in (status for page in pages_of_statuses for status in page["statuses"]):
+                creator = status.get("creator") or {}
+                if (status["context"] == STATUS_CONTEXT and status["state"] == "success"
+                        and status["description"] != OUTSIDE.description and creator.get("type") == "Bot"
+                        and creator["login"].removesuffix("[bot]") == app_slug):
+                    publish(sha, PULLS_UNAVAILABLE)
+        except Exception as error:
+            print(f"Could not invalidate status on {sha}: {getattr(error, 'stderr', None) or error}",
+                  file=sys.stderr)
+
+
+def reconcile(app_slug, key, dry_run):
     paths = rust_paths()
     if not paths:
         raise ValueError("The explorer-rust area has no ownership paths.")
+    try:
+        prs = list(open_pulls())
+        if any(not pr or not pr.get("headRefOid") or not pr.get("number") for pr in prs):
+            raise ValueError("The pull request snapshot is missing PR identities.")
+    except Exception as error:
+        if not dry_run:
+            try:
+                invalidate_prior_approvals(app_slug)
+            except Exception as fallback_error:
+                print(f"REST fallback failed: {getattr(fallback_error, 'stderr', None) or fallback_error}",
+                      file=sys.stderr)
+        raise SystemExit(f"Could not read pull requests: {getattr(error, 'stderr', None) or error}") from error
+
+    failures = []
+    try:
+        project = project_statuses()
+    except Exception as error:
+        project = None
+        failures.append(f"Could not read Project 133: {getattr(error, 'stderr', None) or error}")
+
     by_head = defaultdict(list)
-    errors = []
-    for pr in open_pulls():
+    for pr in prs:
         try:
-            status = evaluate(pr, project, paths, app_slug, dry_run)
-        except (subprocess.SubprocessError, ValueError) as error:
-            errors.append(f"PR #{pr['number']}: {getattr(error, 'stderr', None) or error}")
+            status = evaluate(pr, project, paths, app_slug, key, dry_run)
+        except Exception as error:
+            print(f"PR #{pr['number']}: {getattr(error, 'stderr', None) or error}", file=sys.stderr)
             status = Status("error", "Could not verify the Bevy Rust reviewer")
         by_head[pr["headRefOid"]].append((pr, status))
 
@@ -243,13 +331,12 @@ def reconcile(app_slug, dry_run):
                 print(f"PR {', '.join(str(p['number']) for p, _ in entries)}: {status.description}")
         elif status != current_status(pr, app_slug):
             try:
-                post(f"statuses/{sha}", "-f", f"context={STATUS_CONTEXT}", "-f",
-                     f"state={status.state}", "-f", f"description={status.description}")
-            except subprocess.SubprocessError as error:
-                errors.append(f"Status for PR #{pr['number']}: {getattr(error, 'stderr', None) or error}")
+                publish(sha, status)
+            except Exception as error:
+                failures.append(f"Status for PR #{pr['number']}: {getattr(error, 'stderr', None) or error}")
     print(f"Evaluated {sum(map(len, by_head.values()))} open pull requests.")
-    if errors:
-        raise SystemExit("\n".join(errors))
+    if failures:
+        raise SystemExit("\n".join(failures))
 
 
 def main():
@@ -257,9 +344,13 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Read GitHub without changing any PRs.")
     options = parser.parse_args()
     app_slug = os.environ.get("BEVY_REVIEW_APP_SLUG")
-    if not app_slug and not options.dry_run:
-        parser.error("BEVY_REVIEW_APP_SLUG must identify the App creating the statuses.")
-    reconcile(app_slug or "dry-run", options.dry_run)
+    secret = os.environ.pop("BEVY_REVIEW_ASSIGNMENT_KEY", "").strip()
+    if not options.dry_run and (not app_slug or not secret):
+        parser.error("Set BEVY_REVIEW_APP_SLUG and BEVY_REVIEW_ASSIGNMENT_KEY.")
+    if secret and not re.fullmatch(r"[0-9a-fA-F]{64}", secret):
+        parser.error("BEVY_REVIEW_ASSIGNMENT_KEY must be a 32-byte hex secret.")
+    key = bytes.fromhex(secret) if secret and app_slug else None
+    reconcile(app_slug or "dry-run", key, options.dry_run)
 
 
 if __name__ == "__main__":

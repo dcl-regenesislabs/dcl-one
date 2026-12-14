@@ -5,6 +5,9 @@ name: Bevy Explorer / Team review
   workflow_dispatch:
   repository_dispatch:
     types: [bevy-team-review]
+  workflow_run:
+    workflows: [Bevy Explorer / Review changed]
+    types: [completed]
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
@@ -22,6 +25,7 @@ jobs:
     if: >-
       github.repository == 'decentraland/dcl-one' &&
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request_review') &&
       vars.BEVY_REVIEW_APP_CLIENT_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -50,4 +54,5 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           BEVY_REVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          BEVY_REVIEW_ASSIGNMENT_KEY: ${{ secrets.BEVY_REVIEW_ASSIGNMENT_KEY }}
         run: python3 tooling/bevy-team-review.py

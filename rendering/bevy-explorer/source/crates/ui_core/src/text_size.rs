@@ -232,67 +232,73 @@ pub fn make_text_section(
 }
 */
 
-#[test]
-fn sparse_glyph_pages_stay_small_and_grow_without_losing_text() {
-    use bevy::text::{
-        ComputedTextBlock, CosmicFontSystem, FontAtlasSets, SwashCache, TextBounds, TextLayoutInfo,
-        TextPipeline, YAxisOrientation,
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut fonts = Assets::default();
-    let font = fonts.add(
-        Font::try_from_bytes(include_bytes!("fonts/NotoSansMono-Regular.ttf").to_vec()).unwrap(),
-    );
-    let mut pipeline = TextPipeline::default();
-    let mut sets = FontAtlasSets::default();
-    let mut layouts = Assets::default();
-    let mut images = Assets::default();
-    let mut system = CosmicFontSystem::default();
-    let mut cache = SwashCache::default();
-    let mut render = |text: &str, font_size| {
-        let style = TextFont {
-            font: font.clone(),
-            font_size,
-            ..default()
+    #[test]
+    fn sparse_glyph_pages_stay_small_and_grow_without_losing_text() {
+        use bevy::text::{
+            ComputedTextBlock, CosmicFontSystem, FontAtlasSets, SwashCache, TextBounds,
+            TextLayoutInfo, TextPipeline, YAxisOrientation,
         };
-        let mut info = TextLayoutInfo::default();
-        pipeline
-            .queue_text(
-                &mut info,
-                &fonts,
-                std::iter::once((Entity::PLACEHOLDER, 0, text, &style, Color::WHITE)),
-                1.0,
-                &TextLayout::new_with_no_wrap(),
-                TextBounds::default(),
-                &mut sets,
-                &mut layouts,
-                &mut images,
-                YAxisOrientation::TopToBottom,
-                &mut ComputedTextBlock::default(),
-                &mut system,
-                &mut cache,
-            )
-            .unwrap();
-        assert_eq!(info.glyphs.len(), text.chars().count());
-        for glyph in info.glyphs {
-            let atlas = glyph.atlas_info;
-            let image = images.get(&atlas.texture).unwrap();
-            let rect =
-                layouts.get(&atlas.texture_atlas).unwrap().textures[atlas.location.glyph_index];
-            assert!(rect.max.cmple(image.size()).all());
-            assert!(rect.width() > 0 && rect.height() > 0);
-        }
-        images
-            .iter()
-            .map(|(_, image)| image.data.as_ref().unwrap().len())
-            .sum::<usize>()
-    };
 
-    assert_eq!(render("A", 80.0), 256 * 256 * 4);
-    let alphabet: String = ('!'..='~').collect();
-    let dense = render(&alphabet, 80.0);
-    assert!(dense > 256 * 256 * 4);
-    assert_eq!(render(&alphabet, 80.0), dense);
-    // A single glyph taller than the initial page needs room for its padding too.
-    assert!(render("W", 480.0) >= dense + 512 * 512 * 4);
+        let mut fonts = Assets::default();
+        let font = fonts.add(
+            Font::try_from_bytes(include_bytes!("fonts/NotoSansMono-Regular.ttf").to_vec())
+                .unwrap(),
+        );
+        let mut pipeline = TextPipeline::default();
+        let mut sets = FontAtlasSets::default();
+        let mut layouts = Assets::default();
+        let mut images = Assets::default();
+        let mut system = CosmicFontSystem::default();
+        let mut cache = SwashCache::default();
+        let mut render = |text: &str, font_size| {
+            let style = TextFont {
+                font: font.clone(),
+                font_size,
+                ..default()
+            };
+            let mut info = TextLayoutInfo::default();
+            pipeline
+                .queue_text(
+                    &mut info,
+                    &fonts,
+                    std::iter::once((Entity::PLACEHOLDER, 0, text, &style, Color::WHITE)),
+                    1.0,
+                    &TextLayout::new_with_no_wrap(),
+                    TextBounds::default(),
+                    &mut sets,
+                    &mut layouts,
+                    &mut images,
+                    YAxisOrientation::TopToBottom,
+                    &mut ComputedTextBlock::default(),
+                    &mut system,
+                    &mut cache,
+                )
+                .unwrap();
+            assert_eq!(info.glyphs.len(), text.chars().count());
+            for glyph in info.glyphs {
+                let atlas = glyph.atlas_info;
+                let image = images.get(&atlas.texture).unwrap();
+                let rect =
+                    layouts.get(&atlas.texture_atlas).unwrap().textures[atlas.location.glyph_index];
+                assert!(rect.max.cmple(image.size()).all());
+                assert!(rect.width() > 0 && rect.height() > 0);
+            }
+            images
+                .iter()
+                .map(|(_, image)| image.data.as_ref().unwrap().len())
+                .sum::<usize>()
+        };
+
+        assert_eq!(render("A", 80.0), 256 * 256 * 4);
+        let alphabet: String = ('!'..='~').collect();
+        let dense = render(&alphabet, 80.0);
+        assert!(dense > 256 * 256 * 4);
+        assert_eq!(render(&alphabet, 80.0), dense);
+        // Allocate just the oversized page, without an empty small page first.
+        assert_eq!(render("W", 480.0), dense + 512 * 512 * 4);
+    }
 }

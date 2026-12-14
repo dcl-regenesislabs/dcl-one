@@ -69,7 +69,7 @@ The process environment, over `.env.default`:
 | `WEARABLE_VALIDATOR_CALLBACK_SECRET` | The secret the node holds under the same name; every call but the file reads is signed with it. Required |
 | `DCL_PEER_BASE` | The node's root: the catalyst that serves the base avatars items are drawn on. Required |
 | `ANTHROPIC_OAUTH_SETUP_TOKEN` | The model credential, a `claude setup-token`. Unset, items render but the checks that ask the model are not answered |
-| `ITEM_RENDER_BIN` | `item_render`, or a wrapper of it (the image sets it) |
+| `ITEM_RENDER_BIN` | `item_render`, or a wrapper of it (the image sets it). `dcl_deno_ipc` must sit in the same folder |
 | `ITEM_RENDER_BUILD` | Names the renderer build; captures of another build are never reused (the image sets its store path) |
 | `ITEM_RENDER_USER` | `uid:gid` the renderer runs as when the job runs as root; 1000:1000 by default |
 | `ITEM_RENDER_WORK_DIR` | Where item files and pictures are written; a folder under the system's temporary folder by default |

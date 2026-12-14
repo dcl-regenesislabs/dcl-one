@@ -20,10 +20,10 @@ when moving another writer.
 Catalyst follows the chain by polling. Each projection declares which
 logs it needs. A **network supervisor** is a background job inside
 `catalyst index` that coordinates the projections registered for one
-blockchain network. It decides when each projection can run and which
-ones can share a read. A **chain walker** fetches and verifies a range
-of blocks. Each projection processes its matching logs. Readers query
-PostgreSQL and can run in other processes.
+blockchain network. It wakes when a projection is due. The network's
+driver decides which projections can share a read. A **chain walker**
+fetches and verifies a range of blocks. Each projection processes its
+matching logs. Readers query PostgreSQL and can run in other processes.
 
 The supervisor loop, window reader and log router live in
 `catalyst-chain-index`. Shop supplies a driver that connects those parts
@@ -39,7 +39,7 @@ unavailable. An empty member list would be a different answer.
 
 ```mermaid
 flowchart LR
-    S["Network supervisor picks due work"] --> W["Walker plans filters"]
+    S["Network supervisor picks due work"] --> W["Projections supply filters"]
     W --> Q["Read and verify a block range"]
     Q --> R["Route matching logs"]
     R --> A["Committee events"]
@@ -141,7 +141,7 @@ Networks without runnable projections skip this step.
 The supervisor keeps one scheduling slot per projection. In a fleet, a
 **lease** gives one process the turn to run one projection. For example,
 `nft-index-matic` covers Polygon NFT indexing. Sales has its own lease.
-The supervisor requests leases independently and wakes when a projection
+`ShopDriver` requests leases independently. The supervisor wakes when a projection
 is due, a task finishes or a lease is lost. With leases disabled, the
 process runs all its configured projections and still checks cursor ownership.
 
@@ -188,15 +188,20 @@ same endpoint. When one is due, the other can join if it is due or eligible
 for an early invitation. The [group walker](../../services/catalyst/shop/src/market/chain_group.rs)
 checks whether the projections can share this window.
 
-1. Each projection supplies its filters. The walker combines allowed first
-   topics per contract and groups addresses with the same resulting topic
-   set. One window can still require several `eth_getLogs` calls.
-2. After verification the walker tests each log against each member's
-   original filter. A transfer matching both reaches both. A sale matching
-   only Sales reaches Sales. Each member receives its own coverage even
-   when its matching set is empty.
-3. Members commit in order, each under its own ownership check. They can
-   finish folding and publishing at different times.
+1. Each projection supplies its filters. Shop calls `routing::filter_of`
+   for each member and `routing::union` for the group. The router combines
+   allowed first topics per contract and groups addresses by the resulting
+   topic set. One window can still require several `eth_getLogs` calls.
+2. Shop passes the combined filters and common checkpoint to
+   `walker::read_window`. The reader checks the returned prefix and the
+   headers around the read. If the checkpoint hash has changed, Shop
+   withdraws each affected publication and schedules independent recovery.
+3. On a matching branch, `routing::route` tests each log against the
+   original filters in the same member order. A transfer matching both
+   reaches both. A sale matching only Sales reaches Sales.
+4. Shop commits NFT before Sales because Sales can use NFT history to
+   determine the seller. Each member commits its own coverage, even for
+   an empty batch. They can finish folding and publishing at different times.
 
 A filter that constrains later topic positions needs a solo walk. A writer
 can also request one for backfill. After a shared read fails, a fallback
@@ -222,25 +227,31 @@ Provider prices and billable units require separate evidence.
 
 ## A Shop pass
 
-The diagram follows a successful pass for one member. The commit step
+The diagram follows one solo pass. A grouped pass uses the same shared
+reader and adds the routing step above. The commit step
 includes the [ownership fence and lock order](2026-11-20-chain-index-cursor-ownership.md)
 required by that projection. Fold work can span multiple transactions.
 
 ```mermaid
 sequenceDiagram
     participant S as Network supervisor
-    participant W as Chain walker
-    participant R as Chain source
+    participant A as ShopDriver
+    participant W as Shop pass
+    participant V as Shared window reader
+    participant R as LogSource
     participant P as Projection
     participant D as PostgreSQL
-    S->>W: Dispatch under the current lease
+    S->>A: Dispatch a due slot
+    A->>W: Start task under the current lease
     W->>D: Load bound cursor and ownership
     W->>R: Check chain, stored hash and safe target
     loop While work is admitted
         W->>P: Plan filters from committed progress
-        W->>R: Request a bounded range
-        R-->>W: Return logs and header for a prefix
-        W->>W: Verify prefix, timestamps and branch
+        W->>V: Supply range, filters and checkpoint
+        V->>R: Read headers, logs and missing timestamps
+        R-->>V: Return evidence for a prefix
+        V-->>W: Return checked prefix and branch status
+        W->>W: Continue only on matching branch
         W->>P: Write events and coverage in the cursor transaction
         W->>D: Commit fenced rows, cursor and checkpoint together
         D-->>W: Commit acknowledged
@@ -254,7 +265,9 @@ sequenceDiagram
     else Ineligible
         W->>D: Apply the projection's withdrawal rules
     end
-    W-->>S: Report progress and remaining work
+    W-->>S: Task completes
+    S->>A: Settle result for the slot
+    A-->>S: Updated checkpoint and next due time
 ```
 
 The Shop cursor records three distinct facts. `last_block` and
@@ -407,8 +420,8 @@ Request counts alone cannot establish which reads were interchangeable.
 ### Reusing the runtime in another domain
 
 For a new Shop projection, implement the matching adapter and add it to
-the existing registration list. The driver already knows how to fence
-Shop writes, group filters, budget retries and publish results.
+the existing registration list. The driver dispatches the existing Shop passes,
+which fence writes, group filters, budget retries and publish results.
 
 A domain with a different cursor schema can implement `NetworkDriver`
 directly. Bind each slot to a stable registration, expose the lease loss

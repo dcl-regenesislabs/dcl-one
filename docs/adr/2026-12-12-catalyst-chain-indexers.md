@@ -39,8 +39,9 @@ where transport ends and domain policy begins.
 
 ## How a Shop projection advances
 
-The walker chooses a target using Ethereum confirmation depth or Polygon
-finality and checks that each window extends the stored block hash.
+Shop chooses a target using Ethereum confirmation depth or Polygon
+finality. The shared reader checks each window against the stored block
+hash. Shop handles a mismatch before committing any events.
 A projection is one index on one network. Its `shop.chain_cursor` row binds
 that history to a specific `chain_id`. For example, `matic` can mean Polygon
 or Amoy. The [cursor ownership decision](2026-11-20-chain-index-cursor-ownership.md)
@@ -49,7 +50,7 @@ defines lease acquisition, lock order, chain proofs and recovery.
 | Stage | Durable evidence | What a reader can conclude |
 | --- | --- | --- |
 | Walk | The event writes and cursor advance commit together through the verified end of the window, recorded in `last_block` and `last_block_hash`. | The worker has covered the range, including blocks without matching events. |
-| Fold | The projection processes events through a target. The walker records progress in `fold_through`. | Derived rows may already have changed. A fold can still owe repairs or a publication check. |
+| Fold | The projection processes events through a target. Shop records progress in `fold_through`. | Derived rows may already have changed. A fold can still owe repairs or a publication check. |
 | Publish | After checking the head and eligibility, the worker commits `folded_block`, `folded_at` and any state written by the publication hook together. | A reader can serve that version if its chain, history, freshness and projection checks pass in the same snapshot. |
 
 Suppose the index publishes block 100 and walks to 110. An event reader

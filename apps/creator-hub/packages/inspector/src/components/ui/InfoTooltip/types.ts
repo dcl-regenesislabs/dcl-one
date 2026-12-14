@@ -15,6 +15,8 @@ export type Props = {
   link?: string;
   type?: 'info' | 'help' | 'warning' | 'error';
   trigger?: ReactNode;
+  /** Accessible name of the icon trigger; ignored when `trigger` is given. */
+  label?: string;
   position?: Position;
   className?: string;
   /** Draw a pointer from the tip to the trigger. */

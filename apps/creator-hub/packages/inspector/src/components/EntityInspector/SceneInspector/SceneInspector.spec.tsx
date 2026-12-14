@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import type { Entity } from '@dcl/ecs';
@@ -86,15 +86,37 @@ describe('SceneInspector', () => {
     it('should label the thumbnail field with its info button', () => {
       renderInspector();
 
-      expect(thumbnailLabel().querySelector('.InfoTooltipTrigger')).not.toBeNull();
+      expect(
+        within(thumbnailLabel()).getByRole('button', { name: 'Thumbnail format' }),
+      ).toBeTruthy();
     });
 
-    it('should show the recommended format under the thumbnail', () => {
+    it('should give the format guidance in the tooltip when the pointer is on the button', () => {
+      renderInspector();
+
+      fireEvent(
+        screen.getByRole('button', { name: 'Thumbnail format' }),
+        new MouseEvent('mouseenter'),
+      );
+
+      expect(screen.getByRole('tooltip').textContent).toContain('16:9 aspect ratio');
+      expect(screen.getByRole('tooltip').textContent).toContain('1920×1080px');
+    });
+
+    it('should give the format guidance in the tooltip when keyboard focus reaches the button', () => {
+      renderInspector();
+
+      act(() => {
+        screen.getByRole('button', { name: 'Thumbnail format' }).focus();
+      });
+
+      expect(screen.getByRole('tooltip').textContent).toContain('1920×1080px');
+    });
+
+    it('should show no caption under the thumbnail', () => {
       const { container } = renderInspector();
 
-      expect(container.querySelector('.ThumbnailPreviewCaption')?.textContent).toBe(
-        '16:9, ideally 1920×1080px',
-      );
+      expect(container.querySelector('.ThumbnailPreviewCaption')).toBeNull();
     });
   });
 });

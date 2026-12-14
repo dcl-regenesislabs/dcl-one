@@ -19,6 +19,31 @@
   justify-content: center;
 }
 
+/* The empty frame is outlined with a dashed White 10 edge, as the design draws it. */
+.ThumbnailPreview .ThumbnailPreviewFrame.empty {
+  border: none;
+}
+
+.ThumbnailPreview .ThumbnailPreviewDashes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ThumbnailPreview .ThumbnailPreviewDashes rect {
+  x: 1px;
+  y: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  rx: calc(var(--shape-borderRadiusLarge) - 1px);
+  fill: none;
+  stroke: var(--white-10);
+  stroke-width: 2px;
+  stroke-dasharray: 8px 8px;
+}
+
 /* Stretch on purpose: this is what the platform does to a non-16:9 image. */
 .ThumbnailPreview .ThumbnailPreviewFrame img {
   display: block;
@@ -52,22 +77,6 @@
 .ThumbnailPreview .ThumbnailCrop.right {
   right: 0;
   border-left: 1px dashed var(--palette-whiteTransparent-backdrop);
-}
-
-/* The format guidance and the current image's size under the frame, in Silver body/xs. */
-.ThumbnailPreview .ThumbnailPreviewCaption {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  column-gap: 8px;
-  color: var(--palette-neutral-gray3);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.ThumbnailPreview .ThumbnailPreviewDimensions {
-  font-variant-numeric: tabular-nums;
 }
 
 .ThumbnailPreview .Message span {

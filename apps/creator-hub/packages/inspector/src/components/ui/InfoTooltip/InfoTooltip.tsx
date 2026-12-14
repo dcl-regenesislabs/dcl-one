@@ -21,6 +21,7 @@ const InfoTooltip: React.FC<Props> = ({
   text,
   link,
   trigger,
+  label,
   type = 'info',
   position = 'right center',
   open,
@@ -80,10 +81,19 @@ const InfoTooltip: React.FC<Props> = ({
 
   return (
     <>
+      {/* The icon trigger takes keyboard focus, which opens the tip as hover does. A custom
+          trigger brings its own control. */}
       <span
         ref={setAnchor}
         className={cx('InfoTooltipTrigger', { hovered: isHovered })}
         onClick={handleTriggerClick}
+        {...(trigger
+          ? {}
+          : {
+              role: 'button',
+              tabIndex: 0,
+              'aria-label': label ?? (type === 'warning' ? 'Warning' : 'More information'),
+            })}
       >
         {trigger ?? renderIconTrigger()}
       </span>

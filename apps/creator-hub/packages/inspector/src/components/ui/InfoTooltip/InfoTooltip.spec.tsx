@@ -54,6 +54,47 @@ describe('InfoTooltip', () => {
       expect(container.querySelector('svg')).toBeTruthy();
       expect(container.firstElementChild?.className).toBe('InfoTooltipTrigger');
     });
+
+    it('should make the icon a button that keyboard focus reaches', () => {
+      render(<InfoTooltip text="Sets the size." />);
+
+      const trigger = screen.getByRole('button', { name: 'More information' });
+      expect(trigger.tabIndex).toBe(0);
+    });
+
+    it('should name the icon with the given label', () => {
+      render(
+        <InfoTooltip
+          text="Sets the size."
+          label="Size help"
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: 'Size help' })).toBeTruthy();
+    });
+
+    it('should leave a given trigger as the only control', () => {
+      render(
+        <InfoTooltip
+          text="Sets the size."
+          trigger={<button>Size</button>}
+        />,
+      );
+
+      expect(screen.getAllByRole('button')).toHaveLength(1);
+    });
+  });
+
+  describe('when keyboard focus reaches the icon', () => {
+    it('should show the text', () => {
+      render(<InfoTooltip text="Sets the size." />);
+
+      act(() => {
+        screen.getByRole('button', { name: 'More information' }).focus();
+      });
+
+      expect(screen.getByRole('tooltip').textContent).toContain('Sets the size.');
+    });
   });
 
   describe('when the tooltip has an arrow', () => {

@@ -24,8 +24,6 @@ const GUIDANCE =
   `(${THUMBNAIL_RECOMMENDED_HEIGHT}×${THUMBNAIL_RECOMMENDED_HEIGHT} of a ${THUMBNAIL_RECOMMENDED_WIDTH}×${THUMBNAIL_RECOMMENDED_HEIGHT} image): ` +
   'the shaded sides are cut off there, so keep text and logos out of them.';
 
-const RECOMMENDED = `16:9, ideally ${THUMBNAIL_RECOMMENDED_WIDTH}×${THUMBNAIL_RECOMMENDED_HEIGHT}px`;
-
 const LOAD_ERROR = 'The thumbnail image could not be loaded.';
 
 type InfoProps = {
@@ -43,6 +41,7 @@ export const ThumbnailInfo: React.FC<InfoProps> = ({ dimensions }) => (
     }
     link={DOCS_URL}
     type="help"
+    label="Thumbnail format"
   />
 );
 
@@ -95,11 +94,20 @@ const ThumbnailPreviewComponent: React.FC<Props> = ({ path, onDimensionsChange }
             onError={handleError}
           />
         ) : (
-          <NavbarPhotos
-            className="ThumbnailPreviewPlaceholder"
-            size={56}
-            aria-hidden
-          />
+          <>
+            <NavbarPhotos
+              className="ThumbnailPreviewPlaceholder"
+              size={57}
+              aria-hidden
+            />
+            {/* A CSS dashed border cannot set its dash length; the design's is 8px with 8px gaps. */}
+            <svg
+              className="ThumbnailPreviewDashes"
+              aria-hidden
+            >
+              <rect />
+            </svg>
+          </>
         )}
         {showCrop ? (
           <>
@@ -112,14 +120,6 @@ const ThumbnailPreviewComponent: React.FC<Props> = ({ path, onDimensionsChange }
               aria-hidden
             />
           </>
-        ) : null}
-      </div>
-      <div className="ThumbnailPreviewCaption">
-        <span>{RECOMMENDED}</span>
-        {showCrop && dimensions ? (
-          <span className="ThumbnailPreviewDimensions">
-            Current: {dimensions.width} × {dimensions.height}px
-          </span>
         ) : null}
       </div>
       {warnings.map(warning => (

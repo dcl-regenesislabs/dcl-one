@@ -31,6 +31,13 @@
   color: var(--palette-whiteTransparent-backdrop);
 }
 
+.InfoTooltipTrigger:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+
+.InfoTooltipTrigger:focus-visible > svg,
 .InfoTooltipTrigger.hovered > svg {
   color: var(--palette-neutral-softWhite);
 }

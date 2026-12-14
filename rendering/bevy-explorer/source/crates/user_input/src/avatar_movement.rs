@@ -444,6 +444,12 @@ pub(crate) struct MovementPeriod {
     requested_velocity: Option<Vector3>,
     actual_velocity: Option<Vector3>,
     external_velocity: Option<Vector3>,
+    // the pushes of external_velocity apart: impulses summed, forces as force * time, divided by
+    // the period's time when they are sent
+    legacy_impulse: Option<Vector3>,
+    physics_impulse: Option<Vector3>,
+    legacy_force_time: Option<Vector3>,
+    physics_force_time: Option<Vector3>,
     // how far collision resolution pushed the player, and over how much time. Reported as the
     // mean push velocity, not a total: the engine holds a scene's velocity over the frames the
     // scene misses, so a collider pushing at a steady speed pushes again each frame and a total
@@ -597,23 +603,41 @@ pub fn apply_impulses(
 ) {
     let containing_scenes = containing_scenes.get(player.0);
 
+    let add = |sum: &mut Option<Vector3>, push: Vector3| {
+        *sum = Some(sum.unwrap_or_default() + push);
+    };
+    // a split push is reported only when a scene sent it, so a scene can tell none from zero
+    let add_sent = |sum: &mut Option<Vector3>, sent: Option<Vector3>| {
+        if sent.is_some() {
+            add(sum, finite_push(sent));
+        }
+    };
+
     for (impulse, entity) in impulses {
         if !containing_scenes.contains(&entity.root) {
             continue;
         }
 
-        info.0.external_velocity =
-            Some(info.0.external_velocity.unwrap_or_default() + finite_push(impulse.0.vector));
+        add_sent(&mut info.0.legacy_impulse, impulse.0.vector);
+        add_sent(&mut info.0.physics_impulse, impulse.0.physics_vector);
+        add(
+            &mut info.0.external_velocity,
+            finite_push(impulse.0.vector) + finite_push(impulse.0.physics_vector),
+        );
     }
 
+    // forces are reported per frame as forces here, and as their mean over a scene's period by
+    // `accumulate_movement_periods`
     for (force, entity) in forces {
         if !containing_scenes.contains(&entity.root) {
             continue;
         }
 
-        info.0.external_velocity = Some(
-            info.0.external_velocity.unwrap_or_default()
-                + finite_push(force.0.vector) * time.delta_secs(),
+        add_sent(&mut info.0.legacy_force, force.0.vector);
+        add_sent(&mut info.0.physics_force, force.0.physics_vector);
+        add(
+            &mut info.0.external_velocity,
+            (finite_push(force.0.vector) + finite_push(force.0.physics_vector)) * time.delta_secs(),
         );
     }
 }
@@ -640,8 +664,9 @@ fn finite_push(vector: Option<Vector3>) -> Vector3 {
 
 // Whether scene-driven movement should be suppressed this frame: either an explicit
 // suppression is held (e.g. movePlayerTo interpolation), OR the active AvatarMovement
-// was initiated before the most recent movePlayerTo-imposed facing — such a tick read a
-// pre-teleport transform, so applying its orientation would clobber the imposed facing.
+// was initiated before the most recent movePlayerTo placement — such a tick read a
+// pre-teleport transform: its velocity was for where the player was, and applying its
+// orientation would clobber an imposed facing.
 // Strict `>` (here as `<=` to suppress) treats a same-frame dispatch as stale, since
 // `last_sent` is captured before the restricted-action runs and shares the frame's timestamp.
 fn movement_suppressed(
@@ -1186,7 +1211,8 @@ fn broadcast_movement_info(
         With<PrimaryUser>,
     >,
     feedback: Res<SceneDrivenAnimationFeedback>,
-    mut scenes: Query<(&mut RendererSceneContext, &MovementPeriod)>,
+    movement: Query<&ActivePlayerComponent<AvatarMovement>, With<PrimaryUser>>,
+    mut scenes: Query<(Entity, &mut RendererSceneContext, &MovementPeriod)>,
     time: Res<Time>,
     mut buf: Local<Vec<u8>>,
 ) {
@@ -1209,17 +1235,33 @@ fn broadcast_movement_info(
 
     debug!("broadcast {:?}", info.0);
 
-    for (mut context, period) in scenes.iter_mut() {
+    let controller = movement.single().ok().map(|movement| movement.scene());
+
+    for (scene, mut context, period) in scenes.iter_mut() {
         let mut scene_info = info.0.clone();
         scene_info.previous_step_time = period.time as f32;
         scene_info.requested_velocity = period.requested_velocity;
         scene_info.actual_velocity = period.actual_velocity;
-        scene_info.external_velocity = if period.collision_push_time > 0.0 {
-            let push = period.collision_push / period.collision_push_time as f32;
-            Some(period.external_velocity.unwrap_or_default() + Vector3::world_vec_from_vec3(&push))
-        } else {
-            period.external_velocity
+        let collider_velocity = (period.collision_push_time > 0.0).then(|| {
+            Vector3::world_vec_from_vec3(
+                &(period.collision_push / period.collision_push_time as f32),
+            )
+        });
+        scene_info.external_velocity = match collider_velocity {
+            Some(push) => Some(period.external_velocity.unwrap_or_default() + push),
+            None => period.external_velocity,
         };
+        scene_info.collider_velocity = collider_velocity;
+        scene_info.legacy_impulse = period.legacy_impulse;
+        scene_info.physics_impulse = period.physics_impulse;
+        let mean = |force_time: Option<Vector3>| {
+            force_time
+                .filter(|_| period.time > 0.0)
+                .map(|f| f * (1.0 / period.time as f32))
+        };
+        scene_info.legacy_force = mean(period.legacy_force_time);
+        scene_info.physics_force = mean(period.physics_force_time);
+        scene_info.controlled = controller == Some(scene);
         // walk_target is a world-space position, scenes read it relative to their origin
         if let Some(target) = scene_info.walk_target.as_mut() {
             target.x -= context.base.x as f32 * PARCEL_SIZE;
@@ -1247,6 +1289,12 @@ fn broadcast_movement_info(
         walk_target: None,
         walk_threshold: None,
         active_animation_state: None,
+        legacy_impulse: None,
+        legacy_force: None,
+        physics_impulse: None,
+        physics_force: None,
+        collider_velocity: None,
+        controlled: false,
     }
 }
 
@@ -1276,10 +1324,24 @@ fn accumulate_movement_periods(
         period.time += dt;
         period.requested_velocity = info.0.requested_velocity;
         period.actual_velocity = info.0.actual_velocity;
-        if let Some(external) = info.0.external_velocity.as_ref() {
-            period.external_velocity =
-                Some(period.external_velocity.unwrap_or_default() + *external);
-        }
+        let add = |sum: &mut Option<Vector3>, push: Option<Vector3>, scale: f32| {
+            if let Some(push) = push {
+                *sum = Some(sum.unwrap_or_default() + push * scale);
+            }
+        };
+        add(&mut period.external_velocity, info.0.external_velocity, 1.0);
+        add(&mut period.legacy_impulse, info.0.legacy_impulse, 1.0);
+        add(&mut period.physics_impulse, info.0.physics_impulse, 1.0);
+        add(
+            &mut period.legacy_force_time,
+            info.0.legacy_force,
+            dt as f32,
+        );
+        add(
+            &mut period.physics_force_time,
+            info.0.physics_force,
+            dt as f32,
+        );
         if push != Vec3::ZERO {
             period.collision_push += push;
             period.collision_push_time += dt;

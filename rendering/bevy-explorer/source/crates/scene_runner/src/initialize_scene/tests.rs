@@ -899,7 +899,7 @@ fn landing_spawn_point(app: &App, player: Entity) -> Option<Option<String>> {
     app.world()
         .entity(player)
         .get::<OutOfWorld>()
-        .map(|out_of_world| out_of_world.spawn_point.clone())
+        .map(|out_of_world| out_of_world.spawn_point().cloned())
 }
 
 /// Where a landing put the player; `None` when none has moved them.
@@ -1015,9 +1015,9 @@ fn a_realm_change_to_a_world_without_a_spawn_parcel_names_the_spawn_point_once_i
         }),
         ..Default::default()
     });
-    app.world_mut().entity_mut(player).insert(OutOfWorld {
-        spawn_point: Some("roof".to_owned()),
-    });
+    app.world_mut()
+        .entity_mut(player)
+        .insert(OutOfWorld::at_spawn_point(Some("roof".to_owned())));
 
     change_realm_to(&mut app, live_realm(&[&urn], None));
 
@@ -1051,9 +1051,7 @@ fn a_landing_under_way_keeps_its_spawn_point_through_a_realm_change_without_a_ta
     let asked = Vec3::new(24.0, 0.0, -40.0);
     app.world_mut().entity_mut(player).insert((
         Transform::from_translation(asked),
-        OutOfWorld {
-            spawn_point: Some("roof".to_owned()),
-        },
+        OutOfWorld::at_spawn_point(Some("roof".to_owned())),
     ));
 
     change_realm_to(

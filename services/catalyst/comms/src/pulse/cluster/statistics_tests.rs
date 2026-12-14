@@ -510,3 +510,185 @@ async fn statistics_topology_is_retained_even_above_the_old_single_frame_cap() {
         "native topology never adds statistical membership"
     );
 }
+
+fn member(number: usize, realm: Option<&str>) -> crate::protocol::bus::statistics::Member {
+    crate::protocol::bus::statistics::Member {
+        wallet: format!("0x{number:040x}").into(),
+        realm: realm.map(Into::into),
+        position: [1.0, 0.0, 2.0],
+        parcel: Some((0, 0)),
+        updated_ms: 7,
+    }
+}
+
+/// A feed whose broker is never reachable: it holds the statistics state a publisher reads.
+fn unreachable_feed(statistics_only: bool) -> NatsClusterFeed {
+    NatsClusterFeed::spawn(NatsFeedOptions {
+        url: "nats://127.0.0.1:1".into(),
+        statistics_only,
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn a_statistics_only_feed_carries_the_members_and_each_start_is_a_new_producer() {
+    let first = unreachable_feed(true);
+    first.publish_members(5, vec![member(2, None), member(1, Some("realm"))]);
+    let view = first.shared.statistics.lock().snapshot();
+    assert_eq!(view.taken_at_ms, 5);
+    assert_eq!(
+        view.members
+            .iter()
+            .map(|m| (&*m.wallet, m.realm.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("0x0000000000000000000000000000000000000001", Some("realm")),
+            ("0x0000000000000000000000000000000000000002", None),
+        ]
+    );
+    assert!(
+        view.islands.is_empty() && view.discovery.is_empty() && view.peers.is_empty(),
+        "clustering off: no topology, discovery or heartbeat peers in the stream"
+    );
+    // A Pulse restart is a new feed: a new producer, so a reader replaces its view.
+    let restarted = unreachable_feed(true);
+    assert_ne!(
+        first.shared.statistics_epoch,
+        restarted.shared.statistics_epoch
+    );
+    assert!(
+        restarted
+            .shared
+            .statistics
+            .lock()
+            .snapshot()
+            .members
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn members_reach_a_reader_through_the_publisher_without_clustering() {
+    use crate::gatekeeper::bus::InProcessBus;
+    use crate::stats::Reader;
+    let feed = unreachable_feed(true);
+    let shared = feed.shared.clone();
+    let bus = InProcessBus::new();
+    let reader = Arc::new(Reader::default());
+    let _subscription = reader.subscribe(&bus);
+    feed.publish_members(1, vec![member(1, Some("a")), member(2, Some("a"))]);
+    let publish = publish_statistics_with(
+        &shared,
+        || Some(65_536),
+        |parts| {
+            for part in parts {
+                bus.inject(SNAPSHOTS_SUBJECT, &part);
+            }
+            std::future::ready(true)
+        },
+    );
+    let observed = async {
+        wait_members(&reader, 2).await;
+        // A leave and a realm change travel as one change.
+        feed.publish_members(2, vec![member(1, Some("b"))]);
+        wait_members(&reader, 1).await;
+        let view = reader.snapshot();
+        assert_eq!(view.members[0].realm.as_deref(), Some("b"));
+        assert_eq!(view.taken_at_ms, 2);
+    };
+    tokio::select! {
+        _ = publish => panic!("the publisher stopped"),
+        _ = observed => {}
+    }
+}
+
+async fn wait_members(reader: &crate::stats::Reader, count: usize) {
+    for _ in 0..500 {
+        if reader.snapshot().members.len() == count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the reader never saw {count} members: {:?}",
+        reader.snapshot().members
+    );
+}
+
+/// Drives the real publisher loop without a broker: one completed checkpoint, one members
+/// change whose send fails, then the recovery snapshot. The loop is started twice on the same
+/// state, as a reconnect does.
+#[test]
+fn transfer_recoveries_and_sizes_count_only_what_the_link_carried() {
+    use std::cell::Cell;
+    let rendered = crate::pulse::metrics::render_recorded(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let shared = super::tests::feed_shared(1);
+            let sends = Cell::new(0_u32);
+            let done = Notify::new();
+            let publish = publish_statistics_with(
+                &shared,
+                || Some(100),
+                |parts| {
+                    let call = sends.get() + 1;
+                    sends.set(call);
+                    drop(parts);
+                    if call == 1 {
+                        // The cold start finished; a member joins next.
+                        shared
+                            .statistics
+                            .lock()
+                            .members(1, vec![member(1, Some("a"))]);
+                        shared.statistics_pending.notify_one();
+                    }
+                    if call == 3 {
+                        done.notify_one();
+                    }
+                    // The second transfer, the members change, is interrupted.
+                    std::future::ready(call != 2)
+                },
+            );
+            tokio::pin!(publish);
+            tokio::select! {
+                _ = &mut publish => panic!("publisher unexpectedly stopped"),
+                _ = done.notified() => {}
+            }
+            assert_eq!(sends.get(), 3);
+            // A new loop over the same state is not a cold start: its first snapshot, forced
+            // by the link coming back, counts as a recovery just as in the first loop.
+            let sends = Cell::new(0_u32);
+            let publish = publish_statistics_with(
+                &shared,
+                || Some(100),
+                |parts| {
+                    sends.set(sends.get() + 1);
+                    drop(parts);
+                    done.notify_one();
+                    std::future::ready(true)
+                },
+            );
+            tokio::pin!(publish);
+            tokio::select! {
+                _ = &mut publish => panic!("publisher unexpectedly stopped"),
+                _ = done.notified() => {}
+            }
+        });
+    });
+    assert!(
+        rendered.contains("pulse_statistics_forced_recoveries_total{reason=\"transfer\"} 2"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("pulse_statistics_checkpoint_bytes_count 3"),
+        "cold start, recovery and the restarted loop's snapshot: {rendered}"
+    );
+    assert!(
+        !rendered.contains("pulse_statistics_members_change_bytes_count"),
+        "the interrupted change is not counted: {rendered}"
+    );
+}

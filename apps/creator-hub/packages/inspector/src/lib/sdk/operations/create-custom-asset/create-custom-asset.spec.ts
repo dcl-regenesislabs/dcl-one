@@ -159,6 +159,26 @@ describe('createCustomAsset', () => {
         });
       });
 
+      describe('when many entities share one model', () => {
+        it('should list the model once', () => {
+          const group = engine.addEntity();
+          Transform.create(group, { position: { x: 0, y: 0, z: 0 } });
+          for (let i = 0; i < 50; i++) {
+            const tree = engine.addEntity();
+            Transform.create(tree, { parent: group, position: { x: i, y: 0, z: 0 } });
+            GltfContainer.create(tree, { src: 'scene/assets/models/birch.glb' });
+          }
+
+          const result = createCustomAsset(engine)([group]);
+
+          expect(result.resources).toEqual(['scene/assets/models/birch.glb']);
+          const gltf = result.composite.components.find(
+            c => c.name === CoreComponents.GLTF_CONTAINER,
+          );
+          expect(Object.keys(gltf!.data)).toHaveLength(50);
+        });
+      });
+
       describe('when the resource is in a flat directory', () => {
         it('should produce filename-only asset path', () => {
           const entity = engine.addEntity();

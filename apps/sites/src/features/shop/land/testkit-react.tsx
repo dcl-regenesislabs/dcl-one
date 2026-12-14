@@ -26,11 +26,13 @@ export type ShopHarnessProps = {
   account?: string;
   provider?: Eip1193Provider | null;
   path?: string;
+  /** The history state of the entry at `path`, as a navigation leaves it (`navigate(path, { state })`). */
+  state?: unknown;
   route?: string;
   host?: Partial<ShopWalletHost>;
 };
 
-export function ShopHarness({ children, session, account = "0x0000000000000000000000000000000000000b0b", provider = null, path = "/", route, host = {} }: ShopHarnessProps) {
+export function ShopHarness({ children, session, account = "0x0000000000000000000000000000000000000b0b", provider = null, path = "/", state, route, host = {} }: ShopHarnessProps) {
   const walletHost: ShopWalletHost = {
     identity: session === "signedOut" ? null : testIdentity(account),
     walletKind: session === "web3" ? "web3" : session === "web2" ? "managed" : null,
@@ -38,7 +40,7 @@ export function ShopHarness({ children, session, account = "0x000000000000000000
     ...host,
   };
   return (
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[state === undefined ? path : { ...splitPath(path), state }]}>
       <ShopWalletProvider host={walletHost} cart={createCartStore({ storage: () => null })}>
         {route ? (
           <Routes>
@@ -51,4 +53,10 @@ export function ShopHarness({ children, session, account = "0x000000000000000000
       </ShopWalletProvider>
     </MemoryRouter>
   );
+}
+
+/** A path's pathname and search, as a router entry takes them. */
+function splitPath(path: string): { pathname: string; search: string } {
+  const at = path.indexOf("?");
+  return at < 0 ? { pathname: path, search: "" } : { pathname: path.slice(0, at), search: path.slice(at) };
 }

@@ -7,7 +7,18 @@
    The flap's 45px corner, the shine's conic stops, the 2.5px shine and the 1.429px face border keep
    the design's sizes; they have no tokens. */
 @layer dcl.components {
+  /* What a catalogue card with a note grows by while it is hovered (see .note): the info's space/8 gap, the note 4px
+     under the creator (space/4 less that gap), its body/xs line and the room under it, which reaches 6px over the 40px
+     actions (they rise 14px above the 26px row they cover, less the info's 8px gap). A host that keeps the room, so a
+     row does not grow under the pointer, reads --shop-card-note-growth; it is on the root because a cell cannot read
+     its card's properties. */
+  :root {
+    --shop-card-note-growth: calc(var(--dcl-space-4) + 1.43 * var(--dcl-font-size-body-xs) + 40px - 26px - var(--dcl-space-8) + 6px);
+  }
+
   .card {
+    /* The room under the note: the growth less the note's 4px and its line. */
+    --shop-card-note-after: calc(var(--shop-card-note-growth) - var(--dcl-space-4) - 1.43 * var(--dcl-font-size-body-xs));
     --shop-card-rarity: var(--dcl-neutrals-gray);
     --shop-card-rarity-light: var(--dcl-neutrals-gray);
 
@@ -661,7 +672,7 @@
 
     .catalogue.hasActions[data-note]:is(:hover, :has(:focus-visible)) .note {
       display: flex;
-      margin-block: calc(var(--dcl-space-4) - var(--dcl-space-8)) calc(40px - 26px - var(--dcl-space-8) + 6px);
+      margin-block: calc(var(--dcl-space-4) - var(--dcl-space-8)) var(--shop-card-note-after);
     }
 
     .catalogue.hasActions[data-note]:is(:hover, :has(:focus-visible)) .creator {

@@ -3,7 +3,13 @@ import path from 'node:path'
 import { componentRegistryEntries, type AcceptedLimit } from '../../component-generation.mjs'
 import { diagnostic, type Diagnostic } from './diagnostics.js'
 import { normalizeNodeId, type FigmaSet } from './figma-index.js'
-import { findMappingFiles, loadLibrary, readCaptureRevision, type LibraryInfo } from './library.js'
+import {
+  findMappingFiles,
+  loadLibrary,
+  readCaptureRevision,
+  relativeToLibrary,
+  type LibraryInfo
+} from './library.js'
 import { readMappingFile, type MappingLocal, type ParsedMapping } from './mapping-file.js'
 import { importSpecifier, validateAgainstFigma, validateAgainstLibrary } from './validate.js'
 import { resolveByName, setsFittingVariantProperties } from './name-identity.js'
@@ -520,7 +526,7 @@ async function resolveComponent(
             {
               reason: 'stale-mapping',
               nodeId: identity.setId,
-              files: stale.map((mapping) => path.relative(library.rootDir, mapping.file))
+              files: stale.map((mapping) => relativeToLibrary(library.rootDir, mapping.file))
             }
           )
         : diagnostic(
@@ -584,7 +590,7 @@ async function resolveComponent(
             ...new Set(mappings.flatMap((m) => (m.header.component ? [m.header.component] : [])))
           ].sort(),
           sameNameMappings: sameName.map((m) => ({
-            file: path.relative(library.rootDir, m.file),
+            file: relativeToLibrary(library.rootDir, m.file),
             targets: m.figma?.nodeId
           }))
         }
@@ -599,7 +605,7 @@ async function resolveComponent(
         {
           reason: 'mappings',
           nodeId: identity.setId,
-          files: candidates.map((m) => path.relative(library.rootDir, m.file)),
+          files: candidates.map((m) => relativeToLibrary(library.rootDir, m.file)),
           ...(captureRevision ? { captureRevision } : {})
         }
       )
@@ -809,7 +815,7 @@ async function resolveComponent(
           identity: set ? 'verified-against-capture' : 'mapping-only'
         },
         mapping: {
-          file: path.relative(library.rootDir, mapping.file),
+          file: relativeToLibrary(library.rootDir, mapping.file),
           id: mapping.id,
           contract: mapping.header.contract!
         },
@@ -838,7 +844,7 @@ async function checkLoadedMappings(
   const seenIds = new Map<string, string>()
   const synced = (await ctx.loadSyncedComponents?.()) ?? new Map<string, string[]>()
   for (const mapping of mappings) {
-    const rel = path.relative(library.rootDir, mapping.file)
+    const rel = relativeToLibrary(library.rootDir, mapping.file)
     const blockers = mapping.header.component ? synced.get(mapping.header.component) : undefined
     if (blockers) {
       results.push({

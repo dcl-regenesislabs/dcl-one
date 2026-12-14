@@ -127,6 +127,11 @@ const fn same(family: &'static str, key: &'static str, value: &'static str) -> R
     row(family, key, Is(value), Is(value), Is(value))
 }
 
+/// Leave the public URL to the node in every posture.
+const fn own(family: &'static str, key: &'static str, url: &'static str) -> Row {
+    row(family, key, Own(url), Own(url), Own(url))
+}
+
 use Value::{Default, From, Is, Own};
 
 const DCL_PEERS: &str = "https://peer.decentraland.org/content,https://peer-eu1.decentraland.org/content,https://peer.dclnodes.io/content";
@@ -657,15 +662,11 @@ const ROWS: &[Row] = &[
         "PROFILE_IMAGES_ORIGIN_URL",
         "https://profile-images.decentraland.org",
     ),
-    // lamb2's default snapshot base: a mirror's profiles name Decentraland's
-    // profile images, as the Catalyst it replaces does; island and journey
-    // name their own `/profile-images`.
-    row(
+    // Readers use the node's image route even when it fills misses from an origin.
+    own(
         "upstreams",
         "PROFILE_CDN_BASE_URL",
-        Is("https://profile-images.decentraland.org"),
-        Own("<PUBLIC_URL>/profile-images"),
-        Own("<PUBLIC_URL>/profile-images"),
+        "<PUBLIC_URL>/profile-images",
     ),
     upstream(
         "upstreams",
@@ -718,30 +719,17 @@ const ROWS: &[Row] = &[
         "MAP_SATELLITE_BASE_URL",
         "https://genesis.city/map/latest",
     ),
-    // lamb2's /about parcel view; island and journey draw their own minimap.
-    row(
+    own(
         "map",
         "MAP_PARCEL_VIEW_URL",
-        Is("https://api.decentraland.org/v1/minimap.png"),
-        Own("<PUBLIC_URL>/api/v1/minimap.png"),
-        Own("<PUBLIC_URL>/api/v1/minimap.png"),
+        "<PUBLIC_URL>/api/v1/minimap.png",
     ),
-    row(
+    own(
         "map",
         "MAP_ESTATE_VIEW_URL",
-        Own("<PUBLIC_URL>/api/v1/estatemap.png"),
-        Own("<PUBLIC_URL>/api/v1/estatemap.png"),
-        Own("<PUBLIC_URL>/api/v1/estatemap.png"),
+        "<PUBLIC_URL>/api/v1/estatemap.png",
     ),
-    // The image lamb2's `/lands` answers is the marketplace subgraph's
-    // `nft.image`, under Decentraland's map API.
-    row(
-        "map",
-        "LAND_IMAGE_BASE_URL",
-        Is("https://api.decentraland.org"),
-        Own("<PUBLIC_URL>/api"),
-        Own("<PUBLIC_URL>/api"),
-    ),
+    own("map", "LAND_IMAGE_BASE_URL", "<PUBLIC_URL>/api"),
     same(
         "caches",
         "PROFILE_IMAGES_CACHE_MAX_BYTES",

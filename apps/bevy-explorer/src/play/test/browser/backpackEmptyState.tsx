@@ -11,7 +11,7 @@ import '../../styles/global.css'
 const noop = (): void => {}
 
 const backpack = (failed: boolean): BackpackState => ({
-  list: [], total: 0, loading: false, failed, query: noop, retry: noop, equipped: [], setColor: noop, open: true, toggle: noop,
+  list: [], total: 0, loading: false, failed, query: noop, retry: noop, equipped: [], setColor: noop, open: true, toggle: noop, show: noop,
   equip: noop, saveError: null, retrySave: noop, revertSave: noop, preview: noop, focus: noop, stage: noop, nametag: noop,
   emote: noop, rotate: noop, zoom: noop, scroll: noop, pan: noop, outfitsLoaded: true, outfitOperation: null, outfitEquipping: null, forceRender: [],
   setForceRender: noop, outfits: [], outfitSlots: 5, warnAboutClearingExtraOutfits: false, saveOutfit: noop,

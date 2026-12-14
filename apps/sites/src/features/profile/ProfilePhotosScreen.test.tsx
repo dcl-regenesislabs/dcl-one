@@ -292,6 +292,8 @@ describe("ProfilePhotosScreen", () => {
 
       it("should invite the owner to take their first photo in-world", async () => {
         const title = await screen.findByText("No photos yet", { selector: "p" });
+        expect(title.getAttribute("aria-hidden")).toBe("true");
+        expect(screen.getAllByRole("status").filter((node) => node.textContent === "No photos yet")).toHaveLength(1);
         expect(within(title.parentElement!).getByRole("link", { name: /Jump in/ }).getAttribute("href")).toBe(playUrl());
       });
     });

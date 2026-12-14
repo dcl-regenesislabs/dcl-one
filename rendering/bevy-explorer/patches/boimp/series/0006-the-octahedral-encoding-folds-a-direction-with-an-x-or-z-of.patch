@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000
+Subject: the octahedral encoding folds a direction with an x or z of 0 onto its own side
+Date: 2026-12-05T03:09:26+00:00
+
+---
+diff --git a/src/shaders/shared.wgsl b/src/shaders/shared.wgsl
+index 5542f2022f8c2f10de8f28e1fa385e75480c9bb1..dcaf31e05c6e2ed3c7374c9d68ff726c7f63f1d3 100644
+--- a/src/shaders/shared.wgsl
++++ b/src/shaders/shared.wgsl
+@@ -48,8 +48,17 @@ struct UnpackedMaterialProps {
+     depth: f32, // [-1..1]
+ }
+ 
++// -1 or 1, never 0: with `sign(0)` the encode folds a lower-hemisphere direction with an x or z
++// of exactly 0 onto the wrong point (straight down onto straight up), and a decoded normal on the
++// square's edge has one, so the bake's compositing re-encode turned such normals sideways or up.
++// As the bake's re-encode in quantize.rs (`normal_to_uv`) does. The decode needs no change: its
++// folded branch has |x| + |z| > 1, where neither is 0.
++fn sign_not_zero(v: vec3<f32>) -> vec3<f32> {
++    return select(vec3(-1.0), vec3(1.0), v >= vec3(0.0));
++}
++
+ fn spherical_uv_from_normal(dir: vec3<f32>) -> vec2<f32> {
+-    let octant: vec3<f32> = sign(dir);
++    let octant: vec3<f32> = sign_not_zero(dir);
+     let sum: f32 = dot(dir, octant);
+     let octahedron: vec3<f32> = dir / sum;
+     let absolute: vec3<f32> = abs(octahedron);

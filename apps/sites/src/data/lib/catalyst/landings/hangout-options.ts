@@ -4,7 +4,14 @@ import { getJSON, signedGetJSON } from "../client";
 import { loadEventProfile } from "../places/event-management";
 
 export type CommunityOption = { id: string; name: string };
-export type FeaturedAsset = { urn: string; name: string; thumbnail: string | null; kind: "item" | "collection" };
+export type FeaturedAsset = {
+  urn: string;
+  name: string;
+  thumbnail: string | null;
+  creator?: string;
+  rarity?: string;
+  kind: "item" | "collection";
+};
 export const validFeaturedUrn = (value: string): boolean => /^urn:decentraland:(matic|ethereum|amoy|sepolia):collections-v2:0x[0-9a-fA-F]{40}(?::\d+)?$/.test(value) && value.length <= 160;
 const Communities = z.object({ data: z.object({ results: z.array(z.object({ id: z.string(), name: z.string(), role: z.string().nullable().optional() })), total: z.number().optional() }) });
 
@@ -40,7 +47,15 @@ export async function loadHangoutOptions(identity: AuthIdentity, signal?: AbortS
 }
 export type HangoutOptions = Awaited<ReturnType<typeof loadHangoutOptions>>;
 
-const Assets = z.object({ data: z.array(z.object({ urn: z.string().nullable(), name: z.string().nullable().optional(), thumbnail: z.string().nullable().optional() })) });
+const Assets = z.object({
+  data: z.array(z.object({
+    urn: z.string().nullable(),
+    name: z.string().nullable().optional(),
+    thumbnail: z.string().nullable().optional(),
+    creator: z.string().nullable().optional(),
+    rarity: z.string().nullable().optional(),
+  })),
+});
 
 export async function searchFeaturedAssets(search: string, signal?: AbortSignal): Promise<FeaturedAsset[]> {
   const query = search.trim();
@@ -51,7 +66,16 @@ export async function searchFeaturedAssets(search: string, signal?: AbortSignal)
     const result = Assets.parse(await getJSON(`/marketplace-api/v1/${kind === "item" ? "items" : "collections"}`, {
       signal, query: { ...(urn ? { urn: query } : { search: query }), first: kind === "item" ? 12 : 6 },
     }));
-    return result.data.filter((asset) => asset.urn !== null && validFeaturedUrn(asset.urn)).map((asset) => ({ urn: asset.urn ?? "", name: asset.name || "Untitled asset", thumbnail: asset.thumbnail ?? null, kind: kind === "item" ? "item" as const : "collection" as const }));
+    return result.data
+      .filter((asset) => asset.urn !== null && validFeaturedUrn(asset.urn))
+      .map((asset): FeaturedAsset => ({
+        urn: asset.urn ?? "",
+        name: asset.name || "Untitled asset",
+        thumbnail: asset.thumbnail ?? null,
+        ...(asset.creator ? { creator: asset.creator } : {}),
+        ...(asset.rarity ? { rarity: asset.rarity } : {}),
+        kind: kind === "item" ? "item" : "collection",
+      }));
   });
   const results = await Promise.all(requests);
   const assets = [...new Map(results.flat().map((asset) => [asset.urn, asset])).values()];

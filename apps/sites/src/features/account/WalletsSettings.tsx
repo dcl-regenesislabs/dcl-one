@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { Button, SHOP_MANA_ON_ITS_WAY, ShopManaNotice, WalletBalance, WalletsPanel, shopManaNoticeActionClass, type WalletNetworkDisplay } from "@dcl/one-ui";
-import { GeneralEthereum, GeneralMana, GeneralPolygonMana, GeneralPolygonMatic } from "@dcl/one-ui";
+import { GeneralEthereum, GeneralPolygonMatic } from "@dcl/one-ui";
 
 import type { AuthIdentity } from "@/data/lib/auth/types";
 import { formatManaAmount, type WalletNetwork } from "@/data/lib/account/wallet";
@@ -16,8 +16,8 @@ import { useManaBalance } from "./useWallet";
 import { WalletTransactions } from "./WalletTransactions";
 
 const NETWORK_DISPLAY = {
-  ethereum: { label: "Ethereum MANA", Icon: GeneralEthereum, Mana: GeneralMana, tone: "blue", accent: true },
-  polygon: { label: "Polygon MANA", Icon: GeneralPolygonMatic, Mana: GeneralPolygonMana, tone: "purple", accent: false },
+  ethereum: { label: "Ethereum MANA", Icon: GeneralEthereum, network: "ethereum", tone: "blue", accent: true },
+  polygon: { label: "Polygon MANA", Icon: GeneralPolygonMatic, network: "polygon", tone: "purple", accent: false },
 } as const satisfies Record<WalletNetwork, WalletNetworkDisplay>;
 
 const NETWORKS = Object.keys(NETWORK_DISPLAY) as WalletNetwork[];

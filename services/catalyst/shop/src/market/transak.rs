@@ -2,8 +2,9 @@
 //! and `ports/transak` at 9c3683cb):
 //! - **`POST /v1/transak/widget-url`** (unsigned): the caller's widget options,
 //!   validated against upstream's schema, plus the server's own (the API key,
-//!   `TRANSAK_REFERRER_DOMAIN`, both networks, MANA), sent last so they win.
-//!   Answers `{ok:true, data: <widget URL>}`.
+//!   `TRANSAK_REFERRER_DOMAIN`, and what it sells: MANA on both networks, or
+//!   ETH on Ethereum), sent last so they win. Answers `{ok:true, data: <widget
+//!   URL>}`.
 //! - **`GET /v1/transak/orders/{id}`** (signed): the order, if its wallet is the
 //!   signer.
 //! - **`PUT /v1/transak/access-token`** (`TRANSAK_REFRESH_ACCESS_TOKEN_AUTH`
@@ -32,14 +33,24 @@
 //! **Differences from upstream:**
 //! - The order read answers 401 to an unsigned caller *before* calling
 //!   Transak; upstream reads the order first.
-//! - The order read returns only the fields its clients read: `meta.orderId`
-//!   and `data` with `id`, `status`, `transactionHash`, `walletAddress`,
-//!   `errorMessage`, `isNFTOrder`, `cryptoAmount` and `network`. That's the
-//!   union of decentraland-dapps' gateway saga (`status`, `transactionHash`,
-//!   `errorMessage`), the Shop UI's `TransakOrderStatus` (which also shows the
-//!   MANA bought and the network it lands on), and upstream's declared
-//!   `OrderResponse`. Upstream passes Transak's whole order, with its payment
-//!   and personal fields.
+//! - The order read returns only the fields its clients read, plus
+//!   `cryptoCurrency`: `meta.orderId` and `data` with `id`, `status`,
+//!   `transactionHash`, `walletAddress`, `errorMessage`, `isNFTOrder`,
+//!   `cryptoAmount`, `cryptoCurrency` and `network`. That's the union of
+//!   decentraland-dapps' gateway saga (`status`, `transactionHash`,
+//!   `errorMessage`), the Shop UI's `TransakOrderStatus` (how much, and the
+//!   network it lands on), and upstream's declared `OrderResponse`.
+//!   `cryptoCurrency` is there so a client can tell an ETH order from a MANA
+//!   one; no client reads it yet. Upstream passes Transak's whole order, with
+//!   its payment and personal fields.
+//! - The widget sells ETH, on Ethereum alone and only to buy, to a caller that
+//!   asks for exactly `cryptoCurrencyCode: "ETH"` in a plain buy (no NFT
+//!   checkout, and no contract call, trade type or gas limit): the network fee
+//!   an email account pays from its own address when it buys on Ethereum.
+//!   Every other widget sells MANA on both networks, whatever currency or
+//!   network the caller asks for, as upstream's always does, and keeps the
+//!   caller's other options as upstream does: its `productsAvailed` included,
+//!   so `SELL` still opens the off-ramp.
 //! - An order id that is not `[A-Za-z0-9-]{1,64}` is 400. A Transak 404 is 404,
 //!   and any other failure 502. Upstream answers 500.
 //! - `x-user-ip` is the client address the server pinned (`client_ip`), never a
@@ -601,6 +612,7 @@ pub async fn order(
             "errorMessage": field("errorMessage"),
             "isNFTOrder": field("isNFTOrder"),
             "cryptoAmount": field("cryptoAmount"),
+            "cryptoCurrency": field("cryptoCurrency"),
             "network": field("network"),
         },
     });
@@ -617,7 +629,7 @@ pub async fn order(
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[allow(
     dead_code,
-    reason = "parsed to validate; the original object is what is sent"
+    reason = "parsed to validate (and to tell what it sells); the original object is what is sent"
 )]
 struct WidgetOptions {
     fiat_amount: Option<f64>,
@@ -637,6 +649,59 @@ struct WidgetOptions {
     crypto_currency_code: Option<String>,
     nft_data: Option<Vec<NftData>>,
     calldata: Option<String>,
+}
+
+/// What a widget sells. Upstream's sells MANA alone, on both networks, whatever
+/// currency or network the caller asks for. ETH is the network fee an email
+/// account pays from its own address when it buys on Ethereum, so it is sold on
+/// Ethereum alone (Polygon's fee isn't paid in ETH), and the ETH widget alone
+/// is pinned to buying (`productsAvailed: BUY`). The MANA one keeps the
+/// caller's `productsAvailed`, as upstream does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sells {
+    Mana,
+    Eth,
+}
+
+impl Sells {
+    /// ETH for a caller that asks for exactly `ETH` in a plain buy; MANA for
+    /// everything else, an NFT checkout or a contract call asking for ETH
+    /// included. Any value of a checkout's or a contract call's option, even
+    /// an empty one, makes it not plain; `null` is the option left out.
+    fn asked(options: &WidgetOptions) -> Self {
+        let plain = options.is_nft != Some(true)
+            && options.nft_data.is_none()
+            && options.calldata.is_none()
+            && options.contract_address.is_none()
+            && options.contract_id.is_none()
+            && options.trade_type.is_none()
+            && options.estimated_gas_limit.is_none();
+        if plain && options.crypto_currency_code.as_deref() == Some("ETH") {
+            Sells::Eth
+        } else {
+            Sells::Mana
+        }
+    }
+
+    /// The widget options that pin it, over the caller's.
+    fn options(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Sells::Mana => &[
+                ("networks", "ethereum,polygon"),
+                ("cryptoCurrencyCode", "MANA"),
+                ("defaultCryptoCurrency", "MANA"),
+                ("cyptoCurrencyList", "MANA"),
+            ],
+            Sells::Eth => &[
+                ("networks", "ethereum"),
+                ("defaultNetwork", "ethereum"),
+                ("productsAvailed", "BUY"),
+                ("cryptoCurrencyCode", "ETH"),
+                ("defaultCryptoCurrency", "ETH"),
+                ("cyptoCurrencyList", "ETH"),
+            ],
+        }
+    }
 }
 
 /// An `nftData` item: every field required; others are allowed, as upstream.
@@ -680,22 +745,24 @@ pub async fn widget_url(
     if !is_json(&headers) {
         return failed(415, "Content-Type must be application/json");
     }
-    let (Ok(Value::Object(mut params)), Ok(_)) = (
+    let (Ok(Value::Object(mut params)), Ok(options)) = (
         serde_json::from_slice::<Value>(&body),
         serde_json::from_slice::<WidgetOptions>(&body),
     ) else {
         return ApiError::bad_request("Invalid JSON body").into_response();
     };
-    // Last, so the server's values win over the caller's (`cyptoCurrencyList`
-    // is upstream's spelling, sent as is).
+    // Last, so the server's values win over the caller's. `cyptoCurrencyList`
+    // is upstream's spelling: the MANA widget sends it for parity with
+    // upstream, and the ETH widget the same key, so the two differ only in
+    // values. Transak reads no key spelled that way, so it pins nothing:
+    // `cryptoCurrencyCode` and `networks` do.
     for (key, value) in [
         ("apiKey", transak.api_key.as_str()),
         ("referrerDomain", transak.referrer_domain.as_str()),
-        ("networks", "ethereum,polygon"),
-        ("cryptoCurrencyCode", "MANA"),
-        ("defaultCryptoCurrency", "MANA"),
-        ("cyptoCurrencyList", "MANA"),
     ] {
+        params.insert(key.to_string(), Value::String(value.to_string()));
+    }
+    for &(key, value) in Sells::asked(&options).options() {
         params.insert(key.to_string(), Value::String(value.to_string()));
     }
     let request_body = json!({ "widgetParams": Value::Object(params) });

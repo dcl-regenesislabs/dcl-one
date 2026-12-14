@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import "../../test-setup";
-// The credits+MANA rail inside the web3 MANA option, run end to end on the checkout demo's fake node,
-// chain and relay: the manager's MANA allowance approved first (exactly the MANA shown), ONE credit
-// authorized at the whole price for the credits leg, the MANA gap checked against what was shown, and a
-// declined signature releasing the credit.
+// The credits+MANA rail inside the web3 MANA option (useCombinedBuy), run end to end on the checkout demo's fake node,
+// chain and relay: the manager's MANA allowance approved first (exactly the MANA shown), ONE credit authorized at the
+// whole price for the credits leg, the MANA gap checked against what was shown, and a declined signature releasing the
+// credit. The hook is drawn by a plain harness (Split, below); Buy now's own screens for it are BuyModal.test's.
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { decodeFunctionData, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
@@ -32,12 +33,57 @@ import { ASSET_TYPE } from "@dcl/one-ui/apps/shop/checkout/purchase/encoding";
 import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { readSplitHold, readSplitHoldRecord, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine, type SplitHold } from "@dcl/one-ui/apps/shop/checkout/purchase/splitHold";
 import { splitEnvelope, type SplitSale } from "@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence";
-import CombinedBuy from "./CombinedBuy";
+import { registerBoundSigner } from "@shop/market/lib/intentProvider";
+import type { CartAddInput } from "@shop/cart/store";
+import AuthorizeStep from "../../checkout/components/AuthorizeStep";
+import { useCombinedBuy } from "./CombinedBuy";
 
 afterEach(() => {
   sessionStorage.clear();
   localStorage.clear();
 });
+
+/**
+ * useCombinedBuy's state, drawn as plainly as a test reads it: its phase, what it says, and one control per action. The
+ * approval step is the real AuthorizeStep, granted through as the buyer does. As on Buy now (BuyModal), a split sent and
+ * not known to be confirmed offers Check again, with its notice, and anything else the start: the hook's `start`
+ * refuses a second split on its own (its stored hold), which the tests that press it again prove.
+ */
+function Split({ line, offer, mixed, changed = false }: { line: CartAddInput; offer: PurchaseOffer; mixed: MixedPayment; changed?: boolean }) {
+  const run = useCombinedBuy({ line, offer, mixed, changed });
+  const { phase } = run;
+  if (phase.kind === "approve") {
+    return <AuthorizeStep auth={phase.auth} requiredWei={(run.agreed ?? mixed).manaWei} grant={run.grant} onAuthorized={run.approved} onCancel={run.declined} />;
+  }
+  const sent = phase.kind === "pending" || (run.remembered && phase.kind === "review");
+  return (
+    <div data-testid="combined-buy" data-phase={phase.kind} data-busy={String(run.busy)}>
+      {phase.kind === "success" ? <p data-testid="combined-success">{phase.txHash ?? "no hash"}</p> : null}
+      {sent ? (
+        <>
+          <p data-testid="combined-sent">{run.unsent ?? "sent"}</p>
+          {run.notice ? <p data-testid="combined-check-notice">{run.notice}</p> : null}
+          <button type="button" data-testid="combined-check-again" onClick={() => void run.checkAgain()} disabled={run.checking || !run.checkable}>
+            Check again
+          </button>
+        </>
+      ) : phase.kind === "success" ? null : (
+        <>
+          {run.blocked ? <p role="status">{run.blocked}</p> : null}
+          {phase.kind === "error" ? <p role="alert">{phase.message}</p> : null}
+          {phase.kind === "error" && phase.held ? (
+            <Link to={phase.held.href} data-testid="combined-held-item">
+              Open {phase.held.name}
+            </Link>
+          ) : null}
+          <button type="button" data-testid="combined-confirm" onClick={() => void run.start()} disabled={!!run.blocked || run.busy}>
+            Pay
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** The page's query client, as the dialog's own page holds it. */
 let pageQueries: QueryClient | null = null;
@@ -88,7 +134,7 @@ function setup(signedFor?: string, confirm?: "none" | "reverted", value = MANA, 
   function Dialog() {
     const [now, set] = useState(changed);
     setChangedNow = set;
-    return <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} changed={now} />;
+    return <Split line={line} offer={offer} mixed={mixed} changed={now} />;
   }
   const shell = () => (
     <DemoShell demo={demo} path="/shop/item/x/7" routes={routes}>
@@ -112,15 +158,12 @@ afterEach(() => undoSplit());
 describe("buying with Credits and MANA", () => {
   it("approves the Credits manager exactly the MANA shown, authorizes one credit at the whole price for the credits leg, and relays one useCredits", async () => {
     const { demo, mixed } = setup();
-    expect(screen.getByRole("dialog", { name: "Buy Rainbow Hat" })).toHaveProperty("tagName", "DIALOG");
     expect(mixed).toMatchObject({ priceCents: 115, credits: 5, creditsCents: 50 });
-    expect(screen.getByTestId("combined-credits")).toHaveTextContent("5 Credits");
-    expect(screen.getByTestId("combined-mana")).toHaveTextContent("1.3 MANA");
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     expect(await screen.findByRole("dialog", { name: "Approve MANA spending" })).toHaveProperty("tagName", "DIALOG");
     expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     const auth = demo.shop.log.filter((r) => r.name === "authorizeCredit");
     expect(auth).toHaveLength(1);
     expect(auth[0]!.body).toMatchObject({ usdPriceCents: 115, creditsCents: 50, contractAddress: BOOK.collection, itemId: "7" });
@@ -132,34 +175,51 @@ describe("buying with Credits and MANA", () => {
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
   });
 
-  it("opened on a listing the page has since moved from: nothing is authorized or relayed, and the dialog asks to review again", async () => {
+  // A screen that draws the split keeps its start off on a listing the page moved from, and drops an open approval step
+  // when the page moves: Buy now's (BuyModal.test, "on a listing the page has moved from, nothing new starts"). Under it,
+  // the hook's own review ends with the change, so what was asked before it goes no further (below).
+  it("started on a listing the page has since moved from: its approval, pressed, signs nothing, and nothing is authorized or relayed", async () => {
     const { demo } = setup(undefined, undefined, MANA, undefined, {}, undefined, true);
-    expect(screen.getByTestId("purchase-changed")).toHaveTextContent("This listing changed. Close and review it again.");
-    const confirm = screen.getByTestId("combined-confirm");
-    expect(confirm).toBeDisabled();
-    await act(async () => fireEvent.click(confirm));
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    // The hook still opens its approval step (keeping the start off is the screen's); its review ended before it began.
+    await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(demo.wallet.requests.some((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toBe(false);
     expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
     expect(demo.relay.posts).toHaveLength(0);
+    expect(demo.wallet.sent).toHaveLength(0);
+    expect(screen.queryByTestId("combined-success")).toBeNull();
   });
 
-  it("the page moves to another listing while the approval step is open: nothing is signed or sent, and the dialog can't start again", async () => {
+  it("the approval's own Cancel: nothing is signed, authorized or relayed, it says so, and Pay opens the approval again", async () => {
+    const { demo } = setup();
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    await screen.findByTestId("authorize-step-action");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    expect(screen.getByTestId("combined-buy")).toHaveAttribute("data-phase", "error");
+    expect(screen.getByRole("alert")).toHaveTextContent("MANA spending was not approved, so nothing was bought.");
+    expect(demo.wallet.requests.some((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toBe(false);
+    expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
+    expect(demo.relay.posts).toHaveLength(0);
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    expect(await screen.findByTestId("authorize-step-action")).toBeTruthy();
+  });
+
+  it("the page moves to another listing while the approval step is open: its approval, pressed then, signs and sends nothing", async () => {
     const { demo, setChanged } = setup();
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     const authorize = await screen.findByTestId("authorize-step-action");
     setChanged(true);
-    // The step is gone with the change: its button, pressed as it goes, approves nothing.
     await act(async () => fireEvent.click(authorize));
-    await waitFor(() => expect(screen.queryByTestId("authorize-step-action")).toBeNull());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(demo.wallet.requests.some((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toBe(false);
     expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
     expect(demo.relay.posts).toHaveLength(0);
-    expect(screen.queryByText(/Purchase complete/)).toBeNull();
-    // Nor does a retry open the approval again.
-    expect(screen.getByTestId("purchase-changed")).toBeTruthy();
-    const again = screen.getByTestId("combined-confirm");
-    expect(again).toBeDisabled();
-    await act(async () => fireEvent.click(again));
-    expect(screen.queryByTestId("authorize-step-action")).toBeNull();
-    expect(demo.relay.posts).toHaveLength(0);
+    expect(screen.queryByTestId("combined-success")).toBeNull();
   });
 
   /** Waits until the wallet has been asked to sign or send, its prompt held open (`next: "hold"`). */
@@ -181,7 +241,7 @@ describe("buying with Credits and MANA", () => {
     expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
     expect(demo.relay.posts).toHaveLength(0);
     expect(demo.wallet.sent).toHaveLength(0);
-    expect(screen.queryByText(/Purchase complete/)).toBeNull();
+    expect(screen.queryByTestId("combined-success")).toBeNull();
   });
 
   it("the page moves to another listing after the wallet is asked to sign the sale: nothing is relayed, and the credit goes back", async () => {
@@ -201,7 +261,7 @@ describe("buying with Credits and MANA", () => {
     expect(demo.relay.posts).toHaveLength(0);
     expect(demo.wallet.sent).toHaveLength(0);
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(true);
-    expect(screen.queryByText(/Purchase complete/)).toBeNull();
+    expect(screen.queryByTestId("combined-success")).toBeNull();
   });
 
   it("a finished purchase has the page read its MANA balance again", async () => {
@@ -211,7 +271,7 @@ describe("buying with Credits and MANA", () => {
     expect(pageQueries!.getQueryState(balance)?.isInvalidated).toBe(false);
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(pageQueries!.getQueryState(balance)?.isInvalidated).toBe(true);
   });
 
@@ -256,16 +316,53 @@ describe("buying with Credits and MANA", () => {
     const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
     render(
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
+        <Split line={line} offer={offer} mixed={mixed} />
       </DemoShell>,
     );
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     const auth = demo.shop.log.filter((r) => r.name === "authorizeCredit");
     expect(auth.map((r) => r.body)).toEqual([expect.objectContaining({ usdPriceCents: 30, creditsCents: 10, tradeId: "trade-creator-1" })]);
     const manager = requireContracts(CHAIN.POLYGON).creditsManager!.address.toLowerCase();
     expect(relayedApproval(demo.relay.posts[0])).toEqual({ owner: BOOK.buyer.toLowerCase(), spender: manager, amount: 61n });
+    expect(relayedUseCredits(demo.relay.posts[1])).toMatchObject({ maxCreditedValue: 30n, maxUncreditedValue: 61n });
+  });
+
+  it("through a wallet that signs only what was confirmed: its sale is held to this item and to the MANA shown, and signs", async () => {
+    // The split vector again, signed through a bound entry: the check refuses any useCredits but this item's, with no more
+    // MANA from the wallet than the 61 wei shown. A sale that completes here was held to the units and the gap this dialog
+    // confirmed.
+    const demo = createDemo({
+      session: "web3",
+      resolvers: {
+        trade: async () => creatorTrade({ received: [{ assetType: ASSET_TYPE.ERC20, contractAddress: BOOK.mana, amount: "91", extra: "0x", beneficiary: BOOK.creator }] }),
+      },
+      handlers: {
+        authorizeCredit: ({ body }) => {
+          const { usdPriceCents, creditsCents } = body as { usdPriceCents: number; creditsCents: number };
+          const value = ((91n * BigInt(creditsCents)) / BigInt(usdPriceCents)).toString();
+          const one = batchAuthorization([{ usdPriceCents: creditsCents }]);
+          return { ...one, credit: { ...one.credit, amount: value, availableAmount: value }, maxCreditedValue: value, usdCents: creditsCents };
+        },
+      },
+    });
+    const signBound = vi.fn(async () => `0x${"11".repeat(64)}1b`);
+    registerBoundSigner(demo.wallet, signBound);
+    const listed = creatorOrder(demo.session);
+    const offer: PurchaseOffer = { ...listed, quotes: [{ method: "credits", quoted: usdCents(30) }, { method: "mana", amount: 91n as ManaWei }], splittable: true };
+    const mixed = presentPayment(offer, demo.session, { creditsBalance: usdCents(10), report: () => {} }).options.find((o) => o.method === "mana")!.mixed!;
+    const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
+    render(
+      <DemoShell demo={demo} path="/shop/item/x/7">
+        <Split line={line} offer={offer} mixed={mixed} />
+      </DemoShell>,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
+    // The sale went through the bound entry (the approval, which binds nothing, through the wallet itself).
+    expect(signBound).toHaveBeenCalledTimes(1);
     expect(relayedUseCredits(demo.relay.posts[1])).toMatchObject({ maxCreditedValue: 30n, maxUncreditedValue: 61n });
   });
 
@@ -288,7 +385,7 @@ describe("buying with Credits and MANA", () => {
     const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
     render(
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
+        <Split line={line} offer={offer} mixed={mixed} />
       </DemoShell>,
     );
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
@@ -336,12 +433,12 @@ describe("buying with Credits and MANA", () => {
     const { line, unmount, again } = setup(undefined, "none");
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 8000 })).toBeTruthy();
     // With the item's name, so a purchase of another item it holds back can say which item to check.
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))?.itemName).toBe("Rainbow Hat");
     unmount();
     again();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(screen.getByTestId("combined-check-again")).toBeEnabled();
   });
@@ -358,7 +455,7 @@ describe("a split whose outcome is not known", () => {
     demo.chain.allowances.set(managerKey(), 10n ** 21n);
     demo.relay.state.mode = "fail-after-send";
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(1);
     expect(authorizations(demo)).toBe(1);
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
@@ -366,7 +463,7 @@ describe("a split whose outcome is not known", () => {
     expect(held).toMatchObject({ txHash: null, chainId: CHAIN.POLYGON, creditId: expect.any(String), creditExpiresAt: expect.any(Number) });
     unmount();
     again();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(screen.getByTestId("combined-check-again")).toBeDisabled();
     expect(demo.relay.posts).toHaveLength(1);
@@ -403,7 +500,8 @@ describe("a split whose outcome is not known", () => {
       await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
       expect(await screen.findByText(declined, {}, { timeout: 5000 })).toBeTruthy();
       expect(screen.getByTestId("combined-check-notice")).toHaveTextContent("This browser couldn't update its record of this purchase. Check again in a moment.");
-      expect(screen.queryByText(/was sent and is still confirming/)).toBeNull();
+      // Held, and said for what it is: the outcome this run knows (nothing sent), never "sent".
+      expect(screen.getByTestId("combined-sent")).toHaveTextContent(declined);
       // Still held, as it would be on the next open: no Pay beside it.
       expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).not.toBeNull();
       expect(screen.queryByTestId("combined-confirm")).toBeNull();
@@ -432,7 +530,7 @@ describe("a split whose outcome is not known", () => {
       return request(args);
     }) as typeof demo.wallet.request;
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.wallet.sent).toHaveLength(1);
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ txHash: null, creditId: expect.any(String) });
@@ -456,7 +554,7 @@ describe("a split whose outcome is not known", () => {
     demo.relay.state.mode = "refuse";
     demo.wallet.next = "lost";
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ txHash: null, sale: expect.objectContaining({ creditId: credit }) });
     // The wallet's own transaction, mined: the node lists the credit SETTLED by it.
     const [sentHash] = [...demo.chain.transactions.entries()].find(([, tx]) => tx.from === BOOK.buyer.toLowerCase())!;
@@ -468,7 +566,7 @@ describe("a split whose outcome is not known", () => {
       unmount();
       again();
       await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
-      expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+      expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     } finally {
       clock.mockRestore();
     }
@@ -512,7 +610,7 @@ describe("a split whose outcome is not known", () => {
     // And the item's name, so a purchase of another item it holds back can say which item to check.
     expect(seen.record?.itemName).toBe("Rainbow Hat");
     answer();
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
   });
 
   const OTHER = `0x${"0e".repeat(32)}`;
@@ -541,10 +639,10 @@ describe("a split whose outcome is not known", () => {
     const record = { at: Date.now() - 16 * 60 * 1000, attempt: "a1", txHash: `0x${"5a".repeat(32)}`, chainId: CHAIN.POLYGON, creditId: OTHER, creditExpiresAt: nowSeconds() + 300, sale };
     localStorage.setItem(holdKey(line), JSON.stringify(record));
     again();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     await checkAgain();
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ attempt: "a1", txHash: record.txHash });
     // Nothing on chain to read: the node is asked, lists nothing for its credit, and that settles nothing.
@@ -555,13 +653,13 @@ describe("a split whose outcome is not known", () => {
     const { demo, line } = setup(undefined, "none", MANA, 3600);
     demo.chain.allowances.set(managerKey(), 10n ** 21n);
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 8000 })).toBeTruthy();
     const record = readSplitHold(BOOK.buyer, splitHoldLine(line.asset));
     expect(record?.txHash).toBeTruthy();
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + SPLIT_HOLD_MS + 60_000);
     try {
       await checkAgain();
-      expect(screen.getByText(/still confirming/)).toBeTruthy();
+      expect(screen.getByTestId("combined-sent")).toBeTruthy();
       expect(screen.queryByTestId("combined-confirm")).toBeNull();
       expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ txHash: record!.txHash, attempt: record!.attempt });
     } finally {
@@ -578,7 +676,7 @@ describe("a split whose outcome is not known", () => {
       fireEvent.click(first!);
       fireEvent.click(second!);
     });
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     // The second finds the manager's grant lock taken (a sale takes it before its item's).
     expect(await screen.findByText(/is in progress in another window\. Try again in a moment\. Nothing was charged here\./)).toBeTruthy();
     expect(authorizations(demo)).toBe(1);
@@ -609,13 +707,13 @@ describe("a split whose outcome is not known", () => {
     demo.chain.allowances.set(managerKey(), 10n ** 21n);
     demo.relay.state.mode = "fail-after-send";
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     unmount();
     // Another tab: its session storage starts empty, this browser's local storage is the same one.
     sessionStorage.clear();
     demo.relay.state.mode = "ok";
     again();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(demo.relay.posts).toHaveLength(1);
     expect(authorizations(demo)).toBe(1);
@@ -633,7 +731,7 @@ describe("a split whose outcome is not known", () => {
       JSON.stringify({ at: Date.now(), attempt: "elsewhere", txHash: null, chainId: CHAIN.POLYGON, creditId: OTHER, creditExpiresAt: Math.floor(Date.now() / 1000) + 300 }),
     );
     again();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(authorizations(demo)).toBe(0);
   });
@@ -644,7 +742,7 @@ describe("a split whose outcome is not known", () => {
     expect(screen.getByTestId("combined-confirm")).toBeEnabled();
     holdFromAnotherTab(line);
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(authorizations(demo)).toBe(0);
     expect(demo.relay.posts).toHaveLength(0);
@@ -700,7 +798,7 @@ describe("a split whose outcome is not known", () => {
     again();
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     // The approval alone was relayed; no credit was reserved for a sale that was never going to be sent.
     expect(demo.relay.posts).toHaveLength(1);
     expect(relayedApproval(demo.relay.posts[0])).not.toBeNull();
@@ -789,7 +887,7 @@ describe("a split whose outcome is not known", () => {
     // The finalized block reaches it: the manager can't spend that credit any more, and this purchase goes ahead.
     demo.chain.chainTime = expiresAt;
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(authorizations(demo)).toBe(1);
     expect(demo.relay.posts).toHaveLength(1);
   });
@@ -948,19 +1046,19 @@ describe("a split whose outcome is not known", () => {
       throw new DOMException("Aborted", "AbortError");
     };
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(1);
     expect(demo.shop.log.filter((r) => r.name === "cancelCreditAuthorizations")).toHaveLength(0);
     const held = readSplitHold(BOOK.buyer, splitHoldLine(line.asset));
     expect(held).toMatchObject({ txHash: expect.any(String), creditId: expect.any(String) });
     unmount();
     again();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     // Its receipt can be read again, and it mined: Check again completes it, nothing sent twice.
     demo.chain.receipt = read;
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-success")).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(1);
     expect(demo.shop.log.filter((r) => r.name === "cancelCreditAuthorizations")).toHaveLength(0);
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toBeNull();
@@ -982,14 +1080,14 @@ describe("a split whose outcome is not known", () => {
     const cancels = () => demo.shop.log.filter((r) => r.name === "cancelCreditAuthorizations").length;
     demo.chain.allowances.set(managerKey(), 10n ** 21n);
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     expect(cancels()).toBe(0);
     const held = readSplitHold(BOOK.buyer, splitHoldLine(line.asset));
     expect(held).toMatchObject({ txHash: expect.any(String), creditId: credit });
     // Checked again while the node still says so: nothing changes.
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toEqual(held);
     expect(cancels()).toBe(0);
     // A sibling invocation of the same terms had run: the node settles the credit by it.
@@ -998,7 +1096,7 @@ describe("a split whose outcome is not known", () => {
     demo.chain.receipts.set(sibling, "success");
     Object.assign(listed, { status: "SETTLED", txHash: sibling });
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(cancels()).toBe(0);
     expect(demo.relay.posts).toHaveLength(1);
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toBeNull();
@@ -1018,8 +1116,8 @@ describe("a split whose outcome is not known", () => {
     try {
       await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
       expect(await screen.findByTestId("combined-check-notice", {}, { timeout: 5000 })).toHaveTextContent("This browser couldn't update its record of this purchase. Check again in a moment.");
-      expect(screen.queryByText(/Purchase complete/)).toBeNull();
-      expect(screen.getByText(/still confirming/)).toBeTruthy();
+      expect(screen.queryByTestId("combined-success")).toBeNull();
+      expect(screen.getByTestId("combined-sent")).toBeTruthy();
       expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ txHash: expect.any(String), creditId: expect.any(String) });
       expect(demo.shop.log.filter((r) => r.name === "cancelCreditAuthorizations")).toHaveLength(0);
     } finally {
@@ -1027,7 +1125,7 @@ describe("a split whose outcome is not known", () => {
     }
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toBeNull();
     expect(demo.relay.posts).toHaveLength(1);
   });
@@ -1060,7 +1158,7 @@ describe("a split whose outcome is not known", () => {
     }
     const reads = demo.shop.log.filter((r) => r.name === "userPurchases").length;
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.shop.log.filter((r) => r.name === "userPurchases")).toHaveLength(reads);
   });
 
@@ -1077,7 +1175,7 @@ describe("a split whose outcome is not known", () => {
       return read(chainId, hash);
     };
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(first).toBe(false);
   });
 
@@ -1100,7 +1198,7 @@ describe("a split whose outcome is not known", () => {
       expect(await screen.findByTestId("combined-check-notice", {}, { timeout: 5000 })).toHaveTextContent(
         "This browser couldn't save this purchase's transaction. Once you close this, checking it can take until its Credits expire.",
       );
-      expect(screen.queryByText(/Purchase complete/)).toBeNull();
+      expect(screen.queryByTestId("combined-success")).toBeNull();
       // What is stored is the record made before it left: no hash.
       expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ txHash: null });
     } finally {
@@ -1116,7 +1214,7 @@ describe("a split whose outcome is not known", () => {
     };
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(reads.length).toBeGreaterThan(0);
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toBeNull();
   });
@@ -1164,12 +1262,12 @@ describe("a split whose outcome is not known", () => {
       await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
       await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
       expect(await screen.findByText(/Credits expired unspent/, {}, { timeout: 5000 })).toBeTruthy();
-      expect(screen.queryByText(/Purchase complete/)).toBeNull();
+      expect(screen.queryByTestId("combined-success")).toBeNull();
       // Past the grace: the second check reads the receipt again, with the hash it kept, and completes it.
       clock.mockReturnValue(start + 20 * 60_000 + SPLIT_EXPIRY_CONFIRM_MS + 1_000);
       await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
       await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-      expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+      expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     } finally {
       clock.mockRestore();
     }
@@ -1191,8 +1289,8 @@ describe("a split whose outcome is not known", () => {
       return { ...tx, input: encodeExecuteMetaTransaction("functionData", `0x${"cc".repeat(20)}`, meta.args[1] as Hex, `0x${"11".repeat(65)}`) };
     };
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByText(/Purchase complete/)).toBeNull();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByTestId("combined-success")).toBeNull();
     const held = readSplitHold(BOOK.buyer, splitHoldLine(line.asset));
     expect(held).toMatchObject({ txHash: expect.any(String), creditId: expect.any(String) });
     expect(demo.chain.receipts.get(held!.txHash!.toLowerCase())).toBe("success");
@@ -1212,7 +1310,7 @@ describe("a split whose outcome is not known", () => {
       return { ...tx, input: encodeExecuteMetaTransaction("functionData", meta.args[0] as string, meta.args[1] as Hex, `0x${"22".repeat(65)}`) };
     };
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/still confirming/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(1);
     expect(demo.shop.log.filter((r) => r.name === "cancelCreditAuthorizations")).toHaveLength(0);
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toMatchObject({ txHash: expect.any(String), creditId: expect.any(String) });
@@ -1234,7 +1332,7 @@ describe("a split whose outcome is not known", () => {
     box.demo = demo;
     demo.chain.allowances.set(managerKey(), 10n ** 21n);
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts).toHaveLength(1);
     expect(demo.shop.log.filter((r) => r.name === "cancelCreditAuthorizations")).toHaveLength(0);
     expect(readSplitHold(BOOK.buyer, splitHoldLine(line.asset))).toBeNull();
@@ -1388,11 +1486,11 @@ describe("a split whose outcome is not known", () => {
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
     expect(await screen.findByText("We couldn't check whether the approval took effect. Try again in a moment.", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByText(/still confirming/)).toBeNull();
+    expect(screen.queryByTestId("combined-sent")).toBeNull();
     // Read again, the approve is in place: nothing more is signed, and the purchase goes through.
     down.on = false;
     await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts.map(relayedApproval).filter((a) => a !== null)).toHaveLength(1);
   });
 
@@ -1411,12 +1509,12 @@ describe("a split whose outcome is not known", () => {
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
     expect(await screen.findByText("The approval didn't take effect. Try again.", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByText(/still confirming/)).toBeNull();
+    expect(screen.queryByTestId("combined-sent")).toBeNull();
     expect(authorizations(demo)).toBe(0);
     // Trying again signs anew, at the next nonce, and the purchase goes through.
     short.on = false;
     await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts.map(relayedApproval).filter((a) => a !== null)).toHaveLength(2);
   });
 
@@ -1471,7 +1569,7 @@ describe("a split whose outcome is not known", () => {
     again();
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     // Taken before the approve went out, kept while it confirmed and through the sale, let go once both were sent.
     expect(held).toEqual(["taken after 0", "let go after 2"]);
     expect(demo.relay.posts).toHaveLength(2);
@@ -1634,7 +1732,8 @@ describe("a split whose outcome is not known", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
     expect(await screen.findByText("We couldn't complete the purchase. Nothing was charged.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    // Nothing under way: the screen drawing it can be closed.
+    expect(screen.getByTestId("combined-buy")).toHaveAttribute("data-busy", "false");
     expect(demo.relay.posts).toHaveLength(1);
     expect(authorizations(demo)).toBe(0);
     expect([...locks.held]).toEqual([]);
@@ -1730,7 +1829,8 @@ describe("a split whose outcome is not known", () => {
     again();
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     expect(await screen.findByText("Connect your wallet to pay with Credits and MANA.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    // Nothing under way: the screen drawing it can be closed.
+    expect(screen.getByTestId("combined-buy")).toHaveAttribute("data-busy", "false");
     expect(screen.queryByTestId("authorize-step-action")).toBeNull();
     // The click's read answers at last (the buyer), past its time; the page's own never does.
     await waitFor(() => expect(late).toHaveLength(2));
@@ -1746,7 +1846,8 @@ describe("a split whose outcome is not known", () => {
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
     expect(accountReads()).toBe(asked + 1);
     expect(await screen.findByText("Connect your wallet to pay with Credits and MANA.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    // Nothing under way: the screen drawing it can be closed.
+    expect(screen.getByTestId("combined-buy")).toHaveAttribute("data-busy", "false");
     expect(screen.queryByTestId("authorize-step-action")).toBeNull();
     expect(signatures(demo)).toBe(0);
     expect(demo.relay.posts).toHaveLength(0);
@@ -1938,7 +2039,7 @@ describe("a split whose outcome is not known", () => {
     demo.chain.nonces.set(manaNonceKey(), 1n);
     demo.relay.state.mode = "ok";
     await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(demo.relay.posts.map(relayedApproval).filter((a) => a !== null)).toHaveLength(1);
     expect(authorizations(demo)).toBe(1);
   });
@@ -2018,7 +2119,7 @@ describe("a held split with no transaction to read", () => {
     if (opts.finalizedTimeMs !== undefined) demo.services.finalizedTimeMs = opts.finalizedTimeMs;
     const tree = () => (
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
+        <Split line={line} offer={offer} mixed={mixed} />
       </DemoShell>
     );
     const shown = render(tree());
@@ -2033,7 +2134,7 @@ describe("a held split with no transaction to read", () => {
 
   it("is not let go by time while its credit can still be spent", async () => {
     heldSplit({ value: "EXPIRED" }, nowSeconds() + 300);
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     expect(screen.getByTestId("combined-check-again")).toBeDisabled();
   });
 
@@ -2043,15 +2144,15 @@ describe("a held split with no transaction to read", () => {
     const check = await screen.findByTestId("combined-check-again");
     expect(check).toBeEnabled();
     await act(async () => fireEvent.click(check));
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     status.value = null;
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     // Released unspent: seen so, it is let go only once that has lasted the whole grace.
     status.value = "EXPIRED";
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
     expect(await screen.findByTestId("combined-check-notice")).toHaveTextContent(/expired unspent/);
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + SPLIT_EXPIRY_CONFIRM_MS + 1_000);
     try {
       await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
@@ -2069,7 +2170,7 @@ describe("a held split with no transaction to read", () => {
     demo.chain.chainTime = expiresAt - 1;
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByText(/expired unspent/)).toBeNull();
     expect(readSplitHoldRecord(BOOK.buyer, demo.lineId)?.expiryProvenAt ?? null).toBeNull();
     // The finalized block reaches it: expiring, its sighting noted from this look.
@@ -2092,7 +2193,7 @@ describe("a held split with no transaction to read", () => {
     demo.chain.chainTime = expiresAt - 1;
     await screen.findByTestId("combined-check-again");
     await checkAgain();
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHoldRecord(BOOK.buyer, demo.lineId)).toMatchObject({ expiredSeenAt: legacy, expiryProvenAt: null });
     // The finalized block reaches it: the first proven look starts the grace, and the old sighting doesn't shorten it.
     demo.chain.chainTime = expiresAt;
@@ -2102,11 +2203,11 @@ describe("a held split with no transaction to read", () => {
     const proven = readSplitHoldRecord(BOOK.buyer, demo.lineId)!.expiryProvenAt!;
     expect(proven).toBeGreaterThan(legacy);
     demo.reload();
-    expect(await screen.findByText(/still confirming/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-sent")).toBeTruthy();
     const clock = vi.spyOn(Date, "now").mockReturnValue(proven + SPLIT_EXPIRY_CONFIRM_MS - 1_000);
     try {
       await checkAgain();
-      expect(screen.getByText(/still confirming/)).toBeTruthy();
+      expect(screen.getByTestId("combined-sent")).toBeTruthy();
       expect(screen.queryByTestId("combined-confirm")).toBeNull();
       clock.mockReturnValue(proven + SPLIT_EXPIRY_CONFIRM_MS);
       await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
@@ -2126,14 +2227,14 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
     expect(signal?.aborted).toBe(true);
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHoldRecord(BOOK.buyer, demo.lineId)?.expiryProvenAt ?? null).toBeNull();
   });
 
   it("a credit the node says this split spent completes the purchase, never offering it again", async () => {
     heldSplit({ value: "SETTLED" }, nowSeconds() - 1);
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/)).toBeTruthy();
+    expect(await screen.findByTestId("combined-success")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
   });
 
@@ -2147,7 +2248,7 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled(), { timeout: 5000 });
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByText(/spent on another purchase/)).toBeNull();
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
     expect(readSplitHold(BOOK.buyer, demo.lineId)).not.toBeNull();
@@ -2157,7 +2258,7 @@ describe("a held split with no transaction to read", () => {
     const demo = heldSplit({ value: "SETTLED" }, nowSeconds() - 1, { settledBy: "other" });
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     expect(await screen.findByText("The Credits this purchase held were spent on another purchase, so nothing was bought here.")).toBeTruthy();
-    expect(screen.queryByText(/Purchase complete/)).toBeNull();
+    expect(screen.queryByTestId("combined-success")).toBeNull();
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
     expect(readSplitHold(BOOK.buyer, demo.lineId)).toBeNull();
   });
@@ -2167,7 +2268,7 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByText(/spent on another purchase/)).toBeNull();
     expect(readSplitHold(BOOK.buyer, demo.lineId)).not.toBeNull();
   });
@@ -2196,11 +2297,11 @@ describe("a held split with no transaction to read", () => {
     expect(screen.getByTestId("combined-check-again")).toBeDisabled();
     fireEvent.click(screen.getByTestId("combined-check-again"));
     await act(async () => grant());
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(screen.getByText(/Purchase complete/)).toBeTruthy();
+    expect(screen.getByTestId("combined-success")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
     expect(demo.shop.log.filter((r) => r.name === "userPurchases")).toHaveLength(1);
   });
@@ -2210,7 +2311,7 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, demo.lineId)).not.toBeNull();
   });
 
@@ -2226,7 +2327,7 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByText(/failed on-chain/)).toBeNull();
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
     expect(readSplitHold(BOOK.buyer, demo.lineId)).toMatchObject({ attempt: "a", txHash: HASH });
@@ -2245,15 +2346,15 @@ describe("a held split with no transaction to read", () => {
     try {
       await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
       expect(await screen.findByTestId("combined-check-notice")).toHaveTextContent("This browser couldn't update its record of this purchase. Check again in a moment.");
-      expect(screen.queryByText(/Purchase complete/)).toBeNull();
-      expect(screen.getByText(/still confirming/)).toBeTruthy();
+      expect(screen.queryByTestId("combined-success")).toBeNull();
+      expect(screen.getByTestId("combined-sent")).toBeTruthy();
       expect(readSplitHold(BOOK.buyer, demo.lineId)).toMatchObject({ attempt: "a" });
     } finally {
       refused.mockRestore();
     }
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
     await act(async () => fireEvent.click(screen.getByTestId("combined-check-again")));
-    expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("combined-success", {}, { timeout: 5000 })).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, demo.lineId)).toBeNull();
   });
 
@@ -2266,8 +2367,8 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.queryByText(/Purchase complete/)).toBeNull();
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.queryByTestId("combined-success")).toBeNull();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, demo.lineId)).toMatchObject({ attempt: "play-attempt", txHash: FOREIGN });
     expect(demo.shop.log.some((r) => r.name === "cancelCreditAuthorizations")).toBe(false);
   });
@@ -2289,7 +2390,7 @@ describe("a held split with no transaction to read", () => {
     // The older attempt's outcome (released) is not applied to the newer one: it stays, and is what the dialog shows.
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeDisabled());
     expect(readSplitHold(BOOK.buyer, demo.lineId)).toMatchObject({ attempt: "newer" });
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(screen.queryByTestId("combined-confirm")).toBeNull();
   });
 
@@ -2308,7 +2409,7 @@ describe("a held split with no transaction to read", () => {
         return read(chainId, hash);
       };
       await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
-      if (settled) expect(await screen.findByText(/Purchase complete/)).toBeTruthy();
+      if (settled) expect(await screen.findByTestId("combined-success")).toBeTruthy();
       else expect(await screen.findByTestId("combined-confirm")).toBeEnabled();
       expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true);
       expect(readSplitHold(BOOK.buyer, demo.lineId)).toBeNull();
@@ -2325,7 +2426,7 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.some((r) => r.name === "userPurchases")).toBe(true));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, demo.lineId)).not.toBeNull();
   });
 
@@ -2403,7 +2504,7 @@ describe("a held split with no transaction to read", () => {
     await act(async () => fireEvent.click(await screen.findByTestId("combined-check-again")));
     await waitFor(() => expect(demo.shop.log.filter((r) => r.name === "userPurchases")).toHaveLength(2));
     await waitFor(() => expect(screen.getByTestId("combined-check-again")).toBeEnabled());
-    expect(screen.getByText(/still confirming/)).toBeTruthy();
+    expect(screen.getByTestId("combined-sent")).toBeTruthy();
     expect(readSplitHold(BOOK.buyer, demo.lineId)).not.toBeNull();
   });
 });

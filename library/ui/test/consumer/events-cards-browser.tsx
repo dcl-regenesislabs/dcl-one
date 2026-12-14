@@ -28,6 +28,29 @@ function TestDayCard() {
   )
 }
 
+function TestUpcoming() {
+  const [active, setActive] = useState(false)
+  return (
+    <Upcoming
+      cards={[
+        {
+          ...base,
+          image: cover,
+          remind: { active, pending: false, onToggle: () => setActive(!active) }
+        },
+        {
+          ...base,
+          id: 'another',
+          remind: { ...base.remind, active: true },
+          creator: undefined,
+          title:
+            'A deliberately very long event title which must end in an ellipsis on its one line beside the cover'
+        }
+      ]}
+    />
+  )
+}
+
 const day = {
   key: 'today',
   label: 'Today',
@@ -36,6 +59,8 @@ const day = {
   cards: [
     {
       ...base,
+      id: 'calendar-live',
+      href: '/events?id=calendar-live',
       title: 'Live in the day column',
       image: cover,
       live: true,
@@ -61,18 +86,7 @@ createRoot(document.getElementById('root')!).render(
         { ...base, id: 'other', image: cover, users: 0, jumpIn: { href: '/play' } }
       ]}
     />
-    <Upcoming
-      cards={[
-        base,
-        {
-          ...base,
-          id: 'another',
-          creator: undefined,
-          title:
-            'A deliberately very long event title which must end in an ellipsis on its one line beside the cover'
-        }
-      ]}
-    />
+    <TestUpcoming />
     <section data-day>
       <TestDayCard />
     </section>

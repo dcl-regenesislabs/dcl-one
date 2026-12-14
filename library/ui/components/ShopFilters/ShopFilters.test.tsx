@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FilterSection, FilterSwitchRow, ShopFilters, ShopFiltersSheet } from './ShopFilters'
+import styles from './ShopFilters.module.css'
 
 function Section({ initialOpen = true, summary = '' }: { initialOpen?: boolean; summary?: string }) {
   const [open, setOpen] = useState(initialOpen)
@@ -105,6 +106,64 @@ describe('FilterSection', () => {
       </FilterSection>
     )
     expect(document.querySelector('hr')).toBeNull()
+  })
+
+  it('writes its title in the section style unless asked for the label', () => {
+    render(
+      <FilterSection title="Price" open onToggle={() => {}}>
+        <span>range</span>
+      </FilterSection>
+    )
+    expect(screen.getByText('Price').className).toBe(styles.title)
+  })
+
+  describe('without onToggle', () => {
+    it('reads its title as a heading over rows that are always reachable, with nothing to expand', () => {
+      render(
+        <FilterSection title="My Items" titleStyle="label" divider>
+          <button type="button">Wearables</button>
+        </FilterSection>
+      )
+      const heading = screen.getByRole('heading', { level: 2, name: 'My Items' })
+      expect(screen.getByText('My Items').className).toBe(styles.label)
+      expect(heading.querySelector('svg')).toBeNull()
+      expect(document.querySelector('[aria-expanded]')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Wearables' }).closest('[inert]')).toBeNull()
+      // The section stays unnamed, so it is no region landmark.
+      expect(screen.queryByRole('region')).toBeNull()
+      expect(document.querySelector('hr')).not.toBeNull()
+    })
+
+    it('picks what its title names with onPick, pressed while picked', async () => {
+      const onPick = vi.fn()
+      const view = render(
+        <FilterSection title="Shop All" onPick={onPick}>
+          <span>categories</span>
+        </FilterSection>
+      )
+      const button = screen.getByRole('button', { name: 'Shop All' })
+      expect(button).toHaveAttribute('aria-pressed', 'false')
+      expect(button).not.toHaveAttribute('aria-expanded')
+      expect(button.querySelector('svg')).toBeNull()
+      expect(screen.queryByRole('heading')).toBeNull()
+      await userEvent.click(button)
+      expect(onPick).toHaveBeenCalledTimes(1)
+      view.rerender(
+        <FilterSection title="Shop All" onPick={onPick} picked>
+          <span>categories</span>
+        </FilterSection>
+      )
+      expect(screen.getByRole('button', { name: 'Shop All' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    // Checked by the typecheck, not at run time: each line fails to compile without its directive.
+    it('should not type-check with an open state or a pick on a section that toggles', () => {
+      const noop = () => undefined
+      // @ts-expect-error A section that never closes has no open state.
+      void (<FilterSection title="x" open>{null}</FilterSection>)
+      // @ts-expect-error A section that toggles picks nothing from its header.
+      void (<FilterSection title="x" open onToggle={noop} onPick={noop}>{null}</FilterSection>)
+    })
   })
 })
 

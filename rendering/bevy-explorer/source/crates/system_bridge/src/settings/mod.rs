@@ -61,6 +61,7 @@ use volume_settings::{
 
 pub mod aa_settings;
 pub mod ambient_brightness_setting;
+pub mod auto_graphics_setting;
 pub mod avatar_ghosts_setting;
 pub mod avatar_outline_setting;
 pub mod bloom_settings;
@@ -243,6 +244,12 @@ impl Plugin for SettingBridgePlugin {
             );
         }
         add_int_setting::<render_scale_setting::RenderScaleSetting>(
+            app,
+            &mut settings,
+            &mut schedule,
+            &config,
+        );
+        add_enum_setting::<auto_graphics_setting::AutoGraphicsSetting>(
             app,
             &mut settings,
             &mut schedule,

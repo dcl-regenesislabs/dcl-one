@@ -2,8 +2,8 @@
 """Build what scenes run in, and put it where a client reads it.
 
 The interpreter guest (js_guest.wasm), what a deployed scene is rewritten onto the guest's
-native core with (tables.txt, library.js), and that rewrite as a module for the web
-(scene_rewrite.wasm). rendering/bevy-explorer/scene-runtime/README.md says what each is built
+native core with (tables.txt, library.js), and that rewrite as a module of its own
+(scene_rewrite.wasm), which both hosts run a scene's bundle through. rendering/bevy-explorer/scene-runtime/README.md says what each is built
 from and what the build needs.
 
   build-scene-runtime.py             build, then place for a native client and for the web
@@ -39,6 +39,7 @@ MANIFEST = 'scene-runtime.json'
 FILES = ('js_guest.wasm', 'tables.txt', 'library.js', 'scene_rewrite.wasm')
 # Where a native client looks (crates/dcl_wasmtime) and where the page fetches from (deploy/web/engine).
 NATIVE = {'js_guest.wasm': 'assets/scene-runtime/js_guest.wasm',
+          'scene_rewrite.wasm': 'assets/scene-runtime/scene_rewrite.wasm',
           'tables.txt': 'assets/scene-runtime/tables.txt',
           'library.js': 'assets/scene-runtime/library.js'}
 WEB = {'js_guest.wasm': 'deploy/web/engine/pkg-guest/js_guest.wasm',

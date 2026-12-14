@@ -242,6 +242,71 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   but reaches 120%. The compositor only upscales, so the range is 50–100%. A saved value
   between steps or outside that range moves to the nearest step in it once, when the saved
   settings are migrated, so the slider shows what is rendered.
+- **Auto Graphics lowers graphics slowly, never raises them before a boundary, and lowers
+  shadows first.** The setting is saved and off by default; what it lowers holds for the
+  session only. While it is on and no host set a
+  render scale for the run, a controller (`visuals::auto_graphics`) moves down a ladder built from
+  the player's settings: the shadows off (the sun's, and the scene lights' shadow casters:
+  `ShadowSetting::Off` sets both), then the render scale in 10% steps down to 50%, then bloom
+  off, each rung only when the player has that setting on. The order is what measured the most
+  frame time on the web in Genesis Plaza: shadows off took 7 to 9 ms, 50% render scale about
+  9 ms, bloom off about 5 ms once shadows were off, and fog, imposters, sky reflection, depth of
+  field, lens flare, avatar outline and anti-aliasing less than the run-to-run spread. Lowered
+  values are run overrides of shadows, render scale and bloom: never saved, with their settings
+  shown disabled while lowered. Each override records who set it: the controller ends only the
+  overrides it owns; a host's, the console's or a launch flag's override of the render scale,
+  shadows or bloom stops it (even at the value it applied) and stays; and an outside end of one
+  of its overrides (`/run_overrides clear`) stops it until the next boundary.
+  - It reads the frame's wall time, the CPU timers and the GPU time of the frame-time
+    breakdown. Where the GPU time is present, a descent needs its median over the reading to be
+    at least the CPU side's; where it is absent or unreliable (a browser on macOS, an adapter
+    with no GPU time) the wall time and the CPU timers decide alone, and that path is the one
+    measured to help. The breakdown's bottleneck verdict is not used: it names the frame-rate
+    cap or the present wait before it looks at the GPU time, and a GPU-bound frame shows up
+    natively as present wait.
+  - Descents are slow. A new controller (start, after a boundary, after a settings change)
+    reads nothing for 30 seconds. A descent starts when the median frame times of the last two 30 second readings are over
+    the target by 20% of it between them (one reading 20% over starts it alone, one marginal
+    reading does not), the CPU side is under 85% of the frame, the GPU time (where
+    present) is at least the CPU side. Each rung is then read over 10 seconds after a 1 second settle, and
+    the descent ends on the first rung whose frame is shorter than where the descent started
+    (by the larger of 1.5 ms and 6%). A frame near its target is not enough by itself: after a
+    descent that started just over the threshold it shows the frame eased, not that the rung
+    did it. The gain is measured across rungs because frames snap to the display's refresh, so
+    one rung alone may change nothing. Nothing
+    waits after a kept rung: its own reading counts as the one before, so the next 30 second
+    reading on it can start the next descent, about 40 seconds a rung while the frame stays
+    over the target. Since graphics are never raised, a longer wait would only keep the player
+    on a slow frame. A descent in which no rung helped stays
+    on the lowest rung and none is tried until the next boundary: a trial cannot tell a rung's
+    effect from a change of load under it, and an unclear result costs quality until the next
+    teleport rather than frame time. It returns to where it started only when it shows the
+    frame pinned at the display's refresh (below).
+  - It never raises graphics before a boundary: a frame held at its cap shows no headroom, so
+    a climb could only be tried as a visible trial. The player's graphics come back at a
+    boundary: a loading screen or teleport, leaving the world (signed out, held before it or
+    without a realm), a change of a setting the ladder is built from, the setting turned off,
+    or a host's session render scale; the given-up state is reset at the same boundaries. Walking
+    into another scene without a loading screen is not a boundary: the lowered rung and the
+    given-up state stay. The lowest rung announced stays for the session, and is cleared when
+    the setting is turned off or the ladder inputs change. An inactive viewport or an unfocused
+    window only pauses the controller: it drops the reading in progress and ends a descent on
+    the rung it started from.
+  - On the web a frame whose main schedules take longer than one refresh cannot get shorter by
+    lowering graphics, which the CPU check covers only when the CPU side is most of the frame.
+    That check has a known blind band: the CPU side counts as most of the frame from 85% of it,
+    and on the web the scene loop expands to fill about one target frame when scenes are busy,
+    so frames between roughly 1.10 and 1.18 times the target can read as CPU-bound and are not
+    acted on.
+  - Where the display's refresh is unknown (the web), a frame pinned at a common refresh
+    period and over the target, which a full descent in which no rung helped did not shorten,
+    is taken as the display's rate and becomes the effective target; a frame clearly shorter
+    than that period clears it, and it survives a boundary.
+  - The HUD shows two messages for a run of descents, not one a rung: one when a rung lower
+    than the lowest the player was told about for this ladder is kept (graphics are being
+    lowered), and one where it ended, which names what is lowered: a reading on a rung that
+    starts no descent, or the lowest rung. The same depth is not announced again after each
+    teleport.
 - **Sun shadows keep bevy's default bias.** Unity's `DepthBias` (1.75 or 1.56 texels, times
   URP's soft kernel radius 2.5) is a depth bias, not a normal bias, and carried over as bevy's
   normal bias it offset each lookup about half a metre on Low at 60 m, dropping thin and contact
@@ -325,11 +390,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     at 8 m, silent from 16 m (`Rolloff::NearbyVoice`). Its distance is the speaker's from the
     listening player and its side is read in the camera's frame. Don't measure from the camera:
     a third-person camera sits about 4.5 m behind the avatar, so a player beside you would be
-    quieter and less to that side than one further ahead. A voice inside half a metre fades to
-    the centre, and one nobody hears is centred, so neither flips ears on a few centimetres.
-    The panner stays at full strength, as the stereo panner's own law, and speakers beyond the
-    audible range are silent but still subscribed: neither is capped to the strength and decode
-    band another client uses.
+    quieter and less to that side than one further ahead. Any positioned sound, a voice, a scene
+    sound or a movement sound, fades to the centre inside half a metre of the listener and is
+    centred when nobody hears it, so neither flips ears on a few centimetres. Voices pan at
+    strength 0.75 (`NearbyPanning`), not 1: from the player, anyone beside you is fully to one
+    side at any distance up to 16 m, and at 1 the far ear would hear nothing. Speakers beyond
+    the audible range are silent but still subscribed; the decode band another client uses is
+    not copied.
   - A nearby mic the `Microphone` key opened plays the mic on/off sounds at 0.2 of the System
     volume, so quick presses stay quiet; one Speak opened, and a call's, play them in full.
   - While the nearby mic is open the popover says "Release [T] to stop speaking" during a key
@@ -1620,12 +1687,56 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **The baked trees, bushes and stones** keep unity-explorer's layouts (Genesis City's and the
   Worlds'), prototypes, scale ranges, footprints, first level of detail, the trees' and bushes'
   collider shapes, material values and occupancy rule, and differ in these ways.
-  - Each instance is an entity, spawned when it is within 150 m of the player (horizontally) and
-    checked again when the player changes parcel; bevy batches the shared meshes. Unity hands the
-    whole layout to a GPU instancing package that draws a prototype's full mesh only while it
-    covers enough of the screen (out to about 15 m for the bushes, 70 to 85 m for the stones and
-    90 to 140 m for the trees, at scale 1), then an impostor or nothing; 150 m covers its farthest
-    full mesh, and the Landscape Distance does not drive the trees.
+  - An instance is listed while it stands within the Landscape Distance of the player
+    (horizontally, checked again when the player changes parcel) and no further than its kind
+    can draw: with the impostors on, a bush out to about 480 m, a stone to about 415 m and a
+    tree to between 1.0 and 1.3 km. One that draws its model or its impostor is an entity with
+    that as its child; bevy batches the shared meshes. Unity hands the whole layout to a GPU
+    instancing package that culls by distance.
+  - The trees and bushes far off draw impostors baked with boimp, the explorer's own impostor
+    library, from the converted models, instead of Unity's impostors, which come from a bought
+    package and are not read. They switch at the screen heights of Unity's own level-of-detail
+    groups, measured as Unity measures them (under the player camera's default field of view,
+    since Unity scales its bias so that zooming does not move the switches). The quality bias
+    is fixed at 1, that of Unity's middle preset (its three set 0.75, 1 and 1.25).
+  - No impostor draws under a hundredth of the view's height (about 11 pixels of a view 1080
+    high), so a bush leaves 240 to 400 m out. Unity's groups keep a bush's impostor down to
+    under three pixels, one to three kilometres out. Here each impostor is an entity, and at
+    those heights most of the entities in range on open land would be bushes: about 49,000 at
+    parcel 100,100 with the Landscape Distance at 1000 m, against about 3,000 with the impostors
+    off. The trees' own heights are above the floor, so they switch where Unity's do.
+  - The impostors draw with boimp's own impostor material, the one the scene impostors use,
+    extended with the models' sky light, read four texels at a time and blended at their edges, so
+    they draw in the sorted transparent pass and write no depth: ambient occlusion sees what stands
+    behind them, and depth of field focuses on them at the depth of the surface they were baked
+    from, not of the box they are drawn on. They cast no shadows, and receive the sun's softened
+    shadows at the baked surface, as the models do. An impostor's size lives in its material, so
+    each prototype has 16 materials over its scale range and an instance draws the nearest, at most
+    a thirtieth of the range off its own scale.
+  - Over the last tenth of its model's range a model dithers out while its impostor dithers in,
+    pixel for pixel, with bevy's visibility ranges, both measured from the instance's origin rather
+    than the group's reference point, so the two fades agree wherever the camera is. A model's
+    range is taken at its impostor's scale step, so the renderer's table of ranges, which keeps
+    every range it has seen (bevy patch 0136), holds about two hundred. Each child is spawned a
+    little past its range, by the reference point's offset and how late its class may be worked
+    out. The model casts its full shadow until its range ends, and the impostor none.
+  - A model's sway fades out over the fifth of its range before its impostor starts to dither
+    in, so the impostor, baked at rest, takes over a model at rest. The fade is measured from each
+    view: the sun's shadow cascades, whose view is not the camera's, keep the full sway, so near
+    the switch a tree's shadow may sway while the tree stands still.
+  - The stones draw their one model down to the screen height of the last of Unity's three
+    meshes, and nothing below it; they have no impostor in Unity either.
+  - An instance that draws nothing has no entity and no colliders. Unity keeps the colliders
+    near the characters only; the nearest anything stops drawing is a stone about 71 m from the
+    camera, and the camera is taken to stay within 50 m of the player, so what the player
+    touches keeps its colliders.
+  - That 50 m is an assumption, not a limit: what an instance draws is measured from the
+    camera, the list from the player, and a scene's cinematic camera can stand anywhere. Past
+    50 m the farthest trees are missing on the side away from the player, and from about 70 m a
+    small stone beside the player draws nothing and so has no collider.
+  - The classes are worked out again only once the camera has moved a metre, and an instance's
+    only once the camera has moved as far as its nearest switch or a hundredth of its distance,
+    so a far instance may switch up to that late.
   - Bevy's lit material replaces the trees' and bushes' simple Blinn-Phong one. Colour, texture,
     cut-off, culling and normal maps carry over; the trunk takes a roughness of one minus its
     smoothness. The leaves are fully rough: their Unity smoothness of 1 is a pin-point
@@ -1948,47 +2059,76 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     Kept difference from unity-explorer, which eases the position with a smoothstep and picks
     the gait from each frame's speed: the speed here is constant, so one gait plays for the
     whole move.
-- **Scene pushes and gravity make one vertical speed.** In the movement scene
-  (`movement-scene/src/vertical.ts`) impulses, forces and gravity add into one ballistic speed.
-  While it rises it fades with a 0.55 s time constant; a fall does not fade. The pushes' part is
-  capped at 50 m/s over gravity's, and the speed sent at 50 m/s horizontally and 50 m/s
-  vertically, apart. While gliding the whole
-  vertical speed, up and down, fades toward the sink speed (`gliding_falling_speed`) with time
-  constant sink / g. The engine sums a tick's impulses and forces into one push: the part of it
-  up to g over the tick acts across the frame against gravity, as a force would, and only the
-  rest arrives at once. Each step is exact and the reply sends the step's travel, so a push
-  gives nearly the same height at any frame rate: an impulse's part spread over its first frame
-  moves its peak by up to about 4 mm at 30 fps, and a force over g settles at the same speed at
-  any rate but reaches a height under 0.5% apart. A jump from the ground is the exception: its
-  launch tick sends the launch speed as it is, so a jump, and a pad it takes off from, reach a
-  few centimetres higher or lower with the frame rate. unity-explorer keeps impulses in a speed
-  of their own that fades at 1.5/s, cancels the fall on an upward impulse, adds forces to its
-  gravity speed, which counts gravity 4× while it points up, and while gliding clamps only the
-  fall at the sink speed and scales forces by 1.5. Consequences:
-  - An impulse from standing reaches within 5% of unity-explorer's height, from 3 to 50 m/s;
-    above 50 m/s the cap holds it at the 50 m/s height (20.5 m).
-  - An impulse that arrives while the player falls keeps the fall speed. On the tick the player
-    lands the ground stops the fall first, so a pad whose trigger fires on contact launches
-    alike at any landing speed, and one whose trigger fires above the surface does not (it
-    varies in unity-explorer too).
-  - The movement scene caps the speed it sends at 50 m/s horizontally and 50 m/s vertically,
-    apart. A fall, the player's own and the pushes' together, stops speeding up at the same
-    50 m/s, after 5 s from rest, so the model falls as far as the avatar at any sideways speed.
-    Gravity that a push balances is not part of that fall. Horizontal knockbacks up to 50 m/s
-    get through, during a fall too, so the player can move at about 71 m/s in all. An angled
-    push over 50 m/s keeps each part up to 50 m/s: a 60 m/s push at 45° sends about 42 m/s up,
-    where a cap on the whole speed would send about 35, and the model and the avatar agree on it.
-    unity-explorer limits neither a fall nor the speed sent.
-  - A steady upward force up to g takes that much of gravity, so at g the player holds its
-    speed. Over g it lifts the player and settles at (F − g) × 0.55 m/s.
-    unity-explorer hovers below 4g and accelerates without limit above it.
-  - An impulse while gliding fades with the glide's time constant: a 25 m/s ring lifts about
-    2 m, about 14 m in unity-explorer. The time constant follows the sink speed: at a sink of 0
-    the glider cancels every push, and at a sink of 10 m/s it fades pushes over 1 s, so a pad
-    throws a glider higher than a player who isn't gliding.
+- **Scene pushes come in two styles: legacy pushes keep unity-explorer's rules, physics pushes
+  are physical.** `PhysicsCombinedImpulse` and `PhysicsCombinedForce` carry both: `vector`, the
+  legacy push that scenes built for unity-explorer write and the SDK helpers' default, and
+  `physics_vector`, which the helpers write with `{ legacy: false }`. The engine reports them
+  apart in `AvatarMovementInfo` (`avatar_movement.rs`); `external_velocity` keeps their total.
+  unity-explorer applies only `vector`.
+  - Legacy pushes (`movement-scene/src/legacy-push.ts`) follow unity-explorer's rules, so the
+    scenes built for it behave as they do there. Impulses, and the horizontal part of forces,
+    build a push velocity of their own that fades at 1.5/s (5.5/s on the ground), capped at 50 m/s
+    as a whole vector, with its vertical part dropped on the ground. An upward impulse stops the
+    fall, leaves the ground and, within 1 m of it, gives the jumps back. A vertical force takes
+    the vertical speed over from the physical model until the rise it gave ends: stepped on a
+    fixed 50 Hz tick, the speed gains F − g per second while it does not rise and F − 4g while it
+    rises, with no fade; gliding, the force is 1.5 times as strong and the speed falls no faster
+    than the sink speed. That speed is held within the 50 m/s the reply sends, so a force over 4g
+    builds no speed the player never moves at. A jump made while such a force acts rises in the
+    physical model, under its own gravity and held-key extension, with the force added, as
+    unity-explorer adds the force to the gravity a jump rises against: under a near-zero force it
+    peaks as it would alone, and let go under F it peaks at v0² / (2 (4g − F)). The jump sets the
+    vertical speed, as unity-explorer's does: it replaces the speed the force had built, up or
+    down, and the force adds to it from the jump's own tick. Held, it peaks up to about 3% lower
+    than unity-explorer's rule gives, as the force's speed left once the jump's own rise ends
+    slows at 4g without the held key's halving. The fixed tick is what makes a force
+    between g and 4g hold the player with unity-explorer's slow drift (30 N climbs about 0.2 m/s,
+    11 N sinks about 0.29 m/s). The drift depends on the speed and the tick phase the force starts
+    from, so it is stepped rather than computed. In the native client, boosters and rings from the
+    ground, while gliding and while falling land within 0.5 m of unity-explorer's recorded runs; a
+    shove against a pillar goes about 1.9 m further, as unity-explorer keeps the player grounded
+    an extra tick on the pillar's edge. A takeover, a timed `movePlayerTo` or the engine applying
+    another velocity than the scene's, drops the legacy pushes, that tick's own included: during a
+    timed move the takeover comes on every tick, and a legacy force taken in after it would build
+    speed through the move and release it when the move ends. A scene that mixes legacy and
+    physics pushes gets no guarantees: while a legacy vertical force acts, the vertical part of
+    physics and collider pushes moves into the legacy speed and takes its rules. For collider
+    pushes this is left as it is: an upward one is the platform's own movement, and a downward one
+    mixes with everything else that moves the player.
+  - Physics pushes and gravity make one ballistic speed in the physical model
+    (`movement-scene/src/vertical.ts`). While it rises it fades with a time constant of 1/1.5 s,
+    the rate the horizontal pushes fade at; a fall does not fade. The pushes' part is capped at
+    50 m/s over gravity's, and the speed sent at 50 m/s horizontally and 50 m/s vertically,
+    apart. While gliding the whole vertical speed, up and down, fades toward the sink speed
+    (`gliding_falling_speed`) with time constant sink / g. The model takes a tick's physics
+    impulses and forces as one push: the part of it up to g over the tick acts across the frame
+    against gravity, as a force would, and only the rest arrives at once. Each step is exact and
+    the reply sends the step's travel, so a push gives nearly the same height at any frame rate.
+    A jump from the ground is the exception: its launch tick sends the launch speed as it is, so a
+    jump, and a pad it takes off from, reach a few centimetres higher or lower with the frame
+    rate. Consequences:
+    - An impulse peaks within 0.5% of the closed-form height at 30, 60 and 144 fps.
+    - An impulse that arrives while the player falls keeps the fall speed. On the tick the player
+      lands the ground stops the fall first, so a pad whose trigger fires on contact launches
+      alike at any landing speed, and one whose trigger fires above the surface does not.
+    - The movement scene caps the speed it sends at 50 m/s horizontally and 50 m/s vertically,
+      apart. A fall, the player's own and the pushes' together, stops speeding up at the same
+      50 m/s, after 5 s from rest, so the model falls as far as the avatar at any sideways speed.
+      Gravity that a push balances is not part of that fall. Horizontal knockbacks up to 50 m/s
+      get through, during a fall too, so the player can move at about 71 m/s in all. An angled
+      push over 50 m/s keeps each part up to 50 m/s: a 60 m/s push at 45° sends about 42 m/s up,
+      where a cap on the whole speed would send about 35, and the model and the avatar agree on
+      it. unity-explorer limits neither a fall nor the speed sent.
+    - A steady upward force up to g takes that much of gravity, so at g the player holds its
+      speed. Over g it lifts the player and settles at (F − g) × 2/3 m/s.
+    - An impulse while gliding fades with the glide's time constant: a 25 m/s ring lifts about
+      2 m. The time constant follows the sink speed: at a sink of 0 the glider cancels every
+      push, and at a sink of 10 m/s it fades pushes over 1 s, so a pad throws a glider higher
+      than a player who isn't gliding.
 
-  Don't copy the fall cancel or the 4× gravity on forces: a net upward acceleration should
-  mirror the same net downward one.
+    Physics pushes don't take the fall cancel or the 4× gravity: a net upward acceleration
+    mirrors the same net downward one. Legacy pushes keep both, since the scenes that use them
+    rely on them.
 - **The local player slides down a face too steep to stand on, and walks or falls off the edge
   of a step or a ledge.**
   The movement scene (`movement-scene/src/slope.ts`) finds the face from two ground casts: the
@@ -2056,10 +2196,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     the top of a jump against a face, or the start of a slide, asks for as little and the avatar
     makes it: it is no ground to jump from again at any frame rate, so jumps into the face do not
     climb it.
-  - A scene's steady force down stops on the face with a push's vertical speed: the engine
-    reports a frame's impulses and forces as one push, and the model tells a force from an
-    impulse only for the part up to g that pushes up. unity-explorer adds that force to gravity,
-    so it speeds the slide up.
+  - A steady physics force down stops on the face with a push's vertical speed: the model takes
+    a frame's physics impulses and forces as one push, and tells a force from an impulse only for
+    the part up to g that pushes up. unity-explorer adds that force to gravity, so it speeds the
+    slide up. A legacy force is outside this rule: while one acts, `legacy-push.ts` carries the
+    vertical speed (above).
 - **The engine moves the local player at most 50 m/s horizontally and 50 m/s vertically,
   whatever a scene asks.** Any scene the player is in can write `AvatarMovement`, so
   `avatar_movement.rs` caps the horizontal part of the velocity it applies at 50 m/s in the same

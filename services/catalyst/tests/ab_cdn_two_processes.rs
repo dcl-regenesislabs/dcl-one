@@ -19,6 +19,8 @@ use reqwest::header::HeaderMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 
+use crate::serve::{self, free_port, tail};
+
 const NO_CACHE: &str = "private, max-age=0, no-cache";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
@@ -143,27 +145,11 @@ async fn until(mut check: impl AsyncFnMut() -> bool) -> bool {
     false
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
         .unwrap()
-}
-
-fn tail(log: &Path) -> String {
-    let text = std::fs::read(log)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default();
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
 struct Node {
@@ -199,17 +185,15 @@ fn serve_command(
     mount: &Path,
     upstream: &Cdn,
     results: &Cdn,
-) -> (Command, PathBuf, u16) {
+) -> (Command, PathBuf) {
     let home = root.join(name);
     std::fs::create_dir_all(&home).unwrap();
-    let port = free_port();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_catalyst"));
     cmd.arg("serve")
         .env_clear()
         .current_dir(&home)
         .env("DATABASE_URL", &db.url)
         .env("HTTP_SERVER_HOST", "127.0.0.1")
-        .env("HTTP_SERVER_PORT", port.to_string())
         .env("SERVE_METRICS_BIND", "127.0.0.1:0")
         .env("FLEET_JOBS_ENABLED", "false")
         .env("LIVEKIT_ALLOW_DEV_CREDS", "true")
@@ -230,11 +214,8 @@ fn serve_command(
         .env("TEMP", &home)
         .env("TMP", &home)
         .env("TMPDIR", &home)
-        .env("RUST_LOG", "info")
-        .kill_on_drop(true);
-    let log = std::fs::File::create(home.join("serve.log")).unwrap();
-    cmd.stdout(log.try_clone().unwrap()).stderr(log);
-    (cmd, home, port)
+        .env("RUST_LOG", "info");
+    (cmd, home.join("serve.log"))
 }
 
 /// A serve process admitting its loopback stand-ins, once healthy. Another process may bind the
@@ -247,50 +228,14 @@ async fn start(
     upstream: &Cdn,
     results: &Cdn,
 ) -> Node {
-    for _ in 0..5 {
-        let (mut cmd, home, port) = serve_command(db, root, name, mount, upstream, results);
-        cmd.env(catalyst::explore::api::LOOPBACK_UPSTREAMS_ENV, "true");
-        let mut child = cmd.spawn().unwrap();
-        let url = format!("http://127.0.0.1:{port}");
-        let log = home.join("serve.log");
-        // Only this process's listening line counts, not another server on the port.
-        let listening = format!("127.0.0.1:{port}");
-        let probe = client();
-        let healthy = tokio::time::timeout(Duration::from_secs(60), async {
-            loop {
-                if child.try_wait().unwrap().is_some() {
-                    let tail = tail(&log);
-                    assert!(
-                        tail.contains("Address already in use"),
-                        "serve {name} exited during startup: {tail}"
-                    );
-                    return false;
-                }
-                let own = std::fs::read(&log)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .is_ok_and(|text| {
-                        text.contains("catalyst listening") && text.contains(&listening)
-                    });
-                if own
-                    && let Ok(resp) = probe.get(format!("{url}/health")).send().await
-                    && resp.status() == StatusCode::OK
-                {
-                    return true;
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        })
-        .await
-        .expect("serve did not become healthy");
-        if healthy {
-            return Node {
-                _child: child,
-                url,
-                log,
-            };
-        }
+    let (mut cmd, log) = serve_command(db, root, name, mount, upstream, results);
+    cmd.env(catalyst::explore::api::LOOPBACK_UPSTREAMS_ENV, "true");
+    let (child, url) = serve::start(cmd, name, &log, free_port()).await;
+    Node {
+        _child: child,
+        url,
+        log,
     }
-    panic!("serve {name} lost the port race 5 times");
 }
 
 /// Two serve processes over one database and one mount.
@@ -439,17 +384,18 @@ async fn a_serve_not_asking_for_the_loopback_refuses_a_loopback_upstream() {
     let mount = root.join("asset-bundles");
     std::fs::create_dir_all(&mount).unwrap();
     let (upstream, results) = (Cdn::start().await, Cdn::start().await);
-    let (mut cmd, home, _) = serve_command(&db, &root, "strict", &mount, &upstream, &results);
+    let (mut cmd, log_path) = serve_command(&db, &root, "strict", &mount, &upstream, &results);
+    serve::configure_attempt(&mut cmd, &log_path, free_port());
     let status = tokio::time::timeout(Duration::from_secs(60), cmd.status())
         .await
         .expect("serve exits")
         .unwrap();
     assert!(!status.success());
-    let log = std::fs::read_to_string(home.join("serve.log")).unwrap();
+    let log = std::fs::read_to_string(&log_path).unwrap();
     assert!(
         log.contains("ABGEN_UPSTREAM_AB_CDN") && log.contains("SSRF guard"),
         "{}",
-        tail(&home.join("serve.log"))
+        tail(&log_path)
     );
     assert_eq!(upstream.hits.lock().len(), 0);
     db.drop().await;

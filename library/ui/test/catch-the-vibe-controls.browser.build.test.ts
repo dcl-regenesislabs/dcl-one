@@ -45,30 +45,27 @@ describe('when a narrow Home clip is playing with keyboard focus', () => {
     }
     await until(
       'playing clip',
-      `${play}.ariaPressed === "true" && !${slide}.querySelector("video").paused`
+      `${play}.ariaPressed === "true" && !${slide}.querySelector("video").paused && ${slide}.querySelector("button:not([aria-pressed])")`
     )
   }, 60_000)
 
-  it('should center pause over the full video and keep mute on top', async () => {
+  it('should cover the full video with the pause surface, show no centre mark while playing, and keep mute on top', async () => {
     const result = await browser.evaluate(`(() => {
       const button = ${play};
       const mute = ${slide}.querySelector('button:not([aria-pressed])');
       const media = ${slide}.querySelector('video');
       const video = media.getBoundingClientRect();
       const overlay = button.getBoundingClientRect();
-      const icon = button.querySelector('svg').getBoundingClientRect();
       const speaker = mute.getBoundingClientRect();
-      const focus = getComputedStyle(media.parentElement, '::after');
+      const focus = getComputedStyle(button);
       const centerX = rect => rect.left + rect.width / 2;
       const centerY = rect => rect.top + rect.height / 2;
       const hit = (x, y) => document.elementFromPoint(x, y)?.closest('button');
       return {
         visibleFocus: button.matches(':focus-visible') && focus.outlineStyle !== 'none'
-          && parseFloat(focus.outlineOffset) + parseFloat(focus.outlineWidth) <= 0
-          && parseFloat(focus.borderTopLeftRadius) > 0,
+          && parseFloat(focus.outlineOffset) + parseFloat(focus.outlineWidth) <= 0,
         full: ['left', 'right', 'top', 'bottom'].every(edge => overlay[edge] === video[edge]),
-        centered: Math.abs(centerX(icon) - centerX(video)) < 1
-          && Math.abs(centerY(icon) - centerY(video)) < 1,
+        noCentreMark: button.querySelector('svg') === null,
         right: hit(video.right - 8, centerY(video)) === button,
         mute: hit(centerX(speaker), centerY(speaker)) === mute,
       };
@@ -76,7 +73,7 @@ describe('when a narrow Home clip is playing with keyboard focus', () => {
     expect(result).toEqual({
       visibleFocus: true,
       full: true,
-      centered: true,
+      noCentreMark: true,
       right: true,
       mute: true
     })

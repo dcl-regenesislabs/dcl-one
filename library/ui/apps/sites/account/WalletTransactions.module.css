@@ -137,16 +137,11 @@ a.partyAddress:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.unit,
 .srOnly {
   composes: visuallyHidden from '../shared/a11y.module.css';
 }
 
-.mana {
-  flex: none;
-}
-
-.mana[data-accent='true'] {
+.manaAccent {
   color: var(--dcl-action-primary);
 }
 

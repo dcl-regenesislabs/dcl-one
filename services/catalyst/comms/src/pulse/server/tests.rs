@@ -2296,6 +2296,7 @@ async fn run_uses_the_configured_simulation_base_tick() {
 }
 
 mod listener_grant;
+mod population;
 mod scene_listener;
 mod socket_errors;
 
@@ -2591,7 +2592,7 @@ fn baseline_input_boundaries_realms_count_utf16() {
             accepted
         );
         assert_eq!(
-            validate::realm_length(&realm, 255) && !realm.is_empty(),
+            realm_within_limit(&realm, 255) && !realm.is_empty(),
             accepted
         );
     }

@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use super::layout::{hidden_by_occupancy, TreeLayout};
+use super::layout::{reaches_occupied, TreeLayout};
 
 const LAYOUT_FILE: &[u8] = include_bytes!(concat!(
     env!("DCL_ONE_ROOT"),
@@ -202,21 +202,19 @@ fn instance_transform_lands_in_bevy_axes() {
 
 #[test]
 fn hidden_when_radius_crosses_occupied() {
-    // Parcel (0,0), 14 m east and 13 m north of its south-west corner: 2 m from the east
-    // neighbour (1,0), 3 m from the north neighbour (0,1), 13 m or more from the west and south
-    // ones. North is parcel y + 1, which is bevy -z.
-    let tree = Vec2::new(14.0, -13.0);
-    let only = |occupied: IVec2| move |parcel: IVec2| parcel == occupied;
+    // 14 m east and 13 m north of its parcel's south-west corner: 2 m from the east neighbour
+    // (1,0), 3 m from the north neighbour (0,1), 13 m or more from the west and south ones.
+    let tree = Vec2::new(14.0, 13.0);
+    let only = |occupied: IVec2| move |x: i32, y: i32| IVec2::new(x, y) == occupied;
 
-    assert!(hidden_by_occupancy(tree, 10.0, only(IVec2::new(1, 0))));
-    assert!(!hidden_by_occupancy(tree, 10.0, |_| false));
+    assert!(reaches_occupied(tree, 10.0, only(IVec2::new(1, 0))));
+    assert!(!reaches_occupied(tree, 10.0, |_, _| false));
 
-    assert!(hidden_by_occupancy(tree, 10.0, only(IVec2::new(0, 0))));
-    assert!(hidden_by_occupancy(tree, 10.0, only(IVec2::new(0, 1))));
-    assert!(hidden_by_occupancy(tree, 10.0, only(IVec2::new(1, 1))));
-    assert!(!hidden_by_occupancy(tree, 10.0, only(IVec2::new(-1, 0))));
-    assert!(!hidden_by_occupancy(tree, 10.0, only(IVec2::new(0, -1))));
-    assert!(!hidden_by_occupancy(tree, 10.0, only(IVec2::new(1, -1))));
+    assert!(reaches_occupied(tree, 10.0, only(IVec2::new(0, 1))));
+    assert!(reaches_occupied(tree, 10.0, only(IVec2::new(1, 1))));
+    assert!(!reaches_occupied(tree, 10.0, only(IVec2::new(-1, 0))));
+    assert!(!reaches_occupied(tree, 10.0, only(IVec2::new(0, -1))));
+    assert!(!reaches_occupied(tree, 10.0, only(IVec2::new(1, -1))));
     // a radius that stays inside the parcel ignores the neighbours
-    assert!(!hidden_by_occupancy(tree, 1.5, only(IVec2::new(1, 0))));
+    assert!(!reaches_occupied(tree, 1.5, only(IVec2::new(1, 0))));
 }

@@ -95,8 +95,32 @@ pub(super) async fn pending(
     Ok(Some(rows))
 }
 
+/// Whether a [`batch`] on `n` has anything to do, read without a lock or a
+/// write: the empty-contract cursor row is missing (its insert), a scan is
+/// pending (the cursor's own, a contract's or token's, or an item's, which
+/// the retirement takes too), or a change is queued (the `-1` reset marker
+/// and the positions [`classify`] replaces). Each is a superset of what the
+/// statements below select. Work committed after this read is found by the
+/// next pass; what a pass consumes it still consumes under the cursor lock.
+async fn owed(pool: &PgPool, n: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT FROM shop.sale_category_scan
+                            WHERE network=$1 AND contract_address='' AND scope='contract' AND asset_id=-1)
+             OR EXISTS (SELECT FROM shop.sale_category_scan WHERE network=$1 AND NOT complete)
+             OR EXISTS (SELECT FROM shop.sale_category_dirty WHERE network=$1)",
+    )
+    .bind(n)
+    .fetch_one(pool)
+    .await
+}
+
 async fn batch(pool: &PgPool, net: ChainNet) -> anyhow::Result<bool> {
     let n = net.db_name();
+    // A pass with nothing owed opens no transaction: neither the cursor row's
+    // insert nor its lock.
+    if !owed(pool, n).await? {
+        return Ok(false);
+    }
     let mut connection = pool.acquire().await?;
     let mut tx = connection.begin_with(BEGIN_WORK).await?;
     // The scan cursor also serializes successor workers across a lease handover.
@@ -219,4 +243,104 @@ pub(super) async fn refresh(pool: &PgPool, net: ChainNet) -> anyhow::Result<()> 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while batch(pool, net).await? && std::time::Instant::now() < deadline {}
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The empty-contract cursor row's version and lock stamp (`xmin`,
+    /// `xmax`, `ctid`): a row lock or an update changes them.
+    async fn cursor(pool: &PgPool, n: &str) -> Option<(String, String, String)> {
+        sqlx::query_as(
+            "SELECT xmin::text, xmax::text, ctid::text FROM shop.sale_category_scan \
+             WHERE network=$1 AND contract_address=''",
+        )
+        .bind(n)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Whether the worker has nothing left on `n`: its cursor row stands
+    /// complete, no scan is pending and no change is queued.
+    async fn settled(pool: &PgPool, n: &str) -> bool {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM shop.sale_category_scan WHERE network=$1 AND contract_address='' AND complete)
+                AND NOT EXISTS (SELECT FROM shop.sale_category_scan WHERE network=$1 AND NOT complete)
+                AND NOT EXISTS (SELECT FROM shop.sale_category_dirty WHERE network=$1)",
+        )
+        .bind(n)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A pass with nothing to do opens no transaction on the cursor row: it
+    /// neither locks nor rewrites it.
+    #[tokio::test]
+    async fn an_idle_pass_leaves_the_cursor_row_untouched() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let net = ChainNet::Matic;
+        let n = net.db_name();
+        refresh(&pool, net).await.unwrap();
+        assert!(settled(&pool, n).await);
+        let before = cursor(&pool, n).await;
+        assert!(before.is_some());
+        refresh(&pool, net).await.unwrap();
+        assert_eq!(cursor(&pool, n).await, before);
+        assert!(settled(&pool, n).await);
+    }
+
+    /// Every kind of work the worker does is still done from an idle state:
+    /// a missing cursor row, a reset marker, a queued change, a pending
+    /// contract scan, a pending cursor scan and an unsold item's scan.
+    #[tokio::test]
+    async fn every_kind_of_work_drains_from_an_idle_state() {
+        let cases: [(&str, &str); 6] = [
+            (
+                "a missing cursor row",
+                "DELETE FROM shop.sale_category_scan WHERE network='matic' AND contract_address=''",
+            ),
+            (
+                "a reset marker",
+                "INSERT INTO shop.sale_category_dirty(network,block_number,log_index) VALUES ('matic',-1,-1)",
+            ),
+            (
+                "a queued change",
+                "INSERT INTO shop.sale_category_dirty(network,block_number,log_index) VALUES ('matic',100,1)",
+            ),
+            (
+                "a pending contract scan",
+                "SELECT shop.rescan_sale_categories('matic','0x00000000000000000000000000000000000000c0','contract',-1)",
+            ),
+            (
+                "a pending cursor scan",
+                "UPDATE shop.sale_category_scan SET complete=false WHERE network='matic' AND contract_address=''",
+            ),
+            (
+                "an unsold item's scan",
+                "INSERT INTO shop.sale_category_scan(network,contract_address,scope,asset_id) \
+                 VALUES ('matic','0x00000000000000000000000000000000000000c0','item',1)",
+            ),
+        ];
+        for (case, work) in cases {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            let net = ChainNet::Matic;
+            let n = net.db_name();
+            refresh(&pool, net).await.unwrap();
+            assert!(settled(&pool, n).await, "{case}: idle before");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(work.to_string()))
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert!(!settled(&pool, n).await, "{case}: owed");
+            refresh(&pool, net).await.unwrap();
+            assert!(settled(&pool, n).await, "{case}: drained");
+        }
+    }
 }

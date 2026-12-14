@@ -28,9 +28,10 @@ export async function loadPlaceDetail(request: Request, context: Readonly<Router
     return redirect(`/places/${encodeURIComponent(place.id)}${url.search}`, 301);
   }
 
-  const refreshRealm = url.searchParams.get("retry_travel") === "1";
+  const retryTravel = url.searchParams.get("retry_travel");
+  const refreshRealm = retryTravel === "1" || retryTravel === "load";
   const resolvedTravel = place ? await loadPlaceTravel(place, { signal: request.signal, refreshRealm }) : null;
-  if (refreshRealm) {
+  if (retryTravel === "1") {
     url.searchParams.delete("retry_travel");
     url.searchParams.delete("_routes");
     url.searchParams.delete("_data");

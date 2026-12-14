@@ -271,9 +271,9 @@ async fn the_tables_of_every_pending_step_are_locked_together_up_front() {
 
 /// Our wait for `b` starts first, then the holder of `b` asks for
 /// `a`, which we hold: our own deadlock check finds the cycle, our attempt
-/// fails with 40P01 and is retried, and the other session goes on. Both
-/// sessions run at the server's `deadlock_timeout`; the attempt's budget is
-/// 3 × that, so our check fires inside it.
+/// fails with 40P01 and is retried, and the other session goes on.
+/// Keep the holder's deadlock check outside our attempt's budget where
+/// the scratch role can set it. Otherwise the server default applies.
 #[tokio::test]
 async fn our_own_deadlock_is_retried_and_the_other_session_goes_on() {
     let Some(db) = fixture("uf-deadlock").await else {
@@ -282,6 +282,20 @@ async fn our_own_deadlock_is_retried_and_the_other_session_goes_on() {
     let pool = db.pool.clone();
     let dt = server_dt(&pool).await;
     let (mut other, _) = holding(&pool, "SELECT count(*) FROM ul.b").await;
+    // Two checks due a few milliseconds apart can run in either order
+    // under load. Only the holder changes its timer, for this transaction.
+    let raised = sqlx::query_scalar::<_, String>(
+        "SELECT set_config('deadlock_timeout', '4s', true)
+         WHERE has_parameter_privilege('deadlock_timeout', 'SET')",
+    )
+    .fetch_optional(&mut *other)
+    .await
+    .unwrap();
+    if raised.is_none() {
+        eprintln!(
+            "scratch role cannot SET deadlock_timeout. Both sessions use {dt} ms, so either may detect the deadlock first"
+        );
+    }
     let run = spawn_lock_up_front(
         &pool,
         &[("ul.a", AE), ("ul.b", AE)],
@@ -2216,4 +2230,5 @@ const MAIN_STEP_LOCKS: &str = r#"
 0133 index ops.blob_handoff_pins_expires_at_idx
 0134 -
 0135 shop.land_data ACCESS EXCLUSIVE
+0136 -
 "#;

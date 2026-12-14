@@ -449,6 +449,8 @@ const mockSettings: Setting[] = [
   level('Shadows Distance', 'graphics', 100, 100, 10),
   choice('Play current scene streams only', 'graphics', ON_OFF, 0),
   choice('Jiggle Bones', 'graphics', ON_OFF, 1),
+  // The engine names this category 'Performance' (capitalised), which the Settings tab opened by the Auto Graphics message matches exactly.
+  choice('Auto Graphics', 'Performance', ON_OFF, 0),
   level('Master Volume', 'audio', 100),
   { ...level('Scene Volume', 'audio', 100), description: 'The volume of music and sound effects played by scenes in the world.' },
   { ...level('System Volume', 'audio', 100), description: 'The volume of interface sounds: menu buttons, chat pings and call alerts.' },
@@ -909,6 +911,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Mirrors the real session domain's latch, so a page that says hello after the player spawned
   // (a reload) is re-told, as the bridge scene does.
   let playerSpawned = false
+  // ?mockautographics=1: the sample Auto Graphics notice goes a few seconds after the mock reports the world
+  // shown (the first sceneLoading with visible: false), once the HUD's chrome is up to take it.
+  let autoGraphicsSent = false
+  const onWorldShown = (): void => {
+    if (autoGraphicsSent || new URLSearchParams(location.search).get('mockautographics') !== '1') return
+    autoGraphicsSent = true
+    setTimeout(() => reply({ kind: 'autoGraphics', notice: { lowering: false, shadowsOff: true, renderScalePercent: 70, bloomOff: false } }), 4000)
+  }
   const spawnPlayer = (): void => {
     setTimeout(() => {
       playerSpawned = true
@@ -929,6 +939,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
           }
         })
         if (pending > 0 && mockHold() !== 'loading') setTimeout(() => tick(i + 1), 250)
+        else if (pending === 0) onWorldShown()
       }
       tick(0)
     }, 500)
@@ -1585,7 +1596,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       if (msg.open != null) reply({ kind: 'passportPreviewState', id: msg.open.id, state: 'failed' })
       return
     }
-    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewEmote') return
+    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewZoom' || msg.kind === 'passportPreviewEmote') return
     if (msg.kind === 'interactableArea') return
     if (msg.kind === 'minimapConfig') {
       // No engine in mock mode — the Camera style has nothing to render. The DOM styles

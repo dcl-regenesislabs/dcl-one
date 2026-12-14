@@ -25,6 +25,8 @@ import { readCartStamp } from '@shop/cart/inWorld'
 import type { CartAddInput, CartStore } from '@shop/cart/store'
 import { shopChainReader, type ChainReader } from '@dcl/one-ui/apps/shop/checkout/chain/rpc'
 import { liveResolvers, reviewCart, type SettlementResolvers } from '@dcl/one-ui/apps/shop/checkout/purchase/cart'
+import { purchaseIntent } from '@dcl/one-ui/apps/shop/checkout/purchase/intent'
+import { confirmIntent, intentProvider } from '@shop/market/lib/intentProvider'
 import type { Hex } from 'viem'
 import { releaseAuthorizing, runGroup, splitPriceOf, watchGroup, type AuthorizationDispatch, type CheckoutDeps, type GroupResult, type SplitPlan } from '@dcl/one-ui/apps/shop/checkout/purchase/executor'
 import type { BuiltUseCredits } from '@dcl/one-ui/apps/shop/checkout/purchase/credits'
@@ -362,7 +364,7 @@ const ADMIT_TRIES = 20
 /** How long a part's unkept receipt waits before it is tried again. */
 const RECEIPT_RETRY_MS = 5_000
 /** What an operation holds only on the page running it: never written to storage (keep), and kept when storage is read again. */
-const PAGE_ONLY_KEYS = ['store', 'watching', 'unwatchWallet', 'input', 'release', 'foreign', 'expiredSince', 'checkout', 'manaRetry', 'manaSending', 'manaShown', 'receiptUnkept', 'receiptRetry'] as const satisfies readonly Exclude<keyof Operation, keyof OperationRecord>[]
+const PAGE_ONLY_KEYS = ['store', 'watching', 'unwatchWallet', 'input', 'release', 'foreign', 'expiredSince', 'checkout', 'manaRetry', 'manaSending', 'manaShown', 'receiptUnkept', 'receiptRetry', 'restartedAs'] as const satisfies readonly Exclude<keyof Operation, keyof OperationRecord>[]
 // Every field an operation has beyond its record is listed above, or this fails to compile, so none is written to storage unseen.
 const PAGE_ONLY_COMPLETE: [Exclude<Exclude<keyof Operation, keyof OperationRecord>, (typeof PAGE_ONLY_KEYS)[number]>] extends [never] ? true : never = true
 void PAGE_ONLY_COMPLETE
@@ -839,6 +841,8 @@ export type Operation = OperationRecord & {
   receiptUnkept?: boolean
   /** A try of its receipt is waiting. */
   receiptRetry?: boolean
+  /** Ended because the buyer started it again from its dialog (TRY AGAIN, a changed price): the operation that carries it on. */
+  restartedAs?: string
 }
 
 /** A part of a cart's plan, run by its own operation for a known buyer. */
@@ -890,7 +894,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       ...(op.cart && !op.cartSplit ? { cart: true as const } : {}),
       ...(receipt ? { cartReceipt: receipt } : {}),
       ...(op.next ? { next: op.next } : {}),
-      ...(op.txHash !== undefined ? { txHash: op.txHash } : {})
+      ...(op.txHash !== undefined ? { txHash: op.txHash } : {}),
+      ...(op.restartedAs ? { restartedAs: op.restartedAs } : {})
     }
   }
   /**
@@ -1844,9 +1849,15 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     if (!canRestart(op)) return
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
+    // Its end names the operation that carries it on, so whoever follows the purchase (the passport's BUY) keeps following it.
+    // The id is reserved here, before the claim (which runs on its own), so the ending event can name it. If the claim
+    // rejects, no operation takes that id: a follower waiting on it ends with its surface, or gives way to the next
+    // purchase the surface follows.
+    const id = svc.newId()
+    op.restartedAs = id
     move(op, ended)
     starting = true
-    void claimOperation(req, signedIn()?.buyer ?? null)
+    void claimOperation(req, signedIn()?.buyer ?? null, req.items, id)
       .then((fresh) => {
         fresh.input = op.input
         registerOperation(fresh, req, op)
@@ -1888,6 +1899,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     // Hide the old operation's terminal state from analytics only once the continuation is bound.
     op.unwatchWallet = undefined
     analytics.requote(op)
+    op.restartedAs = fresh.id
     move(op, 'cancelled')
     fresh.input = op.input
     registerOperation(fresh, req, op)
@@ -2034,6 +2046,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
           thumbnail: listing.thumbnail || undefined,
           ...(listing.isSmart ? { smart: true } : {}),
           category: listing.category === 'emote' ? 'emote' : (listing.wearableCategory ?? listing.category),
+          ...(listing.urn ? { urn: listing.urn } : {}),
           credits: unitCredits.get(line.id) ?? 0,
           key: line.id
         }
@@ -3186,6 +3199,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         resolve(granted)
       }
       const manager = svc.manager(part.group.key.chainId)!
+      // The guard holds the approval (`phase: 'approve'` signs no sale). The intent binds no approval; it holds any purchase
+      // call through this provider to what the buyer confirmed (the item, at the offer shown, its MANA the gap).
+      const confirmed = confirmIntent(purchaseIntent(quote.buyer, part.group.key.chainId, [{ key: part.group.key, priced: part.priced }], { lineId: part.priced[0]!.line.id, manaWei: gap }))
       const intent: PurchaseIntent = {
         buyer: quote.buyer,
         chainId: part.group.key.chainId,
@@ -3262,7 +3278,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
             auth,
             requiredWei: gap,
             exact: true,
-            provider: svc.guard(prompting(op, wallet, quote.kind), intent),
+            provider: svc.guard(prompting(op, intentProvider(wallet, confirmed, current), quote.kind), intent),
             account: quote.buyer,
             walletKind: quote.kind,
             reader: svc.reader(),
@@ -3330,6 +3346,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       publish(op)
       return { kind: 'failed', message, part, retry, ...(topUp != null ? { topUp } : {}), ...(switchTo != null ? { switchTo } : {}) }
     }
+    // What this attempt's buyer confirmed: the part's lines at the offers shown, and a split's MANA gap. Its wallet signs
+    // only that, each unit once, innermost: the prompt and the guard ask about what it will sign.
+    const confirmed = confirmIntent(purchaseIntent(quote.buyer, chainId, [{ key: group.key, priced: part.priced }], split ? { lineId: part.priced[0]!.line.id, manaWei: split.gapWei } : undefined))
     // The credit the node issued for a split's sale, once the executor has checked it: the only one its signature may spend.
     let issued: { id: string } | null = null
     const intent: PurchaseIntent = {
@@ -3387,7 +3406,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         {
           // The buyer's confirmation still stands while the sign-in, the wallet and the quote it was given on do
           // (`current`): every credit, approval and sale of the run reads it right before starting (`@shop/model/review`).
-          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, wallet, quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
+          ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, intentProvider(wallet, confirmed, current), quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay, review: { live: current } },
           store,
           guard: createSpendGuard(),
           // A part of a cart paid by both: its credit asked for under the plan's id for it, each request and the credit kept

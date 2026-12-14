@@ -306,12 +306,15 @@ function ToggleItem({
     item.onChange?.(next)
   }
   const name = typeof item.label === 'string' ? item.label : undefined
+  // A label that is not a string names the row from its own span, so nothing else in the row joins the name.
+  const labelId = useId()
   return (
     <div
       className={styles.item}
       role="menuitemcheckbox"
       aria-checked={on}
       aria-label={name}
+      aria-labelledby={name === undefined ? labelId : undefined}
       aria-disabled={item.disabled === true || undefined}
       tabIndex={tabIndex}
       data-menu-row={index}
@@ -340,11 +343,13 @@ function ToggleItem({
       }}
     >
       {item.icon != null && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
-      <span className={styles.label}>{item.label}</span>
+      <span className={styles.label} id={labelId}>
+        {item.label}
+      </span>
       {/* The row is the control (a menuitemcheckbox, whose children are presentational): the switch only shows its
           state. Inert, it takes no focus or click, which lands on the row, and hidden, it is no second control. */}
       <span className={styles.toggleMark} aria-hidden="true" inert>
-        <Switch appearance="hud" checked={on} onCheckedChange={change} label={name ?? 'Toggle'} labelHidden tabIndex={-1} disabled={item.disabled} />
+        <Switch appearance="hud" checked={on} onCheckedChange={change} label={name ?? ''} labelHidden tabIndex={-1} disabled={item.disabled} />
       </span>
     </div>
   )

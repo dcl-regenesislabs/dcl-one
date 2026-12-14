@@ -426,9 +426,11 @@ describe('BlogPreviewRefused', () => {
 
     it('should name the parameters the link needs', () => {
       expect(
-        screen.getByRole('heading', { level: 1, name: 'This preview link is incomplete' })
+        screen.getByRole('heading', { level: 1, name: 'Check your preview link' })
       ).toBeInTheDocument()
-      expect(screen.getByText(/Required: contentful_id, contentful_env, token/)).toBeInTheDocument()
+      expect(
+        screen.getByText(/missing or invalid.*contentful_id, contentful_env, token/i)
+      ).toBeInTheDocument()
     })
   })
 

@@ -109,7 +109,7 @@ function recordGroundState() {
     prevGrounded = grounded;
     grounded = ((groundHitTick == tick) || (groundRayHitTick == tick) || (playerPosition.y < 0.01));
     castGrounded = grounded;
-    steepAngle = nextSteepContact(grounded, capsuleHitTick == tick ? capsuleHit : undefined,
+    steepAngle = nextSteepContact(grounded, capsuleHitThisTick(),
         rayHitTick == tick ? rayHit : undefined, steepNormal);
     if (playerPosition.y < 0.01) {
         Vector3.copyFrom(VEC3_UP, groundNormal);
@@ -122,6 +122,11 @@ function recordGroundState() {
 // A hit of a ground cast: its length (the capsule cast's, less PLAYER_COLLIDER_RADIUS, is the gap under the capsule)
 // and its face's normal.
 export type GroundHit = { length: number, normal: Vector3 };
+
+// The capsule cast's first hit this tick, in the air too (groundNormal is zero there); undefined: none.
+export function capsuleHitThisTick(): GroundHit | undefined {
+    return capsuleHitTick == tick ? capsuleHit : undefined;
+}
 
 function recordHit(hit: RaycastHit | undefined, into: GroundHit): boolean {
     if (hit === undefined) return false;

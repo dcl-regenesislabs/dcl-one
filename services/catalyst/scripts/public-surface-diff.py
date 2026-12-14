@@ -429,7 +429,7 @@ def ensure_worktree(sha, work):
     path = work / sha[:12]
     if (path / ".git").exists():
         return path
-    run(["git", "-C", str(ROOT), "-c", "core.longpaths=true", "worktree", "add", "--detach", str(path), sha],
+    run(["git", "-C", str(ROOT), "-c", "core.longpaths=true", "worktree", "add", "--quiet", "--detach", str(path), sha],
         stdout=subprocess.DEVNULL)
     return path
 

@@ -1423,6 +1423,10 @@ impl IpfsIo {
         self.context.blocking_write().require_content_map = true;
     }
 
+    pub fn requires_scene_content_map(&self) -> bool {
+        self.context.blocking_read().require_content_map
+    }
+
     pub fn set_concurrent_remote_count(&self, count: usize) {
         let mut context = self.context.blocking_write();
         if count == context.num_slots {

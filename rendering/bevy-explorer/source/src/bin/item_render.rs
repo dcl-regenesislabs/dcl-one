@@ -704,10 +704,7 @@ fn main() -> AppExit {
         realm.clone(),
         comms::LocalSceneCommsPlugin,
     );
-    // a glTF's uri missing from the item's content map is not fetched as a url or a file of its own
-    app.world()
-        .resource::<ipfs::IpfsResource>()
-        .require_scene_content_map();
+    pin_to_content_maps(app.world().resource::<ipfs::IpfsResource>());
     picture::add_avatar_plugins(&mut app);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         FRAME_SECONDS,
@@ -732,6 +729,11 @@ fn main() -> AppExit {
         (no_scenes, take_job, drive, hide_body_meshes, pace).chain(),
     );
     app.run()
+}
+
+/// A glTF's uri missing from the item's content map is not fetched as a url or a file of its own.
+fn pin_to_content_maps(ipfs: &ipfs::IpfsIo) {
+    ipfs.require_scene_content_map();
 }
 
 fn no_scenes(scenes: Query<&SceneHash>, mut exit: EventWriter<AppExit>) {
@@ -1778,6 +1780,23 @@ mod tests {
                 .unwrap_err()
                 .retryable
         );
+    }
+
+    #[test]
+    fn the_renderer_reads_only_the_files_an_item_maps() {
+        let ipfs = ipfs::IpfsIo::new(
+            false,
+            Box::new(bevy::asset::io::memory::MemoryAssetReader {
+                root: Default::default(),
+            }),
+            None,
+            Default::default(),
+            1,
+            tokio::sync::mpsc::unbounded_channel().0,
+        );
+        assert!(!ipfs.requires_scene_content_map());
+        pin_to_content_maps(&ipfs);
+        assert!(ipfs.requires_scene_content_map());
     }
 
     #[test]

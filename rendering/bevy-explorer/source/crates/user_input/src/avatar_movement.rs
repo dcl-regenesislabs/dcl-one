@@ -12,8 +12,9 @@ use common::{
     sets::{PostUpdateSets, SceneSets},
     structs::{
         avatar_tilt_quat, AppConfig, AvatarDynamicState, EngineMovementControl, GroundCarry,
-        LocomotionSpeeds, PlayerModifiers, PrimaryPlayerRes, PrimaryUser, SceneDrivenAnim,
-        SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest, EMOTE_TRANSITION_SECONDS,
+        LocomotionSpeeds, PlayerModifiers, PlayerTeleported, PrimaryPlayerRes, PrimaryUser,
+        SceneDrivenAnim, SceneDrivenAnimationFeedback, SceneDrivenAnimationRequest,
+        EMOTE_TRANSITION_SECONDS,
     },
 };
 use dcl_component::{
@@ -70,6 +71,7 @@ impl Plugin for AvatarMovementPlugin {
 
         app.init_resource::<AvatarMovementInfo>();
         app.init_resource::<GroundCarry>();
+        app.add_event::<PlayerTeleported>();
         app.init_resource::<LastMovementStep>();
         app.register_required_components::<PrimaryUser, LocomotionSpeeds>();
         app.register_required_components::<RendererSceneContext, MovementPeriod>();
@@ -958,7 +960,15 @@ fn apply_ground_collider_movement(
     mut carry: ResMut<GroundCarry>,
     // How far the ground has moved the player since the last tick of the ground's scene.
     mut moved_since_tick: Local<Vec3>,
+    mut teleports: EventReader<PlayerTeleported>,
 ) {
+    // A teleport leaves the ground the player stood on: what that ground carried it at is not
+    // sent from the new place.
+    if teleports.read().last().is_some() {
+        carry.velocity = Vec3::ZERO;
+        *moved_since_tick = Vec3::ZERO;
+    }
+
     if movement_control.avatar_physics_suppressed() {
         carry.velocity = Vec3::ZERO;
         *moved_since_tick = Vec3::ZERO;
@@ -1591,6 +1601,50 @@ mod tests {
         hold_physics(&mut app, false);
         run_for(&mut app, player, Vec3::ZERO, 1);
         assert_eq!(velocity_of(&app, player), Vec3::ZERO);
+    }
+
+    /// The ground's carry stays as it was between ticks of the ground's scene, and a teleport
+    /// clears it.
+    #[test]
+    fn a_teleport_clears_what_the_ground_carried_the_player_at() {
+        let mut app = App::new();
+        app.init_resource::<FrameCount>()
+            .init_resource::<EngineMovementControl>()
+            .add_event::<PlayerTeleported>()
+            .insert_resource(GroundCarry { velocity: Vec3::X })
+            .add_systems(PostUpdate, apply_ground_collider_movement);
+        let root = app.world_mut().spawn_empty().id();
+        let ground = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::IDENTITY,
+                PreviousColliderTransform {
+                    prev_transform: GlobalTransform::IDENTITY,
+                    updated: u32::MAX,
+                },
+                ContainerEntity {
+                    container: root,
+                    root,
+                    container_id: SceneEntityId::ROOT,
+                },
+            ))
+            .id();
+        let id = ColliderId::new(SceneEntityId::ROOT, None, 0);
+        app.world_mut().spawn((
+            PrimaryUser::default(),
+            Transform::default(),
+            GroundCollider(Some((ground, id, GlobalTransform::IDENTITY))),
+        ));
+        let carry = |app: &App| app.world().resource::<GroundCarry>().velocity;
+
+        app.update();
+        assert_eq!(carry(&app), Vec3::X);
+
+        app.world_mut().send_event(PlayerTeleported {
+            position: Vec3::ZERO,
+        });
+        app.update();
+        assert_eq!(carry(&app), Vec3::ZERO);
     }
 
     #[test]

@@ -17,20 +17,17 @@ import { createRpcReader, type ChainReader } from "../chain/rpc";
 import { isNoSender } from "../chain/sender";
 import { TxRevertedError } from "../chain/wallet";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet } from "../fakes";
+import { AuthorizationKind, ExactGrantUnavailableError, GrantCancelledError, GrantInProgressElsewhereError, GrantNotRecordedError, type ShopAuthorization } from "./authorizations";
 import {
   AllowanceUnreadError,
-  AuthorizationKind,
   DIRECT_GRANT_HOLD_MS,
   DirectGrantInFlightError,
   DirectGrantRecordError,
   DirectGrantUnsettledError,
-  ExactGrantUnavailableError,
-  GrantCancelledError,
-  GrantInProgressElsewhereError,
-  GrantNotRecordedError,
   grantDirect,
-  type ShopAuthorization,
-} from "./authorizations";
+  type DirectGrantLeg,
+  type NonceLookup,
+} from "./directGrant";
 
 const MANA = 10n ** 18n;
 const BUYER = BOOK.buyer.toLowerCase();
@@ -43,17 +40,39 @@ const CAP = 12_240_000_000_000_000_000n;
 const ALLOWANCE = `${CHAIN.ETHEREUM}:${BUYER}:${ETH_MARKET}`;
 const SIGNATURE_PROMPTS = new Set(["eth_signTypedData_v4", "eth_signTypedData", "eth_sign", "personal_sign"]);
 
+type Sender = { from: string; nonce: bigint; chainId: number | null };
+
 /**
- * A wallet on Ethereum over the fake chain. `mines`: an approve it sends sets the allowance it decodes and gets a
- * successful receipt; without it, the send gets a hash and no receipt (still pending). Each send takes this account's next
- * nonce, and the chain shows it (`shows`, its sender and nonce) until `forget`; `mined` is the account's mined count.
- * `locks` is the browser's Web Locks, shared by every grant of this setup unless another is given.
+ * A wallet on Ethereum over the fake chain. `mines`: an approve it sends mines, setting the allowance it decodes, with a
+ * successful receipt, unless it changes one allowance other than zero into another: Ethereum's MANA (zeppelin-solidity
+ * 1.2.0's StandardToken) reverts that, leaving the allowance as it was (`zeroFirst: false` lifts the rule). Without
+ * `mines`, the send gets a hash and no receipt (still pending). Each send takes this account's next nonce, and the chain
+ * shows it (`shows`, its sender and nonce) until `forget`; `mined` is the account's mined count. `hashes`: what the wallet
+ * answers in place of the hash. `sender`: what a nonce read answers in place of the chain (undefined lets the chain
+ * answer). `wait: "real"` waits for receipts in real time (200 ms, every 20 ms). `locks` is the browser's Web Locks, shared
+ * by every grant of this setup unless another is given.
  */
-function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: () => boolean; receiptsUnreadable?: () => boolean; countUnreadable?: () => boolean; locks?: LockManager | null; rpc?: RpcAnswer } = {}) {
+function setup(
+  opts: {
+    walletKind?: WalletKind;
+    mines?: boolean;
+    zeroFirst?: boolean;
+    unreadable?: () => boolean;
+    receiptsUnreadable?: () => boolean;
+    countUnreadable?: () => boolean;
+    locks?: LockManager | null;
+    rpc?: RpcAnswer;
+    hashes?: (hash: Hex) => unknown;
+    sender?: (hash: string, call: number) => Promise<Sender | null> | undefined;
+    wait?: "real";
+  } = {},
+) {
   const chain = createFakeChain();
   const relay = createFakeRelay({ chain, chainId: CHAIN.ETHEREUM });
-  const shown = new Map<string, { from: string; nonce: bigint; chainId: number | null }>();
+  const shown = new Map<string, Sender>();
   const state = { mined: 0n, shows: true };
+  /** The hashes each receipt and nonce read asked about, in order. */
+  const reads = { receipts: [] as string[], senders: [] as string[] };
   let n = 0;
   const wallet = createFakeWallet({
     chainId: CHAIN.ETHEREUM,
@@ -62,11 +81,13 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
       if (state.shows) shown.set(hash.toLowerCase(), { from: BUYER, nonce: BigInt(n - 1), chainId: CHAIN.ETHEREUM });
       if (opts.mines !== false) {
         const { args } = decodeFunctionData({ abi: ERC20_ABI, data: tx.data });
-        chain.allowances.set(`${CHAIN.ETHEREUM}:${BUYER}:${String(args[0]).toLowerCase()}`, args[1] as bigint);
-        chain.receipts.set(hash.toLowerCase(), "success");
+        const key = `${CHAIN.ETHEREUM}:${BUYER}:${String(args[0]).toLowerCase()}`;
+        const refused = opts.zeroFirst !== false && (args[1] as bigint) !== 0n && (chain.allowances.get(key) ?? 0n) !== 0n;
+        if (!refused) chain.allowances.set(key, args[1] as bigint);
+        chain.receipts.set(hash.toLowerCase(), refused ? "reverted" : "success");
         state.mined = BigInt(n);
       }
-      return hash;
+      return (opts.hashes ? opts.hashes(hash) : hash) as Hex;
     },
   });
   const fakeReader: ChainReader = {
@@ -75,12 +96,16 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
       return chain.call(chainId, to, data, signal);
     },
     receipt: (chainId, hash, signal) => {
+      reads.receipts.push(hash);
       if (opts.receiptsUnreadable?.()) return Promise.reject(new Error("the RPC is down"));
       return chain.receipt(chainId, hash, signal);
     },
     balance: (chainId, address, signal) => chain.balance(chainId, address, signal),
     code: (chainId, address, signal) => chain.code(chainId, address, signal),
-    transactionSender: async (_chainId, hash) => shown.get(hash.toLowerCase()) ?? null,
+    transactionSender: (_chainId, hash) => {
+      reads.senders.push(hash);
+      return opts.sender?.(hash, reads.senders.length) ?? Promise.resolve(shown.get(hash.toLowerCase()) ?? null);
+    },
     minedTransactionCount: async () => {
       if (opts.countUnreadable?.()) throw new Error("the RPC is down");
       return state.mined;
@@ -89,16 +114,38 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
   const reader = opts.rpc ? overRpc(fakeReader, opts.rpc) : fakeReader;
   const locks = opts.locks === undefined ? createFakeLocks() : opts.locks;
   let clock = 0;
-  const wait = {
-    timeoutMs: 30,
-    pollMs: 10,
-    now: () => clock,
-    sleep: async (ms: number) => {
-      clock += ms;
-    },
-  };
-  const grant = (review = reviewAttempt(), cap = CAP) =>
-    grantDirect({ auth: AUTH, cap, provider: wallet, account: BUYER, walletKind: opts.walletKind ?? "web3", reader, relayerUrl: "https://node.test/transactions-api/v1", fetchImpl: relay.fetchImpl, review, wait, locks });
+  const wait =
+    opts.wait === "real"
+      ? { timeoutMs: 200, pollMs: 20 }
+      : {
+          timeoutMs: 30,
+          pollMs: 10,
+          now: () => clock,
+          sleep: async (ms: number) => {
+            clock += ms;
+          },
+        };
+  /** The approvals each grant told it was about to ask for, in order. */
+  const legs: DirectGrantLeg[] = [];
+  const grant = (review = reviewAttempt(), cap = CAP, extra: { onLeg?: (leg: DirectGrantLeg) => void; lookup?: Partial<NonceLookup> } = {}) =>
+    grantDirect({
+      auth: AUTH,
+      cap,
+      provider: wallet,
+      account: BUYER,
+      walletKind: opts.walletKind ?? "web3",
+      reader,
+      relayerUrl: "https://node.test/transactions-api/v1",
+      fetchImpl: relay.fetchImpl,
+      review,
+      wait,
+      locks,
+      lookup: { everyMs: 5, forMs: 1_000, readMs: 20, ...extra.lookup },
+      onLeg: (leg) => {
+        legs.push(leg);
+        extra.onLeg?.(leg);
+      },
+    });
   const sends = () => wallet.requests.filter((r) => r.method === "eth_sendTransaction");
   const approvals = () =>
     wallet.sent.map((tx) => {
@@ -107,7 +154,7 @@ function setup(opts: { walletKind?: WalletKind; mines?: boolean; unreadable?: ()
     });
   /** The chain forgets every transaction it showed (as nodes do with a replaced one). */
   const forget = () => shown.clear();
-  return { chain, relay, wallet, grant, sends, approvals, state, shown, forget, signatures: () => wallet.requests.filter((r) => SIGNATURE_PROMPTS.has(r.method)) };
+  return { chain, relay, wallet, grant, sends, approvals, state, shown, forget, reads, legs, now: () => clock, signatures: () => wallet.requests.filter((r) => SIGNATURE_PROMPTS.has(r.method)) };
 }
 
 const HASH = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
@@ -181,11 +228,15 @@ describe("an Ethereum sale's own approval", () => {
     expect(s.wallet.requests).toHaveLength(0);
   });
 
-  it("grants up to the cap when the allowance covers the price but not a USD-pegged price's 2% more", async () => {
+  it("grants up to the cap when the allowance covers the price but not a USD-pegged price's 2% more: cleared first, then the cap", async () => {
     const s = setup();
     s.chain.allowances.set(ALLOWANCE, PRICE);
     await s.grant();
-    expect(s.approvals().map((a) => a.amount)).toEqual([CAP]);
+    expect(s.approvals()).toEqual([
+      { to: ETH_MANA, functionName: "approve", spender: ETH_MARKET, amount: 0n },
+      { to: ETH_MANA, functionName: "approve", spender: ETH_MARKET, amount: CAP },
+    ]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
   });
 
   it("sends nothing when the allowance can't be read", async () => {
@@ -217,7 +268,7 @@ describe("its record", () => {
 
   it("sends nothing, and writes nothing over it, when the record can't be read", async () => {
     const s = setup();
-    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ at: 1, attempt: "held", hash: HASH(9) }));
+    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ at: 1, attempt: "held", leg: "cap", hash: HASH(9) }));
     const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("SecurityError");
     });
@@ -235,10 +286,12 @@ describe("its record", () => {
 
   it.each([
     ["not JSON", "{held"],
-    ["no attempt", JSON.stringify({ at: 1 })],
-    ["a hash that isn't one", JSON.stringify({ at: 1, attempt: "held", hash: "0x12" })],
-    ["a nonce that isn't one", JSON.stringify({ at: 1, attempt: "held", hash: HASH(9), nonce: "-1" })],
-    ["a nonce with no hash", JSON.stringify({ at: 1, attempt: "held", nonce: "3" })],
+    ["no attempt", JSON.stringify({ at: 1, leg: "cap" })],
+    ["no leg", JSON.stringify({ at: 1, attempt: "held", hash: HASH(9) })],
+    ["a leg that isn't one", JSON.stringify({ at: 1, attempt: "held", leg: "approve", hash: HASH(9) })],
+    ["a hash that isn't one", JSON.stringify({ at: 1, attempt: "held", leg: "cap", hash: "0x12" })],
+    ["a nonce that isn't one", JSON.stringify({ at: 1, attempt: "held", leg: "cap", hash: HASH(9), nonce: "-1" })],
+    ["a nonce with no hash", JSON.stringify({ at: 1, attempt: "held", leg: "cap", nonce: "3" })],
   ])("sends nothing, and leaves it, when the record is %s", async (_name, stored) => {
     const s = setup();
     localStorage.setItem(directGrantKey(AUTH, BUYER), stored);
@@ -381,7 +434,7 @@ describe("a second approval while the first may still land", () => {
     expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1), nonce: "0" });
     const refused = s.grant();
     await expect(refused).rejects.toBeInstanceOf(DirectGrantInFlightError);
-    await expect(refused).rejects.toThrow("still confirming");
+    await expect(refused).rejects.toThrow("can't tell yet how it ended, so it won't send another one");
     expect(s.wallet.sent).toHaveLength(1);
     // It mines: the allowance covers the cap, and nothing more goes out.
     s.chain.receipts.set(HASH(1), "success");
@@ -394,6 +447,21 @@ describe("a second approval while the first may still land", () => {
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     expect(s.wallet.sent).toHaveLength(2);
     expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(2) });
+  });
+
+  it("reads the allowance again once the held one is released: one that mined meanwhile is used as it is", async () => {
+    const s = setup({ mines: false });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    // It mines while the next attempt reads its receipt, after that attempt read the allowance short.
+    const receipt = s.chain.receipt;
+    s.chain.receipt = (chainId, hash, signal) => {
+      s.chain.receipts.set(HASH(1), "success");
+      s.chain.allowances.set(ALLOWANCE, CAP);
+      return receipt(chainId, hash, signal);
+    };
+    await s.grant();
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(record()).toBe(null);
   });
 
   it("says a confirmed revert as it is, and goes out again once that receipt is read", async () => {
@@ -599,5 +667,241 @@ describe("what the RPC answers", () => {
     await expect(first).rejects.toBeInstanceOf(TxRevertedError);
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     expect(s.wallet.sent).toHaveLength(2);
+  });
+});
+
+describe("an allowance short of the cap but not zero (Ethereum's MANA changes no allowance into another but zero)", () => {
+  const SHORT = 5n * MANA;
+  const amounts = (s: ReturnType<typeof setup>) => s.approvals().map((a) => a.amount);
+
+  it("clears it, then approves exactly the cap: two sends, in that order, at Ethereum MANA for the marketplace", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    await s.grant();
+    expect(s.approvals()).toEqual([
+      { to: ETH_MANA, functionName: "approve", spender: ETH_MARKET, amount: 0n },
+      { to: ETH_MANA, functionName: "approve", spender: ETH_MARKET, amount: CAP },
+    ]);
+    expect(s.legs).toEqual(["reset", "cap"]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
+    expect(record()).toBe(null);
+  });
+
+  it("clears what a USD-pegged sale left unspent before the next purchase's cap", async () => {
+    const s = setup();
+    await s.grant();
+    // The sale pulled its MANA, leaving the 2% it didn't need.
+    s.chain.allowances.set(ALLOWANCE, CAP - PRICE);
+    await s.grant();
+    expect(amounts(s)).toEqual([CAP, 0n, CAP]);
+    expect(s.legs).toEqual(["cap", "reset", "cap"]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(CAP);
+  });
+
+  it("asks for one approval when it is zero, and none when it covers the cap", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, 0n);
+    await s.grant();
+    expect(amounts(s)).toEqual([CAP]);
+    await s.grant();
+    expect(amounts(s)).toEqual([CAP]);
+    expect(s.legs).toEqual(["cap"]);
+  });
+
+  it("sends no cap when the clearing is turned down, and nothing holds the next try", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    s.wallet.next = "reject";
+    await expect(s.grant()).rejects.toMatchObject({ code: 4001 });
+    expect(amounts(s)).toEqual([]);
+    expect(record()).toBe(null);
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+  });
+
+  it("sends no cap when the clearing reverts", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    s.wallet.next = "hold";
+    const first = s.grant();
+    await handedOver(s);
+    s.chain.receipts.set(HASH(1), "reverted");
+    s.wallet.release();
+    await expect(first).rejects.toBeInstanceOf(TxRevertedError);
+    expect(amounts(s)).toEqual([0n]);
+  });
+
+  it("sends no cap while the clearing's outcome isn't known, and says it was the clearing", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: true, leg: "reset" });
+    expect(amounts(s)).toEqual([0n]);
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "reset", hash: HASH(1) });
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent", leg: "reset" });
+    expect(amounts(s)).toEqual([0n]);
+  });
+
+  it("holds a clearing whose wallet answer was lost, as any approval", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    s.wallet.next = "lost";
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: false, leg: "reset" });
+    await expect(s.grant()).rejects.toMatchObject({ state: "prompt", leg: "reset" });
+    expect(s.wallet.sent).toHaveLength(1);
+  });
+
+  it("sends no cap once the purchase ends between the two prompts: the clearing stands, and the next try sends only the cap", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    s.wallet.next = "hold";
+    const review = reviewAttempt();
+    const first = s.grant(review);
+    await handedOver(s);
+    review.revoke();
+    s.wallet.release();
+    await expect(first).rejects.toBeInstanceOf(GrantCancelledError);
+    expect(amounts(s)).toEqual([0n]);
+    expect(s.chain.allowances.get(ALLOWANCE)).toBe(0n);
+    expect(record()).toBe(null);
+    await s.grant();
+    expect(amounts(s)).toEqual([0n, CAP]);
+  });
+
+  it("keeps a clearing still pending across a reload, then reads the allowance again once it mined", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    await expect(s.grant()).rejects.toMatchObject({ leg: "reset" });
+    // A reload: nothing but the record carries over.
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent", leg: "reset" });
+    s.chain.receipts.set(HASH(1), "success");
+    s.chain.allowances.set(ALLOWANCE, 0n);
+    s.state.mined = 1n;
+    const after = setup();
+    after.chain.allowances.set(ALLOWANCE, 0n);
+    after.chain.receipts.set(HASH(1), "success");
+    await after.grant();
+    expect(after.approvals().map((a) => a.amount)).toEqual([CAP]);
+    expect(record()).toBe(null);
+  });
+
+  it("clears again when the pending clearing was cancelled in the wallet: its nonce passed proves only it won't land", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    await expect(s.grant()).rejects.toMatchObject({ leg: "reset" });
+    // The wallet's cancel used its nonce and left the allowance as it was.
+    s.forget();
+    s.state.mined = 1n;
+    const after = setup();
+    after.chain.allowances.set(ALLOWANCE, SHORT);
+    after.state.mined = 1n;
+    await after.grant();
+    expect(after.approvals().map((a) => a.amount)).toEqual([0n, CAP]);
+  });
+
+  it("lets no other window send between the two: the lock is held from the clearing through the cap", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    const first = s.grant(reviewAttempt(), CAP, {
+      onLeg: (leg) => {
+        if (leg === "cap") s.wallet.next = "hold";
+      },
+    });
+    await vi.waitFor(() => expect(s.sends()).toHaveLength(2));
+    await expect(s.grant()).rejects.toBeInstanceOf(GrantInProgressElsewhereError);
+    expect(s.sends()).toHaveLength(2);
+    s.wallet.release();
+    await first;
+    expect(amounts(s)).toEqual([0n, CAP]);
+  });
+});
+
+describe("a sent approval's nonce, looked for from the moment it is sent", () => {
+  const SHORT = 5n * MANA;
+
+  it("is kept when the chain shows it only early, and forgets it before the receipt's wait ends", async () => {
+    // Shown at the send (the clock at 0), forgotten from the first poll on: replaced in the wallet meanwhile.
+    const s: ReturnType<typeof setup> = setup({ mines: false, sender: () => (s.now() > 0 ? Promise.resolve(null) : undefined) });
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: true });
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1), nonce: "0" });
+    // The replacement mined at that nonce: after a reload, the next purchase's approval goes out.
+    s.state.mined = 1n;
+    const after = setup({ mines: false, sender: () => Promise.resolve(null) });
+    after.state.mined = 1n;
+    await expect(after.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(after.wallet.sent).toHaveLength(1);
+  });
+
+  it("is read once more when the receipt's wait ends, for a chain that shows it only after the lookup's first read", async () => {
+    const s = setup({ mines: false, sender: (_hash, call) => (call === 1 ? Promise.resolve(null) : undefined) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(JSON.parse(record()!)).toMatchObject({ nonce: "0" });
+  });
+
+  it("stays held for good when the chain never shows it, and reads nothing once its outcome is told", async () => {
+    const s = setup({ mines: false, sender: () => Promise.resolve(null) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    const reads = s.reads.senders.length;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.reads.senders).toHaveLength(reads);
+    expect(JSON.parse(record()!)).not.toHaveProperty("nonce");
+    s.state.mined = 9n;
+    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    expect(s.wallet.sent).toHaveLength(1);
+  });
+
+  it("gives up a read that stalls, and reads again", async () => {
+    // Real time: the first read never answers, the chain shows it for 100 ms, and the receipt's wait ends at 200.
+    const sent = Date.now();
+    const s = setup({ mines: false, wait: "real", sender: (_hash, call) => (call === 1 ? new Promise(() => {}) : Date.now() - sent > 100 ? Promise.resolve(null) : undefined) });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(JSON.parse(record()!)).toMatchObject({ nonce: "0" });
+  });
+
+  it("doesn't hold up an approval whose receipt comes at once, and reads nothing after it", async () => {
+    const s = setup({ sender: () => Promise.resolve(null) });
+    const started = Date.now();
+    await s.grant(reviewAttempt(), CAP, { lookup: { forMs: 30_000 } });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    const after = s.reads.senders.length;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.reads.senders).toHaveLength(after);
+  });
+
+  it("lets nothing the clearing's lookup reads late reach the cap's record, nor read past the clearing", async () => {
+    let answer: (tx: Sender) => void = () => {};
+    const s = setup({ sender: (hash) => (hash === HASH(1) ? new Promise((resolve) => (answer = resolve)) : undefined) });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    const first = s.grant(reviewAttempt(), CAP, {
+      onLeg: (leg) => {
+        if (leg === "cap") s.wallet.next = "hold";
+      },
+    });
+    await vi.waitFor(() => expect(s.sends()).toHaveLength(2));
+    const cap = JSON.parse(record()!) as { attempt: string; leg: string };
+    expect(cap.leg).toBe("cap");
+    // The clearing's read answers now, its approval long mined.
+    answer({ from: BUYER, nonce: 0n, chainId: CHAIN.ETHEREUM });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(JSON.parse(record()!)).toEqual(cap);
+    expect(s.reads.senders.filter((h) => h === HASH(1))).toHaveLength(1);
+    s.wallet.release();
+    await first;
+  });
+});
+
+describe("a wallet answer that isn't a transaction hash", () => {
+  it.each([
+    ["a short hash", () => "0x12"],
+    ["not a string", () => 42],
+  ])("is held as an approval with no hash when it is %s: nothing is read for it, and nothing more is sent", async (_name, answer) => {
+    const s = setup({ mines: false, hashes: answer });
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", sent: false });
+    expect(s.reads.receipts).toEqual([]);
+    expect(s.reads.senders).toEqual([]);
+    const held = JSON.parse(record()!) as Record<string, unknown>;
+    expect(held).toMatchObject({ leg: "cap" });
+    expect(held).not.toHaveProperty("hash");
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "prompt" });
+    expect(s.wallet.sent).toHaveLength(1);
   });
 });

@@ -1558,6 +1558,16 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
     expect(h.wallet.sent.map((tx) => decodeFunctionData({ abi: MARKETPLACE_ABI, data: tx.data }).functionName)).toEqual(["accept"]);
   });
 
+  it("tells its step the short allowance the wallet first clears (so it asks twice), and none when it is zero", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    h.chain.allowances.set(`137:${BOOK.buyer}:${BOOK.marketplace.contract}`, 7n);
+    const requestApproval = vi.fn(async () => false);
+    await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+    expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ direct: { usdPegged: true, replaces: 7n } }));
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+  });
+
   it("a purchase that ends while its approval is granted keeps the approval and sends no sale", async () => {
     const h = await harness({ method: "mana" });
     amoyDeployment();

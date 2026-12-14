@@ -12,12 +12,14 @@ import type { Hex } from "viem";
 import { ReviewEndedError } from "@shop/model/review";
 
 import type { ChainId } from "@shop/model/chain";
-import { gaslessEnabled, settlementChainId } from "../chain/config";
-import { assertSender, relayRuns } from "../chain/sender";
+import { gaslessEnabled } from "../chain/config";
+import { defaultSleep } from "../chain/rpc";
+import { assertSender, offRelayChain, relayRuns } from "../chain/sender";
 import { requireContracts } from "../chain/contracts";
 import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, provedNotSent, relayMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
-import { AllowanceShortError, AuthorizationKind, ensureAuthorization, getAuthorizationStatus, GrantCancelledError } from "../lib/authorizations";
+import { AuthorizationKind, ensureAuthorization, getAuthorizationStatus, GrantCancelledError, type ShopAuthorization } from "../lib/authorizations";
+import { AllowanceShortError } from "../lib/directGrant";
 import { getMarketplaceForTrade } from "../lib/marketplace";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { buildGroupUseCreditsArgs, buyOneWithCredits, creditsManagerFor, groupPurchases, type AnyPurchase } from "./credits";
@@ -58,16 +60,32 @@ export function manaSpenderFor(rail: "mana" | "combined", target: PurchaseTarget
   return { spender: book.collectionStore.address, chainId };
 }
 
+/** How many times, about a second apart, a sale off the relay's chain reads its allowance before it takes it for short. */
+const DIRECT_ALLOWANCE_READS = 5;
+const DIRECT_ALLOWANCE_GAP_MS = 1_000;
+
+/**
+ * Off the relay's chain the sale spends only what the buyer's wallet allowed at its step (`grantDirect`): read here and
+ * never granted, so no second or wider approval follows the one the buyer gave. A node behind the one that answered the
+ * approval's receipt may not show it yet, so it is read up to `DIRECT_ALLOWANCE_READS` times about a second apart, and
+ * only read: short or unread every time, nothing is bought (`AllowanceShortError`). The review is read before each read:
+ * ended, nothing more is read (`SaleCancelledError`).
+ */
+async function directAllowanceReady(ctx: RailContext, auth: ShopAuthorization, requiredWei: bigint | undefined): Promise<void> {
+  if (requiredWei === undefined) throw new AllowanceShortError();
+  const sleep = ctx.wait?.sleep ?? ((ms: number) => defaultSleep(ms));
+  for (let read = 0; read < DIRECT_ALLOWANCE_READS; read++) {
+    if (read > 0) await sleep(DIRECT_ALLOWANCE_GAP_MS);
+    if (!ctx.review.live()) throw new SaleCancelledError();
+    if (await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => false)) return;
+  }
+  throw new AllowanceShortError();
+}
+
 /** `exact`: an allowance short of `requiredWei` is set to exactly `requiredWei` instead of in full. */
 async function ensureManaAllowance(ctx: RailContext, chainId: ChainId, spender: string, requiredWei: bigint | undefined, exact = false): Promise<void> {
   const auth = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };
-  // Off the relay's chain the sale spends only what the buyer's wallet allowed at its step (`grantDirect`): read here and
-  // never granted, so no second or wider approval follows the one the buyer gave.
-  if (!exact && chainId !== settlementChainId()) {
-    const ready = requiredWei !== undefined && (await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => false));
-    if (!ready) throw new AllowanceShortError();
-    return;
-  }
+  if (!exact && offRelayChain(chainId)) return directAllowanceReady(ctx, auth, requiredWei);
   await ensureAuthorization({
     auth,
     provider: ctx.provider,

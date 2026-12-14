@@ -5,7 +5,8 @@
 // services/catalyst/tests/fixtures/shop/mana-allowance-vectors.json.
 
 const MAX_UINT256 = (1n << 256n) - 1n;
-const USD_PEGGED_ALLOWANCE_BUFFER_PCT = 2n;
+/** How much more than its MANA a USD-pegged sale may pull, in percent: the buyer is told this same figure. */
+export const USD_PEGGED_ALLOWANCE_BUFFER_PCT = 2n;
 
 /** The allowance a sale of `amount` MANA (its quote, after any coupon) needs: more than it, for a USD-pegged price. */
 export function manaAllowance(amount: bigint, usdPegged: boolean): bigint {

@@ -16,9 +16,10 @@ import type { WalletKind } from "../../session";
 import { requireContracts } from "../chain/contracts";
 import { isNoSender } from "../chain/sender";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, resaleTrade } from "../fakes";
-import { AllowanceShortError, AuthorizationKind, ExactGrantUnavailableError, grantDirect, setAuthorization } from "../lib/authorizations";
+import { AuthorizationKind, ExactGrantUnavailableError, setAuthorization } from "../lib/authorizations";
+import { AllowanceShortError, grantDirect } from "../lib/directGrant";
 import { ASSET_TYPE, type SignedTrade } from "./encoding";
-import { acceptPayingMana, buyWithCreditsAndMana, mintPayingMana } from "./mana";
+import { acceptPayingMana, buyWithCreditsAndMana, mintPayingMana, SaleCancelledError } from "./mana";
 import type { RailContext } from "./rail";
 
 const MANA = 10n ** 18n;
@@ -146,6 +147,54 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
     r.ctx.reader = { ...r.chain, call: () => Promise.reject(new Error("the RPC is down")) };
     await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(AllowanceShortError);
     expect(r.sends()).toHaveLength(0);
+  });
+
+  describe("its allowance, read right before the sale until a node behind the approval's shows it", () => {
+    const ALLOWANCE = `${CHAIN.ETHEREUM}:${BUYER}:${ETH_MARKET.address.toLowerCase()}`;
+    /** The rail, its allowance as `answer` gives it on each read (from 1), a read that throws failing. */
+    function read(answer: (n: number) => bigint) {
+      const r = rail({ chainId: CHAIN.ETHEREUM });
+      let reads = 0;
+      r.ctx.reader = {
+        ...r.chain,
+        call: (chainId, to, data, signal) => {
+          if (data.startsWith("0xdd62ed3e")) r.chain.allowances.set(ALLOWANCE, answer(++reads));
+          return r.chain.call(chainId, to, data, signal);
+        },
+      };
+      return { ...r, reads: () => reads };
+    }
+
+    it("buys once a later read covers it, a second apart, with nothing asked for meanwhile", async () => {
+      const r = read((n) => (n < 3 ? 0n : PRICE));
+      await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      expect(r.reads()).toBe(3);
+      expect(r.ctx.wait!.now!()).toBe(2_000);
+      expect(r.sends().map((t) => marketCall((t.params![0] as { data: Hex }).data))).toEqual(["accept"]);
+    });
+
+    it.each([
+      ["short", () => PRICE - 1n],
+      ["unreadable", (): bigint => {
+        throw new Error("the RPC is down");
+      }],
+    ])("buys nothing after five reads that find it %s, and asks for nothing", async (_name, answer) => {
+      const r = read(answer);
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(AllowanceShortError);
+      expect(r.reads()).toBe(5);
+      expect(r.sends()).toHaveLength(0);
+      expect(r.signatures()).toHaveLength(0);
+    });
+
+    it("reads no more once the purchase ends while it waits", async () => {
+      const r = read(() => 0n);
+      const review = reviewAttempt();
+      r.ctx.review = review;
+      r.ctx.wait = { ...r.ctx.wait, sleep: async () => review.revoke() };
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(SaleCancelledError);
+      expect(r.reads()).toBe(1);
+      expect(r.sends()).toHaveLength(0);
+    });
   });
 
   it("after its step's approval, at Ethereum MANA for the marketplace and exactly its cap, the accept leaves from the wallet", async () => {

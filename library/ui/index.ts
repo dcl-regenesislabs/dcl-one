@@ -89,6 +89,7 @@ export * from './components/BlogCard/BlogCard'
 export * from './components/PlaceCard/PlaceCard'
 export { Photo, type PhotoProps } from './components/Photo/Photo'
 export * from './components/SearchBar/SearchBar'
+export { isComposingKey } from './components/SearchBar/isComposingKey'
 export * from './components/ShopCard/ShopCard'
 export * from './components/Skeleton/Skeleton'
 export * from './components/Spinner/Spinner'
@@ -292,6 +293,16 @@ export * from './components/ModalCard/ModalCard'
 export { Toast } from './components/Toast/Toast'
 export type { ToastProps, ToastVariant } from './components/Toast/Toast'
 export { Tooltip } from './components/Tooltip/Tooltip'
+export { OverlayLayer, useOverlayLayer } from './components/Tooltip/ModalPortalContext'
+export type { OverlayLayerValue } from './components/Tooltip/ModalPortalContext'
+export {
+  CurrencyTip,
+  CurrencyTips,
+  useCurrencyName,
+  useCurrencyTip,
+  useCurrencyTipsOn
+} from './components/CurrencyTip/CurrencyTip'
+export type { CurrencyTipChains, TipCurrency } from './components/CurrencyTip/CurrencyTip'
 export type { TooltipAlign, TooltipProps, TooltipSide } from './components/Tooltip/Tooltip'
 export { VoiceBars } from './components/VoiceBars/VoiceBars'
 export type { VoiceBarsProps } from './components/VoiceBars/VoiceBars'

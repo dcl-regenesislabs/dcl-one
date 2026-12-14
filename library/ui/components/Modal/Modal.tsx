@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { DialogHTMLAttributes, ReactNode, RefObject } from 'react'
 import { CheckboxLabel } from '../CheckboxLabel/CheckboxLabel'
 import type { CheckboxLabelProps } from '../CheckboxLabel/CheckboxLabel'
 import { NavArrow } from '../NavArrow/NavArrow'
 import { CloseButton } from '../CloseButton/CloseButton'
 import styles from './Modal.module.css'
-import { ModalPortalContext } from '../Tooltip/ModalPortalContext'
+import { ModalPortalContext, useOverlayLayer } from '../Tooltip/ModalPortalContext'
 
 export type ModalProps = Omit<
   DialogHTMLAttributes<HTMLDialogElement>,
@@ -177,23 +177,8 @@ export function Modal({
   ...rest
 }: ModalProps) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null)
-  // Overlays open inside this dialog, in opening order: Escape closes the last one first.
-  const overlays = useRef(new Set<() => void>())
-  const register = useCallback((close: () => void) => {
-    overlays.current.add(close)
-    return () => {
-      overlays.current.delete(close)
-    }
-  }, [])
-  const modal = useMemo(() => ({ portal: dialog, register }), [dialog, register])
-  const dismissOverlay = useCallback(() => {
-    const closeOverlay = Array.from(overlays.current).at(-1)
-    if (!closeOverlay) return false
-    // Dropped before it runs: a controlled overlay that stays open gives the next Escape to the dialog.
-    overlays.current.delete(closeOverlay)
-    closeOverlay()
-    return true
-  }, [])
+  // Overlays open inside this dialog: Escape closes the last one first.
+  const { layer: modal, dismissTop: dismissOverlay } = useOverlayLayer(dialog)
   const dismissLayer = () => {
     if (!dismissOverlay() && closeOnEscape) dismiss()
   }

@@ -1626,7 +1626,7 @@ describe("NAMEs being resold", () => {
       );
       await screen.findByRole("link", { name: "Nacho.dcl.eth, 5 MANA" });
       const user = userEvent.setup();
-      await user.type(screen.getByRole("textbox", { name: "Search NAMEs" }), "0123{Enter}");
+      await user.type(screen.getByRole("searchbox", { name: "Search NAMEs" }), "0123{Enter}");
       const release = async (a: Answered) => {
         await waitFor(() => expect(held.length).toBeGreaterThan(0));
         await act(async () => held.shift()!(a));
@@ -1679,7 +1679,7 @@ describe("NAMEs being resold", () => {
       const user = await showMany((url) =>
         url.searchParams.get("search") ? new Promise((resolve) => held.push(resolve)) : { body: { data: [NACHO], total: 30 } },
       );
-      await user.type(screen.getByRole("textbox", { name: "Search NAMEs" }), "0123{Enter}");
+      await user.type(screen.getByRole("searchbox", { name: "Search NAMEs" }), "0123{Enter}");
       await waitFor(() => expect(screen.getAllByTestId("skeleton-card")).toHaveLength(1));
       expect(screen.queryByRole("navigation", { name: "NAMEs pages" })).toBeNull();
       await waitFor(() => expect(held.length).toBeGreaterThan(0));
@@ -1694,7 +1694,7 @@ describe("NAMEs being resold", () => {
         everyName += 1;
         return everyName === 1 ? { body: { data: [NACHO], total: 30 } } : { status: 500, body: { error: "Internal Server Error" } };
       });
-      await user.type(screen.getByRole("textbox", { name: "Search NAMEs" }), "0123{Enter}");
+      await user.type(screen.getByRole("searchbox", { name: "Search NAMEs" }), "0123{Enter}");
       // Back to every NAME before "0123" answers: its NAMEs are still the kept ones, and reading them again fails.
       await user.click(await screen.findByRole("button", { name: "Remove “0123” filter" }));
       expect(await screen.findByText("The NAMEs on resale could not be loaded.")).toBeInTheDocument();
@@ -1741,7 +1741,7 @@ describe("NAMEs being resold", () => {
       );
       await screen.findByRole("link", { name: "Nacho.dcl.eth, 5 MANA" });
       const url = () => new URLSearchParams(screen.getByTestId("url").textContent ?? "");
-      const field = screen.getByRole("textbox", { name: "Search NAMEs" });
+      const field = screen.getByRole("searchbox", { name: "Search NAMEs" });
       return { client, url, field };
     };
 

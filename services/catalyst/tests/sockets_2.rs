@@ -38,6 +38,8 @@ mod pulse_batch_bandwidth;
 mod pulse_cluster_lookup;
 #[path = "pulse_nats_live.rs"]
 mod pulse_nats_live;
+#[path = "pulse_population_members.rs"]
+mod pulse_population_members;
 #[path = "pulse_webtransport_loopback.rs"]
 mod pulse_webtransport_loopback;
 #[path = "pulse_webtransport_wire.rs"]

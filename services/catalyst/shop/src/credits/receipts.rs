@@ -90,18 +90,10 @@ pub struct Links {
 }
 
 impl Links {
-    /// `assets_url` defaults to `<shop>/email`, where the Shop app serves the
-    /// images from its `public/` directory.
-    pub fn new(shop_url: &str, assets_url: Option<&str>, preferences_url: &str) -> Self {
-        let shop_url = shop_url.trim_end_matches('/').to_string();
-        let assets_url = assets_url
-            .map(str::trim)
-            .filter(|url| !url.is_empty())
-            .map(|url| url.trim_end_matches('/').to_string())
-            .unwrap_or_else(|| format!("{shop_url}/email"));
+    pub fn new(shop_url: &str, assets_url: &str, preferences_url: &str) -> Self {
         Self {
-            shop_url,
-            assets_url,
+            shop_url: shop_url.trim_end_matches('/').to_string(),
+            assets_url: assets_url.trim_end_matches('/').to_string(),
             preferences_url: preferences_url.to_string(),
         }
     }

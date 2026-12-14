@@ -209,7 +209,7 @@ pub const ENV_DOCS: &[(&str, &str)] = &[
     ),
     (
         "PULSE_NATS_URL",
-        "broker URL for the cluster feed; blank or unset leaves the tracker in stats-only mode, deriving clusters and reporting metrics while publishing nothing (default unset)",
+        "broker URL for the cluster feed and the statistics stream, which carries the native members even with clustering off; blank or unset leaves the tracker in stats-only mode, deriving clusters and reporting metrics while publishing nothing (default unset)",
     ),
     (
         "NATS_URL",
@@ -455,10 +455,16 @@ pub async fn run_from_env_with_generation_until(
     if let Some(clusters) = &server.clusters {
         clusters.bind_identity(&mut server.identity);
     }
-    let publisher = server
+    let cluster_publisher = server
         .clusters
         .as_ref()
         .map(|clusters| clusters.publisher());
+    server.population = population_publisher(
+        cluster_publisher.clone(),
+        nats_url_from_env()?.is_some(),
+        || population_feed_from_env_with_generation(generation.clone()),
+    )?;
+    let publisher = cluster_publisher.or_else(|| server.population.clone());
     let run = server.run_with_webtransport_until(bind, tick_ms, wt, shutdown);
     let result = if let Some(authority) = &generation {
         tokio::select! {
@@ -838,15 +844,13 @@ fn nats_url_from_env() -> anyhow::Result<Option<String>> {
     Ok(None)
 }
 
-fn cluster_feed_from_env_with_generation(
-    control_audience: Option<&str>,
-    generation: Option<Arc<dyn crate::interfaces::PulseGeneration>>,
-) -> anyhow::Result<Arc<dyn ClusterFeedPublisher>> {
-    let Some(url) = nats_url_from_env()? else {
-        tracing::info!("cluster feed in stats-only mode: no broker URL set");
-        return Ok(Arc::new(NoopClusterFeedPublisher));
-    };
-    let options = NatsFeedOptions {
+/// The feed options both Pulse feeds read from the environment: the cluster feed and the
+/// statistics-only feed differ only in `statistics_only`.
+fn nats_feed_options_from_env(
+    url: String,
+    statistics_only: bool,
+) -> anyhow::Result<NatsFeedOptions> {
+    Ok(NatsFeedOptions {
         url,
         server_name: env_or("PULSE_NATS_SERVER_NAME", DEFAULT_SERVER_NAME.to_string())?,
         commit_hash: commit_hash_from_env(),
@@ -855,7 +859,19 @@ fn cluster_feed_from_env_with_generation(
             DEFAULT_DISCOVERY_INTERVAL_MS,
         )?,
         capacity: env_or("PULSE_NATS_CHANNEL_CAPACITY", DEFAULT_CHANNEL_CAPACITY)?,
+        statistics_only,
+    })
+}
+
+fn cluster_feed_from_env_with_generation(
+    control_audience: Option<&str>,
+    generation: Option<Arc<dyn crate::interfaces::PulseGeneration>>,
+) -> anyhow::Result<Arc<dyn ClusterFeedPublisher>> {
+    let Some(url) = nats_url_from_env()? else {
+        tracing::info!("cluster feed in stats-only mode: no broker URL set");
+        return Ok(Arc::new(NoopClusterFeedPublisher));
     };
+    let options = nats_feed_options_from_env(url, false)?;
     if options.capacity == 0 {
         tracing::warn!(
             "PULSE_NATS_CHANNEL_CAPACITY is not positive: each assignment evicts the previous one, \
@@ -876,6 +892,38 @@ fn cluster_feed_from_env_with_generation(
         tracing::info!(%audience, "control position clustering enabled");
     }
     Ok(Arc::new(feed))
+}
+
+/// Where the member pass publishes: the cluster feed when clustering runs, else a feed of its
+/// own (`statistics_only`), and nothing without a broker.
+fn population_publisher(
+    clusters: Option<Arc<dyn ClusterFeedPublisher>>,
+    broker_configured: bool,
+    statistics_only: impl FnOnce() -> anyhow::Result<Option<Arc<dyn ClusterFeedPublisher>>>,
+) -> anyhow::Result<Option<Arc<dyn ClusterFeedPublisher>>> {
+    if !broker_configured {
+        return Ok(None);
+    }
+    match clusters {
+        Some(clusters) => Ok(Some(clusters)),
+        None => statistics_only(),
+    }
+}
+
+/// The feed of a Pulse with a broker but no clustering: the statistics stream and nothing else,
+/// so clustering off silences no count. Assignments, lookups, topology and discovery stay what
+/// they are with clustering off: not served.
+fn population_feed_from_env_with_generation(
+    generation: Option<Arc<dyn crate::interfaces::PulseGeneration>>,
+) -> anyhow::Result<Option<Arc<dyn ClusterFeedPublisher>>> {
+    let Some(url) = nats_url_from_env()? else {
+        return Ok(None);
+    };
+    let options = nats_feed_options_from_env(url, true)?;
+    tracing::info!(server_name = %options.server_name, "statistics stream publishing without clustering");
+    Ok(Some(Arc::new(NatsClusterFeed::spawn_with_generation(
+        options, generation,
+    ))))
 }
 
 fn env_bool(key: &str) -> anyhow::Result<bool> {
@@ -972,6 +1020,38 @@ fn read_pem(inline_key: &str, path_key: &str) -> anyhow::Result<Option<String>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_member_pass_publishes_whenever_a_broker_is_configured_with_or_without_clustering() {
+        use crate::pulse::cluster::feed::RecordingClusterFeed;
+        let own: Arc<dyn ClusterFeedPublisher> = Arc::new(RecordingClusterFeed::default());
+        let clustering: Arc<dyn ClusterFeedPublisher> = Arc::new(RecordingClusterFeed::default());
+        // Clustering off, broker set: a feed of its own, built only now.
+        let chosen = population_publisher(None, true, || Ok(Some(own.clone())))
+            .unwrap()
+            .expect("clustering off still publishes the members");
+        assert!(Arc::ptr_eq(&chosen, &own));
+        // Clustering on, broker set: the cluster feed carries them, and no second feed is built.
+        let chosen = population_publisher(Some(clustering.clone()), true, || {
+            panic!("a second feed would open a second connection")
+        })
+        .unwrap()
+        .unwrap();
+        assert!(Arc::ptr_eq(&chosen, &clustering));
+        // No broker: no member pass, whatever clustering does.
+        for clusters in [None, Some(clustering.clone())] {
+            assert!(
+                population_publisher(clusters, false, || panic!("no broker, no feed"))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            population_publisher(None, true, || Ok(None))
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn cluster_id_prefix_keeps_worst_case_island_rooms_valid() {

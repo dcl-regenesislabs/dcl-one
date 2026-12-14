@@ -7,6 +7,7 @@ mod commands;
 mod debug_panel;
 mod deep_link;
 mod gpu_memory;
+pub mod logging;
 mod memory;
 #[cfg(test)]
 mod memory_tests;
@@ -466,12 +467,11 @@ impl DecentralandArguments {
 }
 
 impl DecentralandApp {
-    /// Creates an [`App`] with [`LogPlugin`] so that logs
-    /// work from the start
-    pub fn new(log_plugin: LogPlugin) -> Self {
+    /// Creates an [`App`] that logs from the start
+    pub fn new(logging: logging::Logging) -> Self {
         let mut app = App::new();
 
-        app.add_plugins(log_plugin);
+        logging.install(&mut app);
 
         Self(app)
     }
@@ -519,7 +519,13 @@ impl DecentralandApp {
             // a realm that waits for the player's consent holds the world too, on the home realm
             // (`starting_realm`): the page's launch gate asks, then travels to it or quits
             let realm_held = decentraland_app_config.realm_awaits_consent();
-            if (server.is_none() || welcome || realm_held) && !launch.preview {
+            // never in preview mode or a run held to its parcels (`--bounds`): both refuse every
+            // realm change, so nothing could release the hold
+            if decentraland_app_config
+                .arguments
+                .client
+                .holds_world(server.is_none() || welcome || realm_held, launch.preview)
+            {
                 app.insert_resource(common::structs::WorldHold);
             }
             // its --content-server waits with it, for the change that takes the player there
@@ -940,6 +946,7 @@ impl DecentralandApp {
             inputs: &[],
         });
         app.add_plugins(debug_panel::MemoryDebugPanelPlugin);
+        app.add_plugins(logging::LogLevelsDebugPanelPlugin);
 
         run_schedules_in_order(&mut app, InOrderSchedules::Small);
 

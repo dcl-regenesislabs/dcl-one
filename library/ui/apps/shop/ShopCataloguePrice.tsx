@@ -6,6 +6,7 @@ import { formatCredits, formatCreditsFull } from '../../../shop/checkout/lib/cur
 import { formatMana, type ManaWei } from '../../../shop/model/money'
 import { t } from '../../../shop/discovery/intl'
 import { ShopManaMark } from './ShopManaMark'
+import { CurrencyTip, useCurrencyTipsOn } from '../../components/CurrencyTip/CurrencyTip'
 import creditsCoin from '../../assets/credits-coin.svg'
 import styles from './ShopCataloguePrice.module.css'
 
@@ -47,30 +48,43 @@ export function ShopCatalogueCreditsAmount({
   full?: boolean
 }) {
   const markPx = coinClassName ? undefined : size ? MARK_PX[size] : 15
+  // With the marks' tips on, the exact amount's title moves to the figure: the mark's own tip names the currency.
+  const tips = useCurrencyTipsOn()
+  const title = t('assetCard.credits', { count: credits })
   return (
     <span
       className={`${styles.credits} shop-price__credits${strike ? ` ${styles.was}` : ''}${className ? ` ${className}` : ''}`}
       data-testid={testId || undefined}
       data-size={strike ? undefined : size}
-      title={t('assetCard.credits', { count: credits })}
+      title={tips ? undefined : title}
     >
-      {strike ? null : colour ? (
-        <img
-          src={creditsCoin}
-          alt=""
-          aria-hidden="true"
-          width={markPx}
-          height={markPx}
-          className={`${styles.mark} ${styles.coin} shop-price__mark ${coinClassName ?? ''}`.trim()}
-        />
-      ) : (
-        <ShopCredits
-          aria-hidden="true"
-          size={markPx}
-          className={`${styles.mark} shop-price__mark ${coinClassName ?? ''}`.trim()}
-        />
+      {strike ? null : (
+        <CurrencyTip currency="credits">
+          {(ref) =>
+            colour ? (
+              <img
+                ref={ref}
+                src={creditsCoin}
+                alt=""
+                aria-hidden="true"
+                width={markPx}
+                height={markPx}
+                className={`${styles.mark} ${styles.coin} shop-price__mark ${coinClassName ?? ''}`.trim()}
+              />
+            ) : (
+              <ShopCredits
+                ref={ref}
+                aria-hidden="true"
+                size={markPx}
+                className={`${styles.mark} shop-price__mark ${coinClassName ?? ''}`.trim()}
+              />
+            )
+          }
+        </CurrencyTip>
       )}
-      <span aria-hidden>{full ? formatCreditsFull(credits) : formatCredits(credits)}</span>
+      <span aria-hidden title={tips ? title : undefined}>
+        {full ? formatCreditsFull(credits) : formatCredits(credits)}
+      </span>
       <span className={`${styles.unit} shop-sr`}>{t('assetCard.credits', { count: credits })}</span>
     </span>
   )
@@ -96,19 +110,21 @@ export function ShopCatalogueManaAmount({
 }) {
   const amount = formatMana(wei, { group: true })
   const mark = markSize ?? size
+  const tips = useCurrencyTipsOn()
+  const title = `${amount} MANA`
   return (
     <span
       className={`${styles.mana} shop-price__mana`}
       data-testid={testId || undefined}
       data-size={size}
-      title={`${amount} MANA`}
+      title={tips ? undefined : title}
     >
       <ShopManaMark
         size={mark ? MARK_PX[mark] : 14}
         network={network}
         className={`${styles.mark} shop-price__mark`}
       />
-      <span>{amount}</span>
+      <span title={tips ? title : undefined}>{amount}</span>
       <span className={`${styles.unit} shop-sr`}> MANA</span>
     </span>
   )
@@ -125,6 +141,9 @@ export function ShopCataloguePrice({
     | { kind: 'creditsUnavailable' | 'manaAtCheckout' | 'soldOut' | 'notForSale' }
   network?: 'polygon' | 'ethereum'
 }) {
+  // Under the tips the mark names its MANA on hover: the note on its checkout price moves to the text, so the two never
+  // show on one hover.
+  const tips = useCurrencyTipsOn()
   switch (price.kind) {
     case 'credits':
       return (
@@ -163,10 +182,10 @@ export function ShopCataloguePrice({
           className={`${styles.price} shop-price`}
           data-kind="mana-at-checkout"
           data-testid="card-price"
-          title={t('assetCard.manaPriceOnPage')}
+          title={tips ? undefined : t('assetCard.manaPriceOnPage')}
         >
           <ShopManaMark size={14} network={network} className={`${styles.mark} shop-price__mark`} />
-          <span>{t('assetCard.manaOnly')}</span>
+          <span title={tips ? t('assetCard.manaPriceOnPage') : undefined}>{t('assetCard.manaOnly')}</span>
         </span>
       )
     case 'soldOut':

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use crate::gatekeeper::removed_places::PlaceContext;
 use crate::gatekeeper::{CommsState, admission::scene, errors::ApiError};
 use crate::interfaces::{StreamingNotification, StreamingNotificationKind};
+use crate::shared::notifications::{DEFAULT_CDN_URL, cdn_asset};
 use crate::{
     Address, PermissionDecision,
     world_identity::{Parcel, WorldName},
@@ -313,12 +314,13 @@ pub(in crate::gatekeeper) fn notification(
     } else {
         format!("position={location}")
     };
+    let image = cdn_asset(DEFAULT_CDN_URL, "streaming/streaming-notification.png");
     StreamingNotification {
         event_key: key.to_string(),
         recipient: recipient.clone(),
         kind,
         occurred_at: at,
-        metadata: json!({"title": title, "description": description, "position": context.base_position, "worldName": context.world_name, "isWorld": context.world, "url": format!("https://decentraland.org/jump/?{query}"), "address": recipient.as_str(), "image": "https://assets-cdn.decentraland.org/streaming/streaming-notification.png"}),
+        metadata: json!({"title": title, "description": description, "position": context.base_position, "worldName": context.world_name, "isWorld": context.world, "url": format!("https://decentraland.org/jump/?{query}"), "address": recipient.as_str(), "image": image}),
     }
 }
 
@@ -725,6 +727,10 @@ mod tests {
                 assert_eq!(event.recipient, recipient);
                 assert_eq!(event.occurred_at, at);
                 assert_eq!(event.metadata["title"], title);
+                assert_eq!(
+                    event.metadata["image"],
+                    "/notifications/assets/streaming/streaming-notification.png"
+                );
                 assert_eq!(event.metadata["address"], recipient.as_str());
                 assert_eq!(event.metadata["position"], "5,6");
                 assert_eq!(event.metadata["worldName"], "scene.dcl.eth");

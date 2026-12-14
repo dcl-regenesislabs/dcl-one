@@ -20,7 +20,7 @@ export function EventInfo({
   view: EventView
   referrer: string | undefined
   onEventChange: (event: EventData) => void
-  onJumpIn: () => void
+  onJumpIn: (event: EventData) => void
 }): React.JSX.Element {
   const { event, place } = view
   const share = useShareMenu()
@@ -79,7 +79,7 @@ export function EventInfo({
         )}
         <div className={styles.eventActions}>
           {live ? (
-            <button type="button" className={`${styles.primaryButton} ${styles.jumpIn} ${styles.eventMain}`} onClick={onJumpIn}>
+            <button type="button" className={`${styles.primaryButton} ${styles.jumpIn} ${styles.eventMain}`} onClick={() => onJumpIn(event)}>
               JUMP IN
               <MaskIcon src={PANEL_ART.jumpIn} size={24} />
             </button>

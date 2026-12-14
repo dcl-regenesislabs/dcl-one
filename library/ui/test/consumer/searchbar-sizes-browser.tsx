@@ -1,10 +1,26 @@
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SearchBar } from '../../components/SearchBar/SearchBar'
 import { GeneralSearch } from '../../foundations/icons'
 import '../../foundations/foundations.css'
 
 // Figma's searchbar-semi-transparent in its four sizes, then a responsive lg field, each filled so its clear disc
-// shows, 364px wide as Figma draws them; last, the HUD's light field.
+// shows, 364px wide as Figma draws them; then the HUD's light field, and one whose clear empties it.
+function HudClear() {
+  const [value, setValue] = useState('Pumpin')
+  return (
+    <SearchBar
+      appearance="hud"
+      variant="light"
+      role="searchbox"
+      label="Search hud clear"
+      value={value}
+      onValueChange={setValue}
+      onClear={() => setValue('')}
+    />
+  )
+}
+
 createRoot(document.getElementById('root')!).render(
   <div style={{ display: 'grid', gap: 16, width: 364, padding: 16, background: '#16141a' }}>
     {(['lg', 'md', 'sm', 'xs'] as const).map((size) => (
@@ -41,5 +57,7 @@ createRoot(document.getElementById('root')!).render(
       onClear={() => {}}
     />
     <button type="button">After hud light</button>
+    <HudClear />
+    <button type="button">After hud clear</button>
   </div>
 )

@@ -1,6 +1,7 @@
 //! Internal legacy statistics observations and atomic full-state transfers.
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 
 pub const OBSERVATIONS_SUBJECT: &str = "archipelago.statistics.observations.v2";
 pub const PRODUCER_SUBJECT: &str = "archipelago.statistics.producer.v2";
@@ -13,6 +14,79 @@ pub struct Peer {
     #[serde(with = "position_bits")]
     pub position: [f64; 3],
     pub time: i64,
+}
+/// One online wallet as Pulse knows it: a live native session, however many it holds.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Member {
+    /// `0x` followed by 40 lower-case hexadecimal digits.
+    pub wallet: Arc<str>,
+    /// The realm the session stated; none for a session that has not stated one.
+    pub realm: Option<Arc<str>>,
+    /// Global position in metres, as the session last reported it.
+    #[serde(with = "position_bits")]
+    pub position: [f64; 3],
+    /// The parcel of the last accepted position; none when the session is not placed.
+    pub parcel: Option<(i32, i32)>,
+    /// Pulse's wall clock, in milliseconds, when this record was last written.
+    pub updated_ms: i64,
+}
+impl Member {
+    /// Whether the record is well formed: the wallet is canonical, a stated realm is
+    /// non-empty, and the position is finite. A realm has no length rule here: the
+    /// handshake limit is configurable (zero means unlimited), so the stream accepts
+    /// every realm the server can admit; the frame size bounds it.
+    pub fn valid(&self) -> bool {
+        valid_wallet(&self.wallet)
+            && self.realm.as_deref().is_none_or(valid_realm)
+            && self.position.iter().all(|axis| axis.is_finite())
+    }
+}
+fn valid_wallet(wallet: &str) -> bool {
+    wallet.len() == 42
+        && wallet.starts_with("0x")
+        && wallet[2..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+fn valid_realm(realm: &str) -> bool {
+    !realm.is_empty()
+}
+/// Keep the well-formed records, and the first of any wallet that repeats.
+fn retain_members(members: &mut Vec<Member>) -> usize {
+    let before = members.len();
+    let mut seen = HashSet::new();
+    members.retain(|member| member.valid() && seen.insert(member.wallet.clone()));
+    before - members.len()
+}
+/// Drop the leaves that are not canonical wallets or repeat, then those that an upsert of
+/// the same wallet overrides (removals apply first, so the upsert wins). `upserts` is the list
+/// as it arrived, before malformed records are dropped: a wallet whose upsert is malformed
+/// keeps its last good record instead of being removed by the same change.
+fn retain_removes(removes: &mut Vec<String>, upserts: &[Member]) -> usize {
+    let before = removes.len();
+    let upserted: HashSet<&str> = upserts.iter().map(|member| &*member.wallet).collect();
+    let mut seen = HashSet::new();
+    removes.retain(|wallet| {
+        valid_wallet(wallet) && !upserted.contains(wallet.as_str()) && seen.insert(wallet.clone())
+    });
+    before - removes.len()
+}
+const DROP_WARNING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Count member records and removals dropped as malformed, repeated or overridden, and warn at most once per interval on this
+/// reader.
+fn report_dropped(dropped: usize, last_warning: &mut Option<std::time::Instant>) {
+    crate::metrics::declarations::STATISTICS_MEMBER_RECORDS_DROPPED
+        .handle([])
+        .increment(dropped as u64);
+    let now = std::time::Instant::now();
+    if last_warning.is_none_or(|last| now.duration_since(last) >= DROP_WARNING_INTERVAL) {
+        *last_warning = Some(now);
+        tracing::warn!(
+            dropped,
+            "statistics update carried member records or removals that were dropped"
+        );
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Event {
@@ -108,6 +182,13 @@ pub struct Snapshot {
     pub islands: Vec<u8>,
     /// Exact protobuf discovery; no receipt-time substitution.
     pub discovery: Vec<u8>,
+    /// Native Pulse sessions, one record per wallet. A producer that does not publish
+    /// members leaves this empty.
+    #[serde(default)]
+    pub members: Vec<Member>,
+    /// Pulse's wall clock, in milliseconds, when `members` was taken; zero when absent.
+    #[serde(default)]
+    pub taken_at_ms: i64,
 }
 /// A recovery transfer is all-or-nothing above this supported byte budget.
 pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
@@ -117,7 +198,7 @@ pub const MAX_TRANSFER_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PRODUCERS: usize = 4096;
 pub const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 pub const PRODUCER_QUIET: std::time::Duration = std::time::Duration::from_secs(15);
-const HEADER_BYTES: usize = 44;
+pub(crate) const HEADER_BYTES: usize = 44;
 const MAGIC: &[u8; 4] = b"STS2";
 
 /// A source hint only; callers must obtain authority from a correlated control reply.
@@ -134,6 +215,13 @@ pub enum Change {
     Remove(String),
     Islands(Vec<u8>),
     Discovery(Vec<u8>),
+    /// Joins, realm or parcel changes (`upserts`) and leaves (`removes`) since the last
+    /// update, in one step. A wallet is in at most one of the two lists.
+    Members {
+        taken_at_ms: i64,
+        upserts: Vec<Member>,
+        removes: Vec<String>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Update {
@@ -144,6 +232,23 @@ impl Update {
     pub fn revision(&self) -> u64 {
         match self {
             Self::Snapshot { revision, .. } | Self::Change { revision, .. } => *revision,
+        }
+    }
+    /// Remove malformed member records, keeping the rest of the update; returns how many
+    /// were dropped. One bad record never costs the other members, peers or islands.
+    fn sanitize(&mut self) -> usize {
+        match self {
+            Self::Snapshot { state, .. } => retain_members(&mut state.members),
+            Self::Change {
+                change: Change::Members {
+                    upserts, removes, ..
+                },
+                ..
+            } => {
+                let removed = retain_removes(removes, upserts);
+                retain_members(upserts) + removed
+            }
+            Self::Change { .. } => 0,
         }
     }
     fn valid(&self) -> bool {
@@ -223,6 +328,10 @@ impl Frames {
             index: 0,
         })
     }
+    /// Encoded size of the whole update, before framing.
+    pub fn payload_len(&self) -> usize {
+        self.payload.len()
+    }
 }
 impl Iterator for Frames {
     type Item = Vec<u8>;
@@ -281,6 +390,7 @@ pub struct Assembler {
     sequence: u64,
     last_valid: Option<std::time::Instant>,
     pending: [Option<Transfer>; 2],
+    last_drop_warning: Option<std::time::Instant>,
 }
 impl Assembler {
     pub fn expire(&mut self, now: std::time::Instant) {
@@ -378,9 +488,13 @@ impl Assembler {
             return None;
         }
         let completed = slot.take()?;
-        let update: Update = serde_json::from_slice(&completed.bytes).ok()?;
+        let mut update: Update = serde_json::from_slice(&completed.bytes).ok()?;
+        let dropped = update.sanitize();
         if !update.valid() || (!active && !matches!(update, Update::Snapshot { .. })) {
             return None;
+        }
+        if dropped > 0 {
+            report_dropped(dropped, &mut self.last_drop_warning);
         }
         if !active {
             if let Some(previous) = self.producer.replace(producer) {

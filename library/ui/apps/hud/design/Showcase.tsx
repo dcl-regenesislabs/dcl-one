@@ -688,14 +688,15 @@ function AnchoredMenuDemo(): React.JSX.Element {
           ignore={anchor.opener}
           openedWith={anchor.openedWith}
           onClose={() => setAnchor(null)}
+          width={186}
           aria-label="Photo options"
           items={[
             { kind: 'toggle', label: 'Set as Public', checked: pub, onChange: setPub },
             { kind: 'separator' },
-            { label: 'Share on X', icon: <MaskIcon src={reelShareIcon} size={18} />, onClick: () => {} },
-            { label: 'Copy Link', icon: <MaskIcon src={reelLinkIcon} size={18} />, onClick: () => {} },
-            { label: 'Download', icon: <MaskIcon src={reelDownloadIcon} size={18} />, onClick: () => {} },
-            { label: 'Delete', icon: <MaskIcon src={reelDeleteIcon} size={18} />, onClick: () => {} }
+            { label: 'Share on X', icon: <MaskIcon src={reelShareIcon} size={20} />, onClick: () => {} },
+            { label: 'Copy Link', icon: <MaskIcon src={reelLinkIcon} size={20} />, onClick: () => {} },
+            { label: 'Download', icon: <MaskIcon src={reelDownloadIcon} size={20} />, onClick: () => {} },
+            { label: 'Delete', icon: <MaskIcon src={reelDeleteIcon} size={20} />, onClick: () => {} }
           ]}
         />
       )}

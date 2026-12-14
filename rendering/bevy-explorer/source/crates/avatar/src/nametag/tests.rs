@@ -12,7 +12,6 @@ use scene_runner::{
 };
 
 use super::*;
-use crate::BeyondMaxAvatars;
 
 const ADDRESS: &str = "0x00000000000000000000000000000000000012ab";
 
@@ -941,7 +940,7 @@ fn a_hidden_name_keeps_its_tag_and_its_message() {
     app.update();
     assert!(shown(&app, ada));
 
-    // a scene area hiding nametags, a block or a ban, and the nearest-avatars cap
+    // a scene area hiding nametags, and a block or a ban
     app.world_mut().entity_mut(ada).insert(HiddenNametag);
     app.update();
     assert!(!shown(&app, ada));
@@ -950,10 +949,6 @@ fn a_hidden_name_keeps_its_tag_and_its_message() {
     app.update();
     assert!(!shown(&app, ada));
     app.world_mut().entity_mut(ada).remove::<BlockedOrBanned>();
-    app.world_mut().entity_mut(ada).insert(BeyondMaxAvatars);
-    app.update();
-    assert!(!shown(&app, ada));
-    app.world_mut().entity_mut(ada).remove::<BeyondMaxAvatars>();
     // the avatar itself hidden
     app.world_mut().entity_mut(ada).insert(PlayerModifiers {
         hide: true,

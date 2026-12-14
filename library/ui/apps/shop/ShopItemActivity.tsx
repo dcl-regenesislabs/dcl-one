@@ -21,6 +21,7 @@ import { shortAddress } from '../../../shop/model/address'
 import type { ManaWei } from '../../../shop/model/money'
 import { ShopCatalogueManaAmount } from './ShopCataloguePrice'
 import { ShopManaMark } from './ShopManaMark'
+import { useCurrencyTipsOn } from '../../components/CurrencyTip/CurrencyTip'
 import styles from './ShopItemActivity.module.css'
 
 /** Rows a page, in every tab and in the latest sales. */
@@ -139,11 +140,14 @@ function ManaPrice({
   size: 'sm' | 'md'
   cell?: boolean
 }) {
+  // Under the tips the mark names its MANA on hover, and the note moves to the text (as ShopCataloguePrice's).
+  const tips = useCurrencyTipsOn()
   if (mana) return <ShopCatalogueManaAmount wei={mana} network={network} size={size} markSize={cell ? 'lg' : undefined} />
+  const note = t('assetCard.manaPriceOnPage')
   return (
-    <span className="shop-price" data-kind="mana-at-checkout" title={t('assetCard.manaPriceOnPage')}>
+    <span className="shop-price" data-kind="mana-at-checkout" title={tips ? undefined : note}>
       <ShopManaMark size={cell ? 20 : 14} network={network} />
-      <span>{t('assetCard.manaOnly')}</span>
+      <span title={tips ? note : undefined}>{t('assetCard.manaOnly')}</span>
     </span>
   )
 }

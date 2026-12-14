@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { CurrencyTips } from '../../components/CurrencyTip/CurrencyTip'
 import type { ShopCardLinkProps } from '../../components/ShopCard/ShopCard'
 import type { ManaWei } from '../../../shop/model/money'
 import {
@@ -87,6 +89,36 @@ describe('ShopActivityListings', () => {
     const priced = screen.getByTestId('activity-listing').querySelectorAll('[data-kind="mana-at-checkout"]')
     expect(priced.length).toBeGreaterThan(0)
     expect(priced[0]).toHaveTextContent('MANA')
+  })
+
+  it("should put a figureless price's note on its text under the currency tips, and on the whole price without them", async () => {
+    const note = 'Priced in MANA at checkout'
+    const priced = () =>
+      screen.getByTestId('activity-listing').querySelector('[data-kind="mana-at-checkout"]')!
+    const { unmount } = listings({ rows: [listing({ mana: null })] })
+    expect(priced()).toHaveAttribute('title', note)
+    expect(within(priced() as HTMLElement).getByText('MANA')).not.toHaveAttribute('title')
+    unmount()
+    render(
+      <CurrencyTips>
+        <ShopActivityListings
+          rows={[listing({ mana: null })]}
+          loaded
+          sort="cheapest"
+          onSort={() => undefined}
+          total={1}
+          network="polygon"
+          {...paging}
+          {...routing}
+        />
+      </CurrencyTips>
+    )
+    const mark = priced().querySelector('svg')!
+    for (let node: Element | null = mark; node; node = node.parentElement)
+      expect(node.hasAttribute('title'), node.tagName).toBe(false)
+    expect(within(priced() as HTMLElement).getByText('MANA')).toHaveAttribute('title', note)
+    await userEvent.hover(mark)
+    expect(screen.getAllByRole('tooltip').map((tip) => tip.textContent)).toEqual(['MANA on Polygon'])
   })
 
   it('should page only past five listings and say which ones show', () => {

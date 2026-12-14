@@ -20,11 +20,15 @@ import { devScenePort, SYSTEM_SCENE } from './systemScene'
  */
 export function entryEngineOptions(
   params: URLSearchParams,
-  benchmark = benchmarkSwitchesHonoured()
+  benchmark = benchmarkSwitchesHonoured(),
+  hideHud = bootMode().hideHud
 ): { launch: LaunchOptions; perfStream: { path: string; csv: boolean } | null } {
   const path = benchmark ? perfStreamPath(params) : null
+  const omitted = benchmark ? [] : AUTOPILOT_PARAMS
   return {
-    launch: launchOptionsFromUrl(params, benchmark ? [] : AUTOPILOT_PARAMS),
+    // `bounds` holds the player to a LAND's parcels in the HUD-less embed (`?hud=0`) only: a page with the HUD keeps
+    // its lobby, terms and realm changes, which bounds refuse, so it never hands it to the engine
+    launch: launchOptionsFromUrl(params, hideHud ? omitted : [...omitted, 'bounds']),
     perfStream: path == null ? null : { path, csv: params.has('perfCsv') }
   }
 }

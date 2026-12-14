@@ -629,6 +629,32 @@ export const cardEntries: GalleryEntry[] = [
             </div>
           </div>
         )
+      },
+      {
+        id: 'hud',
+        title: 'The Explorer HUD tile',
+        note: 'Not in Figma. The photo fills its frame; hover, keyboard focus or an open menu draw the orange outline and show the options trigger.',
+        render: () => (
+          <div className={layout.row}>
+            <Photo
+              appearance="hud"
+              style={{ width: 306, height: 230 }}
+              src={covers.gallery}
+              label="Open gallery photo"
+              onOpen={() => undefined}
+              menu={{ label: 'Photo options', onClick: () => undefined }}
+            />
+            <Photo
+              appearance="hud"
+              style={{ width: 306, height: 230 }}
+              src={covers.gallery}
+              label="Open gallery photo"
+              onOpen={() => undefined}
+              menu={{ label: 'Photo options', expanded: true, onClick: () => undefined }}
+            />
+            <Photo appearance="hud" style={{ width: 306, height: 230 }} label="Loading photo" />
+          </div>
+        )
       }
     ]
   },

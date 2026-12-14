@@ -4,6 +4,7 @@ import { Skeleton } from '../../../components/Skeleton/Skeleton'
 import type { IconProps } from '../../../foundations/icons'
 import { GeneralMana, GeneralPolygonMana } from '../../../foundations/icons/general'
 import type { ManaNetwork } from '../../../components/ManaAmount/ManaAmount'
+import { CurrencyTip } from '../../../components/CurrencyTip/CurrencyTip'
 import styles from './WalletsPanel.module.css'
 
 export type WalletNetworkDisplay = {
@@ -83,7 +84,17 @@ export function WalletBalance({
         </div>
         {amount !== undefined ? (
           <p className={styles.amount}>
-            <Mana size={32} className={styles.mana} data-accent={accent} aria-hidden="true" />
+            <CurrencyTip currency={{ network }}>
+              {(ref) => (
+                <Mana
+                  ref={ref}
+                  size={32}
+                  className={styles.mana}
+                  data-accent={accent}
+                  aria-hidden="true"
+                />
+              )}
+            </CurrencyTip>
             <span>{amount}</span>
           </p>
         ) : pending ? (

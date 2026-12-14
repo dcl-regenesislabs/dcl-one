@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { productionBrowser } from './production-browser.helpers'
 
 const browser = productionBrowser('test/consumer/modal-layouts.tsx')
@@ -101,5 +101,173 @@ describe("when the place card is a page's own content", () => {
     const m = await open('layout=page', 390, 844)
     expect(m).toMatchObject({ width: 390, radius: '0px', position: 'relative', modal: false })
     expect(m).toMatchObject({ closeRight: 16, closeTop: 16, pageScroll: '' })
+  })
+})
+
+describe('when a detail offers mobile back navigation', () => {
+  it.each(['layout=detail&back', 'layout=detail&back&cover-close'])(
+    'should open %s with a plain chevron and show focus when Tab reaches it',
+    async (query) => {
+      await open(query, 390, 844)
+      await browser.session.send('Page.bringToFront')
+      const arrow = () =>
+        browser.evaluate(`(() => {
+      const back = document.querySelector('button[aria-label="Back"]')
+      const style = getComputedStyle(back)
+      return {
+        width: back.getBoundingClientRect().width,
+        background: style.backgroundColor,
+        border: style.borderWidth,
+        outline: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        focused: document.activeElement === back
+      }
+    })()`)
+      expect(
+        await browser.evaluate(
+          "document.activeElement === document.querySelector('dialog') && getComputedStyle(document.activeElement).outlineStyle === 'none'"
+        )
+      ).toBe(true)
+      expect(await arrow()).toMatchObject({
+        width: 40,
+        background: 'rgba(0, 0, 0, 0)',
+        border: '0px',
+        outline: 'none',
+        focused: false
+      })
+      for (const type of ['keyDown', 'keyUp']) {
+        await browser.session.send('Input.dispatchKeyEvent', {
+          type,
+          key: 'Tab',
+          code: 'Tab',
+          windowsVirtualKeyCode: 9
+        })
+      }
+      await expect
+        .poll(arrow)
+        .toMatchObject({ focused: true, outline: 'solid', outlineWidth: '2px' })
+    }
+  )
+
+  it('should keep the desktop close button focused', async () => {
+    await open('layout=detail&back', 1024, 768)
+    expect(
+      await browser.evaluate(
+        `document.querySelector('button[aria-label="Back"]').getClientRects().length`
+      )
+    ).toBe(0)
+    expect(await browser.evaluate("document.activeElement.getAttribute('aria-label')")).toBe(
+      'Close'
+    )
+  })
+})
+
+const closeState = () =>
+  browser.evaluate<{
+    background: string
+    focusVisible: boolean
+    outline: string
+    glyph: string
+  }>(`(() => {
+    const close = document.querySelector('dialog button[aria-label="Close"]')
+    const style = getComputedStyle(close)
+    const icon = Array.from(close.querySelectorAll('svg')).find(svg => getComputedStyle(svg).display !== 'none')
+    return {
+      background: style.backgroundColor,
+      focusVisible: close.matches(':focus-visible'),
+      outline: style.outlineStyle,
+      glyph: icon?.getAttribute('viewBox')
+    }
+  })()`)
+
+const keys = { Tab: 9, Enter: 13, Escape: 27 } as const
+async function press(key: keyof typeof keys) {
+  for (const type of ['keyDown', 'keyUp'] as const) {
+    await browser.session.send('Input.dispatchKeyEvent', {
+      type,
+      key,
+      code: key,
+      windowsVirtualKeyCode: keys[key],
+      text: type === 'keyDown' && key === 'Enter' ? '\r' : undefined
+    })
+  }
+}
+
+describe('when the desktop detail with a cover close opens directly', () => {
+  beforeEach(async () => {
+    await open('layout=detail&cover-close', 1440, 900)
+  })
+
+  it('should show the cover close without drawing its keyboard focus ring on arrival', async () => {
+    expect(await closeState()).toEqual({
+      background: 'rgba(0, 0, 0, 0.6)',
+      focusVisible: false,
+      outline: 'none',
+      glyph: '0 0 20 20'
+    })
+  })
+
+  it('should focus the title directly without first focusing the close button', async () => {
+    await open('layout=detail&cover-close', 1440, 900)
+    const trace = await browser.evaluate<string[]>(`window.__focusTrace`)
+    const focusAtShow = await browser.evaluate<string[]>(`window.__focusAtShow`)
+    const active = await browser.evaluate<string>(`document.activeElement.tagName.toLowerCase()`)
+    expect(focusAtShow).toEqual(['h2'])
+    expect(trace).not.toContain('Close')
+    expect(active).toBe('h2')
+  })
+
+  it('should draw the selected hover fill and keep the thick cross', async () => {
+    const point = await browser.evaluate<{ x: number; y: number }>(`(() => {
+      const rect = document.querySelector('dialog button[aria-label="Close"]').getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+    try {
+      await browser.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+      expect(await closeState()).toMatchObject({
+        background: 'rgba(0, 0, 0, 0.4)',
+        glyph: '0 0 20 20'
+      })
+    } finally {
+      await browser.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+    }
+  })
+
+  it('should let Tab reach Close and Escape dismiss the dialog', async () => {
+    await press('Tab')
+    expect(await closeState()).toMatchObject({ focusVisible: true, outline: 'solid' })
+    await press('Escape')
+    expect(await browser.evaluate('document.querySelector("dialog[open]") === null')).toBe(true)
+  })
+})
+
+describe('when a keyboard user opens the desktop detail with a cover close', () => {
+  beforeEach(async () => {
+    await browser.session.navigate(`${browser.origin}?layout=detail&cover-close&trigger`)
+    await browser.evaluate(`(async () => {
+      for(let i = 0; i < 120 && !document.querySelector('main > button'); i++)
+        await new Promise(requestAnimationFrame)
+    })()`)
+  })
+
+  it('should show the focus ring on Close and restore the opener on dismissal', async () => {
+    await press('Tab')
+    await press('Enter')
+    expect(await closeState()).toMatchObject({ focusVisible: true, outline: 'solid' })
+    await press('Escape')
+    expect(await browser.evaluate('document.activeElement.textContent.trim()')).toBe('Open detail')
+  })
+})
+
+describe('when a phone opens a detail with the desktop cover close setting', () => {
+  beforeEach(async () => {
+    await open('layout=detail&cover-close', 390, 844)
+  })
+
+  it('should still draw the shared close fill', async () => {
+    expect(await closeState()).toMatchObject({
+      background: 'rgba(0, 0, 0, 0.4)',
+      glyph: '0 0 24 24'
+    })
   })
 })

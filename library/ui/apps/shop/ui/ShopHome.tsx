@@ -2,9 +2,9 @@
 // (picking one dresses the avatar in it), then the Trending and New rows, each with a way to the full
 // catalogue. What it shows comes in as props; the page reads it (homeQuery) and draws each row's card.
 
-import { ChevronRight, Rail } from '@hud/design'
+import { ChevronRight } from '@hud/design'
 import { pressedWith, type PressedWith } from './pressedWith'
-import { Button, EmptyState, ShopCardSkeleton } from '@dcl/one-ui'
+import { Button, EmptyState, PagedRail, ShopCardSkeleton } from '@dcl/one-ui'
 import styles from './ShopHome.module.css'
 
 /** A row shows five whole cards and the sixth's edge, so it pages five at a time. */
@@ -110,13 +110,17 @@ export function ShopHome<T extends { id: string; chainId?: number }, O extends S
               Buy the Look
             </h2>
           </header>
-          <Rail
-            variant="shop"
+          {/* Every carousel of the home pages with the design system's pagination-carrousel: its dots under the cards,
+              turned into the arrows and dots of its controls while the carousel is hovered or holds focus. */}
+          <PagedRail
+            pagination="reveal"
             perPage={4}
             gap={20}
             bleed={HOVER_ROOM}
             bleedTop={OUTFIT_RISE + HOVER_ROOM}
             className={styles.outfits}
+            previousLabel="Previous outfits"
+            nextLabel="Next outfits"
             dotsLabel="Outfits pages"
             pageLabel={(page) => `Outfits page ${page}`}
           >
@@ -174,7 +178,7 @@ export function ShopHome<T extends { id: string; chainId?: number }, O extends S
                 </div>
               )
             })}
-          </Rail>
+          </PagedRail>
         </section>
       )}
       <HomeRow
@@ -243,15 +247,23 @@ function HomeRow<T extends { id: string; chainId?: number }>({
           ))}
         </div>
       ) : (
-        // The design's rows page with the arrows only: no dots under them.
-        <Rail perPage={ROW_PAGE} gap={20} bleed={HOVER_ROOM} dots={false}>
+        <PagedRail
+          pagination="reveal"
+          perPage={ROW_PAGE}
+          gap={20}
+          bleed={HOVER_ROOM}
+          previousLabel={`Previous ${title}`}
+          nextLabel={`Next ${title}`}
+          dotsLabel={`${title} pages`}
+          pageLabel={(page) => `${title} page ${page}`}
+        >
           {(row.items ?? []).map((item) => (
             // An item is its id on its chain: an Ethereum and a Polygon item can share the id.
             <div key={`${item.chainId ?? ''}:${item.id}`} className={styles.slot}>
               {renderCard(item)}
             </div>
           ))}
-        </Rail>
+        </PagedRail>
       )}
     </section>
   )

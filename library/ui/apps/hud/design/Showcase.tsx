@@ -424,6 +424,7 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
         { kind: 'option', label: 'Mentions Only', checked: false },
         { kind: 'option', label: 'None', checked: false },
         { kind: 'separator' },
+        { label: 'Make Community Owner', disabledReason: 'Community ownership can only be transferred to users who own a NAME.' },
         { label: 'Delete Chat History', icon: <MenusDelete size={20} />, danger: true }
       ]}
     />

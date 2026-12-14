@@ -24,11 +24,12 @@ export function* createCustomAssetSaga(
   if (!dataLayer) return;
 
   try {
-    const models = action.payload.resources.filter(
-      resource => resource.endsWith('.gltf') || resource.endsWith('.glb'),
-    );
+    const models = action.payload.resources.filter(resource => {
+      const lower = resource.toLowerCase();
+      return lower.endsWith('.gltf') || lower.endsWith('.glb');
+    });
     const resourcesFromModels: string[] = yield call(getResourcesFromModels, models);
-    const resources = [...action.payload.resources, ...resourcesFromModels];
+    const resources = Array.from(new Set([...action.payload.resources, ...resourcesFromModels]));
     const result: CreateCustomAssetResponse = yield call([dataLayer, 'createCustomAsset'], {
       name: action.payload.name,
       composite: Buffer.from(JSON.stringify(action.payload.composite)),
@@ -56,6 +57,7 @@ export function* createCustomAssetSaga(
     yield put(getAssetCatalog());
     yield put(selectAssetsTab({ tab: AssetsTab.CustomAssets }));
   } catch (e) {
+    console.error('[create-custom-asset] Failed to create custom item:', e);
     yield put(error({ error: ErrorType.CreateCustomAsset }));
   }
 }

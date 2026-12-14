@@ -204,6 +204,7 @@ export function ProfilePhotosScreen({ profile, own, tabs, onTab }: ProfilePhotos
               iconWash
               icon={<GeneralImage size={48} />}
               title="No photos yet"
+              titleAnnouncedSeparately
               subtitle="Jump in and start collecting memories! Press 'C' to open the Camera and 'Space bar' to snap a photo."
               actions={<JumpInCTA href={playUrl()} size="lg" />}
             />

@@ -595,6 +595,17 @@ describe('ShopCardSkeleton', () => {
     expect(card).toHaveAttribute('aria-hidden', 'true')
   })
 
+  it("marks a skeleton for cards with a note, whose stylesheet keeps the note's room, and only that one", () => {
+    render(
+      <>
+        <ShopCardSkeleton variant="catalogue" note data-testid="with-note" />
+        <ShopCardSkeleton variant="catalogue" data-testid="without-note" />
+      </>
+    )
+    expect(screen.getByTestId('with-note')).toHaveAttribute('data-note', 'true')
+    expect(screen.getByTestId('without-note')).not.toHaveAttribute('data-note')
+  })
+
   describe('when rendered', () => {
     beforeEach(() => {
       ;({ container } = render(<ShopCardSkeleton />))

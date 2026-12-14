@@ -1,7 +1,23 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import postcss, { type AtRule, type Rule } from 'postcss'
 import { describe, expect, it } from 'vitest'
 import { RarityTag, type RarityTagProps } from './RarityTag'
+
+const sheet = postcss.parse(readFileSync(join(__dirname, 'RarityTag.module.css'), 'utf8'))
+
+/** The `background*` declarations of every rule outside a media query whose selector matches `element`, in source order. */
+function backgroundRules(element: Element): string[] {
+  const values: string[] = []
+  sheet.walkDecls(/^background/, (decl) => {
+    const rule = decl.parent as Rule
+    if (rule.parent?.type === 'atrule' && (rule.parent as AtRule).name === 'media') return
+    if (rule.selectors.some((selector) => element.matches(selector))) values.push(`${decl.prop}: ${decl.value}`)
+  })
+  return values
+}
 
 describe('RarityTag', () => {
   describe('when rendered with a localized label', () => {
@@ -38,20 +54,20 @@ describe('RarityTag', () => {
   })
 
   describe('when a semi-transparent Base tag shows a count', () => {
-    it('should mark the tag as counted so it takes the opaque Figma fill', () => {
+    it('should take the same background rules as the uncounted Base tag', () => {
       render(
-        <RarityTag rarity="base" label="Base" appearance="semi-transparent" count={{ minted: 1, total: 2 }} />
+        <>
+          <RarityTag rarity="base" label="Counted" appearance="semi-transparent" count={{ minted: 1, total: 2 }} />
+          <RarityTag rarity="base" label="Uncounted" appearance="semi-transparent" />
+        </>
       )
+      const counted = screen.getByText('Counted').parentElement as Element
+      const uncounted = screen.getByText('Uncounted').parentElement as Element
 
-      expect(screen.getByText('Base').parentElement).toHaveAttribute('data-count')
-    })
-
-    it('should leave a tag with invalid supply unmarked', () => {
-      render(
-        <RarityTag rarity="base" label="Base" appearance="semi-transparent" count={{ minted: 3, total: 2 }} />
+      expect(backgroundRules(counted)).toEqual(backgroundRules(uncounted))
+      expect(backgroundRules(counted).at(-1)).toBe(
+        'background: color-mix(in srgb, var(--rarity-fill) 40%, transparent)'
       )
-
-      expect(screen.getByText('Base').parentElement).not.toHaveAttribute('data-count')
     })
   })
 

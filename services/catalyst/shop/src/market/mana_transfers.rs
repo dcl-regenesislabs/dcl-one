@@ -137,13 +137,13 @@ impl ChainIndex for ManaTransfersIndex {
         for chunk in rows.chunks(1000) {
             written += sqlx::query("INSERT INTO shop.mana_transfer (network, block_number, log_index, transaction_hash, sender, recipient, amount, timestamp) SELECT $1,b,i,x,s,r,a::numeric,t FROM UNNEST($2::bigint[],$3::int[],$4::text[],$5::text[],$6::text[],$7::text[],$8::bigint[]) AS u(b,i,x,s,r,a,t) ON CONFLICT (network,block_number,log_index) DO NOTHING")
                 .bind(self.net.db_name())
-                .bind(chunk.iter().map(|r| r.block).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.index).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.transaction.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.sender.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.recipient.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.amount.as_str()).collect::<Vec<_>>())
-                .bind(chunk.iter().map(|r| r.timestamp).collect::<Vec<_>>())
+                .bind(chain_walk::event_column(chunk, |r| r.block))
+                .bind(chain_walk::event_column(chunk, |r| r.index))
+                .bind(chain_walk::event_column(chunk, |r| r.transaction.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.sender.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.recipient.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.amount.as_str()))
+                .bind(chain_walk::event_column(chunk, |r| r.timestamp))
                 .execute(&mut *conn).await?.rows_usize();
         }
         Ok(written)

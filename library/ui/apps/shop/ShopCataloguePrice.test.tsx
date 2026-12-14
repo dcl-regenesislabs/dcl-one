@@ -62,4 +62,19 @@ describe('ShopCatalogueManaAmount', () => {
     expect(mark(sized!)).toHaveAttribute('width', '20')
     expect(sized).toHaveTextContent('970')
   })
+
+  it("should draw its mark at markSize beside a figure of another size, as Figma's table-cell price does", () => {
+    const wei = manaWei(12n * 10n ** 18n)
+    const { container } = render(
+      <>
+        <ShopCatalogueManaAmount wei={wei} size="sm" markSize="lg" />
+        <ShopCatalogueManaAmount wei={wei} markSize="md" />
+      </>
+    )
+    const [cell, bare] = Array.from(container.children) as HTMLElement[]
+    expect(cell).toHaveAttribute('data-size', 'sm')
+    expect(mark(cell!)).toHaveAttribute('width', '20')
+    expect(bare).not.toHaveAttribute('data-size')
+    expect(mark(bare!)).toHaveAttribute('width', '16')
+  })
 })

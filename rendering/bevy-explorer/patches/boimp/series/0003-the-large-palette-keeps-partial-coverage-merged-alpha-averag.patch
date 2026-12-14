@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000
+Subject: the large palette keeps partial coverage: merged alpha averaged by count and weighted 4
+Date: 2026-12-05T01:16:27+00:00
+
+---
+diff --git a/src/quantize.rs b/src/quantize.rs
+index 4ff809add874f566ed9eaa8913fdcb338d1e59f1..d73ab04a1c30e5c9d40dbb93f912e23e5130155b 100644
+--- a/src/quantize.rs
++++ b/src/quantize.rs
+@@ -596,6 +596,8 @@ fn median_cut(
+ const DEPTH_BUCKETS_10S: usize = 64;
+ 
+ const DIMS_10S: usize = 8;
++/// The alpha dimension of a group's centroid.
++const ALPHA_10S: usize = 3;
+ 
+ /// Per-dimension weights for the merge-cost error metric. Same channel order
+ /// as `DIMS` minus the depth dim — depth is no longer in the palette so it
+@@ -613,7 +615,7 @@ const DIMS_10S: usize = 8;
+ /// 16× ratio in favour of colour over normal.
+ const DIM_WEIGHTS_10S: [f32; DIMS_10S] = [
+     2.0, 2.0, 2.0, // R, G, B — overweighted to preserve colour diversity
+-    1.0, // alpha
++    4.0, // alpha — partial coverage (leaf edges) must not merge into opaque groups
+     1.0, 1.0, // roughness, metallic — PBR response, preserved at parity
+     0.5, 0.5, // normal x, y — underweighted (depth-palette stabilises motion)
+ ];
+@@ -1417,8 +1419,18 @@ fn merge_into(dst: &mut Group10s, src: Group10s) {
+     }
+     // Pixel list concat
+     dst.pixels.extend(src.pixels);
+-    // Centroid: weighted average
++    // Centroid: visibility-weighted average, except alpha. Alpha is averaged by pixel count, as
++    // `quantize` does, so it stays the fraction of the merged pixels that is covered: weighted by
++    // alpha it would be sum(a^2) / sum(a), and faint edge pixels merged into opaque ones would come
++    // back almost opaque.
+     let total_w = dst.weight + src.weight;
++    let alpha = if dst.count + src.count > 0 {
++        let combined = dst.centroid[ALPHA_10S] as f64 * dst.count as f64
++            + src.centroid[ALPHA_10S] as f64 * src.count as f64;
++        (combined / (dst.count + src.count) as f64) as f32
++    } else {
++        dst.centroid[ALPHA_10S]
++    };
+     if total_w > 0.0 {
+         for d in 0..DIMS_10S {
+             let combined =
+@@ -1426,6 +1438,7 @@ fn merge_into(dst: &mut Group10s, src: Group10s) {
+             dst.centroid[d] = (combined / total_w) as f32;
+         }
+     }
++    dst.centroid[ALPHA_10S] = alpha;
+     // Flags: keep heavier source's flags
+     if src.weight > dst.weight {
+         dst.flags = src.flags;

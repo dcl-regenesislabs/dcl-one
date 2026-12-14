@@ -74,13 +74,15 @@ export function ShopProviders({ host, services, children }: { host: ShopWalletHo
   );
 }
 
-function ShopTopBar() {
+/** The web Shop's top bar, over the session and services the providers above it give. */
+export function ShopTopBar() {
   const { reader } = useShopServices();
   const wallet = useShopWallet();
   return (
     <SitesTopBar
       manaReader={reader}
       variant="sites"
+      shadeOnScroll
       active="shop"
       signedIn={wallet.session.kind !== "signedOut"}
       account={wallet.account ?? undefined}

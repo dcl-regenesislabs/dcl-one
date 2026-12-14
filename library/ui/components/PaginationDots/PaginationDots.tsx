@@ -19,10 +19,10 @@ export type PaginationDotsProps = {
    */
   tone?: 'ruby' | 'yellow'
   /**
-   * `compact` (default) keeps the design's 8px between dots, so a plain dot's target is 16px wide. `wide` puts 24px
-   * between dots, so every target is at least 24px square, the WCAG 2.5.8 minimum.
+   * `compact` (default) keeps the design's 8px between dots. `minimum-target` gives each dot at least a
+   * 24px square target, including in clipped containers. `wide` puts 24px between dots.
    */
-  spacing?: 'compact' | 'wide'
+  spacing?: 'compact' | 'minimum-target' | 'wide'
   /** The row's accessible name. With one, the dots are a named group. */
   label?: string
   /** A dot's accessible name, from its page counted from one. "Go to slide N" by default. */

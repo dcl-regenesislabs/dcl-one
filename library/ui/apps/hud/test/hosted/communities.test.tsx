@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { ToastHost } from '../../design'
-import type { Community } from '@explorer-core/engine/protocol'
+import type { Community, CommunityMember } from '@explorer-core/engine/protocol'
 import { renderSession, enterAsGuest } from '../harness'
-import { peekProfile } from '../../features/session/profileStore'
+import { knownUserColor, peekProfile } from '../../features/session/profileStore'
+import { userNameColor } from '@explorer-core/engine/nameColor'
 
 // DOMAIN: communities — browse list, join/leave, per-community detail.
 describe('communities domain', () => {
@@ -48,13 +49,118 @@ describe('communities domain', () => {
     h.driver.emit({
       kind: 'communityDetail',
       id: 'c1',
-      members: [{ address: '0x1', name: 'A', role: 'owner' }],
       places: [],
       events: [],
       photos: []
     })
     expect(h.session().communities.detail?.id).toBe('c1')
-    expect(h.session().communities.detail?.members).toHaveLength(1)
+  })
+
+  const row = (n: number, over: Partial<CommunityMember> = {}): CommunityMember => ({ address: `0x${n.toString(16).padStart(40, '0')}`, name: `Member${n}`, role: 'member', hasClaimedName: true, ...over })
+  const rows = (from: number, count: number): CommunityMember[] => Array.from({ length: count }, (_, i) => row(from + i))
+
+  it("reads a card's members a page at a time, adding each page to the list", async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    expect(h.session().communities.members).toMatchObject({ id: 'c1', members: [], loading: true })
+    expect(h.driver.sentOf('getCommunityMembers')).toEqual([{ kind: 'getCommunityMembers', id: 'c1', page: 1 }])
+    // nothing more is asked for while the first page is on its way
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.driver.sentOf('getCommunityMembers')).toHaveLength(1)
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 20), total: 45 }))
+    expect(h.session().communities.members).toMatchObject({ total: 45, loading: false, loadingMore: false })
+    expect(h.session().communities.members?.members).toHaveLength(20)
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.session().communities.members?.loadingMore).toBe(true)
+    // one read at a time
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.driver.sentOf('getCommunityMembers')).toEqual([{ kind: 'getCommunityMembers', id: 'c1', page: 1 }, { kind: 'getCommunityMembers', id: 'c1', page: 2 }])
+    // a member the list already has (the list moved between the reads) is kept once
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 2, members: rows(20, 20), total: 45 }))
+    expect(h.session().communities.members?.members).toHaveLength(39)
+    expect(h.session().communities.members?.loadingMore).toBe(false)
+  })
+
+  it('asks for no further page of members once every one is read', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 3), total: 3 }))
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.driver.sentOf('getCommunityMembers')).toHaveLength(1)
+  })
+
+  it('replaces the members with a list read again after a change, and keeps paging from its page', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 20), total: 60 }))
+    act(() => h.session().communities.loadMoreMembers())
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 2, members: rows(21, 20), total: 60 }))
+    // one member removed: both pages read again
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 2, members: rows(2, 40), total: 59, whole: true }))
+    expect(h.session().communities.members?.members.map((m) => m.name)).toEqual(rows(2, 40).map((m) => m.name))
+    expect(h.session().communities.members?.total).toBe(59)
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.driver.last('getCommunityMembers')).toEqual({ kind: 'getCommunityMembers', id: 'c1', page: 3 })
+  })
+
+  it('keeps the members it has when a page cannot be read, and drops the members of another card', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c2', page: 1, members: rows(1, 2), total: 2 }))
+    expect(h.session().communities.members?.loading).toBe(true)
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 20), total: 45 }))
+    act(() => h.session().communities.loadMoreMembers())
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 2, members: [], total: 0, failed: true }))
+    expect(h.session().communities.members).toMatchObject({ total: 45, loadingMore: false })
+    expect(h.session().communities.members?.members).toHaveLength(20)
+    // the same page is asked for again
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.driver.last('getCommunityMembers')).toEqual({ kind: 'getCommunityMembers', id: 'c1', page: 2 })
+  })
+
+  it('drops a page asked for before the members were read again, so no rows in between are left out', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 20), total: 100 }))
+    act(() => h.session().communities.loadMoreMembers())
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 2, members: rows(21, 20), total: 100 }))
+    // page 3 is on its way when the first page is read again and answers first
+    act(() => h.session().communities.loadMoreMembers())
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 20), total: 100 }))
+    expect(h.session().communities.members).toMatchObject({ loadingMore: false })
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 3, members: rows(41, 20), total: 100 }))
+    expect(h.session().communities.members?.members.map((m) => m.name)).toEqual(rows(1, 20).map((m) => m.name))
+    act(() => h.session().communities.loadMoreMembers())
+    expect(h.driver.last('getCommunityMembers')).toEqual({ kind: 'getCommunityMembers', id: 'c1', page: 2 })
+    // a second first page replaces the first
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(2, 20), total: 99 }))
+    expect(h.session().communities.members?.members.map((m) => m.name)).toEqual(rows(2, 20).map((m) => m.name))
+    expect(h.session().communities.members?.total).toBe(99)
+  })
+
+  it('says a first page of members could not be read, until they are read again', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    // a later page asked for before this read began
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 3, members: [], total: 0, failed: true }))
+    expect(h.session().communities.members).toMatchObject({ loading: true })
+    expect(h.session().communities.members?.failed).not.toBe(true)
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: [], total: 0, failed: true }))
+    expect(h.session().communities.members).toMatchObject({ loading: false, failed: true })
+    act(() => h.session().communities.loadMembers('c1'))
+    expect(h.session().communities.members).toMatchObject({ loading: true })
+    expect(h.session().communities.members?.failed).not.toBe(true)
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: rows(1, 20), total: 20 }))
+    // read again, a failure keeps the rows
+    act(() => h.driver.emit({ kind: 'communityMembers', id: 'c1', page: 1, members: [], total: 0, failed: true }))
+    expect(h.session().communities.members?.members).toHaveLength(20)
+    expect(h.session().communities.members?.failed).not.toBe(true)
   })
 
   // A save's answer belongs to the form that asked: one that comes after the form closed is dropped.
@@ -156,14 +262,13 @@ describe('communities domain', () => {
   it("seeds the card's members into the profile store", async () => {
     const h = renderSession()
     await enterAsGuest(h)
-    act(() => h.session().communities.loadDetail('c1'))
+    act(() => h.session().communities.loadMembers('c1'))
     act(() =>
       h.driver.emit({
-        kind: 'communityDetail',
+        kind: 'communityMembers',
         id: 'c1',
-        places: [],
-        events: [],
-        photos: [],
+        page: 1,
+        total: 2,
         members: [
           { address: '0xclaimed', name: 'Named', role: 'member', hasClaimedName: true, picture: 'n.png' },
           { address: '0xabcd1234', name: 'Plain', role: 'member', hasClaimedName: false }
@@ -172,6 +277,32 @@ describe('communities domain', () => {
     )
     expect(peekProfile('0xclaimed')).toMatchObject({ name: 'Named', picture: 'n.png', hasClaimedName: true })
     expect(peekProfile('0xabcd1234')).toMatchObject({ name: 'Plain#1234', hasClaimedName: false })
+  })
+
+  // A claimed name's chosen colour reaches the row: without it the name would take the colour
+  // derived from its letters.
+  it("colours a member's claimed name with the colour its owner chose", async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().communities.loadMembers('c1'))
+    const chosen = { r: 0.25, g: 0.92, b: 1 }
+    act(() =>
+      h.driver.emit({
+        kind: 'communityMembers',
+        id: 'c1',
+        page: 1,
+        total: 2,
+        members: [
+          { address: '0x00000000000000000000000000000000000000c1', name: 'Chosen', role: 'member', hasClaimedName: true, nameColor: chosen },
+          { address: '0x00000000000000000000000000000000000000c2', name: 'Chosen', role: 'member', hasClaimedName: true }
+        ]
+      })
+    )
+    expect(peekProfile('0x00000000000000000000000000000000000000c1')?.nameColor).toEqual(chosen)
+    expect(knownUserColor('0x00000000000000000000000000000000000000c1', 'Chosen')).toBe('#40ebff')
+    // with no chosen colour, the one derived from the name
+    expect(knownUserColor('0x00000000000000000000000000000000000000c2', 'Chosen')).toBe(userNameColor('Chosen', '0x00000000000000000000000000000000000000c2', true))
+    expect(userNameColor('Chosen', '0x00000000000000000000000000000000000000c2', true)).not.toBe('#40ebff')
   })
 
   // The form's places are read as it opens; an answer for another form, or after it closed, is dropped.

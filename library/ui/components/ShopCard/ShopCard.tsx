@@ -16,6 +16,7 @@ import {
 import { NavbarCredits } from '../../foundations/icons/navbar'
 import { ShopCredits } from '../../foundations/icons/shop'
 import { imageSource } from '../../link.helpers'
+import { CurrencyTips } from '../CurrencyTip/CurrencyTip'
 import { FavoriteCounter } from '../FavoriteCounter/FavoriteCounter'
 import thumbShadow from '../../assets/thumb-shadow.svg'
 import styles from './ShopCard.module.css'
@@ -153,9 +154,18 @@ function useFailedImage(src: string | undefined) {
  * A catalogue item (a wearable, emote, NAME or LAND) in a grid: the thumbnail on its rarity's glow with
  * the category flap, then the name, the creator and a row with the rarity label, badges and price.
  * Hover or keyboard focus swaps the creator and that row for the actions and draws the ring, as does
- * `selected`. Presentational: the caller decides the price, the actions and where the card goes.
+ * `selected`. Presentational: the caller decides the price, the actions and where the card goes. Its currency marks name
+ * no currency on hover (CurrencyTips off): a card's price stays as it is drawn.
  */
-export function ShopCard({
+export function ShopCard(props: ShopCardProps) {
+  return (
+    <CurrencyTips on={false}>
+      <ShopCardBody {...props} />
+    </CurrencyTips>
+  )
+}
+
+function ShopCardBody({
   name,
   'data-testid': testId,
   'aria-label': label,
@@ -515,14 +525,21 @@ export function ShopCardPrice(props: ShopCardPriceProps) {
 /** A ShopCard's place while the grid loads: the thumbnail and two bars under the purple sweep. */
 export function ShopCardSkeleton({
   variant = 'shop',
+  note = false,
   'data-testid': testId
-}: { variant?: 'shop' | 'catalogue'; 'data-testid'?: string } = {}) {
+}: {
+  variant?: 'shop' | 'catalogue'
+  /** The cards it stands for carry a note (a suggestion's reason): it keeps the note's room where the note shows. */
+  note?: boolean
+  'data-testid'?: string
+} = {}) {
   return (
     <span
       className={
         variant === 'catalogue' ? `${styles.skeleton} ${styles.skeletonCatalogue}` : styles.skeleton
       }
       aria-hidden="true"
+      data-note={note || undefined}
       data-testid={testId}
     >
       <span className={`${styles.sheen} ${styles.skeletonTile}`} />

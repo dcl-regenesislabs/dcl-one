@@ -60,9 +60,10 @@ import type {
 export type { FriendData, FriendStatusData, FriendRequestData }
 export type BlockingStatus = BlockingStatusData
 
-// Per-player AvatarModifierArea flags and Pulse absence. For example, hideProfile disables
-// opening the player's passport. A room-only peer appears with pulseAbsent even when both hide
-// flags are false. An entry is present when at least one flag is set.
+// Per-player AvatarModifierArea flags, moderation and Pulse absence. For example, hideProfile
+// disables opening the player's passport, and moderated marks a player blocked either way or
+// banned from the scene. A room-only peer appears with pulseAbsent even when both hide flags are
+// false. An entry is present when at least one flag is set.
 export type { AvatarModifierState }
 
 export type SocialApi = {

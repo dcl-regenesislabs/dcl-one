@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { GeneralCheck, GeneralRightArrow } from '../../foundations/icons/general'
 import { Switch } from '../Switch/Switch'
+import { Tooltip } from '../Tooltip/Tooltip'
 import styles from './ContextMenu.module.css'
 import { MenuHeader, type MenuHeaderProps } from './MenuHeader'
 import { pressedWith } from './pressedWith'
@@ -49,6 +50,8 @@ export type ContextMenuItem =
       onClick?: () => void
       items?: ContextMenuItem[]
       disabled?: boolean
+      /** Why the row cannot run: it is drawn disabled, with this in a tip while the pointer is on it. */
+      disabledReason?: string
     }
 
 export interface ContextMenuProps {
@@ -87,6 +90,7 @@ function classes(...names: (string | false | undefined)[]): string {
 /** Whether an item is a row the keyboard moves to: not a separator, a title, a caption, a header or a disabled row. */
 function isRow(item: ContextMenuItem): boolean {
   if (item.kind === 'separator' || item.kind === 'title' || item.kind === 'caption' || item.kind === 'header') return false
+  if ((item.kind == null || item.kind === 'item' || item.kind === 'submenu') && item.disabledReason != null) return false
   return item.disabled !== true
 }
 
@@ -117,6 +121,7 @@ export function ContextMenu({
   'aria-label': ariaLabel
 }: ContextMenuProps) {
   const closeList = useContext(CloseList)
+  const reasonsId = useId()
   // The row that is the menu's Tab stop: the last one focused, else the first enabled one.
   const [current, setCurrent] = useState<number | null>(null)
   const stop = current != null && items[current] != null && isRow(items[current]) ? current : items.findIndex(isRow)
@@ -211,6 +216,20 @@ export function ContextMenu({
             )
           }
 
+          if (item.disabledReason != null) {
+            // aria-disabled: a disabled button takes no pointer, so its tip would never open
+            const reasonId = `${reasonsId}-${index}`
+            return (
+              <Tooltip appearance="hud" key={index} label={item.disabledReason} side="bottom" multiline className={styles.reasonTip}>
+                <button type="button" className={styles.item} role="menuitem" tabIndex={-1} aria-disabled="true" aria-describedby={reasonId}>
+                  {item.icon != null && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
+                  <span className={styles.label}>{item.label}</span>
+                </button>
+                <span id={reasonId} className={styles.visuallyHidden}>{item.disabledReason}</span>
+              </Tooltip>
+            )
+          }
+
           return (
             <button
               type="button"
@@ -287,12 +306,15 @@ function ToggleItem({
     item.onChange?.(next)
   }
   const name = typeof item.label === 'string' ? item.label : undefined
+  // A label that is not a string names the row from its own span, so nothing else in the row joins the name.
+  const labelId = useId()
   return (
     <div
       className={styles.item}
       role="menuitemcheckbox"
       aria-checked={on}
       aria-label={name}
+      aria-labelledby={name === undefined ? labelId : undefined}
       aria-disabled={item.disabled === true || undefined}
       tabIndex={tabIndex}
       data-menu-row={index}
@@ -321,11 +343,13 @@ function ToggleItem({
       }}
     >
       {item.icon != null && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
-      <span className={styles.label}>{item.label}</span>
+      <span className={styles.label} id={labelId}>
+        {item.label}
+      </span>
       {/* The row is the control (a menuitemcheckbox, whose children are presentational): the switch only shows its
           state. Inert, it takes no focus or click, which lands on the row, and hidden, it is no second control. */}
       <span className={styles.toggleMark} aria-hidden="true" inert>
-        <Switch appearance="hud" checked={on} onCheckedChange={change} label={name ?? 'Toggle'} labelHidden tabIndex={-1} disabled={item.disabled} />
+        <Switch appearance="hud" checked={on} onCheckedChange={change} label={name ?? ''} labelHidden tabIndex={-1} disabled={item.disabled} />
       </span>
     </div>
   )

@@ -17,5 +17,10 @@ option (common.ecs_component_id) = 1216;
  * State-like component: the force is applied every physics tick while the component is present on the entity.
 */
 message PBPhysicsCombinedForce {
-    decentraland.common.Vector3 vector = 1; // Includes force direction and magnitude
+    // A force under the legacy push rules, the ones deployed scenes rely on: its horizontal part builds the legacy
+    // push velocity (see PBPhysicsCombinedImpulse), and its vertical part acts against gravity, which is 4 times as
+    // strong while the speed this part gives rises. Includes force direction and magnitude.
+    decentraland.common.Vector3 vector = 1;
+    // A force that accelerates the player's velocity alongside gravity. Includes force direction and magnitude.
+    decentraland.common.Vector3 physics_vector = 2;
 }

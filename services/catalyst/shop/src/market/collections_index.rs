@@ -444,9 +444,6 @@ pub async fn insert_events(
 ) -> anyhow::Result<usize> {
     let mut written = 0usize;
     for chunk in rows.chunks(1_000) {
-        let col = |f: fn(&CollectionEvent) -> Option<String>| -> Vec<Option<String>> {
-            chunk.iter().map(f).collect()
-        };
         let inserted: Vec<(i64, i32)> = sqlx::query_as(
             "INSERT INTO shop.collection_event \
                  (network, block_number, log_index, block_time, kind, contract_address, item_id, account, \
@@ -460,21 +457,21 @@ pub async fn insert_events(
              RETURNING block_number, log_index",
         )
         .bind(net.db_name())
-        .bind(chunk.iter().map(|r| r.block_number).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.log_index).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.block_time).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.kind).collect::<Vec<_>>())
-        .bind(chunk.iter().map(|r| r.contract_address.as_str()).collect::<Vec<_>>())
-        .bind(col(|r| r.item_id.clone()))
-        .bind(col(|r| r.account.clone()))
-        .bind(col(|r| r.previous_account.clone()))
-        .bind(chunk.iter().map(|r| r.flag).collect::<Vec<_>>())
-        .bind(col(|r| r.amount.clone()))
-        .bind(col(|r| r.max_supply.clone()))
-        .bind(col(|r| r.rarity.clone()))
-        .bind(col(|r| r.beneficiary.clone()))
-        .bind(col(|r| r.metadata.clone()))
-        .bind(col(|r| r.content_hash.clone()))
+        .bind(chain_walk::event_column(chunk, |r| r.block_number))
+        .bind(chain_walk::event_column(chunk, |r| r.log_index))
+        .bind(chain_walk::event_column(chunk, |r| r.block_time))
+        .bind(chain_walk::event_column(chunk, |r| r.kind))
+        .bind(chain_walk::event_column(chunk, |r| r.contract_address.as_str()))
+        .bind(chain_walk::event_column(chunk, |r| r.item_id.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.account.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.previous_account.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.flag))
+        .bind(chain_walk::event_column(chunk, |r| r.amount.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.max_supply.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.rarity.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.beneficiary.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.metadata.as_deref()))
+        .bind(chain_walk::event_column(chunk, |r| r.content_hash.as_deref()))
         .fetch_all(&mut *conn)
         .await?;
         written += inserted.len();
@@ -694,26 +691,6 @@ impl ChainIndex for CollectionsIndex {
 
     fn begin_pass(&self) {
         self.reset();
-    }
-
-    /// Every pass alone starts here: the hints the gate just read are read
-    /// again (a shared walk does it in `begin_pass`).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the trait's signature: the pass's source, anchor, budget, chunk, owner and cursor"
-    )]
-    async fn lanes(
-        &self,
-        _pool: &PgPool,
-        _source: &dyn chain_walk::LogSource,
-        _anchor: (u64, i64),
-        _budget: usize,
-        _chunk: &mut usize,
-        _owner: &Owner,
-        _cursor: Option<(u64, &str)>,
-    ) -> anyhow::Result<chain_walk::Spent> {
-        self.reset();
-        Ok(chain_walk::Spent::default())
     }
 
     async fn groups(
@@ -2488,6 +2465,29 @@ async fn read_chunk(
     outcomes
 }
 
+/// Release the save's locks before the caller defers failed rows. Dropping
+/// a transaction only queues its rollback, so SKIP LOCKED on a second
+/// connection could skip the very rows we need to defer.
+/// If rollback fails, the session may still hold locks. Any rows skipped
+/// during deferral remain due for a later attempt.
+async fn finish_save<T>(
+    tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    result: anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    match result {
+        Ok(saved) => {
+            tx.commit().await?;
+            Ok(saved)
+        }
+        Err(error) => {
+            tx.rollback()
+                .await
+                .with_context(|| format!("rolling back failed curation save ({error:#})"))?;
+            Err(error)
+        }
+    }
+}
+
 /// Saves a chunk's outcomes: each read event resolved, if its row is still
 /// the version read with the same hash; each index found in the logs kept on its
 /// row, and each mislaid one forgotten (same fence); each failed or mislaid
@@ -2500,10 +2500,19 @@ async fn save_chunk(
     deadline: std::time::Instant,
     lock_cap: std::time::Duration,
 ) -> anyhow::Result<usize> {
-    let net = ChainNet::Matic.db_name();
     let mut tx = bounded(pool, deadline, lock_cap).await?;
+    let result = write_outcomes(&mut tx, rows, outcomes).await;
+    finish_save(tx, result).await
+}
+
+async fn write_outcomes(
+    conn: &mut PgConnection,
+    rows: &[Pending],
+    outcomes: &[Outcome],
+) -> anyhow::Result<usize> {
+    let net = ChainNet::Matic.db_name();
     let positions: Vec<(i64, i32)> = rows.iter().map(|p| (p.block, p.log_index)).collect();
-    let free = lock_free(&mut tx, &positions).await?;
+    let free = lock_free(conn, &positions).await?;
     let held: Vec<(&Pending, &Outcome)> = rows
         .iter()
         .zip(outcomes)
@@ -2533,7 +2542,7 @@ async fn save_chunk(
         .bind(read.iter().map(|(_, t, _)| *t).collect::<Vec<_>>())
         .bind(read.iter().map(|(.., c)| *c).collect::<Vec<_>>())
         .bind(read.iter().map(|(p, ..)| p.version.as_str()).collect::<Vec<_>>())
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?
         .rows_usize();
     }
@@ -2558,7 +2567,7 @@ async fn save_chunk(
         .bind(placed.iter().map(|(p, _)| p.tx_hash.as_str()).collect::<Vec<_>>())
         .bind(placed.iter().map(|(_, t)| *t).collect::<Vec<_>>())
         .bind(placed.iter().map(|(p, _)| p.version.as_str()).collect::<Vec<_>>())
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     }
     let deferred: Vec<(&Pending, Defer, Option<Unsettled>)> = held
@@ -2578,9 +2587,8 @@ async fn save_chunk(
         })
         .collect();
     if !deferred.is_empty() {
-        defer_each(&mut tx, &deferred).await?;
+        defer_each(conn, &deferred).await?;
     }
-    tx.commit().await?;
     Ok(resolved)
 }
 
@@ -3102,10 +3110,19 @@ async fn save_recheck_by(
     deadline: std::time::Instant,
     lock_cap: std::time::Duration,
 ) -> anyhow::Result<Rechecked> {
-    let net = ChainNet::Matic.db_name();
     let mut tx = bounded(pool, deadline, lock_cap).await?;
+    let result = write_verdicts(&mut tx, rows, verdicts).await;
+    finish_save(tx, result).await
+}
+
+async fn write_verdicts(
+    conn: &mut PgConnection,
+    rows: &[Legacy],
+    verdicts: &[Verdict],
+) -> anyhow::Result<Rechecked> {
+    let net = ChainNet::Matic.db_name();
     let positions: Vec<(i64, i32)> = rows.iter().map(|r| (r.block_number, r.log_index)).collect();
-    let free = lock_free(&mut tx, &positions).await?;
+    let free = lock_free(conn, &positions).await?;
     let held: Vec<(&Legacy, &Verdict)> = rows
         .iter()
         .zip(verdicts)
@@ -3147,7 +3164,7 @@ async fn save_recheck_by(
         .bind(kept.iter().map(|r| r.tx_hash.as_str()).collect::<Vec<_>>())
         .bind(kept.iter().map(|r| r.tx_index).collect::<Vec<_>>())
         .bind(kept.iter().map(|r| r.version.as_str()).collect::<Vec<_>>())
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?
         .rows_i64();
     }
@@ -3174,7 +3191,7 @@ async fn save_recheck_by(
         .bind(flipped.iter().map(|(r, ..)| r.version.as_str()).collect::<Vec<_>>())
         .bind(flipped.iter().map(|(_, why, _)| why.map(Unsettled::name)).collect::<Vec<_>>())
         .bind(flipped.iter().map(|(.., forget)| *forget).collect::<Vec<_>>())
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut *conn)
         .await?;
         done.flipped = casts::len_i64(returned.len());
         done.unclassifiable = casts::len_i64(
@@ -3199,13 +3216,12 @@ async fn save_recheck_by(
         .bind(done.kept)
         .bind(done.flipped)
         .bind(done.unclassifiable)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     }
     if !deferred.is_empty() {
-        done.deferred = defer_legacy(&mut tx, &deferred).await?;
+        done.deferred = defer_legacy(conn, &deferred).await?;
     }
-    tx.commit().await?;
     Ok(done)
 }
 
@@ -6711,6 +6727,8 @@ mod tests {
         null_error: std::sync::atomic::AtomicBool,
         /// Milliseconds a refused batch takes, as a plain request does.
         refusal_delay: std::sync::atomic::AtomicU64,
+        /// Arrival of the first RPC, before any simulated delay.
+        first_request: std::sync::OnceLock<std::time::Instant>,
         /// HTTP requests received, batches and plain alike.
         sends: std::sync::atomic::AtomicUsize,
         /// Requests of a batch answered, the first ones (0: all).
@@ -6813,6 +6831,7 @@ mod tests {
             Json(body): Json<Value>,
         ) -> axum::response::Response {
             use axum::response::IntoResponse;
+            chain.first_request.get_or_init(std::time::Instant::now);
             if body
                 .to_string()
                 .contains("eth_getTransactionByBlockNumberAndIndex")
@@ -7334,6 +7353,39 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_failed_save_releases_its_locks_before_deferral() {
+        use sqlx::Connection;
+
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let mut writer = pool.acquire().await.unwrap();
+        insert_events(
+            &mut writer,
+            ChainNet::Matic,
+            &curation_rows(&curation_fixture()),
+        )
+        .await
+        .unwrap();
+        let positions: Vec<_> = tx_rows(&pool)
+            .await
+            .into_iter()
+            .map(|r| (r.0, r.1))
+            .collect();
+        let mut retry = pool.acquire().await.unwrap();
+        let mut tx = writer.begin().await.unwrap();
+        let held = lock_free(&mut tx, &positions).await.unwrap();
+        assert_eq!(held.len(), 5);
+        assert!(lock_free(&mut retry, &positions).await.unwrap().is_empty());
+
+        // Simulate a client-side error with the transaction still open.
+        // Keep the writer checked out so no pool ping can flush a queued rollback.
+        let failure = anyhow::anyhow!("failed to save");
+        assert!(finish_save::<()>(tx, Err(failure)).await.is_err());
+        assert_eq!(lock_free(&mut retry, &positions).await.unwrap(), held);
+    }
+
     /// A chunk whose save fails is deferred like an unread one, and the
     /// attempt goes on instead of failing; once the save can be made, the
     /// events resolve.
@@ -7348,21 +7400,33 @@ mod tests {
             .await
             .unwrap();
         drop(conn);
+        // Install the failure before the attempt. DDL inside the RPC
+        // handler competes with the save for connections and its deadline.
+        // A sequence records a save attempt even when the constraint rolls it back.
+        sqlx::raw_sql(
+            "CREATE SEQUENCE shop.save_attempt;
+             ALTER TABLE shop.collection_event_tx ADD CONSTRAINT refuse
+             CHECK (NOT resolved OR nextval('shop.save_attempt') < 0) NOT VALID",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let (url, chain) =
             curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
-        *chain.meanwhile.lock().unwrap() = Some((
-            pool.clone(),
-            vec![
-                "ALTER TABLE shop.collection_event_tx ADD CONSTRAINT refuse CHECK (NOT resolved) NOT VALID"
-                    .into(),
-            ],
-        ));
         let http = crate::http::Outbound::for_tests();
         let rpc = Rpc::at(&http, &url);
         assert_eq!(resolve_curators(&pool, &rpc).await.unwrap(), 0);
+        assert!(!chain.tx_asked.lock().unwrap().is_empty());
+        let attempted: bool = sqlx::query_scalar("SELECT is_called FROM shop.save_attempt")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(attempted, "the resolved rows reached the failing save");
+        let deferred = tx_rows(&pool).await;
+        assert_eq!(deferred.len(), 5);
         assert!(
-            tx_rows(&pool).await.iter().all(|r| !r.3 && r.4 == 1),
-            "deferred"
+            deferred.iter().all(|r| !r.3 && r.4 == 1),
+            "deferred: {deferred:?}"
         );
         sqlx::query("ALTER TABLE shop.collection_event_tx DROP CONSTRAINT refuse")
             .execute(&pool)
@@ -9513,7 +9577,7 @@ mod tests {
     /// writes, its blocked write gives the reads lock back by the deadline.
     #[tokio::test]
     async fn a_blocked_database_costs_the_repair_its_budget_only() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let fixture = curation_fixture();
         let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
             return;
@@ -9561,42 +9625,58 @@ mod tests {
             held.expect("a 100 ms repair held past 650 ms"),
             Default::default()
         );
-        let started = Instant::now();
+        assert_eq!(waiting().await, 0, "the first repair still waits");
+        // Observe the repair waiting on our table lock. A nonblocking
+        // acquisition tests lock ownership independently of CI scheduling.
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *lock)
+            .await
+            .unwrap();
         let rewind = async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
             let mut tx = pool.begin().await.unwrap();
-            sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+            tokio::time::timeout(Duration::from_secs(4), async {
+                loop {
+                    let blocked: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
+                         AND relation = 'shop.curation_attestation'::regclass
+                         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                         AND $1 = ANY(pg_blocking_pids(pid)))",
+                    )
+                    .bind(holder)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    if blocked {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("repair never waited on the curation attestation table lock");
+            let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, $2)")
                 .bind(READS_LOCK)
                 .bind(137_i32)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await
                 .unwrap();
+            assert!(free, "the blocked repair held the rewind lock");
             sqlx::query(RAISE_EPOCH).execute(&mut *tx).await.unwrap();
             tx.commit().await.unwrap();
-            started.elapsed()
         };
-        let both = tokio::time::timeout(Duration::from_millis(1500), async {
-            tokio::join!(
-                repair_within(
-                    &pool,
-                    &rpc_url,
-                    &graph_url,
-                    1000,
-                    usize::MAX,
-                    Duration::from_millis(600)
-                ),
-                rewind
-            )
-        })
-        .await;
-        let (done, rewound) = both.expect("the repair or the rewind held past 1.5 s");
-        assert_eq!(done, Default::default());
-        assert!(
-            rewound < Duration::from_millis(450),
-            "the rewind waited on the blocked repair: {rewound:?}"
-        );
-        assert_eq!(waiting().await, 0, "a repair statement still waits");
+        // The first attempt exercised the repair deadline. This attempt only
+        // needs to stay blocked until the rewind commits. Drop it then and
+        // release the table lock so PostgreSQL can drain the pending query.
+        tokio::select! {
+            done = repair_within(
+                &pool, &rpc_url, &graph_url, 1000, usize::MAX, Duration::from_secs(10),
+            ) => panic!("repair finished before the rewind committed: {done:?}"),
+            result = tokio::time::timeout(Duration::from_secs(6), rewind) => {
+                result.expect("rewind did not commit while the repair was blocked");
+            }
+        }
         lock.rollback().await.unwrap();
+        assert_eq!(waiting().await, 0, "a repair statement still waits");
 
         let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
             return;
@@ -13075,18 +13155,23 @@ mod tests {
         while counts(&pool).await.rowless > 0 {
             attempts += 1;
             assert!(attempts <= 14, "unfinished after 14 attempts");
-            negatives += repair_within(
-                &pool,
-                &rpc_url,
-                &graph_url,
-                1000,
-                usize::MAX,
-                Duration::from_millis(400),
+            negatives += on_replies(
+                &[&chain.due],
+                repair_within(
+                    &pool,
+                    &rpc_url,
+                    &graph_url,
+                    1000,
+                    usize::MAX,
+                    Duration::from_millis(400),
+                ),
             )
             .await
             .negatives;
         }
         assert_eq!(negatives, 3);
+        let sends = chain.sends.load(Ordering::SeqCst);
+        assert!(sends <= 2 * attempts, "{sends} RPCs in {attempts} attempts");
     }
 
     /// A subgraph that refuses one negative's height (GraphQL errors for
@@ -14643,10 +14728,8 @@ mod tests {
         }
     }
 
-    /// A database wait in the check never spends the resolver's share: with a
-    /// legacy row locked by another writer, the check is cut at the end of
-    /// its third, and the resolver reads the new events while the lock is
-    /// still held.
+    /// The check skips a locked legacy row. The resolver starts reading new
+    /// events within the check's third of the budget while the lock is held.
     #[tokio::test]
     async fn a_locked_legacy_row_never_spends_the_resolvers_share() {
         let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
@@ -14660,7 +14743,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let (url, _) =
+        let (url, chain) =
             curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
         let http = crate::http::Outbound::for_tests();
         let rpc = Rpc::at(&http, &url);
@@ -14671,20 +14754,23 @@ mod tests {
         .execute(&mut *writer)
         .await
         .unwrap();
+        let budget = std::time::Duration::from_secs(6);
+        let started = std::time::Instant::now();
         let (rechecked, resolved) = tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            curate_within(
-                &pool,
-                &rpc,
-                TXS_PER_GATE,
-                TXS_PER_CHUNK,
-                std::time::Duration::from_millis(1500),
-            ),
+            std::time::Duration::from_secs(9),
+            curate_within(&pool, &rpc, TXS_PER_GATE, TXS_PER_CHUNK, budget),
         )
         .await
         .expect("the curation step keeps to its budget");
         assert_eq!(resolved.unwrap(), 4, "the new events keep their share");
         assert_eq!(rechecked.unwrap().checked, 0, "the locked row is skipped");
+        // The only legacy row is locked, so the first RPC belongs to the
+        // resolver. Its arrival bounds the check independently of later I/O.
+        let first = chain.first_request.get().unwrap().duration_since(started);
+        assert!(
+            first <= budget / 3,
+            "the resolver's first RPC took {first:?}"
+        );
         writer.rollback().await.unwrap();
         assert_eq!(
             settlement_of(&pool, 97_163_148, 413).await,

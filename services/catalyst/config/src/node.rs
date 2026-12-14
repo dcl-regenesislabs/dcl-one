@@ -140,8 +140,7 @@ pub struct NodeConfig {
 
     /// The map service `/lambdas/users/{address}/lands` points its parcel and
     /// estate images at (`<base>/v1/parcels/{x}/{y}/map.png`); empty is this
-    /// node's own `<PUBLIC_URL>/api`. `NODE_POSTURE=mirror` sets
-    /// `https://api.decentraland.org`, the base of the subgraph's images.
+    /// node's own `<PUBLIC_URL>/api`.
     #[arg(long, env = "LAND_IMAGE_BASE_URL", default_value = "")]
     pub land_image_base_url: String,
 
@@ -196,9 +195,28 @@ pub struct NodeConfig {
     /// it false: a process with it true also serves comms' /ws, /ws/v4 and the
     /// socket-reading connector routes and runs the island subscriber, which
     /// mints every cluster change. False, the process runs only the
-    /// per-process jobs and explicitly enabled Comms cleanup leases.
+    /// per-process jobs, the fleet-wide jobs if FLEET_JOBS_STANDBY is set, and
+    /// explicitly enabled Comms cleanup leases.
     #[arg(long, env = "FLEET_JOBS_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
     pub fleet_jobs_enabled: bool,
+
+    /// Let this API replica (FLEET_JOBS_ENABLED=false) contend for every
+    /// fleet-wide job lease, so the jobs resume here when the primary's
+    /// process ends. It serves no /ws and runs no island subscriber: those
+    /// stay with the primary. Needs job leases and NATS, and the settings,
+    /// keys and storage mounts of the primary: a job that takes its lease
+    /// here runs with this process's configuration.
+    #[arg(long, env = "FLEET_JOBS_STANDBY", default_value_t = false, action = clap::ArgAction::Set)]
+    pub fleet_jobs_standby: bool,
+    /// Hold the connector role of the primary under a job lease
+    /// (`comms-connector-primary`): the process admits /ws and /ws/v4 sockets
+    /// and runs the island subscriber only while it holds the lease. When it
+    /// loses the lease session it closes its sockets with 1012, answers 503 to
+    /// upgrades and admits again once it has the lease back. Off, the primary
+    /// admits sockets from startup to shutdown whatever happens to its lease
+    /// session. Needs FLEET_JOBS_ENABLED=true, job leases and NATS.
+    #[arg(long, env = "CONNECTOR_ROLE_LEASED", default_value_t = false, action = clap::ArgAction::Set)]
+    pub connector_role_leased: bool,
 
     /// Allow this serve to take the durable Comms cleanup leases even when
     /// FLEET_JOBS_ENABLED=false. Enable job leases on the primary and standby.
@@ -267,10 +285,22 @@ pub struct NodeConfig {
 pub const PG_CONNECTIONS_BESIDE_POOLS: u32 = 4;
 
 impl NodeConfig {
+    /// Whether this process contends for the fleet-wide jobs: the primary, and
+    /// an API replica that stands by for them.
+    pub fn runs_fleet_jobs(&self) -> bool {
+        self.fleet_jobs_enabled || self.fleet_jobs_standby
+    }
+
+    /// Whether this `serve` is the one process that holds the connector
+    /// sockets and runs the island subscriber. A fleet-jobs standby is not.
+    pub fn connector_primary(&self) -> bool {
+        self.fleet_jobs_enabled
+    }
+
     /// Whether this `serve` opens the sync pool: only a process that can hold
-    /// the `sync` lease runs the worker, so an API replica never uses one.
+    /// the `sync` lease runs the worker, so a plain API replica never uses one.
     pub fn opens_sync_pool(&self) -> bool {
-        self.sync_enabled && self.fleet_jobs_enabled
+        self.sync_enabled && self.runs_fleet_jobs()
     }
 
     /// The most PostgreSQL connections this `serve` holds at once.
@@ -490,6 +520,16 @@ mod tests {
         assert_eq!(primary.serve_pg_connections(), 80);
         assert!(!replica.opens_sync_pool());
         assert_eq!(replica.serve_pg_connections(), 64);
+        // A fleet-jobs standby can hold the sync lease, so it opens the pool,
+        // but it is never the connector primary.
+        let standby = super::NodeConfig {
+            fleet_jobs_standby: true,
+            ..replica.clone()
+        };
+        assert!(standby.runs_fleet_jobs() && !standby.connector_primary());
+        assert!(!replica.runs_fleet_jobs() && !replica.connector_primary());
+        assert!(primary.runs_fleet_jobs() && primary.connector_primary());
+        assert_eq!(standby.serve_pg_connections(), 80);
         assert_eq!(replica.index_pg_connections(), 64);
         // One primary and three replicas: 80 + 3 * 64.
         let primary = super::NodeConfig {

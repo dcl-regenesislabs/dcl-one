@@ -27,6 +27,9 @@ import { setAuthorization, type ShopAuthorization } from "@dcl/one-ui/apps/shop/
 import { RESUME_CART_KEY, reviewCart, type CartReview, type ResolvedLine } from "@dcl/one-ui/apps/shop/checkout/purchase/cart";
 import { releaseAuthorizing, resumeCheckout, runGroups, watchGroup, type ApprovalRequest, type CheckoutDeps, type GroupResult } from "@dcl/one-ui/apps/shop/checkout/purchase/executor";
 import type { RailContext } from "@dcl/one-ui/apps/shop/checkout/purchase/rail";
+import { purchaseIntent } from "@dcl/one-ui/apps/shop/checkout/purchase/intent";
+import { confirmIntent, intentProvider } from "@shop/market/lib/intentProvider";
+import type { PurchaseIntent } from "@shop/market/lib/purchaseIntent";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { useShopServices } from "./services";
 import { cartOfferFetcher, useOfferSource } from "../detail/offers";
@@ -497,11 +500,12 @@ export function useCheckout(
     blocks.every((b) => b.kind === "inFlight" || b.kind === "running" || (b.kind === "manaHeld" && resumeManaCovered)) &&
     resumableGroups.length > 0;
 
-  const railContext = useCallback((review: ReviewToken): RailContext | null => {
+  // A confirmation's run signs its purchases only as the buyer confirmed them (`intent`, from what the review showed).
+  const railContext = useCallback((review: ReviewToken, intent?: PurchaseIntent): RailContext | null => {
     if (!account || !provider) return null;
     return {
       buyer: account,
-      provider,
+      provider: intent ? intentProvider(provider, confirmIntent(intent), () => review.live()) : provider,
       reader: services.reader,
       client: services.client,
       walletKind,
@@ -546,8 +550,8 @@ export function useCheckout(
    *  in-app signer would sign a MANA allowance unasked, so it gets the Authorize step a wallet does, as in-world. */
   const web2 = session.kind === "web2";
   const deps = useCallback(
-    (review: ReviewToken): CheckoutDeps | null => {
-      const ctx = railContext(review);
+    (review: ReviewToken, intent?: PurchaseIntent): CheckoutDeps | null => {
+      const ctx = railContext(review, intent);
       return ctx ? { ctx, store: services.cart, requestApproval: (request) => requestApproval(request, ctx), guard: guard.current, approvalStepAlways: web2 } : null;
     },
     [railContext, services.cart, requestApproval, web2],
@@ -621,6 +625,23 @@ export function useCheckout(
     [qc, services.cart, opts, offers],
   );
 
+  /** What the buyer confirms of `groups`: each line as the review shows it, with the offer it is shown at. */
+  const intentOf = useCallback(
+    (groups: CartGroup[]): PurchaseIntent | undefined => {
+      if (!account) return undefined;
+      const byId = new Map(lines.map((l) => [l.id, l]));
+      const reviewed = groups.map((g) => ({
+        key: g.key,
+        priced: g.lineIds.flatMap((id) => {
+          const line = byId.get(id);
+          return line ? [{ line, offer: offers[id] ?? null }] : [];
+        }),
+      }));
+      return purchaseIntent(account, settlementChainId(), reviewed);
+    },
+    [account, lines, offers],
+  );
+
   /** The review of the groups `groups` as they stand now, for this buyer and wallet. */
   const reviewOf = useCallback(
     (groups: CartGroup[]): ReviewedCart => {
@@ -691,8 +712,9 @@ export function useCheckout(
       return;
     }
     if (!canConfirm || !partition || confirming.current) return;
-    // This confirmation's token: what it starts goes no further once the review it was given for ends.
-    const d = deps(attempts.begin());
+    // This confirmation's token: what it starts goes no further once the review it was given for ends. What it signs is
+    // what the buyer confirmed here.
+    const d = deps(attempts.begin(), intentOf(payableGroups));
     if (!d) return;
     reviewedCart.current = reviewOf(payableGroups);
     confirming.current = true;
@@ -727,7 +749,7 @@ export function useCheckout(
       confirming.current = false;
       setRunning(false);
     }
-  }, [account, canConfirm, partition, deps, settle, payableGroups, services.cart, finish, wallet.host, reviewOf]);
+  }, [account, canConfirm, partition, deps, settle, payableGroups, services.cart, finish, wallet.host, reviewOf, intentOf]);
 
   /** Follows the groups in flight, and starts nothing. */
   const watchInFlight = useCallback(
@@ -758,8 +780,8 @@ export function useCheckout(
 
   const resume = useCallback(async () => {
     const state = services.cart.getSnapshot().checkout;
-    // The buyer's Resume is a confirmation of its own: a new token.
-    const d = deps(attempts.begin());
+    // The buyer's Resume is a confirmation of its own: a new token, for the unfinished groups it shows.
+    const d = deps(attempts.begin(), intentOf(resumableGroups));
     if (!state || !d) return;
     setRunning(true);
     try {
@@ -780,7 +802,7 @@ export function useCheckout(
       reviewedCart.current = null;
       setRunning(false);
     }
-  }, [services.cart, deps, resumableGroups, settle, finish, canResume, watchInFlight, reviewOf]);
+  }, [services.cart, deps, resumableGroups, settle, finish, canResume, watchInFlight, reviewOf, intentOf]);
 
   const discardCheckout = useCallback(async () => {
     const state = services.cart.getSnapshot().checkout;

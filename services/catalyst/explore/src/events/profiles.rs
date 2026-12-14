@@ -218,7 +218,7 @@ enum Snapshot {
     Body,
 }
 
-/// `GET /api/profile/{user}/face.png`: 302 to `avatar.snapshots.face256 || face`.
+/// `GET /api/profile/{user}/face.png`: 302 to the profile face.
 pub async fn avatar_face(
     State(state): State<SharedState>,
     Path(user): Path<String>,
@@ -226,7 +226,7 @@ pub async fn avatar_face(
     avatar(&state, &user, Snapshot::Face).await
 }
 
-/// `GET /api/profile/{user}/body.png`: 302 to `avatar.snapshots.body`.
+/// `GET /api/profile/{user}/body.png`: 302 to the profile body.
 pub async fn avatar_body(
     State(state): State<SharedState>,
     Path(user): Path<String>,
@@ -247,64 +247,39 @@ async fn avatar(state: &SharedState, user: &str, which: Snapshot) -> Result<Resp
     Ok(avatar_redirect(target.as_deref()))
 }
 
-/// The snapshot a profile's first avatar names, as `/lambdas/profiles`
-/// answers it: an absolute URL as stored, a content hash as this node's
-/// `profile-images/entities/<id>/{face,body}.png` (which renders the
-/// image when the node lacks the file).
+/// Keep snapshots hosted on this origin. For a foreign snapshot or an
+/// avatar without uploaded pictures, use the node's profile image service.
 fn snapshot_url(
     metadata: &Value,
     entity_id: &str,
     which: Snapshot,
     events_asset_base: &str,
 ) -> Option<String> {
-    let snapshots = metadata
-        .get("avatars")?
-        .get(0)?
-        .get("avatar")?
-        .get("snapshots")?;
+    let avatar = metadata.pointer("/avatars/0/avatar")?.as_object()?;
     let (keys, file): (&[&str], &str) = match which {
         Snapshot::Face => (&["face256", "face"], "face.png"),
         Snapshot::Body => (&["body"], "body.png"),
     };
-    let value = keys.iter().find_map(|key| {
-        snapshots
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-    })?;
     // `events_asset_base` is `<PUBLIC_URL>/events` (`Settings::events_asset_base_for`).
     let own = events_asset_base
         .trim_end_matches('/')
         .strip_suffix("/events")
         .unwrap_or(events_asset_base);
-    if value.contains("://") && trusted_snapshot_host(value, own) {
+    if let Some(snapshots) = avatar.get("snapshots")
+        && let Some(value) = keys.iter().find_map(|key| {
+            snapshots
+                .get(key)?
+                .as_str()
+                .filter(|value| !value.is_empty())
+        })
+        && let Ok(url) = url::Url::parse(value)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url::Url::parse(own).is_ok_and(|base| base.origin() == url.origin())
+    {
         return Some(value.to_owned());
     }
-    // Any other host renders from this node instead of being redirected to.
     Some(format!("{own}/profile-images/entities/{entity_id}/{file}"))
-}
-
-/// An absolute snapshot is redirected to only on this node or a Decentraland
-/// host, so the route never forwards to an arbitrary site.
-fn trusted_snapshot_host(value: &str, own: &str) -> bool {
-    let Ok(url) = url::Url::parse(value) else {
-        return false;
-    };
-    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
-        return false;
-    };
-    let own_host = url::Url::parse(own)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
-    matches!(url.scheme(), "http" | "https")
-        && (own_host.as_deref() == Some(host.as_str())
-            || [
-                "decentraland.org",
-                "decentraland.zone",
-                "decentraland.today",
-            ]
-            .iter()
-            .any(|d| host == *d || host.ends_with(&format!(".{d}"))))
 }
 
 /// gatsby `redirectTo`: a non-URL falls back to the default avatar; the
@@ -2645,10 +2620,10 @@ mod tests {
         assert_eq!(body["data"][0]["user"], *user);
         assert_eq!(body["data"][0]["user_name"], "Remote");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(test_support::held_profile(&pool, user).await.is_some());
+        let (entity, _) = test_support::held_profile(&pool, user).await.unwrap();
         assert_eq!(
             redirect(&app, &format!("/api/profile/{user}/face.png")).await,
-            face
+            format!("http://localhost/profile-images/entities/{entity}/face.png")
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
@@ -2810,22 +2785,31 @@ mod tests {
             Some("https://node.example/profile-images/entities/bafyid/body.png".into()),
             "a foreign host is not redirected to"
         );
-        for held in [
-            "https://profile-images.decentraland.org/entities/bafyid/body.png",
-            "https://node.example/content/contents/bafbody",
-        ] {
-            let metadata = json!({"avatars":[{"avatar":{"snapshots":{"body":held}}}]});
-            assert_eq!(
-                snapshot_url(
-                    &metadata,
-                    "bafyid",
-                    Snapshot::Body,
-                    "https://node.example/events"
-                ),
-                Some(held.into())
-            );
-        }
+        let held = "https://node.example/content/contents/bafbody";
+        let metadata = json!({"avatars":[{"avatar":{"snapshots":{"body":held}}}]});
+        assert_eq!(
+            snapshot_url(
+                &metadata,
+                "bafyid",
+                Snapshot::Body,
+                "https://node.example/events"
+            ),
+            Some(held.into())
+        );
+        assert_eq!(
+            snapshot_url(
+                &json!({"avatars":[{"avatar":{}}]}),
+                "bafyid",
+                Snapshot::Face,
+                "https://node.example/events"
+            ),
+            Some("https://node.example/profile-images/entities/bafyid/face.png".into())
+        );
         for foreign in [
+            "https://profile-images.decentraland.org/entities/bafyid/body.png",
+            "https://peer.decentraland.org/content/contents/bafbody",
+            "https://node.example:8443/body.png",
+            "https://user@node.example/body.png",
             "https://decentraland.org.evil.example/x.png",
             "https://evil.example/?decentraland.org",
             "ftp://decentraland.org/x.png",

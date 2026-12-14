@@ -405,6 +405,32 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_mana_quote_carries_a_usd_price_only_when_it_has_one() {
+        use crate::policy::Quote;
+        use crate::types::{ManaWei, UsdCents};
+        let amount = ManaWei::new(alloy_primitives::U256::from(2_469_000_000_000_000_000u128));
+        let pegged = serde_json::to_value(Quote::Mana {
+            amount,
+            usd_cents: Some(UsdCents::new(124)),
+        })
+        .unwrap();
+        assert_eq!(
+            pegged,
+            json!({ "method": "mana", "amount": "2469000000000000000", "usdCents": 124 })
+        );
+        let in_mana = serde_json::to_value(Quote::Mana {
+            amount,
+            usd_cents: None,
+        })
+        .unwrap();
+        assert_eq!(
+            in_mana,
+            json!({ "method": "mana", "amount": "2469000000000000000" }),
+            "a price set in MANA keeps the earlier shape"
+        );
+    }
+
+    #[test]
     fn an_offer_says_it_is_splittable_only_when_it_is() {
         let offer = |splittable| PurchaseOffer {
             asset: crate::types::AssetId::item(

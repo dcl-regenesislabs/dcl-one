@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { StoreCollection, StoreItem, StoreStats } from '../../../../shop/market/storeStats'
 import type { SaleRow } from '../../../../shop/market/sales'
@@ -7,10 +8,11 @@ import { resolveRange } from '../../../../shop/market/storeRange'
 import { StoreCollectionsPanel, StoreSparkline } from './StoreCollections'
 import { StoreDiscountsPanel, StoreEndConfirm, type StoreDiscountRow } from './StoreDiscounts'
 import { StoreCurrencyContext, StoreDelta } from './StoreFigures'
-import { StoreTabsBar } from './StoreHeader'
+import { StoreCurrencySwitch, StoreTabsBar } from './StoreHeader'
 import { StoreRecentSales } from './StoreOverview'
 import { StoreSalesPanel } from './StoreSalesPanel'
 import { tRich } from './format'
+import { CurrencyTips } from '../../../components/CurrencyTip/CurrencyTip'
 
 const MANA = 10n ** 18n
 
@@ -135,6 +137,26 @@ describe('StoreTabsBar', () => {
       expect(screen.getByTestId('store-tab-discounts')).toHaveAccessibleName(/2/)
       fireEvent.click(screen.getByTestId('store-tab-discounts'))
       expect(onTab).toHaveBeenCalledWith('discounts')
+    })
+  })
+})
+
+describe('StoreCurrencySwitch', () => {
+  describe('when the currency marks are named on hover', () => {
+    it('should name MANA on its own button, with one explanation on hover and no tip from its mark, and still switch', async () => {
+      const user = userEvent.setup()
+      const onChange = vi.fn()
+      render(
+        <CurrencyTips>
+          <StoreCurrencySwitch currency="usd" onChange={onChange} />
+        </CurrencyTips>
+      )
+      const mana = screen.getByRole('button', { name: 'MANA (what you were paid)' })
+      expect(mana.getAttribute('title')).toBe('MANA (what you were paid)')
+      await user.hover(mana.querySelector('svg')!)
+      expect(screen.queryAllByRole('tooltip')).toEqual([])
+      await user.click(mana)
+      expect(onChange).toHaveBeenCalledWith('mana')
     })
   })
 })

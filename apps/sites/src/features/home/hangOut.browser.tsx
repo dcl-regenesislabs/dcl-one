@@ -8,7 +8,7 @@ createRoot(document.getElementById("root")!).render(
     <CatchTheVibe
       title="Catch the vibe"
       items={[]}
-      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute" }}
+      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute", seek: "Seek video", loading: "Loading video" }}
       carouselLabels={{ previous: "Previous", next: "Next", goTo: String, position: String }}
       hangOut={{ label: "Hang out now", href: "/play/" }}
     />

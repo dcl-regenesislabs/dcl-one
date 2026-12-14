@@ -95,6 +95,7 @@ export default function SuggestedForYouRow({ exclude, title, first = RAIL_SIZE, 
       title={title ?? t("overview.suggested.title")}
       items={items}
       loading={isLoading}
+      notes
       source="suggested"
       testId={isLoading ? "suggested-row-skeleton" : "suggested-row"}
       renderItem={(item, i) => {

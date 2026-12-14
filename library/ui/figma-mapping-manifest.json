@@ -295,6 +295,85 @@
       ]
     },
     {
+      "setId": "4731:91007",
+      "name": "credits-pack",
+      "page": "",
+      "kind": "set",
+      "properties": {
+        "state": {
+          "type": "VARIANT",
+          "default": "default",
+          "options": [
+            "default",
+            "hover",
+            "selected"
+          ]
+        },
+        "usd#18100:0": {
+          "type": "TEXT",
+          "default": "($5.99)"
+        },
+        "viewport": {
+          "type": "VARIANT",
+          "default": "desktop",
+          "options": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "4731:91008",
+          "name": "state=default, viewport=desktop",
+          "props": {
+            "state": "default",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "4731:91009",
+          "name": "state=default, viewport=mobile",
+          "props": {
+            "state": "default",
+            "viewport": "mobile"
+          }
+        },
+        {
+          "id": "4731:91010",
+          "name": "state=hover, viewport=desktop",
+          "props": {
+            "state": "hover",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "4731:91011",
+          "name": "state=hover, viewport=mobile",
+          "props": {
+            "state": "hover",
+            "viewport": "mobile"
+          }
+        },
+        {
+          "id": "4731:91012",
+          "name": "state=selected, viewport=desktop",
+          "props": {
+            "state": "selected",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "4731:91013",
+          "name": "state=selected, viewport=mobile",
+          "props": {
+            "state": "selected",
+            "viewport": "mobile"
+          }
+        }
+      ]
+    },
+    {
       "setId": "5324:1731",
       "name": "toggle-icon-text-button",
       "page": "",
@@ -18290,6 +18369,127 @@
           "id": "17663:106265",
           "name": "empty-state",
           "props": {}
+        }
+      ]
+    },
+    {
+      "setId": "17818:189",
+      "name": "video-card",
+      "page": "",
+      "kind": "set",
+      "properties": {
+        "creator-info#17818:10": {
+          "type": "TEXT",
+          "default": "Creator info"
+        },
+        "creator-name#17818:0": {
+          "type": "TEXT",
+          "default": "AlanHowick"
+        },
+        "duration#17818:30": {
+          "type": "TEXT",
+          "default": "0:22"
+        },
+        "show-creator-info#17818:20": {
+          "type": "BOOLEAN",
+          "default": true
+        },
+        "state": {
+          "type": "VARIANT",
+          "default": "default",
+          "options": [
+            "default",
+            "hover",
+            "loading",
+            "playing",
+            "paused"
+          ]
+        },
+        "time#17818:40": {
+          "type": "TEXT",
+          "default": "0:04 / 0:22"
+        },
+        "viewport": {
+          "type": "VARIANT",
+          "default": "desktop",
+          "options": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      },
+      "variants": [
+        {
+          "id": "17818:12",
+          "name": "state=default, viewport=desktop",
+          "props": {
+            "state": "default",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "17818:32",
+          "name": "state=hover, viewport=desktop",
+          "props": {
+            "state": "hover",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "17818:51",
+          "name": "state=loading, viewport=desktop",
+          "props": {
+            "state": "loading",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "17818:70",
+          "name": "state=playing, viewport=desktop",
+          "props": {
+            "state": "playing",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "17818:89",
+          "name": "state=paused, viewport=desktop",
+          "props": {
+            "state": "paused",
+            "viewport": "desktop"
+          }
+        },
+        {
+          "id": "17818:111",
+          "name": "state=default, viewport=mobile",
+          "props": {
+            "state": "default",
+            "viewport": "mobile"
+          }
+        },
+        {
+          "id": "17818:129",
+          "name": "state=loading, viewport=mobile",
+          "props": {
+            "state": "loading",
+            "viewport": "mobile"
+          }
+        },
+        {
+          "id": "17818:148",
+          "name": "state=playing, viewport=mobile",
+          "props": {
+            "state": "playing",
+            "viewport": "mobile"
+          }
+        },
+        {
+          "id": "17818:167",
+          "name": "state=paused, viewport=mobile",
+          "props": {
+            "state": "paused",
+            "viewport": "mobile"
+          }
         }
       ]
     },

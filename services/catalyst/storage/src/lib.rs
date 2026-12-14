@@ -980,11 +980,13 @@ mod tests {
             format!("{CID}.{TOKEN}.-1"),
             format!("{CID}.{TOKEN}."),
             format!("{CID}.{TOKEN}.18446744073709551616"),
-            format!("{CID}.{}.1", TOKEN.to_uppercase()),
+            // Keep the two uppercase variants distinct from each other and from
+            // the sweep's valid sequences 1 through 9 on case-insensitive volumes.
+            format!("{CID}.{}.10", TOKEN.to_uppercase()),
+            format!("{}.{TOKEN}.11", CID.to_uppercase()),
             format!("{CID}.{}.1", &TOKEN[1..]),
             format!("{CID}.{TOKEN}0.1"),
             format!("{CID}.{}g.1", &TOKEN[1..]),
-            format!("{}.{TOKEN}.1", CID.to_uppercase()),
             format!("content.{TOKEN}.1"),
             format!(".{TOKEN}.1"),
             // A canonical id of another shard.
@@ -1222,6 +1224,11 @@ mod tests {
         // Abandoned, aged and unlocked, but not names the generator makes here.
         let unknown = unknown_stems();
         for stem in &unknown {
+            assert!(!owner_in(&shard, stem).exists(), "owner alias for {stem}");
+            assert!(
+                !staging_in(&shard, stem).exists(),
+                "staging alias for {stem}"
+            );
             plant(&shard, stem, true, true);
         }
         let other_shard = root.join("abcd");

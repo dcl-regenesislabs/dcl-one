@@ -322,7 +322,7 @@ What the driver does for every scenario, so a spec need not:
   change and its restore would otherwise fail silently and leave the shared account changed.
 
 The in-world scenario in `specs/debug-panel.test.ts` checks that the lower-right bug button is hidden by
-default and opens the panel through Sidebar settings → Debug panel. To exercise the launcher, pass
+default and opens the panel through Sidebar settings → Open Debug Panel. To exercise the launcher, pass
 `--debug-panel` in `DCL_E2E_NATIVE_ARGS` when the driver starts desktop Explorer, or add
 `debugPanel=1` to `DCL_E2E_WEB_URL`. When attaching to desktop Explorer, start the client with
 `--debug-panel` before running the scenario. The driver uses whichever control the running HUD shows.

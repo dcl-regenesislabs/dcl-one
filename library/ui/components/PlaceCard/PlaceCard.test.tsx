@@ -331,6 +331,15 @@ describe('PlaceCard live motion', () => {
     expect(touch).toMatch(/\.liveBy,[^{]*\{[^}]*position: static;[^}]*opacity: 1/)
   })
 
+  it('leaves the By row tappable on a touch screen, where a tap leaves the card hovered', () => {
+    const touch = mediaOf('(max-width: 990.98px), (hover: none)')
+    expect(touch).toMatch(/\.liveBy,[^{]*\.liveCard:hover \.liveBy[^{]*\{[^}]*pointer-events: auto/)
+  })
+
+  it('still hands the By row to JUMP IN on a hovering desktop', () => {
+    expect(css).toMatch(/\.liveCard:hover \.liveBy:has\(\+ \.liveJump\),\s*\.liveCard:focus-within \.liveBy:has\(\+ \.liveJump\) \{\s*opacity: 0;\s*pointer-events: none;/)
+  })
+
   it('reveals the live rail controls immediately under reduced motion', () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.liveBy,\s*\.liveJump \{\s*transition: none;\s*\}\s*\.liveJump \{\s*transform: none;/)
   })

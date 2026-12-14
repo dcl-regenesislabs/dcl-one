@@ -2,12 +2,16 @@ import { useId, type ComponentType, type ReactNode } from 'react'
 import { Button } from '../../../components/Button/Button'
 import { Skeleton } from '../../../components/Skeleton/Skeleton'
 import type { IconProps } from '../../../foundations/icons'
+import { GeneralMana, GeneralPolygonMana } from '../../../foundations/icons/general'
+import type { ManaNetwork } from '../../../components/ManaAmount/ManaAmount'
+import { CurrencyTip } from '../../../components/CurrencyTip/CurrencyTip'
 import styles from './WalletsPanel.module.css'
 
 export type WalletNetworkDisplay = {
   label: string
   Icon: ComponentType<IconProps>
-  Mana: ComponentType<IconProps>
+  /** Picks the MANA mark of the balance and of each transfer. */
+  network: ManaNetwork
   tone: 'blue' | 'purple'
   accent: boolean
 }
@@ -54,7 +58,7 @@ type WalletBalanceProps = {
 }
 
 export function WalletBalance({
-  display: { label, Icon, Mana, tone, accent },
+  display: { label, Icon, network, tone, accent },
   amount,
   pending,
   unavailable,
@@ -64,6 +68,7 @@ export function WalletBalance({
   children
 }: WalletBalanceProps) {
   const titleId = useId()
+  const Mana = network === 'polygon' ? GeneralPolygonMana : GeneralMana
 
   return (
     <section className={styles.card} aria-labelledby={titleId}>
@@ -79,7 +84,17 @@ export function WalletBalance({
         </div>
         {amount !== undefined ? (
           <p className={styles.amount}>
-            <Mana size={32} className={styles.mana} data-accent={accent} aria-hidden="true" />
+            <CurrencyTip currency={{ network }}>
+              {(ref) => (
+                <Mana
+                  ref={ref}
+                  size={32}
+                  className={styles.mana}
+                  data-accent={accent}
+                  aria-hidden="true"
+                />
+              )}
+            </CurrencyTip>
             <span>{amount}</span>
           </p>
         ) : pending ? (

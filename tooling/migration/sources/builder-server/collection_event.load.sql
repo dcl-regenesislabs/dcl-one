@@ -23,4 +23,5 @@ WITH inserted AS (
   ON CONFLICT DO NOTHING
   RETURNING e.id, pg_temp.builder_collection_event_fingerprint(e) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
-SELECT 'collection_event', id::text, fingerprint FROM inserted;
+SELECT 'collection_event', id::text, fingerprint FROM inserted
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;

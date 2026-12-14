@@ -191,3 +191,50 @@
   box-shadow: none;
   clip-path: var(--rail-pin);
 }
+
+/* media: Figma's slider-bar size=sm color=white, the scrubber of a video (video-card). An 11px track in
+   Transparencies/White 10 filled with Neutrals/White up to the handle, and a 12x24 white bar handle with
+   elevation/slider-handle; the handle grows 4px on hover and while pressed. */
+.media {
+  height: 11px;
+  margin: 0;
+  border-radius: 4px; /* radius/xxs; no token */
+  background: linear-gradient(
+    to right,
+    var(--dcl-neutrals-white) calc(6px + (100% - 12px) * var(--frac)),
+    var(--dcl-transparencies-white-10) calc(6px + (100% - 12px) * var(--frac))
+  );
+}
+.media::-webkit-slider-thumb {
+  width: 12px;
+  height: 24px;
+  border-radius: 4px; /* radius/xxs; no token */
+  background: var(--dcl-neutrals-white);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15); /* elevation/slider-handle; no token */
+  transition: height 100ms ease-out;
+}
+.media::-moz-range-thumb {
+  width: 12px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px; /* radius/xxs; no token */
+  background: var(--dcl-neutrals-white);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+  transition: height 100ms ease-out;
+}
+.media:enabled:hover::-webkit-slider-thumb,
+.media:enabled:active::-webkit-slider-thumb {
+  height: 28px;
+}
+.media:enabled:hover::-moz-range-thumb,
+.media:enabled:active::-moz-range-thumb {
+  height: 28px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .media::-webkit-slider-thumb {
+    transition: none;
+  }
+  .media::-moz-range-thumb {
+    transition: none;
+  }
+}

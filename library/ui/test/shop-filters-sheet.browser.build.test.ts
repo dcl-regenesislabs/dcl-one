@@ -137,7 +137,7 @@ describe('when a filter section is open', () => {
 })
 
 describe('when the filter sections draw their titles', () => {
-  it("should start every section's title, and a closed section's summary, at the content's edge as Price's sits over its fields, the chevron space/12 from the right", async () => {
+  it("should start every title, icon, field, slider handle, chip, ring and switch row on one line space/12 in, the labels after an icon on one line too, the slider's handles and ends on the fields' edges, and the chevron space/12 from the right", async () => {
     await open()
     // Rarity picks Epic and closes, so a closed section's summary shows too.
     await browser.evaluate(`(async()=>{
@@ -155,11 +155,15 @@ describe('when the filter sections draw their titles', () => {
       summary: { text: string; left: number }
       min: number
       field: number
+      handles: number[]
+      ends: number[]
+      leading: Record<string, number>
+      labels: Record<string, number>
     }>(`(()=>{
-      const heads = [...document.querySelectorAll('section > button[aria-expanded]')]
+      const heads = [document.querySelector('[data-testid="shop-all"]'), ...document.querySelectorAll('section > button[aria-expanded]')]
       const left = (e) => Math.round(e.getBoundingClientRect().left)
       // Where an element's text starts, its padding past: the summary's box starts at the edge either way.
-      const textLeft = (e) => { const r = document.createRange(); r.selectNodeContents(e); return Math.round(r.getBoundingClientRect().left) }
+      const textLeft = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent.trim() ? 1 : 2) }); const r = document.createRange(); r.selectNodeContents(w.nextNode()); return Math.round(r.getBoundingClientRect().left) }
       const edge = left(heads[0].closest('section'))
       const chevron = (h) => { const s = h.querySelectorAll('svg'); return Math.round(h.getBoundingClientRect().right - s[s.length - 1].getBoundingClientRect().right) }
       const rarity = heads.find((h) => h.textContent.trim() === 'Rarity')
@@ -167,20 +171,41 @@ describe('when the filter sections draw their titles', () => {
       const input = document.querySelector('input[aria-label="Minimum price in Credits"]')
       const label = input.labels[0]
       const field = [...input.closest('[data-surface]').children].find((c) => c !== label && c.contains(input))
+      const right = (e) => Math.round(e.getBoundingClientRect().right)
+      const edgeRight = right(heads[0].closest('section'))
+      // The range inputs span the slider; each thumb is a 24px hit area round a visible 16px handle, 4px in.
+      const slider = document.querySelector('input[type="range"]')
+      const ends = slider.parentElement.nextElementSibling.children
+      const row = (name) => [...document.querySelectorAll('[data-testid="category-filter"] button')].find((b) => b.textContent.trim() === name)
+      const smart = document.querySelector('[data-testid="smart-toggle"]').closest('div')
       return {
         titles: Object.fromEntries(heads.map((h) => [h.textContent.trim(), left(h.querySelector('span')) - edge])),
-        chevrons: [...new Set(heads.map(chevron))],
+        chevrons: [...new Set(heads.filter((h) => h.hasAttribute('aria-expanded')).map(chevron))],
         summary: { text: summary.textContent, left: textLeft(summary) - edge },
         min: left(label.firstElementChild ?? label) - edge,
-        field: left(field) - edge
+        field: left(field) - edge,
+        handles: [left(slider) + 4 - edge, edgeRight - (right(slider) - 4)],
+        ends: [left(ends[0]) - edge, edgeRight - right(ends[1])],
+        leading: {
+          Wearables: left(row('Wearables').firstElementChild.firstElementChild) - edge,
+          NAMEs: left(row('NAMEs').firstElementChild) - edge,
+          Common: left(document.querySelector('[data-rarity="common"]')) - edge,
+          All: left(document.querySelector('[role="radiogroup"] [class*="ring"]')) - edge,
+          SMART: left(smart.firstElementChild) - edge
+        },
+        labels: Object.fromEntries(['Wearables', 'NAMEs', 'Head', 'Upper Body', 'Hair'].map((name) => [name, textLeft(row(name)) - edge]))
       }
     })()`)
     expect(edges).toEqual({
-      titles: { 'Shop All': 0, Price: 0, Rarity: 0, Status: 0 },
+      titles: { 'Shop All': 12, Price: 12, Rarity: 12, Status: 12 },
       chevrons: [12],
-      summary: { text: 'Epic', left: 0 },
-      min: 0,
-      field: 0
+      summary: { text: 'Epic', left: 12 },
+      min: 12,
+      field: 12,
+      handles: [12, 12],
+      ends: [12, 12],
+      leading: { Wearables: 12, NAMEs: 12, Common: 12, All: 12, SMART: 12 },
+      labels: { Wearables: 40, NAMEs: 40, Head: 56, 'Upper Body': 56, Hair: 72 }
     })
   })
 })

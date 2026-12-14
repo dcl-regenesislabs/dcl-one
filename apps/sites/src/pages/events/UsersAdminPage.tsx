@@ -45,7 +45,7 @@ export default function UsersAdminPage() {
     retry: access.error ? access.retry : () => void grants.refetch(),
   };
   return (
-    <SitesLayout active="whatson" headerSurface="overlay" overlayNav footerCopy={footerCopy}>
+    <SitesLayout active="whatson" shadeOnScroll headerSurface="overlay" overlayNav footerCopy={footerCopy}>
       <AdminPage bar={<EventAdminTabs active="users" />}>
         <AdminAccessGate access={usersAccess} allowed={access.canManageUsers && Boolean(grants.data)}>
           <UsersAdmin key={access.identity?.signer.toLowerCase()} access={access} profiles={grants.data ?? []} />

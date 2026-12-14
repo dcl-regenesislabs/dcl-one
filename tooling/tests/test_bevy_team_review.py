@@ -198,19 +198,21 @@ class TeamReviewTests(unittest.TestCase):
         ])
 
     def test_pull_snapshot_failure_invalidates_a_previously_passing_review(self):
-        pulls = [{"head": {"sha": "approved"}}, {"head": {"sha": "outside"}}]
+        pulls = [{"head": {"sha": sha}} for sha in ("approved", "outside", "invalidated")]
         creator = {"type": "Bot", "login": f"{self.app}[bot]"}
+        success = {"context": review.STATUS_CONTEXT, "state": "success", "creator": creator,
+                   "description": "Approved by dalkia"}
 
-        def combined_status(endpoint, *fields):
-            description = "Approved by dalkia" if endpoint.endswith("/approved/status") else review.OUTSIDE.description
-            return [{"statuses": [{
-                "context": review.STATUS_CONTEXT, "state": "success", "creator": creator, "description": description,
-            }]}]
+        responses = {
+            "pulls": pulls,
+            "commits/approved/statuses": [dict(success, creator={"type": "User", "login": "other"}), success],
+            "commits/outside/statuses": [dict(success, description=review.OUTSIDE.description)],
+            "commits/invalidated/statuses": [dict(success, state="error"), success],
+        }
 
         with (
             patch.object(review, "open_pulls", side_effect=ValueError("pull snapshot unavailable")),
-            patch.object(review, "pages", return_value=pulls),
-            patch.object(review, "api", side_effect=combined_status),
+            patch.object(review, "pages", side_effect=lambda route, *fields: responses[route]),
             patch.object(review, "publish") as publish,
         ):
             with self.assertRaisesRegex(SystemExit, "Could not read pull requests"):

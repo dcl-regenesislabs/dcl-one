@@ -277,14 +277,15 @@ def invalidate_prior_approvals(app_slug):
     heads = {pr["head"]["sha"] for pr in pages("pulls", "-f", "state=open", "-f", "base=main")}
     for sha in sorted(heads):
         try:
-            pages_of_statuses = api(f"repos/{REPOSITORY}/commits/{sha}/status",
-                                    "--paginate", "--slurp", "--method", "GET", "-F", "per_page=100")
-            for status in (status for page in pages_of_statuses for status in page["statuses"]):
+            # The combined REST status omits creator information. The status history
+            # includes it and orders the latest status first.
+            for status in pages(f"commits/{sha}/statuses"):
                 creator = status.get("creator") or {}
-                if (status["context"] == STATUS_CONTEXT and status["state"] == "success"
-                        and status["description"] != OUTSIDE.description and creator.get("type") == "Bot"
+                if (status["context"] == STATUS_CONTEXT and creator.get("type") == "Bot"
                         and creator["login"].removesuffix("[bot]") == app_slug):
-                    publish(sha, PULLS_UNAVAILABLE)
+                    if status["state"] == "success" and status["description"] != OUTSIDE.description:
+                        publish(sha, PULLS_UNAVAILABLE)
+                    break
         except Exception as error:
             print(f"Could not invalidate status on {sha}: {getattr(error, 'stderr', None) or error}",
                   file=sys.stderr)

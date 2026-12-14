@@ -15324,7 +15324,7 @@
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
-      "sha256": "4093a8718fb594acaa19bdc248fb6943802756a6a8e78d8a36a5ebb074778b34"
+      "sha256": "861749e97a0300182875be2041f05fbf2ae5c147867ca9c227d6cce5eb133032"
     },
     {
       "path": "library/ui/apps/hud/assets/backpack/add-gradient.webp",
@@ -18264,7 +18264,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "60ea7e84fcee45f8b85430696d8f2687ed31a49b09ce0d2262247e544c0e3b3d"
+      "sha256": "ca486b4d163439b0ec27b51cc3ca6c67c42080ab113de54e6791e84a8c097b98"
     },
     {
       "path": "library/ui/apps/hud/features/session/walletLoginError.ts",
@@ -18732,7 +18732,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/harness.tsx",
-      "sha256": "2311918c194f6fccc754352cd79044459aee8884d746f861c3ed792121adc0c4"
+      "sha256": "7f78c5654646d60da6b45bda966c3081b1f93abd2035caea84957a4b7d28aa3c"
     },
     {
       "path": "library/ui/apps/hud/test/hintsButton.test.tsx",
@@ -19288,7 +19288,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/systemActionShortcuts.test.tsx",
-      "sha256": "ae1f5ee03b3964d7bc0eb911aa8d19fe7f60b74c94ff9f59ba37f317246a0764"
+      "sha256": "6069f65c4d34adf71fb9fa95688ab20f1f15baebd9f9349f85b00c5dc0cd69f2"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/systemPanel.test.tsx",

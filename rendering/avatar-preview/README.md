@@ -132,10 +132,12 @@ An `error` before `started` is a start failure: the module did not load, `start(
 render device could not be created, and `started` never follows. An `error` after `started` is a
 content error (a model that fails, a failed profile or item lookup, a definition the engine
 refuses) unless it carries `fatal: true`. `fatal: true` marks an error from the page's fatal path
-(a panic in the engine, a script error nothing caught, a failed start), before or after
-`started`: the renderer has stopped and draws nothing more. It is posted once; a content error
-never carries the field. A host treats a fatal error before the first `load` as a
-failed start (falling back to another renderer if it has one), also after `started`. When the previewed item's own model
+(a failed start, a panic in the engine, an error thrown from the engine's module), before or
+after `started`: the renderer has stopped and draws nothing more. It is posted once, and no
+`error` follows it; a content error never carries the field. Other scripts' errors (Chrome's
+ResizeObserver notice, an extension's) are not the engine's and are not posted. A host treats a
+fatal error that arrives before the first `load`, whether before or after `started`, as a failed
+start, falling back to another renderer if it has one. When the previewed item's own model
 (a wearable shown on its own, a draft the host sends as a definition (`blob`, `url`, `base64`), the
 one item of a page that names exactly one item and no definitions, or an emote that is one of
 these) fails to load, `error` ("the requested

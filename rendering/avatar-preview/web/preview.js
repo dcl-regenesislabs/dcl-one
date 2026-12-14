@@ -1096,8 +1096,8 @@ function baseDomainFor(o) {
   } catch { return null; }
 }
 
-// a page-level failure (a panic unwinding out of the module, a script error) reaches the host as
-// `error` with `fatal: true`, once, so an embedding page can show its error state instead of
+// an engine failure (a panic unwinding out of the module, an error thrown from its glue) reaches
+// the host as `error` with `fatal: true`, once, so an embedding page can show its error state instead of
 // waiting for `load`. Before `started` it is a start failure (the module did not load, `start()`
 // threw, the render device could not be created): the content errors held until then are dropped
 // with it. After `started` the renderer is gone all the same: `fatal` tells it from a content error
@@ -1113,11 +1113,25 @@ function reportFatal(message) {
 // after `started`, without `fatal`: until then it waits, so an `error` before `started` is always
 // a start failure
 function contentError(message) {
+  // after a fatal error the renderer has stopped: nothing it shows can fail any more
+  if (reportedFatal) return;
   if (state.started) send('error', { message });
-  else if (!reportedFatal) state.heldErrors.push(message);
+  else state.heldErrors.push(message);
 }
-window.addEventListener('error', (e) => reportFatal(`${e.message} (${e.filename}:${e.lineno})`));
-window.addEventListener('unhandledrejection', (e) => reportFatal(String(e.reason?.message ?? e.reason)));
+
+// the engine's own failures: a trap (a panic ends in one), or an error thrown from the module's
+// glue. Other scripts' errors (Chrome's ResizeObserver notice about the canvas, an extension's
+// "Script error.", a slip in this page's handlers) leave the engine running: they are logged only
+const isRuntimeError = (error) => error?.name === 'RuntimeError';
+const fromModule = (filename) => /(^|\/)dcl_avatar_preview\.js$/.test(String(filename ?? '').split(/[?#]/)[0]);
+window.addEventListener('error', (e) => {
+  if (isRuntimeError(e.error) || fromModule(e.filename)) reportFatal(`${e.message} (${e.filename}:${e.lineno})`);
+  else console.warn('script error, not the engine\'s:', e.message);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  if (isRuntimeError(e.reason)) reportFatal(String(e.reason?.message ?? e.reason));
+  else console.warn('unhandled rejection, not the engine\'s:', e.reason);
+});
 
 export async function boot({ canvas, baseDomain = null, log = () => {} } = {}) {
   state.log = log;

@@ -13480,7 +13480,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/sandbox_host.js",
-      "sha256": "c8ff85943a9ac3903606f515d8ebb37a1bdbdd5dbc2870d44b7a3ca850fe3b57"
+      "sha256": "a13e8ab91b6cbf44e74b37c980692d59cf714e97c4a33f91bbee36e6cc7ef3f0"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/scene_fetch.js",

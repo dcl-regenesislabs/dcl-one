@@ -89,10 +89,14 @@ test('a late kill for an exited scene does not arm shutdown on the next use of i
   t.mock.timers.tick(5000)
   assert.equal(shutdowns.length, 0)
 
+  // In the opposite order, the exit must not swallow a later kill for the same ID.
+  host.terminate(42n)
+  reply('SHUTDOWN_COMPLETE', 42n)
+
   // A real kill before readiness must still escalate if the worker stays alive.
-  host.terminate(43n)
+  host.terminate(42n)
   await host.spawn()
-  reply('SCENE_READY', 43n)
+  reply('SCENE_READY', 42n)
   t.mock.timers.tick(5000)
   assert.equal(shutdowns.length, 1)
 })

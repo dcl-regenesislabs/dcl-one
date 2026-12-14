@@ -282,8 +282,8 @@ export function createSandboxHost({
             const entry = sandboxWorkers.get(sid);
             if (entry && entry.worker === sandboxWorker) {
               console.debug(`[Main JS] scene ${sid} worker exited cleanly`);
-              // The shared kill flag can stop a ready worker before the engine's
-              // terminate message arrives. Match that late request to this exit.
+              // No timer means terminate hasn't arrived yet. Remember exits from a
+              // scene error, graceful end or early kill flag for that late request.
               if (entry.timer === undefined) completedScenes.add(sid);
               clearTimeout(entry.timer);
               sandboxWorkers.delete(sid);

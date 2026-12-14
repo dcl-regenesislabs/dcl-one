@@ -471,12 +471,14 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       expect(status()).toBe(null);
       await click();
       expect(screen.queryByRole("alert")).toBeNull();
-      expect(status()).toBe("An earlier approval hasn't confirmed yet. No new one is sent until it does.");
+      expect(status()).toBe("This browser can't tell yet how an earlier approval ended, so it won't send a new one until it knows.");
       expect(screen.getByTestId("authorize-step-status").getAttribute("role")).toBe("status");
       await act(async () => answer());
     });
 
-    it("after a clearing that mined, a cap of unknown outcome keeps the clearing and says the cap is unconfirmed; a retry for the cap alone asks once", async () => {
+    const heldAfterClearing = ["Earlier approval cleared", "Approval of up to 2.04 MANA: outcome unknown"];
+
+    it("after a clearing that mined, a cap of unknown outcome keeps the clearing and leaves whether it was sent to the alert; a retry for the cap alone asks once", async () => {
       const { grant: walked, next, fail } = walkedGrant([{ legs: ["reset", "cap"] }, { legs: ["cap"] }]);
       const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
         grant.mock.calls.length === 2 ? Promise.reject(new DirectGrantInFlightError("sent", "cap")) : walked(onLeg),
@@ -485,8 +487,9 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       await click();
       await next();
       await fail(new DirectGrantUnsettledError(true, "cap"));
+      // Sent: the alert says so; the step claims nothing either way.
       expect(screen.getByRole("alert").textContent).toContain("Your MANA approval was sent but hasn't confirmed yet");
-      const held = ["Earlier approval cleared", "Approval of up to 2.04 MANA sent, not confirmed yet"];
+      const held = heldAfterClearing;
       expect(steps()).toEqual(held);
       expect(copy()).not.toContain("0.24 MANA");
       expect(confirmations()).toBe(null);
@@ -499,6 +502,36 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       expect(progress()).toBe(null);
       expect(steps()).toEqual(["Earlier approval cleared", "Approve up to 2.04 MANAIn your wallet"]);
       expect(note()).toBe(null);
+    });
+
+    it("after a clearing that mined, a cap whose wallet reply was lost claims no send, and nor does a retry the cap still holds", async () => {
+      const retries = [new DirectGrantInFlightError("prompt", "cap"), new DirectGrantInFlightError("unknown", "cap")];
+      const { grant: walked, next, fail } = walkedGrant([{ legs: ["reset", "cap"] }]);
+      // Each retry after the first answer is refused as still held; the last one waits, as a check of it does.
+      const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
+        grant.mock.calls.length === 1 ? walked(onLeg) : retries.length ? Promise.reject(retries.shift()) : new Promise<void>(() => {}),
+      );
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+      await click();
+      await next();
+      await fail(new DirectGrantUnsettledError(false, "cap"));
+      expect(screen.getByRole("alert").textContent).toContain("Your wallet didn't say whether it sent the MANA approval");
+      expect(steps()).toEqual(heldAfterClearing);
+      expect(copy()).not.toContain("sent, not confirmed");
+      // Still in the wallet, then nowhere this browser can place: the step says the same, the alert which it is.
+      await click();
+      expect(screen.getByRole("alert").textContent).toContain("Your wallet may still be showing an earlier MANA approval");
+      expect(steps()).toEqual(heldAfterClearing);
+      await click();
+      expect(screen.getByRole("alert").textContent).toContain("This browser can't tell whether your earlier MANA approval left your wallet");
+      expect(steps()).toEqual(heldAfterClearing);
+      expect(copy()).not.toContain("sent, not confirmed");
+      // While the next try checks it, the status says only that it isn't known.
+      await click();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(status()).toBe("This browser can't tell yet how the new approval ended, so it won't send another one until it knows.");
+      expect(steps()).toEqual(heldAfterClearing);
+      expect(grant).toHaveBeenCalledTimes(4);
     });
   });
 

@@ -189,9 +189,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
         : clearing.state === "unknown"
           ? "We can't tell yet whether your earlier approval was cleared. If it wasn't, your wallet first asks to clear it, then to approve the new amount."
           : clearing.state === "held"
-            ? "An earlier approval hasn't confirmed yet. No new one is sent until it does."
+            ? "This browser can't tell yet how an earlier approval ended, so it won't send a new one until it knows."
             : clearing.state === "held-cleared"
-              ? "The new approval hasn't confirmed yet. Nothing more is sent until it does."
+              ? "This browser can't tell yet how the new approval ended, so it won't send another one until it knows."
               : null;
   const explorer = explorerAddressUrl(auth.chainId, auth.spenderAddress);
   // The contract by the name Decentraland's contract records give it (its signatures' name, which the Marketplace showed),
@@ -291,7 +291,8 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
               <li className={styles.step} aria-current={second === "current" ? "step" : undefined}>
                 <StepIndicator number={2} state={second} />
                 <span>
-                  {clearing.state === "held-cleared" ? <>Approval of up to {mana(requiredWei)} sent, not confirmed yet</> : <>Approve up to {mana(requiredWei)}</>}
+                  {/* Held: whether it was sent at all is the alert's to say (a lost wallet reply holds it too). */}
+                  {clearing.state === "held-cleared" ? <>Approval of up to {mana(requiredWei)}: outcome unknown</> : <>Approve up to {mana(requiredWei)}</>}
                   {second === "current" ? <span className={styles.now}>In your wallet</span> : null}
                 </span>
               </li>

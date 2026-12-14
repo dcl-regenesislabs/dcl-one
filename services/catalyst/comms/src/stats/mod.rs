@@ -111,7 +111,8 @@ impl Reader {
             Arc::new(move |_, bytes| reader.receive(bytes, std::time::Instant::now())),
         )
     }
-    /// Applies one frame received at `now`. `subscribe` is the only production caller.
+    /// Applies one frame received at `now`, which stamps the population view's receipt time as
+    /// well as feeding the assembler. `subscribe` is the only production caller.
     pub(crate) fn receive(&self, bytes: &[u8], now: std::time::Instant) {
         let reader = self;
         let mut replica = reader.transfer.lock();
@@ -126,7 +127,7 @@ impl Reader {
                 }
                 replica.index_peers(&state);
                 replica.index_members(&state);
-                reader.population.replace(&state);
+                reader.population.replace(&state, now);
                 *reader.visible.write() = Arc::new(state);
                 replica.producer = Some(producer);
                 replica.revision = revision;
@@ -152,11 +153,11 @@ impl Reader {
                         removes,
                     } => reader
                         .population
-                        .apply_members(*taken_at_ms, upserts, removes),
+                        .apply_members(*taken_at_ms, upserts, removes, now),
                     Change::Peer(_)
                     | Change::Remove(_)
                     | Change::Islands(_)
-                    | Change::Discovery(_) => reader.population.touch(),
+                    | Change::Discovery(_) => reader.population.touch(now),
                 }
                 let mut visible = reader.visible.write();
                 let state = Arc::make_mut(&mut visible);

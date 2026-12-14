@@ -45,7 +45,8 @@ use crate::chain_index::portal::admit::{Admission, AdmittedPortal};
 use crate::chain_index::portal::compare::AcceptedView;
 use crate::chain_index::portal::shadow::{Shadow, Shadowed};
 use crate::chain_index::rpc::Rpc;
-use crate::chain_index::runtime::routing::{Filter, filter_of, route, union};
+use crate::chain_index::runtime::routing::{Filter, RequiresSolo, filter_of, route, union};
+use crate::chain_index::runtime::walker;
 use crate::jobs::LeaseControl;
 
 /// Where a projection stands: its last block, that block's hash, and whether
@@ -499,7 +500,7 @@ pub async fn walk_together(
                     ends.push((w.member.slot, failed(&w.member, end)));
                 }
                 Ok(groups) => match filter_of(&groups) {
-                    Err(_) => {
+                    Err(RequiresSolo) => {
                         let checkpoint = Some(w.checkpoint(at.full_history));
                         ends.push((
                             w.member.slot,
@@ -553,7 +554,7 @@ pub async fn walk_together(
             .collect();
         let groups = union(&filters);
         let extends = &walking[0].expected;
-        let read = chain_walk::read_window(
+        let read = walker::read_window(
             &source,
             next,
             to,
@@ -563,7 +564,7 @@ pub async fn walk_together(
             Some((extends.0, &extends.1)),
         )
         .await;
-        let chain_walk::VerifiedWindow {
+        let walker::VerifiedWindow {
             window,
             times,
             header,

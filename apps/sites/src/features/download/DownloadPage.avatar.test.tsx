@@ -67,7 +67,8 @@ const frames = () => Array.from(document.querySelectorAll<HTMLIFrameElement>("if
 const live = () => observers.filter((o) => !o.disconnected);
 /** The observer watching the avatar's box, whichever other observers the page creates. */
 const boxObserver = () => live().find((o) => o.targets.includes(screen.getByRole("img", { name: "Decentraland Avatar Preview" })));
-const moveTo = (isIntersecting: boolean) => act(() => live().forEach((o) => o.callback([{ isIntersecting }])));
+/** The box entering or leaving the viewport, told only to the observer watching it. */
+const moveTo = (isIntersecting: boolean) => act(() => boxObserver()!.callback([{ isIntersecting }]));
 const page = () => render(<DownloadPage primary={WINDOWS} secondary={MACOS} android={false} downloads={null} sid="s1" />);
 
 describe("when a signed-in visitor opens the download page", () => {

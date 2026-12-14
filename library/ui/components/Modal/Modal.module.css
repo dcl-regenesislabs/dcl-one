@@ -274,6 +274,10 @@
     display: block;
   }
 
+  .root > .mobileBack {
+    display: none;
+  }
+
   /* A phone keeps the site header in view above a full-height sheet. */
   @media (max-width: 767px) {
     .root[data-layout='detail'] {
@@ -282,6 +286,33 @@
       max-height: none;
       margin: var(--dcl-space-64) 0 0;
       border-radius: 0;
+    }
+
+    .root[data-layout='detail'][data-mobile-navigation] {
+      height: 100dvh;
+      margin: 0;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      background: radial-gradient(
+        ellipse at top,
+        var(--dcl-brand-purple),
+        var(--dcl-background-web-dark)
+      );
+    }
+
+    /* The full-screen dialog receives initial focus. Its controls keep their keyboard rings. */
+    .root[data-mobile-navigation]:focus-visible {
+      outline: none;
+    }
+
+    .root[data-mobile-navigation] > .close {
+      display: none;
+    }
+
+    .root[data-mobile-navigation] > .mobileBack {
+      display: inline-flex;
+      align-self: flex-start;
+      margin: var(--dcl-space-8) var(--dcl-space-16);
     }
   }
 

@@ -16,7 +16,7 @@ import type { ReviewToken } from '@shop/model/review'
 import { isShopApiError } from '@shop/api/client'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
 import type { ShopSigner } from '@shop/api/signer'
-import { CARD_CLOSED, cardRefusal, getUsdBalance, type CardPurchases } from '@shop/credits/credits'
+import { CARD_CLOSED, CARD_READ_BOUND_MS, cardRefusal, getUsdBalance, type CardPurchases, type UsdBalance } from '@shop/credits/credits'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
 import { ShellError } from '@explorer-core/lib/shellReply'
 import {
@@ -63,10 +63,8 @@ export interface ShellTopUpUi {
 export interface ShellTopUpServices {
   client(signer: () => ShopSigner | null): ShopClient
   packs(client: ShopClient): Promise<CreditPack[]>
-  /** The account's whole Credits. */
-  balance(account: string, client: ShopClient): Promise<number>
-  /** The node's card switch, as the account's credits read tells it. */
-  cardPurchases(account: string, client: ShopClient): Promise<CardPurchases>
+  /** The account's Credits read: its whole Credits, and the node's card switch for it. */
+  account(account: string, client: ShopClient, signal?: AbortSignal): Promise<UsdBalance>
   /** `review`: the top-up still open (`@shop/model/review`), read before the order is created and once it is. */
   checkout(packId: string, client: ShopClient, review: ReviewToken): Promise<CheckoutSession>
   poll(orderId: string, opts: { intervalMs: number; timeoutMs: number; onPaymentConfirmed: () => void }, client: ShopClient): Promise<OrderStatus>
@@ -100,8 +98,7 @@ export interface ShellTopUp {
 const LIVE: ShellTopUpServices = {
   client: (signer) => createShopClient(hostApiOptions({ signer })),
   packs: (client) => fetchCreditPacks(client),
-  balance: async (account, client) => (await getUsdBalance(account, client)).credits,
-  cardPurchases: async (account, client) => (await getUsdBalance(account, client)).cardPurchases ?? 'open',
+  account: (account, client, signal) => getUsdBalance(account, client, signal),
   checkout: (packId, client, review) => createPackCheckout(packId, review, client, 'client'),
   poll: (orderId, opts, client) => pollCreditGrant(orderId, opts, client),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -181,7 +178,25 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     return { v: CREDITS_PROTOCOL, available: false, reason: 'paused' }
   }
 
-  const cardFor = (buyer: string): Promise<CardPurchases> => svc.cardPurchases(buyer, client(buyer)).catch(() => 'open' as const)
+  /** The card switch for the app's question, given up after {@link CARD_READ_BOUND_MS}: a read that fails or is slow
+   *  answers `open`, and the node refuses a payment itself while the switch is off. */
+  async function cardFor(buyer: string): Promise<CardPurchases> {
+    const stop = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const gaveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        stop.abort()
+        reject(new Error('the card switch read took too long'))
+      }, CARD_READ_BOUND_MS)
+    })
+    try {
+      return (await Promise.race([svc.account(buyer, client(buyer), stop.signal), gaveUp])).cardPurchases
+    } catch {
+      return 'open'
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   const live = (s: Session): boolean => session === s
   const report = bestEffortCommerceAnalytics((buyer, event, properties) => {
@@ -201,8 +216,11 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     const closing: CreditsTopUpHandlers = { onClose: () => close(s) }
     show(s, { step: 'loading' }, closing)
     const c = client(s.buyer)
-    const [packs, balance, card] = await Promise.all([svc.packs(c).catch(() => null), svc.balance(s.buyer, c).catch(() => null), cardFor(s.buyer)])
+    // One read of the account gives both its Credits and the card switch; a failed one leaves the node to refuse.
+    const [packs, account] = await Promise.all([svc.packs(c).catch(() => null), svc.account(s.buyer, c).catch(() => null)])
     if (!live(s)) return
+    const balance = account?.credits ?? null
+    const card = account?.cardPurchases ?? 'open'
     if (card !== 'open') {
       show(s, { step: 'failed', message: CARD_CLOSED[card], retry: false }, closing)
       return
@@ -321,7 +339,7 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
         })
         deps.post({ type: CREDITS_EVENT, v: CREDITS_PROTOCOL, state: 'credited' })
         if (!live(s)) return
-        const balance = Number.isFinite(status.newBalance) ? (status.newBalance as number) : await svc.balance(s.buyer, c).catch(() => null)
+        const balance = Number.isFinite(status.newBalance) ? (status.newBalance as number) : ((await svc.account(s.buyer, c).catch(() => null))?.credits ?? null)
         show(s, { step: 'credited', credits: status.creditsGranted ?? pack.credits, balance, ...(pack.artUrl ? { artUrl: pack.artUrl } : {}) }, { onClose: () => close(s) })
         return
       }

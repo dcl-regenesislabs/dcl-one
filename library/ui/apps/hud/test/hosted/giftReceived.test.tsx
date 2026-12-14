@@ -93,11 +93,14 @@ describe('the gift-received popup', () => {
       </SessionProvider>
     )
     await screen.findByText('Cool Hat')
-    view.rerender(
-      <SessionProvider value={{ ...session }}>
-        <GiftReceivedPopup gift={{ senderAddress: SENDER }} onClose={() => undefined} onOpenBackpack={() => undefined} load={async () => ITEM} />
-      </SessionProvider>
-    )
+    // The new `load` reads the item again.
+    await act(async () => {
+      view.rerender(
+        <SessionProvider value={{ ...session }}>
+          <GiftReceivedPopup gift={{ senderAddress: SENDER }} onClose={() => undefined} onOpenBackpack={() => undefined} load={async () => ITEM} />
+        </SessionProvider>
+      )
+    })
     expect(vi.mocked(session.playSound).mock.calls).toEqual([['giftPopup']])
   })
 

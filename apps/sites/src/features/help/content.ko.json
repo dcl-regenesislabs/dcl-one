@@ -1,0 +1,139 @@
+{
+  "title": "도움말 센터",
+  "description": "자주 묻는 질문과 지원 공지를 살펴보거나 아래 연락처로 문의하세요.",
+  "tabs": {
+    "faq": "자주 묻는 질문",
+    "creatorFund": "크리에이터 펀드",
+    "supportUpdates": "지원 업데이트"
+  },
+  "faq": {
+    "title": "자주 묻는 질문",
+    "paragraph": "찾으시는 질문이 없나요?",
+    "ctaLink": "자주 묻는 질문 전체 보기",
+    "items": [
+      {
+        "question": "Decentraland에 어떻게 입장하나요?",
+        "answer": "decentraland.org/download에서 앱을 내려받아 설치하세요. Google, Discord 등의 소셜 계정이나 MetaMask, Coinbase 등의 디지털 지갑으로 로그인할 수 있습니다. 인증을 마친 뒤 앱을 열고 ‘Jump Into Decentraland’를 선택하세요. 아바타를 꾸미고 커뮤니티가 만든 세계를 탐험하거나 이벤트에서 사람들을 만날 수 있습니다."
+      },
+      {
+        "question": "암호화폐나 디지털 지갑이 필요한가요?",
+        "answer": "Decentraland는 무료이며 암호화폐나 지갑이 없어도 시작할 수 있습니다. Marketplace에서는 암호화폐 외에 신용카드나 체크카드로도 구매할 수 있습니다. Google이나 Discord 같은 소셜 계정으로 로그인하면 계정용 디지털 지갑이 자동으로 만들어집니다."
+      },
+      {
+        "question": "Decentraland를 실행하려면 어떤 기기가 필요한가요?",
+        "answer": "Windows 최소 사양은 64비트 Windows 10, 7세대 Intel i5 또는 AMD Ryzen 5, Nvidia RTX 20 시리즈 또는 AMD Radeon RX 5000 시리즈, VRAM 6GB, RAM 16GB, 저장 공간 8GB입니다. Mac에서는 macOS 11 Big Sur 이상, Apple M1 칩, RAM 16GB 및 저장 공간 8GB가 필요합니다. Android와 iOS에서도 이용할 수 있으며 Google Play 또는 App Store에서 다운로드하세요. 전체 사양은 docs.decentraland.org/faqs/decentraland-101에서 확인하세요."
+      },
+      {
+        "question": "Decentraland에서 어떻게 탐험하고 이동하나요?",
+        "answer": "Genesis City는 좌표로 구분되는 커뮤니티 필지로 구성된 열린 세계입니다. 이와 별도로 더 작은 3D 공간인 Worlds로 순간이동할 수 있습니다. Genesis City에서는 방향키나 WASD 키로 이동하고, 지도에서 목적지를 선택하거나 채팅창에 /goto x,y를 입력하세요. World를 방문하려면 /goto WorldName에서 WorldName을 방문할 이름으로 바꿔 입력하세요."
+      },
+      {
+        "question": "Marketplace에서 Wearables, Emotes, LAND, NAME을 어떻게 얻나요?",
+        "answer": "decentraland.org/marketplace에서 커뮤니티가 만든 수백 가지 Wearables와 Emotes로 아바타를 꾸밀 수 있습니다. Genesis City의 LAND를 구매하거나 대여할 수 있고, 자신만의 World가 딸린 고유한 NAME도 얻을 수 있습니다. 카드나 여러 암호화폐로 결제하세요. 구매한 항목의 소유권은 블록체인에 기록되며 언제든 되팔 수 있습니다."
+      },
+      {
+        "question": "다른 사람들과 어떻게 만날 수 있나요?",
+        "answer": "decentraland.org/events에서 진행 중이거나 예정된 이벤트를 찾아 참여하고 대화를 시작하세요. Decentraland 커뮤니티는 새로운 참가자를 환영합니다. ABC DCL - Adventures of Decentraland 같은 초보자 대상 주간 투어나 모임에도 참여해 보세요."
+      },
+      {
+        "question": "월드 내 이벤트 소식은 어디에서 확인하나요?",
+        "answer": "공식 이벤트 페이지 decentraland.org/events에는 커뮤니티 누구나 이벤트를 올릴 수 있습니다. 이 페이지를 자주 방문하거나 X 등의 소셜 채널에서 Decentraland를 팔로우하세요. decentraland.beehiiv.com에서 주간 뉴스레터를 구독해도 됩니다."
+      },
+      {
+        "question": "월드 안에서 사진은 어떻게 찍나요?",
+        "answer": "C 키를 눌러 카메라를 열면 화면 오른쪽 아래에 조작 안내가 표시됩니다. 갤러리에는 사진을 최대 1,000장까지 저장할 수 있고 링크로 공유하거나 내려받을 수 있습니다. ‘Set as Public’을 켜면 좋아하는 사진을 Decentraland 프로필에 표시할 수 있습니다."
+      },
+      {
+        "question": "Decentraland 거버넌스에는 어떻게 참여하나요?",
+        "answer": "DAO는 커뮤니티가 주도하는 거버넌스의 중심입니다. decentraland.org/governance의 포럼에서 논의 중인 안건과 커뮤니티의 의견을 확인하고 댓글로 참여하세요. 자세한 내용은 decentraland.org/dao에서 확인할 수 있습니다."
+      }
+    ]
+  },
+  "creatorFund": {
+    "title": "크리에이터 펀드",
+    "paragraph": "크리에이터 펀드 베타 시즌에 대한 질문과 답변입니다.",
+    "contactPrompt": "문의 사항이나 지원이 필요하시면 다음 주소로 연락해 주세요:",
+    "items": [
+      {
+        "id": "join",
+        "question": "어떻게 참여하나요?",
+        "answer": "옵트인은 11월 11일 Creator Hub에서 열립니다. 만 18세 이상이며 경험이 배포된 LAND, NAME 또는 World를 소유해야 합니다. 소유 지갑으로 프로그램 약관에 서명하세요. 한 번의 옵트인은 해당 지갑이 소유한 자격 있는 모든 LAND, NAME, World에 적용됩니다."
+      },
+      {
+        "id": "rewards",
+        "question": "보상은 어떻게 결정되나요?",
+        "answer": "각 사이클의 배정액은 활성 플레이 시간, 플레이어 리텐션, Decentraland 신규 플레이어 수를 기준으로 자격을 갖춘 경험들에 나눠 지급됩니다. Creator Hub 지표는 참고용이며, 최종 보상은 검토와 추가 필터링 후 계산되므로 사용되는 수치가 대시보드와 다를 수 있습니다."
+      },
+      {
+        "id": "worlds",
+        "question": "Worlds도 포함되나요?",
+        "answer": "네. Genesis City의 씬과 Worlds 모두 포함됩니다."
+      },
+      {
+        "id": "wallet",
+        "question": "별도의 지급용 지갑을 사용할 수 있나요?",
+        "answer": "네. 보상은 Creator Hub에서 설정한 지급용 지갑으로 지급되며, 직접 관리하는 어떤 지갑이나 거래소 계정이든 설정할 수 있습니다. 사이클 종료 후 7일이 지나도 설정하지 않으면 보상 지급이 소멸됩니다."
+      },
+      {
+        "id": "transfer",
+        "question": "사이클 도중 LAND, NAME 또는 World를 이전하면 어떻게 되나요?",
+        "answer": "사이클 도중 이전하면 해당 사이클의 활동은 누구에게도 집계되지 않습니다. 새 소유자는 다음 사이클부터 집계됩니다. 이전 전에 끝난 사이클의 보상은 각 사이클에 등록된 지급용 지갑으로 계속 지급됩니다. 본인이 관리하는 다른 지갑으로 옮기는 경우 이전 전에 알려 주세요. 참여가 이어지는 것으로 처리할 수 있습니다."
+      },
+      {
+        "id": "runs",
+        "question": "크리에이터 펀드는 누가 운영하나요?",
+        "answer": "크리에이터 펀드는 DCL Regenesis Labs Foundation과 Decentraland Foundation이 만들고 자금을 지원합니다. 운영은 Decentraland Foundation이 맡습니다."
+      },
+      {
+        "id": "after",
+        "question": "베타 시즌 이후에는 어떻게 되나요?",
+        "answer": "시즌 1은 2027년 1월부터 3월까지 진행될 예정입니다. 일정과 소식은 12월 28일에 확정됩니다."
+      },
+      {
+        "id": "grant",
+        "question": "지원금(그랜트)인가요?",
+        "answer": "아니요. 그랜트는 출시 전 프로젝트를 지원합니다. 크리에이터 펀드는 이미 Decentraland에서 운영 중이며 성장하는 경험에 보상합니다."
+      }
+    ]
+  },
+  "supportUpdates": {
+    "title": "지원 업데이트",
+    "items": [
+      {
+        "question": "크리에이터 주목: Backface Culling 업데이트",
+        "answer": "Backface Culling이 엔진에서 모든 모델 재질에 기본적으로 활성화되었습니다.\n\n이유: 상당한 성능 최적화.\n방법: 엔진 최적화이므로 이미 게시된 재질에도 영향을 미칩니다.\n\n조치 사항:\n문서의 문제 해결 섹션을 따라 씬을 확인하시기 바랍니다.\n\n먼저 확인할 가치가 있는 시나리오:\n- 평면으로 만든 깃발, 커튼, 벽: 단면 재질이 있는 평면으로 만든 벽은 반대편에서 보이지 않습니다.\n- 단면 재질의 평면으로 만든 잔디 / 나뭇잎: 위와 동일한 경우입니다.\n- 방 역할을 하는 큐브 및 기타 형태의 내부: 큐브 재질이 바깥을 향하면 내부에서 보이지 않습니다."
+      },
+      {
+        "question": "Visual Studio 확장 프로그램 - 지원 종료",
+        "answer": "Creator Hub에 집중함에 따라 Visual Studio 확장 프로그램은 더 이상 지원되지 않습니다.\n\n해당 확장 프로그램은 VS Marketplace에서 제거되었습니다."
+      },
+      {
+        "question": "Player.logs - 가져오는 방법",
+        "answer": "아래는 Player.log 파일을 찾고 생성하는 방법에 대한 가이드입니다. 이 파일들은 보고된 문제를 해결할 때 도움이 될 수 있습니다.\n\nDecentraland 데스크톱 앱에서 채팅을 열고 다음을 입력하세요: /logs\n\n또는:\n\nWindows의 경우:\n다음으로 이동: C:\\Users\\{YourUserName}\\AppData\\LocalLow\\Decentraland\\Explorer\nPlayer.log라는 파일을 찾으세요\n\nMac의 경우:\nFinder를 열고 Cmd + Shift + G를 눌러 \"폴더로 이동\" 대화 상자를 엽니다.\n경로를 입력하세요: /Users/UserName/Library/Logs/Decentraland/Explorer/\nPlayer.log라는 파일을 찾으세요\n\nPlayer.log 파일은 현재/활성 세션의 문제를 보여줍니다.\nPlayer-prev.log 파일은 이전 세션의 문제를 보여줍니다.\n\nLauncher 로그 (output.log):\nWindows: C:\\Users\\username\\AppData\\Roaming\\DecentralandLauncherLight\nMac: /Users/UserName/Library/Logs/DecentralandLauncherLight"
+      }
+    ]
+  },
+  "status": {
+    "title": "시스템 상태",
+    "details": "상세 보기",
+    "ok": "모두 정상 운영",
+    "down": "서비스 중단",
+    "slow": "문제 발생 중",
+    "serviceStates": {
+      "ok": "정상",
+      "down": "중단"
+    }
+  },
+  "chat": {
+    "title": "도움이 필요하신가요?",
+    "subtitle": "궁금한 점이 있으면 지원팀에 문의해 주세요.",
+    "button": "지금 채팅하기",
+    "contactPrompt": "다음 이메일 주소로도 문의할 수 있습니다:",
+    "emailButton": "지원팀에 이메일 보내기",
+    "copyEmailButton": "이메일 주소 복사",
+    "emailCopied": "복사됨",
+    "copyEmailSuccess": "지원팀 이메일 주소를 복사했습니다.",
+    "copyEmailFailure": "지원팀 이메일 주소를 복사하지 못했습니다.",
+    "copyEmailRetryHint": "복사하지 못했습니다. 다시 시도하세요"
+  }
+}

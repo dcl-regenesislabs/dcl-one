@@ -15,9 +15,24 @@ are external. Explorer images: pipeline.
 | `image-scene-insights` (`foundation-scene-insights:nix`) | `catalyst-scene-insights`: the creator read API over the scene telemetry store (5000; `/health/live`, `/health/ready` on 5001) | none |
 
 - Set the same `NATS_URL` on every API replica. A deployment running one brokerless `catalyst serve` must explicitly set `SERVE_STANDALONE=true` before starting the image. This setting accepts lowercase `true` or `false` and defaults to `false` when omitted.
+
 - Stop the old primary before starting its replacement. Once the new primary is running, an API replica can take over four cleanup jobs with `COMMS_CLEANUP_STANDBY=true`. All serving replicas are eligible for the separate SQL-only `comms-webhook-compaction` lease. It requires a session-affine PostgreSQL connection even on a plain API replica. With leases disabled, compaction runs locally on each replica. Disable the standby before rolling back the primary. See [standby requirements and rollout](../../docs/adr/2026-12-02-comms-cleanup-standby.md).
+- An API replica with `FLEET_JOBS_STANDBY=true` contends for every fleet job lease, so the jobs keep running while the primary is down. It serves no `/ws` and is not a second primary. Give it the primary's settings, key files and storage mounts, and run both on one build: stop the standby, replace the primary, start the standby. See [fleet-jobs standby](../../docs/adr/2026-12-11-fleet-jobs-standby.md).
+- `CONNECTOR_ROLE_LEASED=true` (default false) puts the primary's connector role under a job lease: a lost lease session closes every `/ws` socket until the primary has the lease again. It does not allow a second primary. See [the connector role under a lease](../../docs/adr/2026-12-11-connector-role-lease.md).
 - Probe each API replica at `GET /health` for readiness. HTTP 503 means a required replica check failed. The JSON body also reports shared dependencies for alerting. See [Catalyst API readiness](../../docs/adr/2026-11-24-serve-readiness.md).
 - Run API, indexer, Pulse and migrations from one `apis` digest; domain crates are not separate services.
+- Translation has no built-in upstream under any posture. An operator sets
+  `TRANSLATE_BACKEND_URL` to a standalone translation engine's base address,
+  without `/translate`; an empty `TRANSLATE_BACKEND` selects HTTP when that URL is set.
+  `/autotranslate-server/translate` keeps its local cache and forwards uncached
+  text to that service's `/translate` endpoint. Translation stays disabled unless
+  an operator configures an engine. Isolated postures still restrict the engine
+  to a local service or this node's own host.
+  The upstream must be the standalone translation service or a LibreTranslate instance,
+  never this node's own hostname. Change the upstream before any DNS cutover that
+  points `autotranslate-server.decentraland.org` at this node, to avoid forwarding loops.
+  The service must be reachable over HTTPS. Explicit environment values override
+  posture defaults; set `TRANSLATE_BACKEND=disabled` to turn translation off (HTTP 503).
 - PostgreSQL connections from the `apis` image (the message router included) use TLS whenever the
   server offers it, without checking its certificate, and fail if that handshake fails. This
   default (`prefer`) only stops passive eavesdropping: an on-path attacker can refuse TLS.
@@ -271,6 +286,7 @@ holds at once:
 | --- | --- |
 | `catalyst serve`, primary (`FLEET_JOBS_ENABLED=true`) | `PG_POOL_SIZE` (60) + 4, plus the sync pool with `SYNC_ENABLED=true`: `SYNC_PG_POOL_SIZE`, or a third of `PG_POOL_SIZE` between 2 and 16 |
 | `catalyst serve`, API replica (`FLEET_JOBS_ENABLED=false`) | `PG_POOL_SIZE` + 4; it never holds the `sync` lease, so it opens no sync pool |
+| `catalyst serve`, fleet-jobs standby (`FLEET_JOBS_STANDBY=true`) | As the primary: it can hold the `sync` lease |
 | `catalyst index` | `PG_POOL_SIZE` + 4 |
 | `catalyst pulse` with a deployment audience | 2 |
 | `catalyst-message-router`, each replica | `MESSAGE_ROUTER_DB_MAX_CONNECTIONS` (4) |
@@ -784,6 +800,23 @@ already delivered or fence statistics publication through SQL on every message.
 
 ### Notification email settings
 
+Set `PUBLIC_URL` to the externally reachable gateway origin before issuing notifications
+or sending mail. Without it, the node uses its bind address. Each API replica serves
+the [bundled PNGs](../../services/catalyst/social/src/notifications/assets/) even when social writes are disabled.
+
+| Images | Default base | Override |
+| --- | --- | --- |
+| Credits, referral and streaming icons | `PUBLIC_URL/notifications/assets` | `NOTIFICATIONS_CDN_URL` |
+| Credits grants and purchase receipts | `PUBLIC_URL/notifications/assets/email` | `SHOP_EMAIL_ASSETS_URL` |
+
+A blank override uses the default. A custom base must serve the corresponding files
+at the same relative paths, including `seasonal-banner.png` and `seasonal-icon.png`
+for seasonal grants. Keep previous bases reachable for already delivered mail.
+By default, notices store relative icon paths. Inbox reads and pending delivery
+resolve those paths and the three known legacy CDN icons against the current
+base without changing stored metadata. Explicit custom icon URLs and navigation
+links stay intact.
+
 - `NOTIFICATIONS_BROADCAST_HORIZON_DAYS` now defaults to 0: producer broadcasts are kept and listed forever, as upstream. Set it to 90 to keep the previous hide-and-prune behaviour.
 - Without `SENDGRID_API_KEY`, a sender, a template or `SENDGRID_API_URL`, notification emails stay pending (expiring after `NOTIFICATION_DELIVERY_MAX_AGE_SECS`) instead of ending skipped. `SENDGRID_EMAIL_FROM` and `SENDGRID_EMAIL_TEMPLATE_ID` are accepted as fallbacks.
 - confirm-email runs Turnstile only while `TURNSTILE_SECRET_KEY` is set and the `dapps-turnstile-verification` flag is on (`FF_URL` or a local flag override); the node warns at start when the secret is set and the flag is off.
@@ -821,3 +854,65 @@ These are release preconditions, not evidence that a deployment has met them.
 After new stamps are written, rollback requires an image that supports selected
 identities or a forward fix. Starting an older incompatible reader is unsupported; clearing
 assignment or cleanup rows is not a rollback procedure.
+
+### Genesis City satellite images
+
+The satellite publisher watches one authoritative Catalyst's active scene snapshot, including changes synced from other nodes. Run one supervised publisher per map origin. It stores versioned JPEG tiles and replaces the manifest after a complete section is ready. Mount its publication directory **read-only** on each serving Catalyst and set `SATELLITE_MAPS_PUBLISHED_DIR` to that mount. Catalyst overlays published sections on `SATELLITE_MAPS_UPSTREAM_URL` for gradual rollout. The Unity client continues to use its existing KTX2 source.
+
+Build the capture image on an Ubuntu 22.04 Linux builder configured for native Explorer builds and the scene runtime. Both executables must come from the same checkout. The build script honors the configured Cargo output directory. The image includes a software Vulkan driver and can also use an assigned render device. Batches with scenes require a Linux host with Landlock ABI 3 or newer and seccomp. The sidecar applies confinement before compiling the interpreter and reports readiness only after compilation succeeds.
+
+```sh
+python3 apps/bevy-explorer/build-satellite-capture.py
+docker build -f apps/bevy-explorer/Dockerfile.satellite -t satellite-capture apps/bevy-explorer
+export CAPTURE_IMAGE="$(docker image inspect --format '{{.Id}}' satellite-capture)"
+```
+
+The Satellite map publisher workflow checks the Linux package on same-repository pull requests that touch the publisher, capture binary, package or fixture, on matching pushes to main and on manual runs. It builds the shipping image and renders the fixture through the publisher's Docker launcher. Check the uploaded logs and tiles for repeatability, viewer attachments, seam updates and missing content before enabling a worker on a shared realm.
+
+Install Python 3.11 or newer and Pillow in the publisher service’s Python environment. Create a dedicated publication directory owned by the service account and readable by the Catalyst account. The supplied unit uses umask 0022 for published JPEGs. The publisher restricts its private staging directory to its own account. Supply an immutable image reference available to its Docker daemon. Keep operator credentials, the Docker socket and the publication directory outside capture containers. The publisher mounts only the job and its output scratch space into each capture. Use the same writable filesystem for the publication directory across restarts, with advisory locking and atomic rename.
+
+Use a dedicated [isolated Docker bridge](https://docs.docker.com/engine/network/port-publishing/#gateway-modes). Only attach the capture containers and read-only reverse proxies for the configured realm and content origins. Configure each proxy with a fixed upstream, allow only the required read paths and reject arbitrary destinations, redirects to other origins and CONNECT. Use network aliases and TLS certificates matching the configured names. The publisher itself must still reach the authoritative node from the host. A regular internal bridge exposes the host gateway. The launcher checks the bridge settings and uses its immutable network ID.
+
+```sh
+export CAPTURE_NETWORK=satellite-assets
+docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$CAPTURE_NETWORK"
+# Connect the read-only proxies with their origin aliases before running the publisher.
+```
+
+For a native launcher (`--capture`), isolate the process in a network namespace that allows only those two read-only endpoints. Deny host services, metadata, link-local addresses and other private or public destinations. The native launcher is for trusted operators who supply this confinement. The renderer rejects scene file URLs missing from the deployed content map in either mode.
+
+```sh
+umask 022
+python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" \
+  --realm "$REALM_ORIGIN" --content-server "$CONTENT_URL" \
+  --capture-image "$CAPTURE_IMAGE" --capture-network "$CAPTURE_NETWORK" --section 3,3 once
+```
+
+Check `/satellite-maps/manifest.json` through the public gateway and decode a JPEG at each zoom level of the canary section. Start the watcher for that same section before deploying the test change.
+
+```sh
+python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" \
+  --realm "$REALM_ORIGIN" --content-server "$CONTENT_URL" \
+  --capture-image "$CAPTURE_IMAGE" --capture-network "$CAPTURE_NETWORK" --section 3,3 watch
+```
+
+Deploy a visible change in section (3,3) and verify that its new version reaches both an already-open map and a fresh map. Stop this canary watcher before enabling the full-map service. The worker reads active scenes again before switching the manifest. A superseded or unavailable snapshot keeps the previous version visible. A deployment that reaches the authority after that read is picked up on a later pass. Catalyst can cache the active scene list for up to five seconds.
+
+The worker reuses completed batches whose scene and terrain inputs still match after an interruption or a superseding deployment. A host JPEG encoder upgrade rebuilds only the coarser levels. Landscape, pipeline and readback failures stop publication.
+
+An outright capture failure leaves the current section in place. Check the worker logs and the affected section's `.publisher/staging/<section>/retry-<batch>` file for the next attempt. This retry schedule survives an interrupted pass. The 120-second wait for scene models and NPCs begins after the scene ticks finish. Assets still pending then can be omitted from a degraded batch. The 240-second watchdog still applies to stalled tile production.
+
+An individual scene or asset failure is logged and the worker renders the geometry that loaded. The renderer signals missing geometry with `8/.degraded` in its output directory. The publisher serves a distinct version and retries each affected batch after five minutes, doubling the delay up to six hours. Restarting preserves the delay. Changed batch inputs trigger immediate capture. Restore access to the missing content and check that the next successful retry publishes the complete section without a new deployment.
+
+Each retired version remains available for at least 24 hours after the section switches, including a rollback. The publisher removes expired versions and their receipts on later passes. The current version and any held rollback stay available. Size the volume for a day of changes alongside the active map and staging space.
+
+For unattended updates on Linux, put the checkout at `/opt/dcl-one` and install the user unit under the service account. Set `MAP_DIRECTORY`, `REALM_ORIGIN`, `CONTENT_URL`, the isolated `CAPTURE_NETWORK` and the digest-pinned `CAPTURE_IMAGE` in `~/.config/dcl-one/satellite-map.env`, one `NAME=value` per line. For rootless Docker, also set `DOCKER_HOST` to the service account’s Docker socket URI. Pull the pinned capture image before starting the unit. Run these commands from the checkout.
+
+```sh
+install -Dm644 tooling/satellite-map-publisher.service ~/.config/systemd/user/satellite-map-publisher.service
+systemctl --user daemon-reload
+systemctl --user enable --now satellite-map-publisher.service
+systemctl --user status satellite-map-publisher.service
+```
+
+On an unattended host, run `loginctl enable-linger "$SERVICE_ACCOUNT"` as an administrator so its user manager starts at boot. The unit runs `watch` across all sections and waits 60 seconds between passes. Set `--interval` when invoking the publisher directly to choose another interval. To serve a previous retained capture, run `python3 tooling/satellite-map-publisher.py --root "$MAP_DIRECTORY" rollback 3,3 "$OLD_VERSION"`. Run `resume 3,3` on that root to follow deployments again.

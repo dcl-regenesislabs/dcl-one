@@ -168,6 +168,27 @@ pub struct Caches {
     /// The last good answer of the keys served while they refresh ([`Caches::keep`]), apart from
     /// the bounded maps, whose eviction would drop an expired one first.
     kept: parking_lot::Mutex<HashMap<String, Kept>>,
+    /// The background refreshes of kept keys ([`Caches::claim_refresh`]): running, or cooling
+    /// down after one that did not fill its key.
+    refreshes: parking_lot::Mutex<HashMap<String, Refresh>>,
+}
+
+/// A key's background refresh.
+enum Refresh {
+    /// One runs; no other starts.
+    Running,
+    /// The last one ended without filling the key (failed, refused, filed under another key, or
+    /// panicked or cancelled): none starts until the cooldown has passed since it ended, plus the
+    /// age a test adds ([`Caches::age_refresh_cooldown`]).
+    Cooling { ended: Instant, aged: Duration },
+}
+
+/// Where a key's background refresh stands ([`Caches::refresh_state`]).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshState {
+    Running,
+    Cooling,
 }
 
 /// A kept answer: when it was read, plus the age a test adds to it ([`Caches::backdate_kept`]),
@@ -196,6 +217,7 @@ impl Default for Caches {
             ranked_profile_ready: tokio::sync::watch::Sender::new(()),
             ranked_profiles: TtlMap::bounded(Duration::from_secs(2), 64),
             kept: parking_lot::Mutex::default(),
+            refreshes: parking_lot::Mutex::default(),
         }
     }
 }
@@ -252,6 +274,54 @@ impl Caches {
             .map(|held| Arc::clone(&held.value))
     }
 
+    /// Claims `key`'s background refresh: `false` while one runs, or while `cooldown` has not
+    /// passed since one ended without filling the key. The claimer runs the refresh and ends it
+    /// with [`Caches::end_refresh`] on every outcome.
+    pub fn claim_refresh(&self, key: &str, cooldown: Duration) -> bool {
+        let mut refreshes = self.refreshes.lock();
+        let free = match refreshes.get(key) {
+            None => true,
+            Some(Refresh::Running) => false,
+            Some(Refresh::Cooling { ended, aged }) => ended.elapsed() + *aged >= cooldown,
+        };
+        if free {
+            refreshes.insert(key.to_string(), Refresh::Running);
+        }
+        free
+    }
+
+    /// Ends `key`'s background refresh: one that `filled` the key frees it, any other starts its
+    /// cooldown.
+    pub fn end_refresh(&self, key: &str, filled: bool) {
+        let mut refreshes = self.refreshes.lock();
+        if filled {
+            refreshes.remove(key);
+        } else {
+            let cooling = Refresh::Cooling {
+                ended: Instant::now(),
+                aged: Duration::ZERO,
+            };
+            refreshes.insert(key.to_string(), cooling);
+        }
+    }
+
+    /// Where `key`'s background refresh stands: `None` when none runs or cools down.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn refresh_state(&self, key: &str) -> Option<RefreshState> {
+        self.refreshes.lock().get(key).map(|r| match r {
+            Refresh::Running => RefreshState::Running,
+            Refresh::Cooling { .. } => RefreshState::Cooling,
+        })
+    }
+
+    /// Ages `key`'s refresh cooldown by `by`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn age_refresh_cooldown(&self, key: &str, by: Duration) {
+        if let Some(Refresh::Cooling { aged, .. }) = self.refreshes.lock().get_mut(key) {
+            *aged += by;
+        }
+    }
+
     /// Drops `key`'s answer under `ttl`, as an eviction would, without moving the clock (a
     /// backdate of minutes can pass the clock's start on a host just booted).
     #[cfg(any(test, feature = "test-support"))]
@@ -278,6 +348,7 @@ impl Caches {
         }
         self.ranked_profiles.clear();
         self.kept.lock().clear();
+        self.refreshes.lock().clear();
     }
 }
 

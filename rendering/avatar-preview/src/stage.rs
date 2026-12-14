@@ -5,7 +5,10 @@
 use bevy::{
     pbr::{CascadeShadowConfigBuilder, NotShadowCaster},
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderRef},
+    render::{
+        render_resource::{AsBindGroup, ShaderRef},
+        view::RenderLayers,
+    },
 };
 
 use crate::host::OrbitCamera;
@@ -58,6 +61,18 @@ impl Default for StageLight {
 
 #[derive(Component)]
 pub struct KeyLight;
+
+/// The render layer of the floors (the shadow catchers) and the scene boundaries. The live camera
+/// draws it as well as the default layer; a sized screenshot's camera draws the default layer
+/// alone, so the capture holds the subject (and the authentication platform under an avatar)
+/// with nothing under it, transparent around it. Other Explorer crates' layers: `common` 1, 3
+/// and 4, `visuals` 2 and 7, `imposters` 5; the last two are not linked into the preview.
+pub const STAGE_LAYER: usize = 5;
+
+/// The layers the live camera draws: the subject's and the stage's.
+pub fn live_layers() -> RenderLayers {
+    RenderLayers::from_layers(&[0, STAGE_LAYER])
+}
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct ShadowCatcherMaterial {
@@ -131,6 +146,7 @@ fn spawn_stage(
         })),
         Transform::from_xyz(0.0, 0.002, 0.0),
         NotShadowCaster,
+        RenderLayers::layer(STAGE_LAYER),
         ShadowCatcher { item: false },
     ));
     // the item view's floor: its glow alone (nothing casts onto it), under the item
@@ -143,6 +159,7 @@ fn spawn_stage(
         Transform::from_xyz(0.0, 0.002, 0.0),
         Visibility::Hidden,
         NotShadowCaster,
+        RenderLayers::layer(STAGE_LAYER),
         ShadowCatcher { item: true },
     ));
     // the scene boundaries (the builder's animation reference, as the Unity renderer draws it): a
@@ -161,6 +178,7 @@ fn spawn_stage(
         Transform::from_xyz(0.0, 1.5, 0.0),
         Visibility::Hidden,
         NotShadowCaster,
+        RenderLayers::layer(STAGE_LAYER),
         Boundaries,
     ));
     // the authentication platform, as the Unity renderer places it under the avatar: 0.7 of the
@@ -200,6 +218,7 @@ fn spawn_stage(
         Transform::default(),
         Visibility::Hidden,
         NotShadowCaster,
+        RenderLayers::layer(STAGE_LAYER),
         Boundaries,
     ));
 }

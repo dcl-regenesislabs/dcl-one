@@ -1,0 +1,101 @@
+{
+  "query": "disableBackground=true&disableAutoRotate=true&projection=perspective&zoom=50&wheelZoom=2&debug=1",
+  "steps": [
+    {
+      "probe": "(() => { window.__views = []; const log = console.log; console.log = (...a) => { log(...a); const line = String(a[0]); if (line.startsWith('-> {\"op\":\"view\"')) window.__views.push(JSON.parse(line.slice(3))); }; return true; })()"
+    },
+    {
+      "probe": "(() => { localStorage.setItem('PreviewAvatarShown', '1'); window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"
+    },
+    {
+      "update": {},
+      "blob": "tooling/creators-e2e/fixtures/files/hat.glb"
+    },
+    {
+      "probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        1024,
+        1024
+      ]
+    },
+    {
+      "call": [
+        "scene",
+        "changeZoom",
+        0.05
+      ]
+    },
+    {
+      "call": [
+        "scene",
+        "panCamera",
+        {
+          "y": 0.1
+        }
+      ]
+    },
+    {
+      "waitMs": 1500
+    },
+    {
+      "call": [
+        "scene",
+        "getScreenshot",
+        1024,
+        1024
+      ]
+    },
+    {
+      "probe": "window.__views"
+    },
+    {
+      "probe": "localStorage.getItem('PreviewAvatarShown')"
+    }
+  ],
+  "expect": [
+    {
+      "step": 3,
+      "equals": true
+    },
+    {
+      "step": 5,
+      "alphaZero": [
+        "corners",
+        "bottomRow",
+        "edges"
+      ]
+    },
+    {
+      "step": 9,
+      "alphaZero": [
+        "corners",
+        "bottomRow",
+        "edges"
+      ]
+    },
+    {
+      "step": 9,
+      "differsFrom": 5
+    },
+    {
+      "step": 10,
+      "equals": [
+        {
+          "op": "view",
+          "item": true
+        }
+      ]
+    },
+    {
+      "step": 11,
+      "equals": "1"
+    }
+  ]
+}

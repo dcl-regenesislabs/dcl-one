@@ -1,5 +1,4 @@
-// React Communities — a full-screen page inside the shared MainMenuShell (matches the
-// Unity Communities screen): a left column with "My Communities" and a main browse grid
+// React Communities — a full-screen page inside the shared MainMenuShell: a left column with "My Communities" and a main browse grid
 // of community cards. The grid reads 20 communities a page from the service,
 // the next page read when the grid's end scrolls into view, and the search run on the server
 // (a second after typing stops, or at once on Enter). Each card shows Public or Private and
@@ -7,28 +6,135 @@
 // it, and its description on hover. The sidebar's Invites & Requests opens the user's invites, the
 // join requests their communities received and their own requests.
 
-import { Button, CommunityCard, CountBadge, EmptyState, Spinner, SwapLabel, Tooltip } from '@dcl/one-ui'
-import { useEffect, useRef, useState } from 'react'
-import { Avatar, Chip, People, Search, SearchField } from '../../design'
-import { nameColor } from '@explorer-core/lib/identity'
+import { Button, CommunityCard, CountBadge, EmptyState, MaskIcon, Spinner, SwapLabel, Tooltip } from '@dcl/one-ui'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Avatar, Chip, ControlButton, Kebab, People, Search, SearchField, VerifiedBadge } from '../../design'
+import { nameColor, splitName } from '@explorer-core/lib/identity'
+import { knownUserColor } from '../session/profileStore'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import { MenuBackdrop } from '../menu/MenuBackdrop'
-import { confirmRejectInvite, MemberRow, openCommunityModal, SECTION_LOAD_ERROR } from './CommunityModal'
+import { confirmRejectInvite, openCommunityModal, SECTION_LOAD_ERROR } from './CommunityModal'
 import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
-import { RequestRowActions, type RequestAnswer } from './RequestRowActions'
-import { openProfileCard } from '../profileCard/ProfileCard'
+import { roleLabel } from '@explorer-core/features/communities/roles'
+import type { RequestAnswer } from './RequestRowActions'
+import { openMemberMenu } from './MemberMenu'
 import { openPassport } from '../profile/Passport'
 import { openCommunityCreateModal } from './CommunityCreateModal'
 import type { Community, CommunityInvitesMessage, CommunityRequestMember, CommunityRequestsGroup } from '@explorer-core/engine/protocol'
-import type { CommunitiesState, ProfileState, VoiceChatSession } from '../session/useEngineSession'
-import { streamLive } from '../voiceChat/callGate'
+import type { CommunitiesState, EngineSession, ProfileState, VoiceChatSession } from '../session/useEngineSession'
+import { inCommunityStream, startCallWith, streamLive } from '../voiceChat/callGate'
+import { useOptionalSession } from '../session/SessionContext'
 import styles from './CommunitiesPage.module.css'
 import { LoadMore } from './LoadMore'
 import { getHudScale } from '@explorer-core/lib/hudScale'
 import { Mark } from '../../design/Glyphs'
+import { useRetriedPicture } from '../../design/Avatar'
+import { nativeProfileImage } from '@hud-host'
+import addIcon from '../../assets/events/add-icn.png'
+import arrowLeftIcon from '../../assets/events/arrow-left.png'
+import arrowRightIcon from '../../assets/events/arrow-right.png'
+import playersIcon from '../../assets/events/players-icn.png'
+import streamIcon from '../../assets/voice/stream-large.png'
+import streamListeningIcon from '../../assets/voice/stream-listening.png'
+import discoverArt from '../../assets/communities/discover-communities.png'
 
 /** The wait after the last keystroke before searching, so typing sends one read. */
 export const SEARCH_DELAY_MS = 1000
+
+/** A community's picture in a rounded square (its initial on its colour while it has none), as the
+ *  sidebar's My Communities rows and a Requests Received group show it. */
+function CommunityThumb({ community, className }: { community: Pick<Community, 'id' | 'name' | 'thumbnail'>; className: string }): React.JSX.Element {
+  const src = nativeProfileImage(community.thumbnail || undefined)
+  const picture = useRetriedPicture(src)
+  const shown = src != null && !picture.failed
+  return (
+    <span className={`${styles.thumb} ${className}`} style={shown ? undefined : { background: nameColor(community.id) }} aria-hidden="true">
+      {shown ? <img src={src} alt="" onLoad={picture.onLoad} onError={picture.onError} /> : community.name.charAt(0).toUpperCase()}
+    </span>
+  )
+}
+
+/** One of My Communities: its picture, with the listening mark while the user is in its stream or
+ *  else its listeners while it streams; its name; and, for an owner or moderator, the role and the
+ *  join requests it received. */
+function MyCommunityRow({
+  c,
+  listening,
+  listeners,
+  requests,
+  onOpen
+}: {
+  c: Community
+  listening: boolean
+  /** The stream's listeners while it is live; null when it is not. */
+  listeners: number | null
+  requests: number
+  onOpen: () => void
+}): React.JSX.Element {
+  const role = roleLabel(c.role)
+  const managed = role != null
+  const requestsText = `${requests} Request${requests > 1 ? 's' : ''} Received`
+  const metaId = useId()
+  const streamId = useId()
+  const streamLabel = listening ? 'Listening to this stream' : listeners != null ? `Live stream, ${listeners} listening` : null
+  // the stream's mark and the role line describe the row, which keeps the community's name
+  const describedBy = [streamLabel != null ? streamId : null, managed ? metaId : null].filter((id) => id != null).join(' ')
+  return (
+    <div
+      className={styles.sideRow}
+      onClick={onOpen}
+      role="button"
+      tabIndex={0}
+      aria-label={c.name}
+      aria-describedby={describedBy === '' ? undefined : describedBy}
+    >
+      <span className={styles.sideThumbBox}>
+        <CommunityThumb community={c} className={styles.sideThumb} />
+        {listening ? (
+          <span className={styles.listening} role="img" aria-label="Listening to this stream">
+            <img src={streamListeningIcon} alt="" width={18} height={18} draggable={false} />
+          </span>
+        ) : listeners != null ? (
+          <span className={styles.listeners} role="img" aria-label={`Live stream, ${listeners} listening`}>
+            <MaskIcon className={styles.listenersStream} src={streamIcon} size={18} />
+            <MaskIcon className={styles.listenersPlayers} src={playersIcon} size={16} />
+            <span className={styles.listenersCount}>{listeners}</span>
+          </span>
+        ) : null}
+        {streamLabel != null && <span className={styles.srOnly} id={streamId}>{streamLabel}</span>}
+      </span>
+      <span className={styles.sideTexts}>
+        <span className={styles.sideName} title={c.name}>{c.name}</span>
+        {managed && (
+          <span className={styles.sideMeta} id={metaId}>
+            <span className={styles.role}>{role}</span>
+            {requests > 0 && (
+              <span className={styles.requests}>
+                {requestsText}
+                <span className={styles.requestsDot} aria-hidden="true" />
+              </span>
+            )}
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+/** My Communities with none: the "Discover Communities" panel, which points to the browse grid. */
+const DISCOVER_TIPS = ['🎯 Connect over shared interests', '🔔 Get notified about community events', '💬 Chat in a shared channel']
+function DiscoverCommunities(): React.JSX.Element {
+  return (
+    <div className={styles.discover}>
+      <span className={styles.discoverTitle}>✨ Discover Communities</span>
+      <span className={styles.discoverSubtitle}>Find your people and hang out!</span>
+      <img className={styles.discoverArt} src={discoverArt} alt="" draggable={false} />
+      <ul className={styles.discoverTips}>
+        {DISCOVER_TIPS.map((tip) => <li key={tip} className={styles.discoverTip}>{tip}</li>)}
+      </ul>
+    </div>
+  )
+}
 
 function isMember(role: string): boolean {
   return role === 'owner' || role === 'moderator' || role === 'member'
@@ -102,11 +208,77 @@ function BrowseCommunityCard({ c, live, onOpen, ...actions }: CardActions & { c:
   )
 }
 
-/** The ⋮ menu on a request's row: the member menu without owner actions (View Profile, Chat,
- *  Call, Block, Report, Invite to Community). */
-function openRequestMenu(member: CommunityRequestMember, anchor: HTMLElement, onClose: () => void): void {
-  const r = anchor.getBoundingClientRect()
-  openProfileCard(member.address, r.left + r.width / 2 + 5 * (getHudScale() || 1), r.top + r.height / 2 - 10 * (getHudScale() || 1), { above: true, context: 'community', onClose })
+/** The ⋮ menu on a request's card: the member menu without owner actions, its header offering every
+ *  friendship step (the card has no friendship button) and Invite to Community right after Call (View
+ *  Profile, Chat, Call, Invite to Community, Gift, Block, Report). */
+function openRequestMenu(member: CommunityRequestMember, anchor: HTMLElement, session: EngineSession | null, onClose: () => void): void {
+  openMemberMenu(member, anchor, getHudScale() || 1, {
+    communityActions: [],
+    inWorld: session?.phase === 'world',
+    friendshipSteps: true,
+    inviteAfterCall: true,
+    onMessage: (address) => session?.chat.openConversation(address),
+    onCall: (address) => {
+      if (session != null) startCallWith(session, address)
+    },
+    onClose
+  })
+}
+
+/** One join request in Requests Received, laid out like the community cards beside it: the member's
+ *  picture over their name, REJECT and ACCEPT under them, and the member menu at the top right while
+ *  the card is hovered, focused or its menu is open. Selecting the picture or name opens the passport. */
+function RequestCard({
+  member,
+  self,
+  busy,
+  menuOpen,
+  onAnswer,
+  onView,
+  onMenu
+}: {
+  member: CommunityRequestMember
+  /** The signed-in user's own request, or the user is not known yet: no menu. */
+  self: boolean
+  busy: boolean
+  menuOpen: boolean
+  onAnswer: (intention: RequestAnswer) => void
+  onView: () => void
+  onMenu: (anchor: HTMLElement) => void
+}): React.JSX.Element {
+  const color = knownUserColor(member.address, member.name)
+  const { base, tag } = splitName(member.name)
+  return (
+    <div className={`${styles.requestCard} ${menuOpen ? styles.requestCardActive : ''}`.trim()}>
+      <button type="button" className={styles.requestCardMain} aria-label={`View ${base}'s profile`} onClick={onView}>
+        <Avatar src={member.picture} name={base} color={color} size={50} />
+        <span className={styles.requestCardName}>
+          <span className={styles.requestCardBase} style={{ color }}>{base}</span>
+          {member.hasClaimedName === true ? <VerifiedBadge /> : <span className={styles.requestCardTag}>{tag !== '' ? tag : `#${member.address.slice(-4)}`}</span>}
+        </span>
+      </button>
+      <span className={styles.requestCardActions}>
+        <Button size="md" variant="secondaryLight" className={styles.requestCardBtn} disabled={busy} onClick={() => onAnswer('rejected')}>REJECT</Button>
+        <Button size="md" className={styles.requestCardBtn} disabled={busy} onClick={() => onAnswer('accepted')}>ACCEPT</Button>
+      </span>
+      {!self && (
+        <ControlButton
+          shape="circle"
+          size="sm"
+          className={styles.requestCardMenu}
+          aria-label={`More options for ${base}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          aria-pressed={undefined}
+          active={menuOpen}
+          disabled={busy}
+          onClick={(e) => onMenu(e.currentTarget)}
+        >
+          <Kebab vertical />
+        </ControlButton>
+      )}
+    </div>
+  )
 }
 
 function RequestsGroup({
@@ -120,6 +292,7 @@ function RequestsGroup({
   onOpen: () => void
   onManage: (member: CommunityRequestMember, intention: RequestAnswer) => void
 }): React.JSX.Element {
+  const session = useOptionalSession()
   const [acting, setActing] = useState<ReadonlySet<string>>(new Set())
   const [menuFor, setMenuFor] = useState<string | null>(null)
   // released when the group is read again (after any answer)
@@ -132,23 +305,25 @@ function RequestsGroup({
   return (
     <div className={styles.requestsGroup}>
       <button type="button" className={styles.requestsGroupHead} onClick={onOpen}>
-        <Avatar src={group.community.thumbnail} name={group.community.name} color={nameColor(group.community.id)} size={36} />
-        <span className={styles.requestsGroupName}>{group.community.name}</span>
-        <span className={styles.requestsGroupCount}>{`${n} Request${n > 1 ? 's' : ''} Received`}</span>
+        <CommunityThumb community={group.community} className={styles.requestsGroupThumb} />
+        <span className={styles.requestsGroupTexts}>
+          <span className={styles.requestsGroupName}>{group.community.name}</span>
+          <span className={styles.requestsGroupCount}>{`${n} Request${n > 1 ? 's' : ''} Received`}</span>
+        </span>
       </button>
       <div className={styles.requestsGrid}>
         {group.requests.map((m) => (
-          <MemberRow
+          <RequestCard
             key={m.address}
             member={m}
             self={me == null || me.toLowerCase() === m.address.toLowerCase()}
             busy={acting.has(m.address)}
             menuOpen={menuFor === m.address}
-            actions={<RequestRowActions section="requests" busy={acting.has(m.address)} onAnswer={(intention) => manage(m, intention)} />}
+            onAnswer={(intention) => manage(m, intention)}
             onView={() => openPassport(m.address)}
             onMenu={(anchor) => {
               setMenuFor(m.address)
-              openRequestMenu(m, anchor, () => setMenuFor(null))
+              openRequestMenu(m, anchor, session, () => setMenuFor(null))
             }}
           />
         ))}
@@ -342,38 +517,61 @@ export function CommunitiesPage({
           <button
             type="button"
             className={styles.createBtn}
+            aria-label="+ CREATE A COMMUNITY"
             onClick={() => openCommunityCreateModal(!!p && p.hasClaimedName && !p.isGuest, (id) => id !== '' && setOpenId(id))}
           >
-            + CREATE A COMMUNITY
+            <MaskIcon src={addIcon} size={12} />
+            CREATE A COMMUNITY
           </button>
-          <button
-            type="button"
-            className={`${styles.sideSection} ${styles.invitesBtn}`}
-            aria-pressed={showingInvites}
-            aria-label={pendingCount > 0 ? `Invites & Requests, ${pendingCount} pending` : 'Invites & Requests'}
-            onClick={openInvites}
-          >
-            <span className={styles.invitesLabel}>Invites &amp; Requests</span>
-            <CountBadge count={pendingCount} />
-            <span className={styles.invitesChevron} aria-hidden="true">›</span>
-          </button>
+          <div className={styles.invitesSlot}>
+            <button
+              type="button"
+              className={styles.invitesBtn}
+              aria-pressed={showingInvites}
+              aria-label={pendingCount > 0 ? `Invites & Requests, ${pendingCount} pending` : 'Invites & Requests'}
+              onClick={openInvites}
+            >
+              <span className={styles.invitesLabel}>Invites &amp; Requests</span>
+              <CountBadge count={pendingCount} />
+              <MaskIcon className={styles.chevron} src={arrowRightIcon} size={12} />
+            </button>
+          </div>
+          {/* with none, the panel stands in for the whole section, its title too */}
+          {communities.loaded && mine.length === 0 ? (
+            <DiscoverCommunities />
+          ) : (
+          <>
           <div className={styles.myHead}>
             <span className={styles.sideHead}>My Communities</span>
             {mine.length > 0 && (
-              <button type="button" className={styles.viewAll} onClick={() => setTab(showingMine ? 'browse' : 'mine')}>
-                {showingMine ? '‹ BACK' : 'VIEW ALL ›'}
+              <button type="button" className={styles.viewAll} aria-label={showingMine ? '‹ BACK' : 'VIEW ALL ›'} onClick={() => setTab(showingMine ? 'browse' : 'mine')}>
+                {showingMine ? (
+                  <>
+                    <MaskIcon className={styles.chevron} src={arrowLeftIcon} size={13} />
+                    <span className={styles.viewAllLabel}>BACK</span>
+                  </>
+                ) : (
+                  <>
+                    <span className={styles.viewAllLabel}>VIEW ALL</span>
+                    <MaskIcon className={styles.chevron} src={arrowRightIcon} size={13} />
+                  </>
+                )}
               </button>
             )}
           </div>
-          {mine.length === 0 ? (
-            <span className={styles.sideEmpty}>You haven't joined any communities yet.</span>
-          ) : (
-            mine.map((c) => (
-              <div key={c.id} className={styles.sideRow} onClick={() => viewCommunity(c.id)} role="button" tabIndex={0}>
-                <Avatar src={c.thumbnail} name={c.name} color={nameColor(c.id)} size={36} />
-                <span className={styles.sideName} title={c.name}>{c.name}</span>
-              </div>
-            ))
+          <div className={styles.sideList}>
+            {mine.map((c) => (
+              <MyCommunityRow
+                key={c.id}
+                c={c}
+                listening={inCommunityStream(voiceChat?.state ?? null, c.id)}
+                listeners={live(c) ? (voiceChat?.active.find((v) => v.communityId === c.id)?.participantCount ?? c.voiceChatStatus?.participantCount ?? 0) : null}
+                requests={communities.requestsReceived[c.id] ?? 0}
+                onOpen={() => viewCommunity(c.id)}
+              />
+            ))}
+          </div>
+          </>
           )}
         </aside>
 
@@ -381,7 +579,7 @@ export function CommunitiesPage({
           {showingInvites ? (
             <>
               <div className={styles.browseHead}>
-                <button type="button" className={styles.back} aria-label="Back to Browse Communities" onClick={() => setTab('browse')}>‹</button>
+                <button type="button" className={styles.back} aria-label="Back to Browse Communities" onClick={() => setTab('browse')}><MaskIcon src={arrowLeftIcon} size={18} /></button>
                 <span>Invites &amp; Requests</span>
               </div>
               <InvitesAndRequests
@@ -399,7 +597,7 @@ export function CommunitiesPage({
           <>
           <div className={styles.browseHead}>
             {searching && (
-              <button type="button" className={styles.back} aria-label="Back to Browse Communities" onClick={clearSearch}>‹</button>
+              <button type="button" className={styles.back} aria-label="Back to Browse Communities" onClick={clearSearch}><MaskIcon src={arrowLeftIcon} size={18} /></button>
             )}
             <span>{title}</span>
             {count !== '' && <span className={styles.count}>{count}</span>}

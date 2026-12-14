@@ -368,3 +368,139 @@ describe("changes", () => {
     expect(cover()).not.toBeNull();
   });
 });
+
+describe("Bevy's engine started (`started`), then an error before the first draw", () => {
+  const contentError = () =>
+    fromBevy({ type: "error", payload: { message: "the requested item's model could not be loaded: " + HOODIE } });
+
+  test("an error after `started` is these items' content: the stage keeps Bevy, shows its unavailable state for them, and the next items draw with Bevy", () => {
+    const { change } = stage(OUTFIT, { unavailable: <span data-testid="unavailable" /> });
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    expect(cover()).not.toBeNull();
+    contentError();
+    // No other renderer's frame: nothing is mounted for these items.
+    expect(frame()).toBeNull();
+    expect(screen.queryByTestId("unavailable")).not.toBeNull();
+
+    change({ ...OUTFIT, urns: [HAT] });
+    mountsBevy();
+    expect(params().getAll("urn")).toEqual([HAT]);
+    expect(cover()).not.toBeNull();
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    bevyDraws();
+    expect(cover()).toBeNull();
+  });
+
+  test("on a phone, where a failed Bevy leaves no renderer, a content error is still these items' alone: the next items draw with Bevy", () => {
+    env.device = "lite";
+    env.reason = "mobile";
+    const { change } = stage(OUTFIT, { unavailable: <span data-testid="unavailable" /> });
+    mountsBevy();
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    contentError();
+    expect(frame()).toBeNull();
+    expect(screen.queryByTestId("unavailable")).not.toBeNull();
+
+    change({ ...OUTFIT, urns: [HAT] });
+    mountsBevy();
+    expect(params().getAll("urn")).toEqual([HAT]);
+    expect(screen.queryByTestId("unavailable")).toBeNull();
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    bevyDraws();
+    expect(cover()).toBeNull();
+  });
+
+  test("a content error for options the stage has already left stays covered, on Bevy, without the unavailable state", () => {
+    const { change } = stage(OUTFIT, { unavailable: <span data-testid="unavailable" /> });
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    change({ ...OUTFIT, emote: "wave" });
+    contentError();
+    mountsBevy();
+    expect(screen.queryByTestId("unavailable")).toBeNull();
+    expect(cover()).not.toBeNull();
+    fromBevy({ type: "ready" });
+    bevyDraws();
+    expect(cover()).toBeNull();
+  });
+
+  test("after a content error, the next options failing with no `started` leave Bevy for good", () => {
+    const { change } = stage(OUTFIT, { unavailable: <span data-testid="unavailable" /> });
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    contentError();
+    expect(frame()).toBeNull();
+    change({ ...OUTFIT, urns: [HAT] });
+    mountsBevy();
+    fromBevy({ type: "ready" });
+    bevyFails();
+    mountsUnity();
+    change(OUTFIT);
+    mountsUnity();
+  });
+
+  test("an error with no `started` before it is a failed start: the stage leaves Bevy for good", () => {
+    const { change } = stage();
+    fromBevy({ type: "ready" });
+    // `started` from another window is not this frame's.
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "started" }, source: window, origin: window.location.origin }));
+    });
+    bevyFails();
+    mountsUnity();
+    change({ ...OUTFIT, urns: [HAT] });
+    mountsUnity();
+  });
+
+  test("a fatal error after `started` is a failed start: the stage leaves Bevy for good", () => {
+    const { change } = stage();
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    fromBevy({ type: "error", payload: { message: "panicked", fatal: true } });
+    mountsUnity();
+    change({ ...OUTFIT, urns: [HAT] });
+    mountsUnity();
+  });
+
+  test("an error after a load is one after a draw, `started` or not: those options leave Bevy, the next ones draw with it", () => {
+    const { change } = stage();
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    bevyDraws();
+    change({ ...OUTFIT, urns: [HAT] });
+    fromBevy({ type: "error", payload: { message: "could not load body" } });
+    mountsUnity();
+    change({ ...OUTFIT, urns: [HOODIE, HAT] });
+    mountsBevy();
+  });
+
+  test("the names hero's Babylon is not Bevy: `started` changes nothing, and an error after it drew is that visit's alone", () => {
+    const view = render(
+      <AvatarStage options={OUTFIT} hiddenUntilDrawn babylonOnly unavailable={<span data-testid="unavailable" />} />
+    );
+    fromPreview({ type: "ready" });
+    fromPreview({ type: "started" });
+    fromPreview({ type: "load", payload: { renderer: "babylon" } });
+    view.rerender(
+      <AvatarStage options={{ ...OUTFIT, urns: [HAT] }} hiddenUntilDrawn babylonOnly unavailable={<span data-testid="unavailable" />} />
+    );
+    fromPreview({ type: "error", payload: { message: "babylon failed" } });
+    expect(frame()).toBeNull();
+    expect(screen.queryByTestId("unavailable")).not.toBeNull();
+    view.rerender(
+      <AvatarStage options={{ ...OUTFIT, urns: [HOODIE, HAT] }} hiddenUntilDrawn babylonOnly unavailable={<span data-testid="unavailable" />} />
+    );
+    expect(new URL(frame()!.src).origin).toBe(PREVIEW);
+    expect(params().has("unity")).toBe(false);
+    expect(params().has("bevy")).toBe(false);
+    fromPreview({ type: "ready" });
+    fromPreview({ type: "started" });
+    fromPreview({ type: "error", payload: { message: "babylon failed" } });
+    expect(frame()).toBeNull();
+    expect(screen.queryByTestId("unavailable")).not.toBeNull();
+  });
+});

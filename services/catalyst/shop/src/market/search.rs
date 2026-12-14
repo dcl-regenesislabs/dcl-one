@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -206,10 +206,30 @@ const RANKED_PROFILE_SEEK_FAILURES: dcl_metrics::CounterFamily<2> = dcl_metrics:
     Some(dcl_metrics::Unit::Count),
     &["caller", "reason"],
 );
-/// The serve process's creator profile series.
+/// [`creator_directory`]'s answers, by what answered: `fresh` (the memo), `kept` (the kept
+/// directory, while one background refresh reads it anew) or `computed` (none kept within
+/// [`DIRECTORY_STALE_FOR`]: this request read it, or waited on the request that did).
+const CREATOR_DIRECTORY: dcl_metrics::CounterFamily<1> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_creator_directory_total",
+    "Creator directory reads for creator search and suggest, by what answered.",
+    Some(dcl_metrics::Unit::Count),
+    &["answer"],
+);
+/// Background directory refreshes, from the claim to their end, by [`RefreshOutcome`].
+const DIRECTORY_REFRESH_SECONDS: dcl_metrics::HistogramFamily<1> =
+    dcl_metrics::HistogramFamily::new(
+        "catalyst_shop_creator_directory_refresh_seconds",
+        "Duration of a background creator directory refresh, by outcome.",
+        Some(dcl_metrics::Unit::Seconds),
+        &["outcome"],
+        &[0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0],
+    );
+/// The serve process's creator profile and directory series.
 pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
     RANKED_PROFILES.descriptor,
     RANKED_PROFILE_SEEK_FAILURES.descriptor,
+    CREATOR_DIRECTORY.descriptor,
+    DIRECTORY_REFRESH_SECONDS.descriptor,
 ];
 
 /// Who asks [`ranked_profiles`] for a page's profiles: its series' `caller`.
@@ -592,20 +612,30 @@ pub struct CreatorSearchHit {
 /// `nft_named_owner_idx`, the holder's NAMEs only, not every NFT it holds:
 /// both repeat that index's `ens_subdomain IS NOT NULL`. `claimed` compares
 /// the profile name as deployed, untrimmed, as `/lambdas/profiles` does.
+///
+/// `content.deployments.entity_metadata` is `json`, kept as text: each `->`
+/// on it detoasts and parses the whole document again (a few KB per profile,
+/// and some far larger). The lateral `p` takes the first avatar once per row,
+/// and its `OFFSET 0` keeps the planner from pulling the subquery up, which
+/// would inline `p.avatar` back into each of its three uses. The rows are the
+/// ones the statement gave when each use read `entity_metadata` itself
+/// (asserted against that statement in `directory_refresh_tests`, which also
+/// pins the plan's one read per row).
 const CREATOR_DIRECTORY_SQL: &str = "WITH creators AS ( \
        SELECT lower(creator) AS address, count(*)::int8 AS items, count(DISTINCT contract_address)::int8 AS collections \
        FROM shop.items WHERE search_is_collection_approved = true AND creator IS NOT NULL GROUP BY 1 \
      ) \
      SELECT c.address, c.items, c.collections, d.entity_id, \
-            NULLIF(trim(d.entity_metadata->'v'->'avatars'->0->>'name'), '') AS name, \
-            d.entity_metadata->'v'->'avatars'->0->'avatar'->'snapshots'->>'face256' AS face, \
+            NULLIF(trim(p.avatar->>'name'), '') AS name, \
+            p.avatar->'avatar'->'snapshots'->>'face256' AS face, \
             EXISTS (SELECT 1 FROM shop.nft n WHERE n.owner = c.address AND n.ens_subdomain IS NOT NULL \
-                    AND n.ens_subdomain = d.entity_metadata->'v'->'avatars'->0->>'name') AS claimed, \
+                    AND n.ens_subdomain = p.avatar->>'name') AS claimed, \
             COALESCE((SELECT array_agg(n.ens_subdomain ORDER BY n.minted_block, n.ens_subdomain) FROM shop.nft n \
                       WHERE n.owner = c.address AND n.ens_subdomain IS NOT NULL), '{}') AS names \
      FROM creators c \
      LEFT JOIN content.active_pointers ap ON ap.pointer = c.address \
-     LEFT JOIN content.deployments d ON d.entity_id = ap.entity_id";
+     LEFT JOIN content.deployments d ON d.entity_id = ap.entity_id \
+     LEFT JOIN LATERAL (SELECT d.entity_metadata->'v'->'avatars'->0 AS avatar OFFSET 0) p ON true";
 
 /// The creator's face: the CDN's or this node's `/profile-images` for the
 /// active profile; one it never uploaded only where something derives it.
@@ -627,9 +657,9 @@ fn face_url(state: &MarketplaceState, entity_id: &str, face: Option<&str>) -> Op
         .map(str::to_string)
 }
 
-/// The cached directory, read in `read`'s snapshot, after the content denylist.
+/// The cached directory ([`directory_value`]), after the content denylist.
 pub async fn creator_directory(
-    state: &MarketplaceState,
+    state: &SharedState,
     held: &mut Option<CatalogueRead>,
 ) -> Result<Option<Vec<CreatorEntry>>, ApiError> {
     let Some(value) = directory_value(state, held).await? else {
@@ -657,26 +687,71 @@ pub(crate) fn directory_key(sources: &str) -> String {
     format!("{CREATOR_DIRECTORY_KEY}:{sources}")
 }
 
-/// The directory memo holds the read only in the request that computes it:
-/// one that waits on another's computation drops it first (`held` becomes
-/// `None`), and receives that computation's failure. `Ok(None)`: that
-/// computation ended with no outcome (its request went away), and the
-/// caller opens a new read and asks again.
+/// How long a directory key whose background refresh did not fill it waits
+/// before another starts: a refresh that keeps failing does not run the
+/// query again on every request for the rest of the hour.
+const DIRECTORY_REFRESH_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// The route of a background directory refresh's read scope: its statements
+/// are bounded by [`crate::db::read_scope::STATEMENT_BOUND`], as a read
+/// route's are, and a cut counts under this route.
+pub(crate) const DIRECTORY_REFRESH_ROUTE: &str = "creator-directory refresh";
+
+/// The directory filed under the sources of the request's read:
+/// - fresh ([`Ttl::M15`]): the memo answers;
+/// - past that, but kept less than [`DIRECTORY_STALE_FOR`] ago: the kept
+///   directory answers at once, the request keeps its read, and one
+///   background refresh reads the directory anew ([`refresh_in_background`]);
+/// - else this request reads it, as [`compute_directory`] says.
+///
+/// Each answer counts once in `catalyst_shop_creator_directory_total`.
 async fn directory_value(
-    state: &MarketplaceState,
+    state: &SharedState,
     held: &mut Option<CatalogueRead>,
 ) -> Result<Option<Arc<Value>>, ApiError> {
     let key = directory_key(&held.as_ref().expect("a request holds its read").sources());
+    let answered = |answer: &'static str| CREATOR_DIRECTORY.handle([answer]).increment(1);
+    if let Some(directory) = state.readers.fresh(Ttl::M15, &key) {
+        answered("fresh");
+        return Ok(Some(directory));
+    }
+    if let Some(directory) = state.readers.kept_within(&key, DIRECTORY_STALE_FOR) {
+        refresh_in_background(state, &key);
+        answered("kept");
+        return Ok(Some(directory));
+    }
+    let directory = compute_directory(state, &key, held)
+        .await
+        .map_err(ApiError::Internal)?;
+    if directory.is_some() {
+        answered("computed");
+    }
+    Ok(directory)
+}
+
+/// Reads the directory under `key` through the memo, and keeps it. The memo
+/// holds the read only in the caller that computes it: one that waits on
+/// another's computation drops it first (`held` becomes `None`), and
+/// receives that computation's failure. `Ok(None)`: that computation ended
+/// with no outcome (its caller went away), and the caller opens a new read
+/// and asks again.
+async fn compute_directory(
+    state: &MarketplaceState,
+    key: &str,
+    held: &mut Option<CatalogueRead>,
+) -> Result<Option<Arc<Value>>, String> {
     memoized_holding(
         state,
         Ttl::M15,
-        key.clone(),
+        key.to_owned(),
         held,
         async |read: &mut CatalogueRead| {
-            let rows = sqlx::query(CREATOR_DIRECTORY_SQL)
-                .fetch_all(&mut *read.tx)
-                .await
-                .map_err(|e| e.to_string())?;
+            let rows = crate::db::read_scope::named(
+                "search.creator_directory",
+                sqlx::query(CREATOR_DIRECTORY_SQL).fetch_all(&mut *read.tx),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
             let entries: Vec<CreatorEntry> = rows
                 .iter()
                 .map(|r| {
@@ -706,12 +781,142 @@ async fn directory_value(
         },
     )
     .await
-    .map_err(ApiError::Internal)
     .inspect(|directory| {
         if let Some(directory) = directory {
-            state.readers.keep(&key, Arc::clone(directory));
+            state.readers.keep(key, Arc::clone(directory));
         }
     })
+}
+
+/// Starts one background refresh of the directory `key`, unless one runs or
+/// the key cools down ([`DIRECTORY_REFRESH_COOLDOWN`]). The refresh outlives
+/// the request and inherits nothing from it: it opens a catalogue read of its
+/// own, holds it only for the fetch, and runs in a read scope of its own
+/// ([`DIRECTORY_REFRESH_ROUTE`]) with no deadline, so each of its statements
+/// gets the whole [`crate::db::read_scope::STATEMENT_BOUND`], however long
+/// the pool or the gate took before it. The request id goes to its log lines
+/// only.
+fn refresh_in_background(state: &SharedState, key: &str) {
+    if !state.readers.claim_refresh(key, DIRECTORY_REFRESH_COOLDOWN) {
+        return;
+    }
+    let claim = RefreshClaim {
+        state: Arc::clone(state),
+        key: key.to_owned(),
+        started: Instant::now(),
+        outcome: None,
+    };
+    let request_id = crate::db::read_scope::current()
+        .map(|scope| scope.request_id().to_owned())
+        .unwrap_or_default();
+    let scope = crate::db::read_scope::ReadScope::new(DIRECTORY_REFRESH_ROUTE, request_id, None);
+    tokio::spawn(crate::db::read_scope::scope(scope, claim.run()));
+}
+
+/// How a background directory refresh ended: its
+/// `catalyst_shop_creator_directory_refresh_seconds` `outcome`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefreshOutcome {
+    /// It filled the key that started it.
+    Filled,
+    /// Its read reported other sources: it filed the directory under theirs.
+    Elsewhere,
+    /// The catalogue gate refused a source of its read.
+    Refused,
+    /// Its read could not be opened (a pool acquire, `BEGIN`, a failed or cut
+    /// gate statement), its query failed, or the computation it waited on
+    /// ended with no outcome.
+    Failed,
+    /// It ended with no outcome: it panicked, or its task was cancelled.
+    Aborted,
+}
+
+impl RefreshOutcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Filled => "filled",
+            Self::Elsewhere => "elsewhere",
+            Self::Refused => "refused",
+            Self::Failed => "failed",
+            Self::Aborted => "aborted",
+        }
+    }
+
+    /// The outcome of a read the catalogue did not open: [`Self::Refused`]
+    /// when its gate refused a source, [`Self::Failed`] when the read itself
+    /// failed (`refused: None`). On a route those answer 503 and 500 today;
+    /// the outcome follows the refusal, not the status a route makes of it.
+    fn of_refusal(refusal: &catalogue::Refusal) -> Self {
+        if refusal.refused.is_some() {
+            Self::Refused
+        } else {
+            Self::Failed
+        }
+    }
+}
+
+/// A claimed background refresh of one directory key
+/// ([`super::readers::Caches::claim_refresh`]). Dropping it ends the refresh
+/// on every path, a panic or a cancelled task included: only
+/// [`RefreshOutcome::Filled`] frees the key, any other outcome starts its
+/// cooldown. Each refresh counts once, with its duration, by outcome.
+struct RefreshClaim {
+    state: SharedState,
+    key: String,
+    started: Instant,
+    outcome: Option<RefreshOutcome>,
+}
+
+impl RefreshClaim {
+    async fn run(mut self) {
+        self.outcome = Some(self.refresh().await);
+    }
+
+    async fn refresh(&self) -> RefreshOutcome {
+        let read = match catalogue::preflight_checked(
+            &self.state,
+            Purpose::Describe,
+            &[Mirror::Items],
+            None,
+        )
+        .await
+        {
+            Ok(read) => read,
+            Err(refusal) => {
+                let outcome = RefreshOutcome::of_refusal(&refusal);
+                tracing::warn!(
+                    key = %self.key,
+                    outcome = outcome.label(),
+                    refused = ?refusal.refused,
+                    "creator directory refresh could not open its read"
+                );
+                return outcome;
+            }
+        };
+        let key = directory_key(&read.sources());
+        let mut held = Some(read);
+        match compute_directory(&self.state, &key, &mut held).await {
+            Ok(Some(_)) if key == self.key => RefreshOutcome::Filled,
+            Ok(Some(_)) => RefreshOutcome::Elsewhere,
+            Ok(None) => RefreshOutcome::Failed,
+            Err(error) => {
+                tracing::warn!(key = %self.key, %error, "creator directory refresh failed");
+                RefreshOutcome::Failed
+            }
+        }
+    }
+}
+
+impl Drop for RefreshClaim {
+    fn drop(&mut self) {
+        let outcome = self.outcome.unwrap_or(RefreshOutcome::Aborted);
+        DIRECTORY_REFRESH_SECONDS
+            .handle([outcome.label()])
+            .record(self.started.elapsed().as_secs_f64());
+        self.state
+            .readers
+            .end_refresh(&self.key, outcome == RefreshOutcome::Filled);
+    }
 }
 
 /// Creators whose profile name or a NAME matches every term, best first:
@@ -1153,6 +1358,8 @@ pub async fn get_search_suggest(
     ([(CACHE_CONTROL, SUGGEST_CACHE)], Json(body)).into_response()
 }
 
+#[cfg(test)]
+mod directory_refresh_tests;
 #[cfg(test)]
 mod directory_tests;
 #[cfg(test)]

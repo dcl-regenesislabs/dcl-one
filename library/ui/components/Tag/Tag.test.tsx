@@ -232,4 +232,22 @@ describe('when it is a generic label', () => {
     expect(tag).toHaveAttribute('data-container', 'dark')
     expect(tag).toHaveAttribute('data-emphasis', 'secondary')
   })
+
+  it('draws its icon before the text, hidden from assistive technology', () => {
+    render(
+      <Tag variant="label" icon={<svg data-testid="clock" />}>
+        Ends in 2d
+      </Tag>
+    )
+    const tag = screen.getByText('Ends in 2d').closest('[data-variant="label"]')!
+    const icon = screen.getByTestId('clock').parentElement!
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    expect(tag.firstElementChild).toBe(icon)
+  })
+
+  it('draws no icon slot without one', () => {
+    render(<Tag variant="label">Processing</Tag>)
+    const tag = screen.getByText('Processing').closest('[data-variant="label"]')!
+    expect(tag.querySelector('[aria-hidden="true"]')).toBeNull()
+  })
 })

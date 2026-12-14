@@ -50,7 +50,6 @@ import { SceneRestrictions } from './SceneRestrictions'
 import type { MapState, MinimapState, SkyboxState } from '../session/useEngineSession'
 import { SkyboxTime } from './SkyboxTime'
 import peopleIcon from '../../assets/minimap/people.png'
-import { useOptionalSession } from '../session/SessionContext'
 import type { EngineViewportRegion, MinimapStyle } from '@explorer-core/engine/protocol'
 import { hudInsetRef } from '../../lib/hudInset'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
@@ -377,12 +376,11 @@ export const Minimap = memo(function Minimap({
     teleportToPlace(start.x, start.y)
   }, [home, teleportToPlace])
 
-  const fetchSatelliteTile = useOptionalSession()?.fetchSatelliteTile
   const tiles = useMemo(() => {
-    if (effectiveStyle === 'satellite') return <SatelliteTiles chunks={chunks} fetchTile={fetchSatelliteTile} />
+    if (effectiveStyle === 'satellite') return <SatelliteTiles chunks={chunks} />
     if (effectiveStyle === 'parcel') return <ParcelTiles tile={parcelTile} />
     return null
-  }, [effectiveStyle, chunks, parcelTile, fetchSatelliteTile])
+  }, [effectiveStyle, chunks, parcelTile])
 
   const cameraStyle = effectiveStyle === 'imposters'
   const cutout = open && cameraStyle && cameraReady

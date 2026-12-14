@@ -679,7 +679,9 @@ export function BackpackPage({
             )}
 
             {tab === 'wearables' ? (
-              section === 'outfits' ? (
+              // keyed, so the card clips each section again as it slides in
+              <div key={section} className={styles.slideMask}>
+              {section === 'outfits' ? (
                 <div
                   key="outfits"
                   className={`${styles.outfits} ${styles.slideFromRight}`}
@@ -814,7 +816,8 @@ export function BackpackPage({
                   {!backpack.loading && pageItems.length > 0 && <Pager className={styles.pager} page={safePage} count={pageCount} onChange={setPage} />}
                 </div>
               </div>
-              )
+              )}
+              </div>
             ) : (
               <div className={styles.catalog}>
                 <div className={styles.slotList}>

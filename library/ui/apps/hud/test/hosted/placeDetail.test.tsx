@@ -175,17 +175,17 @@ describe('place detail', () => {
     expect(session.map.clearHome).toHaveBeenCalledTimes(1)
   })
 
-  it('makes a world home by its name, and offers it no navigation', () => {
+  it('makes a world home by its name, and offers it no navigation', async () => {
     const session = fakeSession()
-    show(session, WORLD)
+    await act(async () => { show(session, WORLD) })
     fireEvent.click(screen.getByRole('button', { name: 'Set as Home' }))
     expect(session.map.setHome).toHaveBeenCalledWith('party.dcl.eth', { x: 0, y: 0 })
     expect(screen.queryByRole('button', { name: /navigation/i })).toBeNull()
   })
 
-  it('never makes home a place marked as a World with no name', () => {
+  it('never makes home a place marked as a World with no name', async () => {
     const session = fakeSession()
-    show(session, { ...PLAZA, id: 'nameless', world: true, world_name: undefined })
+    await act(async () => { show(session, { ...PLAZA, id: 'nameless', world: true, world_name: undefined }) })
     fireEvent.click(screen.getByRole('button', { name: 'Set as Home' }))
     expect(session.map.setHome).not.toHaveBeenCalled()
   })

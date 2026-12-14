@@ -2,6 +2,7 @@
 import "../../test-setup";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
@@ -59,6 +60,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Where the page is: what the dialog's My items navigates to. */
+let here = "";
+function LocationProbe() {
+  const location = useLocation();
+  here = location.pathname + location.search;
+  return null;
+}
+
 /** The bought parcel's page and its neighbour's, side by side; the buyer opens Buy on the first. */
 async function openBuy(opts: { press?: boolean } = {}) {
   const wallet = fakeWallet({ chainId: 1 });
@@ -74,6 +83,7 @@ async function openBuy(opts: { press?: boolean } = {}) {
     <ShopHarness session="web3" host={host} client={client}>
       {/* The detail page's query client, which the dialog's balances live in. */}
       <QueryClientProvider client={new QueryClient()}>
+        <LocationProbe />
         <div data-testid="bought">
           <LandBranch contractAddress={BOOK.land} tokenId={BOUGHT} viewer={wallet.address} />
         </div>
@@ -121,13 +131,22 @@ describe.each<Listing>(["trade", "legacy order"])("a LAND bought from its page t
     expect(executor.mock.calls.length).toBe(calls);
   });
 
+  it("My items after the purchase opens the LAND shelf, where the parcel bought is", async () => {
+    await openBuy();
+    await screen.findByTestId("order-complete");
+    fireEvent.click(screen.getByRole("button", { name: "My items" }));
+    expect(here).toBe("/shop/my-items?section=land");
+  });
+
   it("keeps its success up, then reads that LAND again once it closes, and not its neighbour", async () => {
     const before = await openBuy();
-    expect(await screen.findByText(/Purchase complete/)).toBeTruthy();
+    // The success screen (its title and the status region both say so).
+    expect(await screen.findByTestId("order-complete")).toBeTruthy();
     // Not read under the success: a read empties the page until it answers, and would take the dialog with it.
     expect(reads).toEqual(before);
 
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    // Both dialogs, on the checkout dialogs' shell, close with Continue shopping.
+    fireEvent.click(screen.getByRole("button", { name: "Continue shopping" }));
     await waitFor(() => expect(reads[BOUGHT]).toBe(before[BOUGHT]! + 1));
     expect(reads[NEIGHBOUR]).toBe(before[NEIGHBOUR]);
   });
@@ -138,7 +157,7 @@ describe.each<Listing>(["trade", "legacy order"])("a LAND bought from its page t
       throw new TxPendingError(SALE, "The purchase");
     });
     const before = await openBuy();
-    expect(await screen.findByText(/The purchase was sent and is still confirming/)).toBeTruthy();
+    expect(await within(await screen.findByTestId("order-pending")).findByText(/The purchase was sent and is still confirming/)).toBeTruthy();
     // Not read under the notice: a read empties the page until it answers, and would take the dialog with it.
     expect(reads).toEqual(before);
 
@@ -189,7 +208,7 @@ describe.each<Listing>(["trade", "legacy order"])("a LAND bought from its page t
       throw new TxPendingError(`0x${"a".repeat(64)}`, "The MANA approval");
     });
     const before = await openBuy();
-    expect(await screen.findByText(APPROVAL_STILL_PENDING)).toBeTruthy();
+    expect(await within(await screen.findByTestId("order-pending")).findByText(APPROVAL_STILL_PENDING)).toBeTruthy();
 
     close();
     // A read would empty the page until it answers: its Buy is still there at once, and nothing was asked for.

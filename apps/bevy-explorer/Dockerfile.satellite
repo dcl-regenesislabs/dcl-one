@@ -1,0 +1,12 @@
+FROM ubuntu:22.04@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates coreutils libasound2 libudev1 libgl1 libx11-6 libxext6 \
+    libssl3 libstdc++6 libvulkan1 mesa-vulkan-drivers \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 dist/satellite/satellite_capture dist/satellite/dcl_deno_ipc /usr/local/bin/
+COPY dist/satellite/LICENSE /usr/share/doc/satellite-capture/LICENSE
+ENV HOME=/tmp DCL_PROFILE_DIR=/tmp/dcl-profile
+USER 65534:65534
+WORKDIR /tmp
+RUN satellite_capture --help
+ENTRYPOINT ["satellite_capture"]

@@ -83,6 +83,18 @@
     --button-hover: var(--dcl-neutrals-black);
     --button-pressed: var(--dcl-neutrals-black);
   }
+  /* Figma's secondary-dark: 40% black, black on hover and press. Disabled and loading it also draws a 2px charcoal
+     rim inside its edge. */
+  .root[data-variant='secondaryDark'] {
+    --button-background: var(--dcl-transparencies-black-40);
+    --button-color: var(--dcl-text-primary);
+    --button-hover: var(--dcl-neutrals-black);
+    --button-pressed: var(--dcl-neutrals-black);
+    border-width: 0;
+  }
+  .root[data-variant='secondaryDark'][aria-disabled='true'] {
+    box-shadow: inset 0 0 0 2px var(--dcl-neutrals-charcoal);
+  }
   .root[data-variant='outline'] {
     --button-background: transparent;
     --button-color: var(--dcl-neutrals-snow);
@@ -282,6 +294,68 @@
     outline-color: var(--dcl-text-primary);
     outline-offset: 2px;
   }
+  /* Figma's button-icon, Squared Dark (`square`): a square icon-only button, 40% black and 10% white on hover and
+     press. The 4px corners of xxs have no token. */
+  .root[data-icon-only='true'][data-square] {
+    --button-height: var(--button-square);
+    width: var(--button-square);
+    height: var(--button-square);
+    min-width: var(--button-square);
+    min-height: var(--button-square);
+    padding: var(--dcl-space-0);
+    border-width: 0;
+    border-radius: var(--dcl-radius-md);
+  }
+  .root[data-icon-only='true'][data-square='xl'] {
+    --button-square: 56px;
+    --button-square-icon: 40px;
+    border-radius: var(--dcl-radius-lg);
+  }
+  .root[data-icon-only='true'][data-square='lg'] {
+    --button-square: 48px;
+    --button-square-icon: 32px;
+  }
+  .root[data-icon-only='true'][data-square='md'] {
+    --button-square: 40px;
+    --button-square-icon: 24px;
+  }
+  .root[data-icon-only='true'][data-square='sm'] {
+    --button-square: 32px;
+    --button-square-icon: 22px;
+    border-radius: var(--dcl-radius-sm);
+  }
+  .root[data-icon-only='true'][data-square='xs'] {
+    --button-square: 22px;
+    --button-square-icon: 16px;
+    border-radius: var(--dcl-radius-xs);
+  }
+  .root[data-icon-only='true'][data-square='xxs'] {
+    --button-square: 16px;
+    --button-square-icon: 14px;
+    border-radius: 4px;
+  }
+  .root[data-icon-only='true'][data-square][data-variant='translucent'] {
+    --button-background: var(--dcl-transparencies-black-40);
+    --button-color: var(--dcl-icon-default);
+    --button-hover: var(--dcl-transparencies-white-10);
+    --button-pressed: var(--dcl-transparencies-white-10);
+  }
+  .root[data-icon-only='true'][data-square]:is(:focus-visible, [data-force-state='focus']) {
+    outline: 2px solid var(--dcl-neutrals-white);
+    outline-offset: 2px;
+  }
+  .root[data-icon-only='true'][data-square][aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+  .root[data-icon-only='true'][data-square] .label {
+    width: var(--button-square-icon);
+    height: var(--button-square-icon);
+  }
+  .root[data-icon-only='true'][data-square] .label > svg {
+    flex: none;
+    width: 100%;
+    height: 100%;
+  }
   .root[data-icon-only='true'][data-icon-size='14'] {
     --button-icon-size: 14px;
   }
@@ -380,6 +454,8 @@
     letter-spacing: 0.04em;
     border-radius: var(--dcl-radius-full);
     text-transform: uppercase;
+    /* A link draws as the button does. */
+    text-decoration: none;
     white-space: nowrap;
     color: var(--dcl-neutrals-snow);
     transition:
@@ -436,6 +512,14 @@
     font-size: var(--dcl-font-size-button-xl);
     font-weight: 600;
     letter-spacing: 0;
+  }
+  /* the square beside a card's action (a card's link out): the same height, one glyph */
+  :where(.hud)[data-size='cardIcon'] {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: var(--dcl-radius-md);
   }
   :where(.hud)[data-size='cardSm'] {
     width: 100%;
@@ -697,9 +781,15 @@
     background: #fab6b6;
   }
   :where(.hud)[data-variant='navigateExit'] {
-    border: 2px solid #ff0000;
-    background: var(--dcl-neutrals-white);
-    color: #ff0000;
+    border: 2px solid #e00000;
+    background: var(--dcl-neutrals-snow);
+    color: #e00000;
+  }
+  :where(.hud)[data-variant='navigateExit']:hover:not(:disabled) {
+    background: #ffd7d7;
+  }
+  :where(.hud)[data-variant='navigateExit']:active:not(:disabled) {
+    background: #fab6b6;
   }
 
   /* bare: sized by the caller's class. Not dimmed when disabled: the caller shows that state. */
@@ -817,6 +907,10 @@
   pointer-events: none;
 }
 
+:where(.hudControl)[data-size='xs'] {
+  width: 20px;
+  height: 20px;
+}
 :where(.hudControl)[data-size='sm'] {
   width: 26px;
   height: 26px;
@@ -837,6 +931,10 @@
 
 :where(.hudControl)[data-shape='square'] {
   border-radius: var(--dcl-radius-sm);
+}
+/* the smallest square (a clear or remove mark inside a row) takes the smallest corner */
+:where(.hudControl)[data-shape='square'][data-size='xs'] {
+  border-radius: var(--dcl-radius-xs);
 }
 :where(.hudControl)[data-shape='circle'] {
   border-radius: var(--dcl-radius-full);

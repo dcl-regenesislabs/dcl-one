@@ -135,7 +135,7 @@ describe("the Shop overview", () => {
   it("an index outage is explained, not shown as an empty shop", async () => {
     overview("outage");
     const notice = await screen.findByTestId("index-notice");
-    expect(notice).toHaveTextContent("New Creations is unavailable right now: the items mirror has no complete pass yet");
+    expect(notice).toHaveTextContent("New Creations is temporarily unavailable.");
     expect(screen.queryByTestId("overview-empty")).toBeNull();
   });
 

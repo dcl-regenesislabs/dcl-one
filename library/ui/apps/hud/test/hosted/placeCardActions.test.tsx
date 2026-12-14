@@ -10,7 +10,7 @@ import { PlaceCard } from '../../features/places/PlaceCard'
 import { placeJumpLink, placeShareUrl } from '../../features/places/placeDetailFormat'
 import { PlacesPage } from '../../features/places/PlacesPage'
 import { SessionProvider } from '../../features/session/SessionContext'
-import { fakeSession } from '../harness'
+import { fakeSession, renderSettled } from '../harness'
 
 vi.mock('@explorer-core/features/map/mapApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@explorer-core/features/map/mapApi')>()),
@@ -183,7 +183,8 @@ describe('Places browser cards', () => {
 
   describe('when Share is pressed on a card', () => {
     afterEach(() => {
-      resetPopups()
+      // the popup host is still mounted here
+      act(() => resetPopups())
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })
@@ -256,7 +257,7 @@ describe('when the startup lobby opens the recent Places grid', () => {
   let closeLobbyPlaces: Mock<() => void>
   let track: MockInstance<typeof analytics.track>
 
-  beforeEach(() => {
+  beforeEach(async () => {
     clearPlacesCache()
     vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify({
       ok: true,
@@ -267,7 +268,7 @@ describe('when the startup lobby opens the recent Places grid', () => {
     teleport = vi.fn(() => 'sent' as const)
     closeLobbyPlaces = vi.fn()
     const session = { ...fakeSession(), phase: 'lobby' as const }
-    render(
+    await renderSettled(
       <SessionProvider value={session}>
         <PlacesPage
           places={places}

@@ -116,7 +116,7 @@ describe("/press", () => {
         const user = userEvent.setup();
         render(<PressWithLanguagePicker />);
         await user.click(
-          screen.getByRole("button", { name: /change language/i }),
+          screen.getByRole("combobox", { name: /change language/i }),
         );
         await user.click(screen.getByRole("option", { name: language }));
       });
@@ -131,7 +131,7 @@ describe("/press", () => {
 
       it("should translate the footer", () => {
         expect(
-          within(screen.getByRole("contentinfo")).getByRole("button", {
+          within(screen.getByRole("contentinfo")).getByRole("combobox", {
             name: `${FOOTER_CHANGE_LANGUAGE[language]}: ${language}`,
           }),
         ).toBeTruthy();

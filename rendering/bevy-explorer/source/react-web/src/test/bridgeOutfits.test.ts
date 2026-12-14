@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import type { OutfitsData } from '@explorer-core/engine/generated'
@@ -250,7 +250,11 @@ describe('the bridge outfits domain', () => {
     describe('and the read succeeds by the next save', () => {
       it('should keep every stored outfit', async () => {
         const { request } = await bridge()
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        onTestFinished(() => logged.mockRestore())
         await request({ kind: 'getOutfits' })
+        expect(logged.mock.calls).toEqual([['[outfits] read failed', expect.any(Error)]])
+        logged.mockRestore()
         getJson.mockResolvedValue({ metadata: stored })
         await request({ kind: 'saveOutfit', slot: 4 })
         expect(deployOutfits.mock.calls[0]?.[1].outfits.map((o) => o.slot)).toEqual([0, 4])
@@ -782,8 +786,11 @@ describe('the bridge outfits domain', () => {
 
       it('should equip nothing without failing', async () => {
         const { request } = await bridge()
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        onTestFinished(() => logged.mockRestore())
         await expect(request({ kind: 'equipOutfit', slot: 0 })).resolves.toBeUndefined()
         expect(pictureWrites).toEqual([])
+        expect(logged.mock.calls).toEqual([['[outfits] read failed', expect.any(Error)]])
       })
     })
   })

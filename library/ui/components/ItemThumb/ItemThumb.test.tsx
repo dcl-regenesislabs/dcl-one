@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ItemThumb } from './ItemThumb'
 
@@ -29,6 +29,21 @@ describe('ItemThumb', () => {
     })
   })
 
+  describe('when it has a category icon', () => {
+    it("should draw Figma item-card's flap with the glyph, hidden from assistive technology", () => {
+      render(<ItemThumb image="/hat.png" rarity="epic" alt="Hat" categoryIcon={<svg data-testid="glyph" />} />)
+      const flap = screen.getByTestId('item-thumb-flap')
+      expect(flap).toHaveAttribute('aria-hidden', 'true')
+      expect(flap).toContainElement(screen.getByTestId('glyph'))
+      expect(screen.getByRole('img', { name: 'Hat' })).toBeInTheDocument()
+    })
+
+    it('should draw no flap without one', () => {
+      render(<ItemThumb image="/hat.png" rarity="epic" />)
+      expect(screen.queryByTestId('item-thumb-flap')).toBeNull()
+    })
+  })
+
   describe('when its stylesheet draws a rarity', () => {
     const css = readFileSync(join(process.cwd(), 'components/ItemThumb/ItemThumb.module.css'), 'utf8')
 
@@ -46,6 +61,10 @@ describe('ItemThumb', () => {
 
     it('should glow an exotic thumbnail with its Light from both corners', () => {
       expect(css).toMatch(/\.root\[data-rarity='exotic'\]\s*\{\s*--item-thumb-glow: var\(--item-thumb-light\);\s*\}/)
+    })
+
+    it('should be a block in any parent, so its glow paints under the whole image', () => {
+      expect(css).toMatch(/\.root \{[^}]*\bdisplay: block;/)
     })
 
     it('should size the box from --item-thumb-size, 56px by default', () => {

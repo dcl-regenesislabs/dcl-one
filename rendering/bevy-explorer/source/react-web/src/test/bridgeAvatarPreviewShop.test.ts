@@ -3,6 +3,8 @@
 // nametag put on the avatar as the page asks, and the emote the Shop or the Backpack plays on it. And the Backpack's
 // own camera beside it: the wheel and the drag the Shop's stage leaves alone. Also the outfit pictures' queues: the
 // Backpack's and the off-screen ones. The engine's ECS is a fake that keeps components as plain records.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
 import { PREVIEW_MIN_ZOOM, type PageToScene } from '@explorer-core/engine/protocol'
@@ -782,5 +784,20 @@ describe("the outfit pictures' queues", () => {
     void captureAvatarThumbnail()
     await frames(2)
     expect(ecs.effectsAtCamera).toEqual(Array(shown + 1).fill({ tonemapping: 1 }))
+  })
+})
+
+describe("the Shop's stage image", () => {
+  it("draws the night stage behind the avatar for the holiday theme, and the Shop's own otherwise", async () => {
+    const { shopStageImageFor } = await import('../../bridge-scene/src/domains/avatarPreview')
+    expect(shopStageImageFor('holidays')).toBe('images/shop-stage-holidays.jpg')
+    expect(shopStageImageFor(undefined)).toBe('images/shop-stage.jpg')
+  })
+
+  it("draws the very file the page draws around it, so the avatar's window shows no seam", () => {
+    const scene = (file: string): Buffer => readFileSync(resolve(process.cwd(), 'bridge-scene/images', file))
+    const page = (file: string): Buffer => readFileSync(resolve(process.cwd(), '../../../../library/ui/apps/shop/assets', file))
+    expect(scene('shop-stage.jpg').equals(page('stage.jpg'))).toBe(true)
+    expect(scene('shop-stage-holidays.jpg').equals(page('stage-holidays.jpg'))).toBe(true)
   })
 })

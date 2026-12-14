@@ -14,7 +14,7 @@ export const headers = shopHeaders;
 export default function ShopRankingsRoute() {
   return (
     <ShopPage>
-      <MarketplaceGate>
+      <MarketplaceGate audience="everyone">
         <Page />
       </MarketplaceGate>
     </ShopPage>

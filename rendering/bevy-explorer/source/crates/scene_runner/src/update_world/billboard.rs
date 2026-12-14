@@ -94,6 +94,12 @@ impl From<PbBillboard> for Billboard {
     }
 }
 
+fn rotations_equal(a: Quat, b: Quat) -> bool {
+    const EPSILON: f32 = 1e-5;
+    let aligned = if a.dot(b) < 0.0 { -b } else { b };
+    a.abs_diff_eq(aligned, EPSILON)
+}
+
 pub(crate) fn update_billboards(
     global_transforms: Query<&GlobalTransform>,
     mut q: Query<(
@@ -162,6 +168,186 @@ pub(crate) fn update_billboards(
         let target_transform = Transform::from_matrix(target_local_matrix);
 
         // just update the rotation so that scale and translation don't drift, or change on first frame if GlobalTransform is not yet updated
-        local_transform.rotation = target_transform.rotation;
+        if !rotations_equal(local_transform.rotation, target_transform.rotation) {
+            local_transform.rotation = target_transform.rotation;
+        }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_billboard_app(
+        parent_transform: Transform,
+        child_transform: Transform,
+        camera_transform: Transform,
+        mode: BillboardMode,
+    ) -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin).add_systems(
+            PostUpdate,
+            update_billboards.before(TransformSystem::TransformPropagate),
+        );
+
+        let camera = app
+            .world_mut()
+            .spawn((PrimaryCamera::default(), camera_transform))
+            .id();
+
+        let parent = app
+            .world_mut()
+            .spawn((parent_transform, GlobalTransform::from(parent_transform)))
+            .id();
+
+        let child_global = GlobalTransform::from(parent_transform) * child_transform;
+        let child = app
+            .world_mut()
+            .spawn((
+                child_transform,
+                child_global,
+                ChildOf(parent),
+                Billboard { mode, target: None },
+                SceneEntity {
+                    root: parent,
+                    scene_id: crate::SceneId(parent),
+                    id: SceneEntityId::new(1, 0),
+                },
+            ))
+            .id();
+
+        (app, camera, child)
+    }
+
+    #[test]
+    fn steady_state_and_antipodal_rotation_do_not_dirty_transform() {
+        let (mut app, _camera, child) =
+            setup_billboard_app(
+                Transform::IDENTITY,
+                Transform::from_translation(Vec3::new(0.0, 2.0, 5.0)),
+                Transform::from_translation(Vec3::new(3.0, 4.0, -2.0))
+                    .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.3, -0.2, 0.4)),
+                BillboardMode(BillboardMode::ALL),
+            );
+
+        // First frame aligns the billboard to face the camera.
+        app.update();
+        let aligned_rot = app.world().get::<Transform>(child).unwrap().rotation;
+
+        // Second frame is steady state: Transform must not be marked changed.
+        app.world_mut().increment_change_tick();
+        let before_tick = app.world().read_change_tick();
+        app.update();
+        let after_tick = app.world().read_change_tick();
+        let transform_ref = app.world().entity(child).get_ref::<Transform>().unwrap();
+        assert!(
+            !transform_ref
+                .last_changed()
+                .is_newer_than(before_tick, after_tick),
+            "steady-state billboard should not mark Transform changed"
+        );
+
+        // Negating the quaternion yields the same rotation (antipodal -q); billboard must not rewrite it.
+        app.world_mut()
+            .get_mut::<Transform>(child)
+            .unwrap()
+            .rotation = -aligned_rot;
+        app.world_mut().increment_change_tick();
+        let before_antipodal = app.world().read_change_tick();
+        app.update();
+        let after_antipodal = app.world().read_change_tick();
+        let transform_ref = app.world().entity(child).get_ref::<Transform>().unwrap();
+        assert!(
+            !transform_ref
+                .last_changed()
+                .is_newer_than(before_antipodal, after_antipodal),
+            "antipodal quaternion should not mark Transform changed"
+        );
+    }
+
+    #[test]
+    fn camera_movement_updates_billboard_rotation() {
+        let (mut app, camera, child) = setup_billboard_app(
+            Transform::IDENTITY,
+            Transform::from_translation(Vec3::new(0.0, 0.0, 5.0)),
+            Transform::from_translation(Vec3::new(0.0, 0.0, 0.0)),
+            BillboardMode(BillboardMode::ALL),
+        );
+
+        app.update();
+        let rot_before = app.world().get::<Transform>(child).unwrap().rotation;
+
+        // Move camera to the side so yaw must change.
+        app.world_mut()
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = Vec3::new(10.0, 0.0, 5.0);
+        app.world_mut().increment_change_tick();
+        let before_move = app.world().read_change_tick();
+        app.update();
+        let after_move = app.world().read_change_tick();
+
+        let transform_ref = app.world().entity(child).get_ref::<Transform>().unwrap();
+        assert!(
+            transform_ref
+                .last_changed()
+                .is_newer_than(before_move, after_move),
+            "moving camera should update billboard Transform"
+        );
+        assert!(!rotations_equal(rot_before, transform_ref.rotation));
+    }
+
+    #[test]
+    fn slow_sub_epsilon_camera_motion_stays_bounded_without_drift() {
+        let parent_tf = Transform::from_translation(Vec3::new(0.0, 0.0, 0.0));
+        let child_tf = Transform::from_translation(Vec3::new(0.0, 0.0, 0.0));
+        let mut angle = 0.0_f32;
+        let radius = 10.0_f32;
+        let camera_tf = Transform::from_translation(Vec3::new(radius, 0.0, 0.0));
+
+        let (mut app, camera, child) = setup_billboard_app(
+            parent_tf,
+            child_tf,
+            camera_tf,
+            BillboardMode(BillboardMode::ALL),
+        );
+        app.update();
+
+        // Advance camera in sub-epsilon angular steps (4e-6 rad/frame) over 1,000 frames.
+        for _ in 0..1000 {
+            angle += 4e-6;
+            let pos = Vec3::new(radius * angle.cos(), 0.0, radius * angle.sin());
+            app.world_mut()
+                .get_mut::<Transform>(camera)
+                .unwrap()
+                .translation = pos;
+            app.update();
+        }
+
+        // A billboard that starts at the final camera position has no skipped writes.
+        let final_cam_tf = *app.world().get::<Transform>(camera).unwrap();
+        let (mut fresh_app, _camera, fresh_child) = setup_billboard_app(
+            parent_tf,
+            child_tf,
+            final_cam_tf,
+            BillboardMode(BillboardMode::ALL),
+        );
+        fresh_app.update();
+        let expected = fresh_app
+            .world()
+            .get::<Transform>(fresh_child)
+            .unwrap()
+            .rotation;
+        let actual = app.world().get::<Transform>(child).unwrap().rotation;
+        let dot = actual.dot(expected).abs().min(1.0);
+        let angular_err = 2.0 * dot.acos();
+        assert!(
+            angular_err < 1e-4,
+            "slow camera drift exceeded tolerance: angular_err={angular_err}"
+        );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "billboard_bench.rs"]
+mod bench;

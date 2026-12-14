@@ -109,17 +109,20 @@ describe("the cart partition (tests/shop/policy.rs)", () => {
     const s: Session = web2();
     const primary = storeMint(s);
     const ok = partitionCart(priced([[primary, "credits"], [wearableResale(s), "mana"]]), s, quiet);
+    // A web2 account may pay MANA on this Polygon mint, but never as a credits group's remainder: that stays a web3 wallet's.
     expect(ok.groups[0]!.manaRemainderAllowed, "no MANA leg without a web3 wallet").toBe(false);
+    expect(partitionCart(priced([[primary, "credits"]]), web3(), quiet).groups[0]!.manaRemainderAllowed).toBe(true);
 
+    // Without MANA held, a web2 line set to MANA is refused, never moved to Credits.
     const free: PurchaseOffer = { ...primary, quotes: [{ method: "credits", quoted: usdCents(0) }] };
-    const refused = partitionCart(priced([[primary, "mana"], [primary, "credits"], [free, "credits"]]), s, quiet).refused;
+    const refused = partitionCart(priced([[primary, "mana"], [primary, "credits"], [free, "credits"]]), s, { ...quiet, manaBalance: 0n as never }).refused;
     expect(refused.map((r) => [r.index, r.code, r.method, r.allowed])).toEqual([
       [0, "methodNotAllowed", "mana", ["credits"]],
       [2, "nonPositiveQuote", "credits", ["credits"]],
     ]);
 
     const noRate: PurchaseOffer = { ...primary, quotes: [], unavailable: [{ method: "credits", missing: "manaUsdRate" }] };
-    expect(partitionCart(priced([[noRate, "credits"]]), s, quiet).refused).toEqual([
+    expect(partitionCart(priced([[noRate, "credits"]]), s, { ...quiet, manaBalance: 0n as never }).refused).toEqual([
       { lineId: "line-0", index: 0, code: "quoteUnavailable", method: "credits", allowed: ["credits"], missing: "manaUsdRate" },
     ]);
 

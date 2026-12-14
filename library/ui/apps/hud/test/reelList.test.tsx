@@ -343,10 +343,15 @@ describe('loadAll', () => {
       return new Promise((resolve) => held.push(resolve))
     })
     const { result, rerender } = await mount(fetchPage)
-    const all = result.current.loadAll()
+    let all!: ReturnType<typeof result.current.loadAll>
+    act(() => {
+      all = result.current.loadAll()
+    })
     await waitFor(() => expect(held).toHaveLength(1))
     rerender({ listKey: 'own:2' })
-    await expect(all).resolves.toBe('reset')
+    await act(async () => {
+      await expect(all).resolves.toBe('reset')
+    })
   })
 
   it('settles a waiting loadAll as reset when the list unmounts, instead of leaving it pending', async () => {
@@ -357,7 +362,10 @@ describe('loadAll', () => {
       return new Promise((resolve) => held.push(resolve))
     })
     const { result, unmount } = await mount(fetchPage)
-    const all = result.current.loadAll()
+    let all!: ReturnType<typeof result.current.loadAll>
+    act(() => {
+      all = result.current.loadAll()
+    })
     await waitFor(() => expect(held).toHaveLength(1))
     unmount()
     await expect(all).resolves.toBe('reset')
@@ -377,13 +385,19 @@ describe('loadAll', () => {
     }))
     const { result } = await mount(fetchPage)
     const removed = removeMany(result, ['p0', 'p1', 'p2'])
-    const all = result.current.loadAll()
+    let all!: ReturnType<typeof result.current.loadAll>
+    act(() => {
+      all = result.current.loadAll()
+    })
     await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2))
     await act(async () => {})
     expect(fetchPage).toHaveBeenCalledTimes(2)
     stale = false
     act(() => result.current.settleRemoved(removed, new Set()))
-    const done = await all
+    let done!: Awaited<typeof all>
+    await act(async () => {
+      done = await all
+    })
     expect(done).toMatchObject({ ids: expect.any(Array) })
     expect((done as { ids: string[] }).ids).toHaveLength(147)
   })

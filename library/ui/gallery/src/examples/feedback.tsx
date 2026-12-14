@@ -7,11 +7,14 @@ import {
   Button,
   ConnectionStatus,
   CountBadge,
+  CurrencyTip,
+  CurrencyTips,
   EventEntry,
   eventEntryBadge,
   FriendEntry,
   ItemLabel,
   ItemThumb,
+  ManaAmount,
   Modal,
   ModalActions,
   ModalBackdrop,
@@ -25,6 +28,8 @@ import {
   type RarityTagRarity,
   Skeleton,
   Spinner,
+  Table,
+  type TableColumn,
   Tag,
   Toast,
   Tooltip,
@@ -40,6 +45,7 @@ import {
   MaskIcon,
   ScrollThumb,
   type ScrollThumbProps,
+  ShopCredits,
   StarWalletIcon,
   textClasses
 } from '@dcl/one-ui'
@@ -82,6 +88,46 @@ type ModalDemoProps = Omit<ModalProps, 'onClose' | 'actions'> & {
   trigger: string
   /** Action labels, the main one last; each closes the dialog. */
   actions?: readonly string[]
+}
+
+type TableSale = { id: string; buyer: string; type: string; price: string }
+
+const tableSales: TableSale[] = [
+  { id: '1', buyer: '0x1a2b…9f3c', type: 'Listing', price: '1,200 MANA' },
+  { id: '2', buyer: 'genesis.dcl.eth', type: 'Bid', price: '85 MANA' },
+  { id: '3', buyer: '0x77de…04ab', type: 'Mint', price: '10 MANA' }
+]
+
+const tableColumns = (buyerCell: TableColumn<TableSale>['cell']): TableColumn<TableSale>[] => [
+  { id: 'buyer', header: 'Buyer', cell: buyerCell, rowHeader: true },
+  { id: 'type', header: 'Type', cell: (row) => row.type },
+  { id: 'price', header: 'Price', cell: (row) => row.price, align: 'end' }
+]
+
+function TableExample() {
+  const [picked, setPicked] = useState<string | null>(null)
+  return (
+    <Table
+      label="Sales"
+      columns={tableColumns((row) => (
+        <Button
+          variant="inline"
+          onClick={(event) => {
+            event.stopPropagation()
+            setPicked(row.buyer)
+          }}
+        >
+          {row.buyer}
+        </Button>
+      ))}
+      rows={tableSales}
+      rowKey={(row) => row.id}
+      empty="No sales yet"
+      minWidth={480}
+      onRowClick={(row) => setPicked(row.buyer)}
+      footer={picked ? `Picked ${picked}` : 'Click a row'}
+    />
+  )
 }
 
 // A dialog is rendered only while it is open; the trigger opens it again after it closes. Inside the Showcase it
@@ -720,6 +766,21 @@ export const feedbackEntries: GalleryEntry[] = [
         )
       },
       {
+        id: 'mobile-event-detail',
+        title: 'Event detail with mobile back navigation',
+        render: () => (
+          <ModalDemo
+            trigger="Open routed event detail"
+            layout="detail"
+            mobileBackLabel="Back to Events"
+            title="Sunset party"
+            image={<DetailCover title="Sunset party" src={covers.festival} />}
+          >
+            <DetailBody />
+          </ModalDemo>
+        )
+      },
+      {
         id: 'scene',
         title: 'Scene layout: the place card on the scene gradient',
         render: () => (
@@ -1000,6 +1061,34 @@ export const feedbackEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'Table',
+    group: 'Feedback',
+    summary:
+      'A native table in a dark rounded frame: an uppercase header row, striped rows and an empty row.',
+    components: ['Table'],
+    examples: [
+      {
+        id: 'rows',
+        title: 'Rows with a row header, an end-aligned column, clickable rows and a footer',
+        render: () => <TableExample />
+      },
+      {
+        id: 'empty',
+        title: 'No rows: the empty content spans every column',
+        render: () => (
+          <Table
+            label="Sales"
+            columns={tableColumns((row) => row.buyer)}
+            rows={[]}
+            rowKey={(row) => row.id}
+            empty="No sales yet"
+            minWidth={480}
+          />
+        )
+      }
+    ]
+  },
+  {
     name: 'EmptyState',
     group: 'Feedback',
     summary:
@@ -1192,6 +1281,71 @@ export const feedbackEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'ManaAmount',
+    group: 'Feedback',
+    summary: 'A MANA amount with its network mark: Ethereum or Polygon.',
+    components: ['ManaAmount'],
+    examples: [
+      {
+        id: 'networks',
+        title: 'Ethereum and Polygon, the unit hidden and shown',
+        render: () => (
+          <div className={layout.stack}>
+            <div className={layout.row}>
+              <ManaAmount amount="1,250.50" />
+              <ManaAmount amount="1,250.50" network="polygon" />
+            </div>
+            <div className={layout.row}>
+              <ManaAmount amount="12.00" unit="visible" />
+              <ManaAmount amount="12.00" network="polygon" unit="visible" iconSize={24} />
+            </div>
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'CurrencyTip',
+    group: 'Feedback',
+    summary:
+      "A currency mark's name on hover, drawn only under a host's CurrencyTips; the pointer opens it, never focus.",
+    components: ['CurrencyTip', 'CurrencyTips'],
+    examples: [
+      {
+        id: 'hover',
+        title: 'Credits and MANA on each network, named on hover under CurrencyTips',
+        render: () => (
+          <CurrencyTips chains={{ ethereum: 1, polygon: 137 }}>
+            <div className={layout.row}>
+              <ManaAmount amount="1,250.50" />
+              <ManaAmount amount="1,250.50" network="polygon" />
+              <span className={layout.row}>
+                <CurrencyTip currency="credits">
+                  {(ref) => <ShopCredits ref={ref} size={20} aria-hidden="true" />}
+                </CurrencyTip>
+                <span>1,250 Credits</span>
+              </span>
+            </div>
+          </CurrencyTips>
+        )
+      },
+      {
+        id: 'off',
+        title: 'Off below CurrencyTips on={false}, as inside a card: the marks draw no tip',
+        render: () => (
+          <CurrencyTips chains={{ ethereum: 1, polygon: 137 }}>
+            <CurrencyTips on={false}>
+              <div className={layout.row}>
+                <ManaAmount amount="12.00" />
+                <ManaAmount amount="12.00" network="polygon" />
+              </div>
+            </CurrencyTips>
+          </CurrencyTips>
+        )
+      }
+    ]
+  },
+  {
     name: 'RarityTag',
     group: 'Feedback',
     summary: 'A static rarity label with optional minted and total supply.',
@@ -1362,6 +1516,24 @@ export const feedbackEntries: GalleryEntry[] = [
               action={<a href="#credits">Learn more</a>}
             >
               You will need to buy 95 Credits to purchase this NAME.
+            </Alert>
+          </div>
+        )
+      },
+      {
+        id: 'control',
+        title: 'With a button at its end',
+        render: () => (
+          <div className={layout.purchaseSurface}>
+            <Alert
+              tone="warning"
+              control={
+                <Button size="sm" variant="secondary">
+                  Buy ETH
+                </Button>
+              }
+            >
+              You need more ETH for the new fee.
             </Alert>
           </div>
         )

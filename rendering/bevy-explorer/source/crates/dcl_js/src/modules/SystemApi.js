@@ -178,9 +178,10 @@ module.exports.getNativeInput = async function() {
     return await Deno.core.ops.op_native_input()
 }
 
-// get current key bindings
+// get current key bindings, and the engine's default ones
 // -> {
-//   bindings: (string, string[])[]
+//   bindings: (string, string[])[],
+//   defaults: (string, string[])[]
 // }
 module.exports.getInputBindings = async function() {
     return await Deno.core.ops.op_get_bindings()
@@ -700,6 +701,22 @@ module.exports.getPlatformBanStream = async function() {
   async function* streamGenerator() {
     while (true) {
       const next = await Deno.core.ops.op_read_platform_ban_stream(rid);
+      if (next === null) break;
+      yield next;
+    }
+  }
+
+  return streamGenerator();
+}
+
+// what Auto Graphics lowered, when it starts lowering graphics and when it stops
+// type AutoGraphicsNotice = { lowering: bool, shadowsOff: bool, renderScalePercent: number | null, bloomOff: bool }
+module.exports.getAutoGraphicsStream = async function() {
+  const rid = await Deno.core.ops.op_get_auto_graphics_stream();
+
+  async function* streamGenerator() {
+    while (true) {
+      const next = await Deno.core.ops.op_read_auto_graphics_stream(rid);
       if (next === null) break;
       yield next;
     }

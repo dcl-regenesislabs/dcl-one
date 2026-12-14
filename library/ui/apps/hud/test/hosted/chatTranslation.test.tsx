@@ -375,7 +375,7 @@ describe('message options', () => {
     stubClipboard()
     renderChat([line({})])
     const dots = screen.getByRole('button', { name: 'Message options' })
-    dots.focus()
+    act(() => dots.focus())
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('menuitem', { name: 'Copy' })).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}')

@@ -43,7 +43,7 @@ export function tileImage(manifest: SatelliteManifest, base: string, tile: TileI
   if (path === null) return null;
   const rect = tileRect(tile);
   return {
-    url: `${base}/${path.replace(/\.ktx2$/, ".jpg")}`,
+    url: `${base}/${path}`,
     left: rect.xMin + 1 - GRID_MIN,
     top: GRID_MAX - rect.yMax,
     size: tileParcels(tile.level),
@@ -207,7 +207,7 @@ export function landAerial(manifest: SatelliteManifest, base: string, parcels: r
     const path = satelliteTilePath(manifest, tile);
     if (path === null) return null;
     const r = tileRect(tile);
-    tiles.push({ url: `${base}/${path.replace(/\.ktx2$/, ".jpg")}`, left: r.xMin - rect.xMin, top: rect.yMax - r.yMax, size: tileParcels(tile.level) });
+    tiles.push({ url: `${base}/${path}`, left: r.xMin - rect.xMin, top: rect.yMax - r.yMax, size: tileParcels(tile.level) });
   }
   if (!tiles.length) return null;
   return { width, height, tiles, parcels: parcels.map((p) => ({ left: p.x - 1 - rect.xMin, top: rect.yMax - p.y })) };

@@ -98,7 +98,7 @@ it("sends place Landing Catch The Vibe, with no other attribute, for Hang out no
     <CatchTheVibe
       title="Clips"
       items={[]}
-      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute" }}
+      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute", seek: "Seek video", loading: "Loading video" }}
       carouselLabels={LABELS}
       hangOut={{ label: "Hang out now", href: "/play/", onClick: clicks().hangOut }}
     />,
@@ -113,7 +113,7 @@ it("names a weekly ritual by its id", async () => {
       title="Rituals"
       labels={LABELS}
       onCardClick={clicks().ritual}
-      cards={[{ id: "takeover-tuesdays", title: "Takeover Tuesdays", href: "/events?id=t", image: "/t.webp", mobileImage: "/tm.webp" }]}
+      cards={[{ id: "takeover-tuesdays", title: "Takeover Tuesdays", href: "/events?id=t", image: "/t.webp" }]}
     />,
   );
   const [ritual] = screen.getAllByRole("link");

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
+import { toPosix } from '../guard/fs-safe.js'
 import { readFdsPin } from '../sources/fds-source.js'
 
 const packageSchema = z.object({
@@ -96,3 +97,15 @@ async function readCaptureRevision(rootDir: string): Promise<string | undefined>
 
 export { findMappingFiles, loadLibrary, readCaptureRevision }
 export type { LibraryInfo }
+
+/**
+ * A file's path relative to the library root, as every report and diagnostic gives it: with `/`, also on Windows.
+ * `paths` is the platform's path module; a test passes `path.win32` to run the Windows case anywhere.
+ */
+export function relativeToLibrary(
+  rootDir: string,
+  file: string,
+  paths: typeof path = path
+): string {
+  return toPosix(paths.relative(rootDir, file), paths.sep)
+}

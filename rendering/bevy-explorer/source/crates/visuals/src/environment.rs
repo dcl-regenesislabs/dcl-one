@@ -465,7 +465,7 @@ mod tests {
         use crate::{
             sky_envmap::{SkyAmbient, SkyEnvmapSettings},
             stylized_sky::StylizedSky,
-            CloudCover, FogDensity, ShadowBiasOverride,
+            CloudCover, FogDensity, LightDirectionHold, ShadowBiasOverride,
         };
         use bevy_atmosphere::prelude::AtmosphereModel;
         use common::structs::{AppConfig, FogSetting};
@@ -498,6 +498,7 @@ mod tests {
             .init_resource::<AmbientLight>()
             .init_resource::<SkyEnvmapSettings>()
             .init_resource::<ShadowBiasOverride>()
+            .init_resource::<LightDirectionHold>()
             .init_resource::<SceneEnvironment>()
             .add_systems(Update, crate::apply_global_light);
         app
@@ -733,7 +734,7 @@ mod tests {
             PortableSource::new("pid".to_owned(), None, None, true),
         );
         let player = world
-            .spawn((GlobalTransform::default(), OutOfWorld { spawn_point: None }))
+            .spawn((GlobalTransform::default(), OutOfWorld::default()))
             .id();
         world.insert_resource(PrimaryPlayerRes(player));
         app.update();

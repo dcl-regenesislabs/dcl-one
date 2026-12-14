@@ -7,9 +7,9 @@
 // (MANA only), so they are on; and a capability that is off or unknown hides its control, never enables
 // another payment method.
 
-import { marketplaceAccess, marketplaceSession, type MarketplaceAccess } from "@shop/market/access-rule";
+import { marketplaceAccess, marketplaceSession, type MarketplaceAccess, type MarketplaceAudience } from "@shop/market/access-rule";
 import { useShopWallet } from "./wallet-account";
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 import { hostOr, hostShopFlags } from "./flags";
 import { REMOTE_FLAG, useRemoteFlagState, useRemoteFlagsAnswer } from "./remote-flags";
@@ -117,16 +117,23 @@ export function useMyStoreAccess(address: string | null, resolving: boolean): My
   return myStoreAccessWith(hostOr("myStore", remote), declared ? null : remoteFlagVariantIn(answer, REMOTE_FLAG.myStore), caps, address, resolving);
 }
 
-export function useMarketplaceAccess(): MarketplaceAccess {
-  // A host (the native shop, a journey) may declare the switch itself; the web3 session is still required.
+/**
+ * Whether the signed-in web2 account holds Polygon MANA it can spend through the relay (the Marketplace's `mana`
+ * audience, market/access-rule.ts). The host reads it and provides it, `null` while unread; where no host does, `false`.
+ */
+export const ShopManaHeldContext = createContext<boolean | null>(false);
+
+export function useMarketplaceAccess(audience: MarketplaceAudience): MarketplaceAccess {
+  // A host (the native shop, a journey) may declare the switch itself.
   const flag = hostOr("marketplaceFeatures", useRemoteFlagState(REMOTE_FLAG.marketplaceFeatures));
   const wallet = useShopWallet();
   const caps = useShopCapabilities();
+  const manaHeld = useContext(ShopManaHeldContext);
   const session = marketplaceSession(wallet.session, wallet.host?.web3Usable !== false);
-  return marketplaceAccess(flag, { session, resolving: wallet.resolving }, caps.secondarySales);
+  return marketplaceAccess(flag, { session, resolving: wallet.resolving, manaHeld }, caps.secondarySales, audience);
 }
 
-/** Whether to draw a Marketplace feature now. Fails closed while the answer is pending. */
-export function useMarketplace(): boolean {
-  return useMarketplaceAccess() === "on";
+/** Whether to draw a Marketplace feature for `audience` now. Fails closed while the answer is pending. */
+export function useMarketplace(audience: MarketplaceAudience): boolean {
+  return useMarketplaceAccess(audience) === "on";
 }

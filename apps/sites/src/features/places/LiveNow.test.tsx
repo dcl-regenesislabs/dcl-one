@@ -106,11 +106,11 @@ describe("when Live Now has cards", () => {
 
     describe("and the rail is at the start", () => {
       it("should disable the previous arrow", () => {
-        expect(screen.getByRole("button", { name: "Previous live places" })).toHaveProperty("disabled", true);
+        expect(screen.getByRole("button", { name: "Previous live places" }).getAttribute("aria-disabled")).toBe("true");
       });
 
       it("should enable the next arrow", () => {
-        expect(screen.getByRole("button", { name: "More live places" })).toHaveProperty("disabled", false);
+        expect(screen.getByRole("button", { name: "More live places" }).getAttribute("aria-disabled")).toBe("false");
       });
     });
 
@@ -120,12 +120,17 @@ describe("when Live Now has cards", () => {
       });
 
       it("should enable the previous arrow", () => {
-        expect(screen.getByRole("button", { name: "Previous live places" })).toHaveProperty("disabled", false);
+        expect(screen.getByRole("button", { name: "Previous live places" }).getAttribute("aria-disabled")).toBe("false");
       });
 
       it("should disable the next arrow", () => {
-        expect(screen.getByRole("button", { name: "More live places" })).toHaveProperty("disabled", true);
+        expect(screen.getByRole("button", { name: "More live places" }).getAttribute("aria-disabled")).toBe("true");
       });
+    });
+
+    it("ignores activation of an unavailable arrow", () => {
+      fireEvent.click(screen.getByRole("button", { name: "Previous live places" }));
+      expect(scrollBy).not.toHaveBeenCalled();
     });
 
     describe("and the focus is inside the carousel", () => {

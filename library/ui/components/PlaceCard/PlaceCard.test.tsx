@@ -331,7 +331,37 @@ describe('PlaceCard live motion', () => {
     expect(touch).toMatch(/\.liveBy,[^{]*\{[^}]*position: static;[^}]*opacity: 1/)
   })
 
+  it('leaves the By row tappable on a touch screen, where a tap leaves the card hovered', () => {
+    const touch = mediaOf('(max-width: 990.98px), (hover: none)')
+    expect(touch).toMatch(/\.liveBy,[^{]*\.liveCard:hover \.liveBy[^{]*\{[^}]*pointer-events: auto/)
+  })
+
+  it('still hands the By row to JUMP IN on a hovering desktop', () => {
+    expect(css).toMatch(/\.liveCard:hover \.liveBy:has\(\+ \.liveJump\),\s*\.liveCard:focus-within \.liveBy:has\(\+ \.liveJump\) \{\s*opacity: 0;\s*pointer-events: none;/)
+  })
+
   it('reveals the live rail controls immediately under reduced motion', () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.liveBy,\s*\.liveJump \{\s*transition: none;\s*\}\s*\.liveJump \{\s*transform: none;/)
+  })
+})
+
+describe('PlaceCard keepDetails', () => {
+  it('keeps the creator, rating and coordinates in the tree beside the revealed actions', () => {
+    const { container } = setup({ product: 'explorer', keepDetails: true, rating: 90, creator: { name: 'Mojito' }, actions: <button type="button">Like</button> })
+    expect(container.querySelector('[data-access]')?.className).toMatch(/keepDetails/)
+    expect(screen.getByText('90%')).toBeInTheDocument()
+    expect(screen.getByText('Mojito')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Like' })).toBeInTheDocument()
+  })
+
+  it('opens the actions beneath the details instead of swapping them out, at a fixed card height', () => {
+    expect(css).toMatch(/\.keepDetails:has\(\.reveal\) \{\s*block-size: var\(--card-height\);/)
+    expect(css).toMatch(/\.keepDetails \.meta:has\(\+ \.reveal\) \{[^}]*opacity: 1;/)
+    expect(css).toMatch(/\.keepDetails:is\(:hover, :focus-within\)[^{]*\.swap:has\(\.reveal\)[^{]*\{\s*grid-template-rows: auto 1fr;/)
+  })
+
+  it('leaves other cards as they were', () => {
+    const { container } = setup({ product: 'explorer' })
+    expect(container.querySelector('[data-access]')?.className).not.toMatch(/keepDetails/)
   })
 })

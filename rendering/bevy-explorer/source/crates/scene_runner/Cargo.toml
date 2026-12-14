@@ -73,6 +73,8 @@ dcl_wasm = { workspace = true }
 getrandom = { workspace = true, features = ["wasm_js"] }
 
 [dev-dependencies]
+# the renderer with no window, for the canvas atlas benchmark
+pipeline_test = { workspace = true }
 taffy = { workspace = true }
 test_logging = { workspace = true }
 sha2 = { workspace = true }

@@ -26,7 +26,9 @@ import {
 import { MenusCopy } from '../../foundations/icons/menus'
 import { ShopCredits } from '../../foundations/icons/shop'
 import { breakpoints } from '../../foundations/layout/layout'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { CopyFeedback } from '../CopyFeedback/CopyFeedback'
+import { CurrencyTip, type TipCurrency } from '../CurrencyTip/CurrencyTip'
 import styles from './NavBar.module.css'
 import profileStyles from './NavBar.profile.module.css'
 
@@ -55,6 +57,8 @@ export type NavBarAccount = {
   avatarUrl?: string
   /** The full-body snapshot in the desktop profile panel. */
   bodyUrl?: string
+  /** Content for the open desktop portrait, with its existing snapshot as the fallback. */
+  renderPortrait?: (snapshot: ReactNode) => ReactNode
 }
 
 /** Balances are shown only when defined; nothing is shown for a missing value. */
@@ -469,26 +473,30 @@ function Balances({
   profile?: boolean
 }) {
   const entries = [
-    { key: 'credits', value: balances.credits, label: labels.credits, Icon: ShopCredits },
+    { key: 'credits', value: balances.credits, label: labels.credits, Icon: ShopCredits, tip: 'credits' as TipCurrency },
     {
       key: 'mana',
       value: balances.mana,
       label: labels.mana,
-      Icon: profile ? GeneralMana : GeneralManaColour
+      Icon: profile ? GeneralMana : GeneralManaColour,
+      tip: { network: 'ethereum' } as TipCurrency
     },
     {
       key: 'polygonMana',
       value: balances.polygonMana,
       label: labels.polygonMana,
-      Icon: GeneralPolygonMana
+      Icon: GeneralPolygonMana,
+      tip: { network: 'polygon' } as TipCurrency
     }
   ].filter((entry): entry is typeof entry & { value: number } => hasValue(entry.value))
   if (entries.length === 0) return null
   return (
     <ul className={styles.balances}>
-      {entries.map(({ key, value, label, Icon }) => (
+      {entries.map(({ key, value, label, Icon, tip }) => (
         <li key={key} className={styles.balance} data-balance={key}>
-          <Icon className={styles.balanceIcon} size={20} aria-hidden="true" />
+          <CurrencyTip currency={tip}>
+            {(ref) => <Icon ref={ref} className={styles.balanceIcon} size={20} aria-hidden="true" />}
+          </CurrencyTip>
           <span className={styles.visuallyHidden}>{label}: </span>
           {format.format(value)}
         </li>
@@ -611,8 +619,13 @@ function AccountMenu({
   const { open, setOpen, toggle, onKeyDown, onBlur } = usePopup(rootRef, triggerRef)
   const displayName = account.name || shortAddress(account.address)
   const profile = appearance === 'profile'
+  const desktop = useMediaQuery(DESKTOP_QUERY)
   const [failedBodyUrl, setFailedBodyUrl] = useState<string>()
   const bodyUrl = account.bodyUrl === failedBodyUrl ? undefined : account.bodyUrl
+  const snapshot = open && bodyUrl ? (
+    <img src={bodyUrl} alt="" loading="lazy" onError={() => setFailedBodyUrl(bodyUrl)} />
+  ) : null
+  const portrait = open && profile && desktop && account.renderPortrait ? account.renderPortrait(snapshot) : snapshot
   const openObserver = useRef(onOpenChange)
   useEffect(() => {
     openObserver.current = onOpenChange
@@ -646,13 +659,7 @@ function AccountMenu({
         hidden={!open}
         tabIndex={-1}
       >
-        {profile && bodyUrl ? (
-          <div className={profileStyles.portrait}>
-            {open ? (
-              <img src={bodyUrl} alt="" loading="lazy" onError={() => setFailedBodyUrl(bodyUrl)} />
-            ) : null}
-          </div>
-        ) : null}
+        {profile && portrait ? <div className={profileStyles.portrait}>{portrait}</div> : null}
         <div className={profile ? profileStyles.content : undefined}>
           {profile ? (
             <div className={profileStyles.header}>
@@ -1180,6 +1187,16 @@ export function NavBar({
             onClose={requestDrawerExit}
             onDesktop={closeDrawerOnDesktop}
           >
+            {(account && balances) || hasSlot(balanceAction) ? (
+              <div className={styles.drawerBalances}>
+                {account && balances ? (
+                  <Balances balances={balances} labels={labels} format={format} />
+                ) : null}
+                {hasSlot(balanceAction) ? (
+                  <div className={styles.compositionControl}>{balanceAction}</div>
+                ) : null}
+              </div>
+            ) : null}
             <ul className={styles.drawerSections}>
               {(mobileSections ?? sections).map((section, index) => (
                 <li
@@ -1220,16 +1237,8 @@ export function NavBar({
             {hasSlot(secondaryNavigation) ? (
               <div className={styles.secondaryNavigation}>{secondaryNavigation}</div>
             ) : null}
-            {(account && balances) || hasSlot(balanceAction) || hasSlot(accountControl) ? (
-              <div className={styles.drawerAccount}>
-                {account && balances ? (
-                  <Balances balances={balances} labels={labels} format={format} />
-                ) : null}
-                {hasSlot(balanceAction) ? (
-                  <div className={styles.compositionControl}>{balanceAction}</div>
-                ) : null}
-                {accountControl}
-              </div>
+            {hasSlot(accountControl) ? (
+              <div className={styles.drawerAccount}>{accountControl}</div>
             ) : null}
           </Drawer>
         ) : null}

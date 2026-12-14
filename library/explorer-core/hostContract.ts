@@ -43,6 +43,11 @@ export interface UntrustedParam {
   value: string
   /** what the param would let the link do — the gate's copy */
   warning: string
+  /** Whether the gate may offer to stop asking about this exact value (lib/launchAllowed.ts). Not
+   *  for a row with no value of its own, which remembering would cover whole, nor for a value the
+   *  Explorer ignores, which continuing allows nothing of, nor for the interface scene, which
+   *  takes the session over. The store adds its own rule for cleartext addresses. */
+  canRemember?: boolean
 }
 
 /** How this host launches the web engine in its page. */
@@ -144,6 +149,8 @@ export interface HudHost {
   exitUrl(): string
   /** Where this host's deployment serves the service named in the service table. */
   serviceUrl(name: string): string
+  /** The selected deployment exposes the classic KTX2 map through the engine. */
+  classicSatelliteMap: boolean
   /** The path to sign for a request to `url` through the entry url's gateway
    *  (`lib/gateway.ts` gatewaySignedPath); null signs the url's own path. */
   gatewaySignedPath(url: string): string | null

@@ -32,7 +32,7 @@
 -- write path inserted lower($1) and the catalogue lists lowercase names) and
 -- read with name = $key, the lowercase key every reader binds
 -- (src/worlds/identity.rs::WorldName; a raw input is bound as lower($1)), so
--- the PKs serve every lookup and no lower() expression index exists; wallet
+-- the PK serves those lookups. Realm overrides have their own lookup index. Wallet
 -- addresses are lowercase 0x + 40
 -- hex (social::Address); parcels are canonical "x,y"; every timestamp column
 -- is `timestamp without time zone` holding UTC (the pool pins TimeZone=UTC);
@@ -128,6 +128,11 @@ CREATE TABLE worlds.worlds (
         CHECK (preview_wearable_urns IS NULL OR cardinality(preview_wearable_urns) <= 8),
     CONSTRAINT worlds_settings_version_nonneg CHECK (settings_version >= 0)
 );
+
+-- Settings and /about look up only explicit overrides for one label at a time.
+CREATE INDEX worlds_realm_name_override_idx
+    ON worlds.worlds (lower(btrim(realm_name_override) COLLATE "C"))
+    WHERE realm_name_override IS NOT NULL;
 
 -- /world/{name}/about, /world/{name}/scenes, the mirror, the permission core
 -- and the room resolver look worlds up by the lowercase key and read one

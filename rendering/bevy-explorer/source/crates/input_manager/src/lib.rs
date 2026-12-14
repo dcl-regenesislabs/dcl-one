@@ -29,6 +29,12 @@ use common::{
 };
 use system_bridge::SystemApi;
 
+mod tap_or_hold;
+mod walk;
+
+pub use tap_or_hold::{ClickState, PressEdges, TapOrHold};
+pub use walk::{update_walk_toggle, WalkToggle};
+
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Default, Debug)]
 #[repr(u32)]
 pub enum InputPriority {
@@ -146,6 +152,7 @@ impl Plugin for InputManagerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InputPriorities>();
         app.init_resource::<SystemActionStreams>();
+        app.init_resource::<WalkToggle>();
         app.insert_resource(CumulativeAxisData {
             multipliers: HashMap::from_iter([
                 (AxisIdentifier::GamepadRight, 10.0),
@@ -170,6 +177,17 @@ impl Plugin for InputManagerPlugin {
                 handle_system_input_stream,
             )
                 .after(bevy::input::InputSystem),
+        );
+        // after the frame's keys, the modifier suppression, the frame's analog values (a walk
+        // key bound to a stick or a trigger) and the HUD's focus are settled, and before anything
+        // in `Update` reads the walk state
+        app.add_systems(
+            PreUpdate,
+            walk::update_walk_toggle
+                .after(bevy::input::InputSystem)
+                .after(handle_modifier_keys)
+                .after(update_deltas)
+                .after(handle_set_ui_focus),
         );
 
         app.add_console_command::<ResetControlsCommand, _>(reset_controls_command);
@@ -292,78 +310,25 @@ impl InputManager<'_, '_> {
     }
 
     pub fn just_down<T: Into<Action>>(&self, action: T, priority: InputPriority) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => {
-                self.key_input.just_pressed(*k) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Mouse(mb) => {
-                self.mouse_input.just_pressed(*mb) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Gamepad(b) => {
-                self.gamepads
-                    .iter()
-                    .flat_map(|gp| gp.get_just_pressed())
-                    .any(|p| p == b)
-                    && self.check_priority(item, priority)
-            }
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.just_down(*axis, *input_direction)
-                    && self.check_priority(item, priority)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_just_down(item) && self.check_priority(item, priority))
     }
 
     // true if any binding for the action was just pressed, ignoring priority reservations.
     // `just_down` can only return true (for any priority) if this returns true.
     pub fn just_down_any_priority<T: Into<Action>>(&self, action: T) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => self.key_input.just_pressed(*k),
-            InputIdentifier::Mouse(mb) => self.mouse_input.just_pressed(*mb),
-            InputIdentifier::Gamepad(b) => self
-                .gamepads
-                .iter()
-                .flat_map(|gp| gp.get_just_pressed())
-                .any(|p| p == b),
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.just_down(*axis, *input_direction)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_just_down(item))
     }
 
     pub fn just_up<T: Into<Action>>(&self, action: T) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => self.key_input.just_released(*k),
-            InputIdentifier::Mouse(mb) => self.mouse_input.just_released(*mb),
-            InputIdentifier::Gamepad(b) => self
-                .gamepads
-                .iter()
-                .flat_map(|gp| gp.get_just_released())
-                .any(|p| p == b),
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.just_up(*axis, *input_direction)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_just_up(item))
     }
 
     pub fn is_down<T: Into<Action>>(&self, action: T, priority: InputPriority) -> bool {
-        self.inputs(action.into()).any(|item| match item {
-            InputIdentifier::Key(k) => {
-                self.key_input.pressed(*k) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Mouse(mb) => {
-                self.mouse_input.pressed(*mb) && self.check_priority(item, priority)
-            }
-            InputIdentifier::Gamepad(b) => {
-                self.gamepads
-                    .iter()
-                    .flat_map(|gp| gp.get_pressed())
-                    .any(|p| p == b)
-                    && self.check_priority(item, priority)
-            }
-            InputIdentifier::Analog(axis, input_direction) => {
-                self.axis_data.down(*axis, *input_direction) && self.check_priority(item, priority)
-            }
-        })
+        self.inputs(action.into())
+            .any(|item| self.input_down(item) && self.check_priority(item, priority))
     }
 
     /// `is_down` for the action's keys, mouse buttons and pad buttons only: a wheel or stick
@@ -385,6 +350,17 @@ impl InputManager<'_, '_> {
             }
             InputIdentifier::Analog(..) => false,
         })
+    }
+
+    /// This frame's edges of `action` for a [`TapOrHold`]: its press and its state read at
+    /// `priority`, its release at any.
+    pub fn press_edges<T: Into<Action>>(&self, action: T, priority: InputPriority) -> PressEdges {
+        let action = action.into();
+        PressEdges {
+            down: self.just_down(action, priority),
+            up: self.just_up(action),
+            held: self.is_down(action, priority),
+        }
     }
 
     pub fn get_analog(&self, set: InputDirectionalSet, priority: InputPriority) -> Vec2 {
@@ -447,69 +423,108 @@ impl InputManager<'_, '_> {
             * self.map.sensitivities.get(&set.label).unwrap_or(&1.0)
     }
 
-    // only scene actions
-    pub fn iter_scene_just_down(&self) -> impl Iterator<Item = &CommonInputAction> {
-        self.map
-            .inputs
-            .iter()
-            .filter(|(_, buttons)| {
-                buttons.iter().any(|button| match button {
-                    InputIdentifier::Key(k) => {
-                        self.key_input.just_pressed(*k)
-                            && self.check_priority(button, InputPriority::Scene)
-                    }
-                    InputIdentifier::Mouse(m) => {
-                        self.mouse_input.just_pressed(*m)
-                            && self.check_priority(button, InputPriority::Scene)
-                    }
-                    InputIdentifier::Gamepad(b) => {
-                        self.gamepads
-                            .iter()
-                            .flat_map(|gp| gp.get_just_pressed())
-                            .any(|p| p == b)
-                            && self.check_priority(button, InputPriority::Scene)
-                    }
-                    InputIdentifier::Analog(axis, input_direction) => {
-                        self.axis_data.just_down(*axis, *input_direction)
-                            && self.check_priority(button, InputPriority::Scene)
-                    }
-                })
-            })
-            .flat_map(|(action, _)| {
-                if let Action::Scene(ia) = action {
-                    Some(ia)
-                } else {
-                    None
-                }
-            })
+    fn input_just_down(&self, input: &InputIdentifier) -> bool {
+        match input {
+            InputIdentifier::Key(k) => self.key_input.just_pressed(*k),
+            InputIdentifier::Mouse(mb) => self.mouse_input.just_pressed(*mb),
+            InputIdentifier::Gamepad(b) => self
+                .gamepads
+                .iter()
+                .flat_map(|gp| gp.get_just_pressed())
+                .any(|p| p == b),
+            InputIdentifier::Analog(axis, input_direction) => {
+                self.axis_data.just_down(*axis, *input_direction)
+            }
+        }
     }
 
-    pub fn iter_scene_just_up(&self) -> impl Iterator<Item = &CommonInputAction> {
-        self.map
-            .inputs
-            .iter()
-            .filter(|(_, buttons)| {
-                buttons.iter().any(|button| match button {
-                    InputIdentifier::Key(k) => self.key_input.just_released(*k),
-                    InputIdentifier::Mouse(m) => self.mouse_input.just_released(*m),
-                    InputIdentifier::Gamepad(b) => self
-                        .gamepads
-                        .iter()
-                        .flat_map(|gp| gp.get_just_released())
-                        .any(|p| p == b),
-                    InputIdentifier::Analog(axis, input_direction) => {
-                        self.axis_data.just_up(*axis, *input_direction)
-                    }
-                })
-            })
-            .flat_map(|(action, _)| {
-                if let Action::Scene(ia) = action {
-                    Some(ia)
-                } else {
-                    None
-                }
-            })
+    fn input_just_up(&self, input: &InputIdentifier) -> bool {
+        match input {
+            InputIdentifier::Key(k) => self.key_input.just_released(*k),
+            InputIdentifier::Mouse(mb) => self.mouse_input.just_released(*mb),
+            InputIdentifier::Gamepad(b) => self
+                .gamepads
+                .iter()
+                .flat_map(|gp| gp.get_just_released())
+                .any(|p| p == b),
+            InputIdentifier::Analog(axis, input_direction) => {
+                self.axis_data.just_up(*axis, *input_direction)
+            }
+        }
     }
+
+    fn input_down(&self, input: &InputIdentifier) -> bool {
+        match input {
+            InputIdentifier::Key(k) => self.key_input.pressed(*k),
+            InputIdentifier::Mouse(mb) => self.mouse_input.pressed(*mb),
+            InputIdentifier::Gamepad(b) => self
+                .gamepads
+                .iter()
+                .flat_map(|gp| gp.get_pressed())
+                .any(|p| p == b),
+            InputIdentifier::Analog(axis, input_direction) => {
+                self.axis_data.down(*axis, *input_direction)
+            }
+        }
+    }
+
+    /// The frame's presses and releases of scene actions. A press reaches scenes while nothing
+    /// above them holds its input. A release reaches them only for a press that did, whatever
+    /// holds the input by then: a scene gets neither edge without the other, so a key a HUD
+    /// surface took (a quick emote's digit on the open emotes wheel) releases nothing in scenes,
+    /// and a key pressed in a scene still releases there under a menu opened since.
+    pub fn scene_edges(&self, presses: &mut ScenePresses) -> SceneEdges {
+        let mut edges = SceneEdges::default();
+
+        // an input can stop being down with no release edge (a pad that disconnects, a button
+        // reset while the window is away): its press still gets its release
+        presses.0.retain(|(action, input)| {
+            if self.input_down(input) && !self.input_just_up(input) {
+                return true;
+            }
+            if !edges.up.contains(action) {
+                edges.up.push(*action);
+            }
+            false
+        });
+
+        for (action, inputs) in self.map.inputs.iter() {
+            let Action::Scene(action) = action else {
+                continue;
+            };
+            for input in inputs {
+                if !self.input_just_down(input) || !self.check_priority(input, InputPriority::Scene)
+                {
+                    continue;
+                }
+                if !edges.down.contains(action) {
+                    edges.down.push(*action);
+                }
+                if self.input_down(input) {
+                    presses.0.insert((*action, *input));
+                } else if !edges.up.contains(action) {
+                    // pressed and released within the frame
+                    edges.up.push(*action);
+                }
+            }
+        }
+
+        edges
+    }
+}
+
+/// The inputs whose press reached scenes and that are not released yet, each with the scene
+/// action it pressed. Kept by the system that sends scenes their input events.
+#[derive(Default)]
+pub struct ScenePresses(HashSet<(CommonInputAction, InputIdentifier)>);
+
+/// The scene actions pressed and released in a frame ([`InputManager::scene_edges`]). The two
+/// lists carry no order between them: scenes are sent `down` before `up`, also for an input
+/// released and pressed again within the frame.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct SceneEdges {
+    pub down: Vec<CommonInputAction>,
+    pub up: Vec<CommonInputAction>,
 }
 
 struct CurrentNativeInputRequest {
@@ -1142,6 +1157,151 @@ mod tests {
         assert_eq!(
             edges(&mut receiver),
             [(SystemAction::Emote, true), (SystemAction::Emote, false)]
+        );
+    }
+
+    /// The scene edges of one frame, with the presses kept from the frames before it.
+    fn scene_frame(
+        world: &mut World,
+        edges: SystemId<(), SceneEdges>,
+        change: impl FnOnce(&mut ButtonInput<KeyCode>),
+    ) -> SceneEdges {
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        change(&mut keys);
+        world.run_system(edges).unwrap()
+    }
+
+    fn scene_edges_system(
+        input_manager: InputManager,
+        mut presses: Local<ScenePresses>,
+    ) -> SceneEdges {
+        input_manager.scene_edges(&mut presses)
+    }
+
+    fn pressed(action: CommonInputAction) -> SceneEdges {
+        SceneEdges {
+            down: vec![action],
+            up: Vec::new(),
+        }
+    }
+
+    fn released(action: CommonInputAction) -> SceneEdges {
+        SceneEdges {
+            down: Vec::new(),
+            up: vec![action],
+        }
+    }
+
+    /// Digit3 is both Quick Emote 3 and scene action 5. Pressed on the open emotes wheel (a HUD
+    /// surface holding UI focus) it is the quick emote alone: scenes get neither its press nor
+    /// its release, though the wheel has closed by the time the key comes up.
+    #[test]
+    fn a_key_a_hud_surface_took_gives_scenes_neither_edge() {
+        let (mut world, mut receiver) = world();
+        let stream = world.register_system(handle_system_input_stream);
+        let scene = world.register_system(scene_edges_system);
+
+        world
+            .resource_mut::<InputPriorities>()
+            .reserve(InputType::All, InputPriority::Ui);
+        let seen = scene_frame(&mut world, scene, |keys| keys.press(KeyCode::Digit3));
+        world.run_system(stream).unwrap();
+        assert_eq!(seen, SceneEdges::default());
+        assert_eq!(edges(&mut receiver), [(SystemAction::QuickEmote3, true)]);
+
+        // the wheel closes on the emote; the key is still down
+        world
+            .resource_mut::<InputPriorities>()
+            .release(InputType::All, InputPriority::Ui);
+        assert_eq!(
+            scene_frame(&mut world, scene, |_| {}),
+            SceneEdges::default()
+        );
+        assert_eq!(
+            scene_frame(&mut world, scene, |keys| keys.release(KeyCode::Digit3)),
+            SceneEdges::default()
+        );
+
+        // a tap inside one frame, as the browser sends it, under the reservation
+        world
+            .resource_mut::<InputPriorities>()
+            .reserve(InputType::All, InputPriority::Ui);
+        let tapped = scene_frame(&mut world, scene, |keys| {
+            keys.press(KeyCode::Digit3);
+            keys.release(KeyCode::Digit3);
+        });
+        assert_eq!(tapped, SceneEdges::default());
+    }
+
+    /// The other way round: a press a scene got is released there, under a menu opened since.
+    #[test]
+    fn a_key_pressed_in_a_scene_releases_there_under_a_hud_surface() {
+        let (mut world, _receiver) = world();
+        let scene = world.register_system(scene_edges_system);
+
+        assert_eq!(
+            scene_frame(&mut world, scene, |keys| keys.press(KeyCode::Digit3)),
+            pressed(CommonInputAction::IaAction5)
+        );
+        world
+            .resource_mut::<InputPriorities>()
+            .reserve(InputType::All, InputPriority::Ui);
+        assert_eq!(
+            scene_frame(&mut world, scene, |_| {}),
+            SceneEdges::default()
+        );
+        assert_eq!(
+            scene_frame(&mut world, scene, |keys| keys.release(KeyCode::Digit3)),
+            released(CommonInputAction::IaAction5)
+        );
+        // once: the release is not delivered again
+        assert_eq!(
+            scene_frame(&mut world, scene, |_| {}),
+            SceneEdges::default()
+        );
+    }
+
+    /// Both edges of a key can land in one frame: a tap (press, release) gives both, and a key
+    /// held from before that comes up and goes down again is still held, so its last release is
+    /// delivered too. A press that ends with no release edge is released all the same.
+    #[test]
+    fn scene_edges_within_one_frame() {
+        let (mut world, _receiver) = world();
+        let scene = world.register_system(scene_edges_system);
+        let both = SceneEdges {
+            down: vec![CommonInputAction::IaAction5],
+            up: vec![CommonInputAction::IaAction5],
+        };
+
+        let tapped = scene_frame(&mut world, scene, |keys| {
+            keys.press(KeyCode::Digit3);
+            keys.release(KeyCode::Digit3);
+        });
+        assert_eq!(tapped, both);
+        assert_eq!(
+            scene_frame(&mut world, scene, |_| {}),
+            SceneEdges::default()
+        );
+
+        scene_frame(&mut world, scene, |keys| keys.press(KeyCode::Digit3));
+        scene_frame(&mut world, scene, |keys| {
+            keys.release(KeyCode::Digit3);
+            keys.press(KeyCode::Digit3);
+        });
+        assert_eq!(
+            scene_frame(&mut world, scene, |keys| keys.release(KeyCode::Digit3)),
+            released(CommonInputAction::IaAction5)
+        );
+
+        scene_frame(&mut world, scene, |keys| keys.press(KeyCode::Digit3));
+        assert_eq!(
+            scene_frame(&mut world, scene, |keys| keys.reset(KeyCode::Digit3)),
+            released(CommonInputAction::IaAction5)
+        );
+        assert_eq!(
+            scene_frame(&mut world, scene, |_| {}),
+            SceneEdges::default()
         );
     }
 

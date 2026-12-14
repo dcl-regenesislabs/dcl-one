@@ -122,7 +122,8 @@ export function PaymentStep({
   }, [methods, paymentMethod, onPaymentMethodChange, creditsFlag.isLoading])
 
   const balances = { credits: credits.data?.credits ?? 0, manaWei: mana.data ?? 0n }
-  // The node's card switch for this creator: no way to buy Credits here until its read says `open`.
+  // The node's card switch for this creator: no way to buy Credits here until its read says `open`. Stricter than the
+  // Shop and /play on purpose: without the balance read there is no shortfall to top up against.
   const creditsBuyable = credits.data?.cardPurchases === 'open'
   const creditsShortfall = Math.max(0, (fee?.total.credits ?? 0) - balances.credits)
   const selectedIsPayable =

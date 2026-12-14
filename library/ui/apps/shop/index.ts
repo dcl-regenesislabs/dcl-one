@@ -86,6 +86,7 @@ export {
 } from './names/ShopNamesHero'
 export { ShopNamesWhy } from './names/ShopNamesWhy'
 export { ShopNameCardArt } from './names/ShopNameCardArt'
+export { ShopCreditsCardArt } from './credits/ShopCreditsCardArt'
 export {
   NAME_PRICE_SLIDER_MAX,
   ShopNamesFilters,
@@ -122,4 +123,51 @@ export {
 // The full-colour Credits coin (library/ui/assets), for an app's own Credits price.
 export { default as shopCreditsCoinUrl } from '../../assets/credits-coin.svg'
 export { HolidayLights } from './holiday/HolidayLights'
-export { Snowfall, type SnowDepth } from './holiday/Snowfall'
+export { HolidaySnowflake } from './holiday/HolidaySnowflake'
+export { Snowfall, type SnowArea, type SnowDepth } from './holiday/Snowfall'
+export {
+  SHOP_ACTIVITY_PAGE,
+  SHOP_LISTING_SORTS,
+  SHOP_OWNER_SORTS,
+  SHOP_OFFER_SORTS,
+  ShopActivityFooter,
+  ShopActivityListings,
+  ShopActivityOwners,
+  ShopActivityOffers,
+  ShopItemActivity,
+  ShopLatestSales,
+  type ShopActivityTab,
+  type ShopListingSort,
+  type ShopOwnerSort,
+  type ShopOfferSort,
+  type ShopActivityNetwork,
+  type ShopActivityListingRow,
+  type ShopActivityOwnerRow,
+  type ShopActivityOfferRow,
+  type ShopSaleRow,
+  type ShopActivityProfile
+} from './ShopItemActivity'
+export { ShopSuggestedReason, type ShopSuggestedReasonCategory } from './ShopSuggestedReason'
+export { ShopBuyGuideDialog, type ShopBuyGuideDialogProps, type ShopBuyGuideNetwork } from './ShopBuyGuideDialog'
+export { ShopEthereumChecks, type ShopEthereumChecksProps } from './ShopEthereumChecks'
+export { ShopEthereumReview, type ShopEthereumItem, type ShopEthereumReviewProps, type ShopEthereumStep } from './ShopEthereumReview'
+export {
+  ShopEthereumSend,
+  type ShopEthereumCompleteSteps,
+  type ShopEthereumDoneStep,
+  type ShopEthereumFeeMovedStep,
+  type ShopEthereumSendProps,
+  type ShopEthereumSendState,
+  type ShopEthereumSentStep
+} from './ShopEthereumSend'
+export {
+  formatEth,
+  formatUsdAbout,
+  shopEthereumChecks,
+  type ShopEthereumCheck,
+  type ShopEthereumCheckState,
+  type ShopEthereumCheckRows,
+  type ShopEthereumFunds,
+  type ShopEthereumUsd,
+  type ShopUsdRate
+} from './shopEthereumFunds'

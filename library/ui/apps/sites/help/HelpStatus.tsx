@@ -18,6 +18,7 @@ type HelpStatusProps = {
   label: string
   /** Null while the services are being checked. */
   report: HelpStatusReport | null
+  serviceStateLabels?: Record<HelpServiceState, string>
   detailsLabel: string
   detailsHref: string
 }
@@ -41,7 +42,13 @@ function StatusMark({ state }: { state: HelpOverallState }) {
  * opens the per-service list. Escape or a click outside closes it. TODO(figma-ds): replace the disclosure with the
  * design system's Dropdown once it exists.
  */
-function HelpStatus({ label, report, detailsLabel, detailsHref }: HelpStatusProps) {
+function HelpStatus({
+  label,
+  report,
+  detailsLabel,
+  detailsHref,
+  serviceStateLabels = { ok: 'up', down: 'down' }
+}: HelpStatusProps) {
   const listId = useId()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -93,7 +100,7 @@ function HelpStatus({ label, report, detailsLabel, detailsHref }: HelpStatusProp
                   <StatusMark state={service.state} />
                   <span>{service.name}</span>
                   <span className={styles.visuallyHidden}>
-                    {service.state === 'ok' ? ' (up)' : ' (down)'}
+                    {` (${serviceStateLabels[service.state]})`}
                   </span>
                 </li>
               ))}

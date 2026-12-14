@@ -91,6 +91,10 @@ pub trait AccessPolicy: Send + Sync {
 /// `rooms` function of the same name over the ONE pool.
 #[async_trait::async_trait]
 pub trait SceneIdentity: Send + Sync {
+    /// Classify a Pulse realm by its world key. An ambiguous alias has no authority.
+    async fn avatar_world(&self, _realm: &str) -> Result<AvatarWorld, ResolveError> {
+        Err(ResolveError::AvatarCatalogueUnavailable)
+    }
     /// Classify complete room bytes. Refusal is distinct from unrelated rooms;
     /// catalogue failures remain errors. Implementations must not infer lobbies.
     async fn classify_room(
@@ -123,6 +127,13 @@ pub trait SceneIdentity: Send + Sync {
     /// How many scenes the world has here, counted up to two: a Cast watcher
     /// needs a parcel in a world with several.
     async fn world_scene_count(&self, world: &WorldName) -> Result<usize, ResolveError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AvatarWorld {
+    OtherRealm,
+    World(WorldName),
+    Ambiguous,
 }
 
 /// Name ownership is supplied by Shop, which owns both its NFT index and
@@ -721,6 +732,7 @@ pub mod test_support {
     fn copy_resolve(error: &ResolveError) -> ResolveError {
         use ResolveError::*;
         match error {
+            AvatarCatalogueUnavailable => AvatarCatalogueUnavailable,
             UnresolvedRoom(room) => UnresolvedRoom(room.clone()),
             SceneNotInWorld { world, scene } => SceneNotInWorld {
                 world: world.clone(),

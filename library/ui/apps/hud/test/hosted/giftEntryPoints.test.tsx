@@ -1,6 +1,5 @@
-// Where Gift is offered: the profile card of chat names, nametags and the friend row,
-// and the community card's member menu (greyed for a blocked member); not the friend-request or blocked lists' menus,
-// nor your own card. The passport's options menu offers it too.
+// Where Gift is offered: the profile card of chat names, nametags and the friend row; not the friend-request or
+// blocked lists' menus, nor your own card. The passport's options menu offers it too.
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Profile } from '@explorer-core/engine/protocol'
@@ -9,7 +8,7 @@ import { ProfilePassport } from '../../features/profile/ProfilePassport'
 
 const ALICE = { address: '0xa11ce00000000000000000000000000000000001', name: 'Alice' }
 
-function card(props: { context?: MenuContext; relationship?: 'none' | 'blocked'; blockedBy?: boolean; me?: string; onGift?: () => void } = {}): ReturnType<typeof vi.fn> {
+function card(props: { context?: MenuContext; relationship?: 'none' | 'blocked'; me?: string; onGift?: () => void } = {}): ReturnType<typeof vi.fn> {
   const onGift = vi.fn()
   render(
     <ProfileCardPresentation
@@ -19,7 +18,6 @@ function card(props: { context?: MenuContext; relationship?: 'none' | 'blocked';
       me={{ address: props.me ?? '0xme' }}
       context={props.context}
       relationship={props.relationship ?? 'none'}
-      blockedBy={props.blockedBy}
       onViewProfile={vi.fn()}
       onGift={props.onGift === undefined ? onGift : props.onGift}
       onClose={vi.fn()}
@@ -33,14 +31,6 @@ describe('Gift in the profile card', () => {
     const onGift = card()
     fireEvent.click(screen.getByRole('button', { name: 'Gift' }))
     expect(onGift).toHaveBeenCalledWith(expect.objectContaining({ address: ALICE.address }))
-  })
-
-  it('is greyed in the member menu for a blocked member, either way', () => {
-    const onGift = card({ context: 'community', blockedBy: true })
-    const gift = screen.getByRole('button', { name: 'Gift' })
-    expect(gift.getAttribute('aria-disabled')).toBe('true')
-    fireEvent.click(gift)
-    expect(onGift).not.toHaveBeenCalled()
   })
 
   it("isn't offered in the request or blocked lists' menus, on your own card, or where the session can't gift", () => {

@@ -209,8 +209,8 @@ pub async fn list(
     Ok(([(CACHE_CONTROL, "no-store")], Json(OccupiedRooms { rooms })))
 }
 
-/// GET /v1/scene-rooms/{realm}/{scene_id}: the wallets in that scene's room; a room LiveKit
-/// does not have is empty. Only canonical input is read: the signed path folds case.
+/// GET /v1/scene-rooms/{realm}/{scene_id}: the wallets in that scene's room; a room `ListRooms`
+/// does not list is empty. Only canonical input is read: the signed path folds case.
 pub async fn get(
     State(state): State<SharedState>,
     OriginalUri(uri): OriginalUri,
@@ -237,7 +237,7 @@ pub async fn get(
     require_livekit(&state)?;
     let identities = state
         .room_service()
-        .strict_identities(&room)
+        .listed_identities(&room)
         .await
         .map_err(livekit_unavailable)?;
     let participants: BTreeSet<String> = identities

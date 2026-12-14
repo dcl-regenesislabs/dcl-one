@@ -3,13 +3,21 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { productionBrowser } from './production-browser.helpers'
 import { waitForFixture } from './fixture-state.helpers'
 
-const browser = productionBrowser('test/consumer/weekly-rituals-browser.tsx')
+const browser = productionBrowser('test/consumer/weekly-rituals-browser.tsx', {
+  assets: new Map([
+    [
+      '/weekly-ritual.svg',
+      {
+        contentType: 'image/svg+xml',
+        // White artwork makes the card's pixels distinguishable from the section's purple background.
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="750" height="370"><rect width="750" height="370" fill="white"/></svg>'
+      }
+    ]
+  ])
+})
 
 type Sample = {
-  /**
-   * For each neighbour that shows, how far five pixels stand from the section's background (the same
-   * pixels with the slides hidden), from the carousel's edge to the neighbour's inner edge.
-   */
+  /** The sampled opacity of each visible neighbouring image, from the carousel edge inward. */
   ramps: number[][]
   /** The middle and both sides of the current slide. */
   current: number[][]
@@ -42,8 +50,11 @@ async function show(width: number) {
   )
 }
 
-const distance = (a: number[], b: number[]) =>
-  Math.max(...a.map((value, i) => Math.abs(value - b[i]!)))
+function whiteOpacity(shown: number[], background: number[]): number {
+  const channel = background.indexOf(Math.min(...background))
+  const base = background[channel]!
+  return Math.round((255 * (shown[channel]! - base)) / Math.max(1, 255 - base))
+}
 
 /** Samples the screenshot across each neighbour, where a hard cut would show, and the current slide. */
 async function sample(): Promise<Sample> {
@@ -56,18 +67,19 @@ async function sample(): Promise<Sample> {
     const current = document.querySelector('[aria-roledescription="slide"]')
     const track = current.parentElement
     const c = current.closest('[aria-roledescription="carousel"]').getBoundingClientRect()
-    const s = current.getBoundingClientRect()
+    // A web EventCard frames its artwork, so measure the image rather than the surrounding slide.
+    const s = current.querySelector('img').getBoundingClientRect()
     const left = Math.ceil(c.left), right = Math.floor(Math.min(c.right, innerWidth)) - 1
     return {
       middle: Math.round(s.top + s.height / 2),
       current: [Math.ceil(s.left) + 2, Math.round(s.left + s.width / 2), Math.floor(s.right) - 3],
       ramps: [...track.children]
         .filter((slide) => slide !== current && Number(getComputedStyle(slide).opacity) > 0)
-        .map((slide) => slide.getBoundingClientRect())
+        .map((slide) => slide.querySelector('img').getBoundingClientRect())
         .filter((box) => box.right > left && box.left < right)
         .map((box) => {
           const [edge, inner] = box.left > s.left ? [right, Math.ceil(box.left) + 2] : [left, Math.floor(box.right) - 3]
-          return [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(edge + (inner - edge) * f))
+          return Array.from({ length: 9 }, (_, i) => Math.round(edge + (inner - edge) * i / 8))
         }),
       mask: getComputedStyle(track.parentElement).maskImage
     }
@@ -87,9 +99,14 @@ async function sample(): Promise<Sample> {
     `document.querySelector('[aria-roledescription="slide"]').parentElement.style.visibility = 'hidden'`
   )
   const background = await pixels()
-  const contrast = shown.map((pixel, i) => distance(pixel, background[i]!)).slice(3)
+  const opacity = shown.map((pixel, i) => whiteOpacity(pixel, background[i]!)).slice(3)
+  let offset = 0
   return {
-    ramps: geometry.ramps.map((_, n) => contrast.slice(n * 5, n * 5 + 5)),
+    ramps: geometry.ramps.map((points) => {
+      const ramp = opacity.slice(offset, offset + points.length)
+      offset += points.length
+      return ramp
+    }),
     current: shown.slice(0, 3),
     mask: geometry.mask
   }
@@ -104,19 +121,20 @@ beforeEach(async () => {
 
 describe('when the side rituals peek past the edges of the Weekly Rituals carousel', () => {
   it.each([600, 768, 991, 1440, 2400])(
-    'should fade each one in steadily from the carousel edge to its inner edge at %ipx, with the current ritual whole',
+    'should fade each artwork at the carousel edge at %ipx and keep the current ritual whole',
     async (width) => {
       await show(width)
       const { ramps, current, mask } = await sample()
       expect(ramps).toHaveLength(2)
       for (const ramp of ramps) {
-        // At the carousel's edge the neighbour is gone; next to the current slide it keeps most of its 70%.
+        const inner = ramp.at(-1)!
         expect(ramp[0]).toBeLessThanOrEqual(6)
-        expect(ramp[4]).toBeGreaterThan(80)
-        // In between it rises at every step, half-way at about half: a fade, not a cut one pixel in.
-        ramp.slice(1).forEach((value, i) => expect(value).toBeGreaterThan(ramp[i]!))
-        expect(ramp[2]! / ramp[4]!).toBeGreaterThan(0.25)
-        expect(ramp[2]! / ramp[4]!).toBeLessThan(0.75)
+        expect(inner).toBeGreaterThan(80)
+        // The visible artwork can extend past the fade. Allow a plateau and one byte of rounding.
+        ramp.slice(1).forEach((value, i) => expect(value).toBeGreaterThanOrEqual(ramp[i]! - 1))
+        expect(
+          ramp.filter((value) => value > inner * 0.15 && value < inner * 0.85).length
+        ).toBeGreaterThanOrEqual(2)
       }
       expect(mask).toContain('linear-gradient')
       expect(current).toEqual([

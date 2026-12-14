@@ -24,6 +24,8 @@ let
       # All that the build reads under library/, beside the crates. A change to any other library
       # file keeps this derivation, so the image job does not compile the backend again. A new
       # compile-time read of another library file fails this build: add its path here.
+      # The Events avatar placeholder is the HUD's neutral portrait.
+      (library + /ui/apps/hud/assets/lobby/default-profile-thumbnail.png)
       (library + /vendor/rusty_enet)
       # The vendored Basis Universal transcoder, which dcl-satellite-tiles links.
       (library + /vendor/basisu)

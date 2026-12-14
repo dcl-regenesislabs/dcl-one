@@ -6,6 +6,7 @@ import log from 'electron-log';
 
 import type { Child } from './bin';
 import * as cache from './cache';
+import { setInspectorOrigin } from './inspector-origin';
 import { getAvailablePort } from './port';
 import {
   getRealmServerBacklog,
@@ -54,8 +55,8 @@ export function killInspectorServer() {
       }
     });
 
-    // Clear the reference
     inspectorServer = null;
+    setInspectorOrigin(null);
   } catch (error) {
     log.error('Error killing inspector server:', error);
   }
@@ -101,9 +102,11 @@ export async function start() {
       });
   });
   server.on('error', error => {
+    setInspectorOrigin(null);
     log.error('Inspector server error:', error);
   });
   server.listen(port, INSPECTOR_HOST, () => {
+    setInspectorOrigin(`http://${origin}`);
     log.info(`Inspector running at http://localhost:${port}`);
   });
   inspectorServer = server;

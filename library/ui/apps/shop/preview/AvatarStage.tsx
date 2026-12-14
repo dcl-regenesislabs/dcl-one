@@ -2,7 +2,9 @@
 // decentraland.org's Shop draws them (shop@32377959 FittingRoom, OutfitPreview). The Bevy avatar preview on every device
 // with WebGL; Unity only once Bevy failed, with the `unity-wearable-preview` flag on and a full device. A renderer that
 // fails to start or stays silent is not asked for again for the rest of the stage's life; one that errors after its
-// frame has drawn is not asked again for those options only. Where neither can draw the stage shows its still image.
+// frame has drawn is not asked again for those options only. Bevy whose engine started (`started`) and then could not
+// draw the first options it was sent (an error not marked `fatal`) is not failed: those options get the stage's
+// unavailable state, and the next ones are drawn with Bevy again. Where neither can draw the stage shows its still image.
 // Covered until the preview has drawn what it was last sent. A stage that asks for `babylonOnly` (the names hero) draws
 // with wearable-preview's Babylon and nothing else.
 
@@ -29,7 +31,10 @@ export type AvatarStageProps = {
   unityMode?: 'builder' | 'marketplace'
   /** Over the stage until the preview has drawn what it was last sent. */
   cover?: ReactNode
-  /** In the preview's place when it cannot draw: no WebGL, or every renderer failed. The cover when absent. */
+  /**
+   * In the preview's place when it cannot draw: no WebGL, every renderer failed, or Bevy could not draw these options'
+   * content. The cover when absent.
+   */
   unavailable?: ReactNode
   /**
    * The preview stays invisible until it has drawn what it was last sent, then fades in: for a stage with no cover,
@@ -93,6 +98,7 @@ export function AvatarStage({
   if (current !== visit) setVisit(current)
   const answer = (change: { drawn: true } | { failed: true }) =>
     setVisit((v) => (v.scene === scene ? { ...v, ...change } : v))
+  // A Babylon failure, or Bevy's content error, keeps the stage down for this visit only: the next change tries again.
   const mounted = drawing !== null && !current.failed
   const ready = mounted && current.drawn
 
@@ -107,11 +113,14 @@ export function AvatarStage({
           onLoad={() => answer({ drawn: true })}
           // A fresh iframe has drawn nothing yet, even for the same items (a renderer booting again).
           onReplaced={() => setVisit((v) => (v.scene === scene ? { ...v, drawn: false } : v))}
-          // `started`: the iframe that errored had answered before, so it booted and the error is about its scene.
-          onError={(_message, started) => {
+          // `contentError`: Bevy's engine started and could not draw these options' content, so this visit shows the
+          // unavailable state and Bevy stays. `drawn`: the iframe that errored had answered before, so it booted and the
+          // error is about its scene. Neither: Bevy failed to start.
+          onError={(_message, detail) => {
             if (drawing === 'babylon') answer({ failed: true })
             else if (drawing === 'bevy') {
-              if (started) setErroredOptions(optionsKey)
+              if (detail?.contentError) answer({ failed: true })
+              else if (detail?.drawn) setErroredOptions(optionsKey)
               else setBevyFailed(true)
             } else setUnityFailed(true)
           }}

@@ -47,9 +47,11 @@ const focused = () =>
 const menuOpen = () => evaluate<boolean>("document.querySelector('[role=menu]')!=null")
 
 async function center(selector: string) {
-  return evaluate<{ x: number; y: number }>(
-    `(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`
+  const at = await evaluate<{ x: number; y: number } | null>(
+    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(e==null)return null;const r=e.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`
   )
+  if (at == null) throw new Error(`nothing matches ${selector}`)
+  return at
 }
 
 /** A mouse click, as a person makes it. */
@@ -96,6 +98,22 @@ async function ready(view: 'chat' | 'gallery') {
 }
 
 const KEBAB = '[aria-label="Conversation options"]'
+
+// An idle chat's title bar takes no press until the pointer's hover has rendered (Chat.module.css).
+async function clickKebab() {
+  const { x, y } = await center(KEBAB)
+  await browser.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await expect
+    .poll(
+      () =>
+        evaluate<boolean>(
+          `document.elementFromPoint(${x},${y})?.closest(${JSON.stringify(KEBAB)}) != null`
+        ),
+      { timeout: 5_000, message: 'the options button never took the pointer' }
+    )
+    .toBe(true)
+  await click(KEBAB)
+}
 
 describe('the chat conversation options from the keyboard', () => {
   beforeEach(() => ready('chat'), TIMEOUT)
@@ -242,7 +260,7 @@ describe('the chat conversation options from the keyboard', () => {
   it(
     'should leave no focus after a pointer click opens the menu, nor after it turns the page',
     async () => {
-      await click(KEBAB)
+      await clickKebab()
       expect(await menuOpen()).toBe(true)
       expect(await focused()).toBe('body')
       await click('[role=menuitem]')
@@ -256,7 +274,7 @@ describe('the chat conversation options from the keyboard', () => {
   it(
     'should leave no focus after a pointer click on the Auto-Translate row',
     async () => {
-      await click(KEBAB)
+      await clickKebab()
       await click('[role=menuitemcheckbox]')
       expect(
         await evaluate(
@@ -271,7 +289,7 @@ describe('the chat conversation options from the keyboard', () => {
   it(
     'should toggle the Auto-Translate row once from a click on its switch, which takes no focus',
     async () => {
-      await click(KEBAB)
+      await clickKebab()
       const { x, y } = await center('[role=menuitemcheckbox] input')
       expect(
         await evaluate<string | null>(

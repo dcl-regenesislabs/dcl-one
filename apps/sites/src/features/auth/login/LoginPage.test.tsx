@@ -9,6 +9,7 @@ import { beginShellBrowserSignIn } from "@/data/lib/auth/native-shell";
 import { getIdentity, setBrowserWalletIdentity, setIdentity, suspendWalletIdentity } from "@/data/lib/auth/session";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 
+import { EmailLoginModal } from "./LoginModals";
 import LoginPage from "./LoginPage";
 import type { ConnectionOption } from "./options";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
@@ -101,6 +102,15 @@ async function openCodeModal() {
   });
 }
 
+async function waitForResend() {
+  // Each tick schedules the next one. Allow one extra tick after the 90-second cooldown.
+  for (let second = 0; second < 91; second++) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+  }
+}
+
 describe("the sign-in page", () => {
   it("shows the Decentraland logo, named, at 48px", () => {
     page();
@@ -136,21 +146,79 @@ describe("the sign-in page", () => {
   });
 
   it("takes a phone's autofilled code in one box, and words a network failure as one", async () => {
-    let refuse: (err: unknown) => void = () => {};
-    auth.verifyEmailSignIn.mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)));
-    page();
-    await openCodeModal();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let refuse: (err: unknown) => void = () => {};
+      auth.verifyEmailSignIn.mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)));
+      page();
+      await openCodeModal();
+      expect(document.activeElement).toBe(screen.getByTestId("otp-input-0"));
+      await act(async () => {
+        fireEvent.change(screen.getByTestId("otp-input-0"), { target: { value: "654321" } });
+      });
+      const dialog = screen.getByRole("dialog");
+      expect(document.activeElement).toBe(dialog);
+      expect(fireEvent.keyDown(dialog, { key: "Tab" })).toBe(false);
+      expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(false);
+      await act(async () => refuse(new TypeError("Failed to fetch")));
+      expect(auth.verifyEmailSignIn).toHaveBeenCalledWith("jane.doe@example.com", "654321", { expirationMs: 30 * 86_400_000, rethrow: true });
+      expect(screen.getByRole("alert").textContent).toBe("Unable to connect. Please check your internet connection and try again.");
+      expect(document.activeElement).toBe(screen.getByTestId("otp-input-5"));
+      expect(screen.getByTestId("otp-input-5").hasAttribute("aria-invalid")).toBe(false);
+      // Focus stays on the last box once pending timers run.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(document.activeElement).toBe(screen.getByTestId("otp-input-5"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("focuses the last box when verification throws before the busy state commits", async () => {
+    const verify = () => {
+      throw new Error("Incorrect code");
+    };
+    render(<EmailLoginModal email="jane.doe@example.com" verify={verify} resend={vi.fn()} onBack={vi.fn()} onClose={vi.fn()} />);
+    const first = screen.getByLabelText("Digit 1 of 6");
     await act(async () => {
-      fireEvent.change(screen.getByTestId("otp-input-0"), { target: { value: "654321" } });
+      fireEvent.paste(first, { clipboardData: { getData: () => "123456" } });
+      // Move off the last box so the paste handler alone cannot satisfy the assertion.
+      first.focus();
     });
-    // A browser drops the focus of a box that is disabled while the code is checked (jsdom keeps it, so move it away).
-    screen.getByPlaceholderText("Enter Your Email").focus();
-    expect(document.activeElement).not.toBe(screen.getByTestId("otp-input-5"));
-    await act(async () => refuse(new TypeError("Failed to fetch")));
-    expect(auth.verifyEmailSignIn).toHaveBeenCalledWith("jane.doe@example.com", "654321", { expirationMs: 30 * 86_400_000, rethrow: true });
-    expect(screen.getByRole("alert").textContent).toBe("Unable to connect. Please check your internet connection and try again.");
-    // The boxes come back to the reader, focused, to correct the code.
-    expect(document.activeElement).toBe(screen.getByTestId("otp-input-5"));
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Incorrect code");
+    expect(document.activeElement).toBe(screen.getByLabelText("Digit 6 of 6"));
+    for (const digit of within(screen.getByRole("dialog")).getAllByRole("textbox")) {
+      expect(digit.getAttribute("aria-invalid")).toBe("true");
+      expect(digit.getAttribute("aria-describedby")).toBe(alert.id);
+    }
+    fireEvent.change(first, { target: { value: "" } });
+    expect(first.hasAttribute("aria-invalid")).toBe(false);
+    expect(first.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("returns focus to the first box and describes a failed resend", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      page();
+      await openCodeModal();
+      await waitForResend();
+      auth.startEmailSignIn.mockRejectedValueOnce(new Error("Cannot resend"));
+      const resend = screen.getByRole("button", { name: /Resend Code/ });
+      resend.focus();
+      await act(async () => {
+        fireEvent.click(resend);
+      });
+      const first = screen.getByLabelText("Digit 1 of 6");
+      expect(document.activeElement).toBe(first);
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toBe("Cannot resend");
+      expect(first.getAttribute("aria-describedby")).toBe(alert.id);
+      expect(first.hasAttribute("aria-invalid")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("replaces a digit typed over a filled box rather than spilling it into the next", async () => {
@@ -883,15 +951,13 @@ describe("the mobile app's sign-in (handoff)", () => {
       vi.stubGlobal("fetch", fetchMock);
       mobilePage();
       await askTestCode();
-      // Past the modal's 90-second resend cooldown, a second at a time: each tick schedules the next one.
-      for (let second = 0; second < 91; second++) {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(1_000);
-        });
-      }
+      await waitForResend();
+      const resend = screen.getByRole("button", { name: /Resend Code/ });
+      resend.focus();
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: /Resend Code/ }));
+        fireEvent.click(resend);
       });
+      expect(document.activeElement).toBe(screen.getByTestId("otp-input-0"));
       expect(bffUrls(fetchMock)).toEqual([
         "https://bff.example/test-auth/send-code",
         "https://bff.example/test-auth/send-code",

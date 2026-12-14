@@ -5,6 +5,7 @@ import * as auth from '@explorer-core/features/auth/sso'
 import { PlacesBrowser } from '../features/places/PlacesBrowser'
 import { clearPlacesCache, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
 import { isEditableTarget } from '../lib/bindingLabels'
+import { renderSettled } from './harness'
 
 const place = (id: string, title: string, extra: Partial<DiscoverPlace> = {}): DiscoverPlace => ({
   id,
@@ -79,8 +80,8 @@ describe('when a Places section tab is chosen', () => {
 describe('when the Places browser shows its category chips', () => {
   beforeEach(servePlaces)
 
-  it('should list them in the product order, with All first, Featured after it and Shop last', () => {
-    render(<PlacesBrowser onPick={vi.fn()} />)
+  it('should list them in the product order, with All first, Featured after it and Shop last', async () => {
+    await renderSettled(<PlacesBrowser onPick={vi.fn()} />)
 
     const chips = within(screen.getByRole('group', { name: 'Categories' })).getAllByRole('button')
 
@@ -368,8 +369,8 @@ describe('places browser', () => {
       vi.stubGlobal('fetch', fetchMock)
     })
 
-    it('should be the search box named Search places, a text field that keeps typed keys from the game', () => {
-      render(<PlacesBrowser onPick={vi.fn()} />)
+    it('should be the search box named Search places, a text field that keeps typed keys from the game', async () => {
+      await renderSettled(<PlacesBrowser onPick={vi.fn()} />)
       const field = screen.getByRole('searchbox', { name: 'Search places' })
       expect(field).toHaveAttribute('placeholder', 'Search')
       expect(isEditableTarget(field)).toBe(true)
@@ -401,8 +402,8 @@ describe('places browser', () => {
       expect(await screen.findByRole('button', { name: /Busy Club/ }, { timeout: 2000 })).toBeInTheDocument()
     })
 
-    it('should leave Enter and Escape of an IME composition to the composition: no early search, no emptied query', () => {
-      render(<PlacesBrowser onPick={vi.fn()} />)
+    it('should leave Enter and Escape of an IME composition to the composition: no early search, no emptied query', async () => {
+      await renderSettled(<PlacesBrowser onPick={vi.fn()} />)
       const field = screen.getByRole('searchbox', { name: 'Search places' })
       fireEvent.change(field, { target: { value: 'plaza' } })
       fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', isComposing: true })
@@ -420,6 +421,33 @@ describe('places browser', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
       expect(field).toHaveValue('')
       expect(await screen.findByRole('button', { name: /Busy Club/ }, { timeout: 2000 })).toBeInTheDocument()
+      expect(isEditableTarget(document.activeElement)).toBe(false)
+    })
+
+    it.each([
+      ['its clear button', async () => userEvent.click(screen.getByRole('button', { name: 'Clear search' }))],
+      ['Escape', async () => userEvent.keyboard('{Escape}')]
+    ])('should bring the places back from %s without waiting out the debounce, as Enter does', async (_, clear) => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      await userEvent.type(field, 'plaza{Enter}')
+      expect(await screen.findByRole('button', { name: /Other Scene/ })).toBeInTheDocument()
+      await clear()
+      expect(field).toHaveValue('')
+      // The debounce is 300 ms: the places are back well before it.
+      expect(await screen.findByRole('button', { name: /Busy Club/ }, { timeout: 150 })).toBeInTheDocument()
+    })
+
+    it('should keep the keyboard on the field box, not the page, when the keyboard presses Clear search, and give the keys back to the game', async () => {
+      render(<PlacesBrowser onPick={vi.fn()} />)
+      const field = screen.getByRole('searchbox', { name: 'Search places' })
+      await userEvent.type(field, 'plaza{Enter}')
+      expect(await screen.findByRole('button', { name: /Other Scene/ })).toBeInTheDocument()
+      await userEvent.tab()
+      expect(screen.getByRole('button', { name: 'Clear search' })).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      expect(field).toHaveValue('')
+      expect(document.activeElement).toBe(field.parentElement)
       expect(isEditableTarget(document.activeElement)).toBe(false)
     })
 

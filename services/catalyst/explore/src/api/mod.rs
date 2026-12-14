@@ -221,6 +221,7 @@ pub struct Settings {
     /// `SATELLITE_MAPS_CACHE_MAX_BYTES`: the satellite map tiles' own file cache
     /// in `<ab_cdn_cache_dir>/satellite-maps` (2 GiB), apart from the bundles'.
     pub satellite_maps_cache_max_bytes: u64,
+    pub satellite_maps_published_dir: Option<std::path::PathBuf>,
     /// `ASSET_BUNDLES_DIR`: the durable publications beside the cache;
     /// `None` keeps fetched objects in the cache alone.
     pub ab_cdn_publication_dir: Option<std::path::PathBuf>,
@@ -344,6 +345,7 @@ impl Settings {
             ab_cdn_cache_dir: std::path::PathBuf::from(&config.explore.ab_cdn_cache_dir),
             ab_cdn_cache_max_bytes: config.explore.ab_cdn_cache_max_bytes,
             satellite_maps_cache_max_bytes: config.explore.satellite_maps_cache_max_bytes,
+            satellite_maps_published_dir: config.explore.satellite_maps_published_dir.clone(),
             ab_cdn_publication_dir: config.explore.asset_bundles_dir.clone(),
             ab_cdn_results: value_or(
                 config.admin.abgen_result_cdn.as_deref().unwrap_or(""),
@@ -454,6 +456,7 @@ impl Settings {
                 .join(format!("catalyst-ab-cdn-tests-{}", std::process::id())),
             ab_cdn_cache_max_bytes: u64::MAX,
             satellite_maps_cache_max_bytes: u64::MAX,
+            satellite_maps_published_dir: None,
             ab_cdn_publication_dir: None,
             ab_cdn_results: String::new(),
             ab_cdn_store_on_request: true,

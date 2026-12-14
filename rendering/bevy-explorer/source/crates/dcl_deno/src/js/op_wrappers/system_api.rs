@@ -6,13 +6,13 @@ use common::{
     structs::{MicState, PermissionType, PermissionUsed, PermissionValue},
 };
 use dcl_component::proto_components::common::Vector2;
-use dcl_js::system_api::{JsBindingsData, PermissionTypeDetail};
+use dcl_js::system_api::{JsBindingsData, JsBindingsTable, PermissionTypeDetail};
 use deno_core::{op2, OpDecl, OpState};
 use std::{cell::RefCell, rc::Rc};
 use system_bridge::{
-    settings::SettingInfo, AnalyticsEvent, AvatarModifierState, AvatarShapeNametag,
-    BlockUpdateData, BlockedUserData, BlockingStatusData, ChatMessage, ChatReactionData,
-    CommunityMemberConnectivityData, CommunityVoiceUpdate, ConnectivitySnapshot,
+    settings::SettingInfo, AnalyticsEvent, AutoGraphicsNotice, AvatarModifierState,
+    AvatarShapeNametag, BlockUpdateData, BlockedUserData, BlockingStatusData, ChatMessage,
+    ChatReactionData, CommunityMemberConnectivityData, CommunityVoiceUpdate, ConnectivitySnapshot,
     DmHistoryEntryData, DmUserStateData, FeatureFlag, FriendConnectivityEvent, FriendData,
     FriendRequestData, FriendStatusData, FriendshipEventUpdate, HomeScene, HoverEvent,
     ItemPurchaseRequest, ItemPurchaseState, ListenedCommunity, LiveSceneInfo, LobbyStage,
@@ -117,6 +117,8 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_read_world_access_stream(),
             op_get_platform_ban_stream(),
             op_read_platform_ban_stream(),
+            op_get_auto_graphics_stream(),
+            op_read_auto_graphics_stream(),
             op_check_platform_ban(),
             op_get_scene_ban_stream(),
             op_read_scene_ban_stream(),
@@ -298,7 +300,7 @@ pub async fn op_native_input(state: Rc<RefCell<OpState>>) -> Result<String, OpEr
 #[op2]
 pub async fn op_get_bindings(
     state: Rc<RefCell<OpState>>,
-) -> Result<JsPlain<JsBindingsData>, OpError> {
+) -> Result<JsPlain<JsBindingsTable>, OpError> {
     Ok(JsPlain(dcl_js::system_api::op_get_bindings(state).await?))
 }
 
@@ -859,6 +861,21 @@ pub async fn op_read_platform_ban_stream(
 ) -> Result<JsPlain<Option<PlatformBanNotice>>, OpError> {
     Ok(JsPlain(
         dcl_js::system_api::op_read_platform_ban_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
+pub async fn op_get_auto_graphics_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_auto_graphics_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_auto_graphics_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<AutoGraphicsNotice>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_auto_graphics_stream(state, rid).await?,
     ))
 }
 

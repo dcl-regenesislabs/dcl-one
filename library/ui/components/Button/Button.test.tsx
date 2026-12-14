@@ -153,17 +153,36 @@ describe('when a native Button becomes unavailable', () => {
 })
 
 describe('when using the native Button contract', () => {
-  it.each(['primary', 'secondary', 'secondaryLight', 'tertiary', 'quaternary', 'inverse'] as const)(
-    'should render %s with consumer content and a leading icon',
-    (variant) => {
-      render(
-        <Button variant={variant} size="md" leadingIcon={<svg />} className="wide">
-          Join the world
-        </Button>
-      )
-      expect(screen.getByRole('button', { name: 'Join the world' })).toHaveClass('wide')
-    }
-  )
+  it.each([
+    'primary',
+    'secondary',
+    'secondaryLight',
+    'secondaryDark',
+    'tertiary',
+    'quaternary',
+    'inverse'
+  ] as const)('should render %s with consumer content and a leading icon', (variant) => {
+    render(
+      <Button variant={variant} size="md" leadingIcon={<svg />} className="wide">
+        Join the world
+      </Button>
+    )
+    expect(screen.getByRole('button', { name: 'Join the world' })).toHaveClass('wide')
+  })
+
+  it('should mark the secondary-dark look and keep it unavailable while disabled', async () => {
+    const click = vi.fn()
+    render(
+      <Button variant="secondaryDark" size="lg" disabled onClick={click}>
+        Cancel
+      </Button>
+    )
+    const button = screen.getByRole('button', { name: 'Cancel' })
+    expect(button).toHaveAttribute('data-variant', 'secondaryDark')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(button)
+    expect(click).not.toHaveBeenCalled()
+  })
 
   describe.each(['primary', 'outline'] as const)(
     'when a destructive %s button is disabled',
@@ -775,6 +794,23 @@ describe('when a Button takes the hud appearance', () => {
       expect(link).not.toHaveAttribute('type')
     })
 
+    it('should render the square beside a card action as a named link', () => {
+      render(
+        <Button
+          appearance="hud"
+          variant="secondary"
+          size="cardIcon"
+          href="/shop/item"
+          aria-label="Open the item on the web"
+        >
+          <svg aria-hidden="true" />
+        </Button>
+      )
+      const link = screen.getByRole('link', { name: 'Open the item on the web' })
+      expect(link).toHaveAttribute('data-size', 'cardIcon')
+      expect(link).toHaveAttribute('data-variant', 'secondary')
+    })
+
     it('should protect a link that opens another tab', () => {
       render(
         <Button appearance="hud" href="https://example.com" target="_blank" rel="noopener">
@@ -850,6 +886,15 @@ describe('when a hud Button is an icon control', () => {
     expect(button).toHaveAttribute('data-variant', 'faint')
     expect(button).toHaveAttribute('data-size', 'sm')
     expect(button).toHaveClass('mine')
+  })
+
+  it('should carry the smallest size, for a mark inside a row', () => {
+    render(
+      <Button appearance="hud" control="square" variant="solid" size="xs" aria-label="Clear">
+        ×
+      </Button>
+    )
+    expect(screen.getByRole('button', { name: 'Clear' })).toHaveAttribute('data-size', 'xs')
   })
 
   it('should carry a shape, which the plain hud button does not', () => {
@@ -1018,6 +1063,90 @@ describe('when an icon-only Button is round', () => {
     // @ts-expect-error The diameters are 24, 28 and 34px.
     void (<Button variant="text" iconOnly round={30} aria-label="Copy" />)
     expect(true).toBe(true)
+  })
+})
+
+describe('when an icon-only Button is square', () => {
+  it.each(['xl', 'lg', 'md', 'sm', 'xs', 'xxs'] as const)('should carry the %s size', (square) => {
+    render(
+      <Button variant="translucent" iconOnly square={square} aria-label="Edit picture">
+        <svg data-testid="glyph" />
+      </Button>
+    )
+    const button = screen.getByRole('button', { name: 'Edit picture' })
+    expect(button).toHaveAttribute('type', 'button')
+    expect(button).toHaveAttribute('data-square', square)
+    expect(button).toHaveAttribute('data-variant', 'translucent')
+    expect(button).not.toHaveAttribute('data-round')
+  })
+
+  it('should run its click and refuse one while disabled', async () => {
+    const onClick = vi.fn()
+    const { rerender } = render(
+      <Button variant="translucent" iconOnly square="sm" aria-label="Edit" onClick={onClick}>
+        <svg />
+      </Button>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+    rerender(
+      <Button
+        variant="translucent"
+        iconOnly
+        square="sm"
+        aria-label="Edit"
+        onClick={onClick}
+        disabled
+      >
+        <svg />
+      </Button>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('should not type-check with another look, a size or a round diameter', () => {
+    // @ts-expect-error A square Button is icon-only.
+    void (<Button variant="translucent" square="md" label="Edit" />)
+    // @ts-expect-error A square Button takes the translucent look only.
+    void (<Button variant="text" iconOnly square="md" aria-label="Edit" />)
+    // @ts-expect-error A square Button has no size: its square is its size.
+    void (<Button variant="translucent" iconOnly square="md" size="sm" aria-label="Edit" />)
+    // @ts-expect-error A Button is round or square, not both.
+    void (<Button variant="translucent" iconOnly square="md" round={24} aria-label="Edit" />)
+    expect(true).toBe(true)
+  })
+})
+
+describe('when an icon-only Button has a tooltip', () => {
+  it('should show its accessible name in the tip on hover', async () => {
+    render(
+      <Button variant="translucent" iconOnly square="md" aria-label="Replace picture" tooltip="top">
+        <svg />
+      </Button>
+    )
+    await userEvent.hover(screen.getByRole('button', { name: 'Replace picture' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Replace picture')
+  })
+
+  it('should show no tip without one', async () => {
+    render(
+      <Button variant="translucent" iconOnly square="md" aria-label="Replace picture">
+        <svg />
+      </Button>
+    )
+    await userEvent.hover(screen.getByRole('button', { name: 'Replace picture' }))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('should show no tip on a Button with a text label', async () => {
+    render(
+      <Button tooltip="top" aria-label="Edit the picture">
+        Edit
+      </Button>
+    )
+    await userEvent.hover(screen.getByRole('button', { name: 'Edit the picture' }))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 })
 

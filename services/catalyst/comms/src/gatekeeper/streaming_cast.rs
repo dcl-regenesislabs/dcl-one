@@ -1801,6 +1801,7 @@ pub(crate) fn watcher_wallet(
 /// A later replacement keeps its grants, even if it was minted after cleanup
 /// began. Physical eviction and SQL revocation are independent retry obligations;
 /// committed metadata repair can proceed after the cleanup receipt is delivered.
+/// A room `ListRooms` does not list has nobody to evict and is not read.
 pub(crate) async fn evict_revoked_publishers(
     state: &CommsState,
     room: &str,
@@ -1816,7 +1817,7 @@ pub(crate) async fn evict_revoked_publishers(
         if !state.livekit.configured {
             return Err(ApiError::http(503, "Publisher eviction requires LiveKit"));
         }
-        let participants = match rooms.list_participants(room).await {
+        let participants = match rooms.listed_participants(room).await {
             Ok(participants) => participants,
             Err(crate::shared::livekit::RoomServiceError::NotFound) => Vec::new(),
             Err(e) => return Err(ApiError::internal(format!("cast eviction: {e}"))),

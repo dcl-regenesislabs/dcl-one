@@ -29,7 +29,8 @@ function sameQuote(a: Quote, b: Quote): boolean {
 export function diffLine(line: CartLine, next: PurchaseOffer | null, session: Session): LineChange[] {
   if (!next) return [{ lineId: line.id, kind: "unavailable" }];
   const changes: LineChange[] = [];
-  const view = presentPayment(next, session, { report: () => {} });
+  // A method the buyer already chose is checked against every method the rule offers, none hidden for a balance.
+  const view = presentPayment(next, session, { report: () => {}, everyMethod: true });
   const method = line.method ?? view.primary;
   const option = view.options.find((o) => o.method === method);
   if (!option) {

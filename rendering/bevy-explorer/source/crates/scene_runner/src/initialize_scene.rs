@@ -127,10 +127,11 @@ impl Plugin for SceneLifecyclePlugin {
 }
 
 /// The player parcel report, where the plugin runs it. A teleport in `Update` moves the player at
-/// once and defers its `OutOfWorld`: here both are in place, with the frame's movement.
+/// once and defers its `OutOfWorld`: here both are in place, with the frame's movement and a bounded
+/// run's hold (`PlayerHold`), so a player put back on its parcels never reports the parcel it left.
 fn player_parcel_report() -> ScheduleConfigs<ScheduleSystem> {
     report_player_parcel
-        .after(PostUpdateSets::PlayerUpdate)
+        .after(PostUpdateSets::PlayerHold)
         .into_configs()
 }
 
@@ -164,6 +165,10 @@ pub enum SceneLoading {
 
 #[derive(Component)]
 pub struct SceneEntityDefinitionHandle(pub Handle<EntityDefinition>);
+
+/// The portion of an immutable deployment still active in a pinned parcel snapshot.
+#[derive(Component)]
+pub struct PinnedSceneParcels(pub HashSet<IVec2>);
 
 #[derive(Component)]
 pub struct SceneInitialData {
@@ -299,7 +304,12 @@ pub struct SerializedCrdtStore(pub Vec<u8>);
 pub(crate) fn load_scene_javascript(
     mut commands: Commands,
     config: Res<AppConfig>,
-    loading_scenes: Query<(Entity, &SceneLoading, &SceneEntityDefinitionHandle)>,
+    loading_scenes: Query<(
+        Entity,
+        &SceneLoading,
+        &SceneEntityDefinitionHandle,
+        Option<&PinnedSceneParcels>,
+    )>,
     scene_definitions: Res<Assets<EntityDefinition>>,
     main_crdts: Res<Assets<SerializedCrdtStore>>,
     ipfas: IpfsAssetServer,
@@ -313,9 +323,9 @@ pub(crate) fn load_scene_javascript(
     preview_mode: Res<PreviewMode>,
     mut storage_buffers: Option<ResMut<Assets<ShaderStorageBuffer>>>,
 ) {
-    for (root, state, h_scene) in loading_scenes
+    for (root, state, h_scene, pinned) in loading_scenes
         .iter()
-        .filter(|(_, state, _)| matches!(**state, SceneLoading::MainCrdt { .. }))
+        .filter(|(_, state, _, _)| matches!(**state, SceneLoading::MainCrdt { .. }))
     {
         let mut fail = |msg: &str| {
             warn!("{root:?} failed to initialize scene: {msg}");
@@ -387,6 +397,14 @@ pub(crate) fn load_scene_javascript(
             continue;
         };
 
+        let parcels = match pinned {
+            Some(active) if active.0.is_subset(&parcels) => active.0.clone(),
+            Some(_) => {
+                fail("snapshot names a parcel outside the entity footprint");
+                continue;
+            }
+            None => parcels,
+        };
         let bounds = if portable.is_some() {
             Vec::default()
         } else {
@@ -1183,6 +1201,19 @@ impl ScenePointers {
             .then(|| (min - BORDER_PADDING, max + BORDER_PADDING))
     }
 
+    /// Fix the terrain grid and its height scale across offline captures of the same city.
+    /// The batch only loads local scene roots, but hills depend on city-wide occupancy.
+    pub fn set_capture_terrain(&mut self, occupied: &HashSet<IVec2>) {
+        let bounds = self.realm_bounds;
+        self.terrain = TerrainTargets::fixed_city(bounds, |p| {
+            if occupied.contains(&p) {
+                Occupancy::Occupied
+            } else {
+                Occupancy::Empty
+            }
+        });
+    }
+
     /// Resolve terrain step targets for pointers changed since the last call.
     pub fn resolve_terrain(&mut self) -> Option<TerrainChange> {
         let Self {
@@ -1581,7 +1612,7 @@ fn load_active_entities(
                     0.0,
                     (parcel.y as f32 + 0.5) * -16.0,
                 )),
-                OutOfWorld { spawn_point },
+                OutOfWorld::at_spawn_point(spawn_point),
             )
         };
 
@@ -1606,17 +1637,9 @@ fn load_active_entities(
                 )
             });
         // take local parcel bounds
-        for parcel in current_realm
-            .config
-            .local_scene_parcels
-            .as_ref()
-            .map(|p| p.iter())
-            .unwrap_or_default()
-        {
-            if let Ok(IVec2Arg(parcel)) = IVec2Arg::from_str(parcel) {
-                bounds_min = bounds_min.min(parcel);
-                bounds_max = bounds_max.max(parcel);
-            }
+        for parcel in current_realm.config.local_parcels() {
+            bounds_min = bounds_min.min(parcel);
+            bounds_max = bounds_max.max(parcel);
         }
         pointers.set_realm(bounds_min, bounds_max);
         pointers.reset_terrain(current_realm.config.lists_scenes());

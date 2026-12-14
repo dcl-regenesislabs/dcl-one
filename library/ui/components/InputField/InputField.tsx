@@ -30,7 +30,8 @@ export type InputFieldProps = Omit<
   hint?: string
   hintIcon?: ReactNode
   action?: ReactNode
-  description?: string
+  /** The line under the label: text, or elements such as a form's own styled note. */
+  description?: ReactNode
   error?: string
   counter?: string
   suffix?: string
@@ -122,7 +123,7 @@ export function InputField({
       surface={surface}
       inputId={inputId}
       label={label}
-      labelHidden={surface === 'explorer' || labelHidden}
+      labelHidden={labelHidden}
       ids={messageIds}
       description={description}
       error={error}
@@ -132,10 +133,11 @@ export function InputField({
       className={className}
     >
       <div className={styles.fieldRow}>
-        <div
-          className={surface === 'web' ? `${styles.field} ${styles.webField}` : styles.field}
-          data-invalid={invalid || undefined}
-        >
+        <ExplorerOutline surface={surface}>
+          <div
+            className={surface === 'web' ? `${styles.field} ${styles.webField}` : styles.field}
+            data-invalid={invalid || undefined}
+          >
           {hasRenderableContent(leadingIcon) ? (
             <span className={styles.icon} aria-hidden="true">
               {leadingIcon}
@@ -174,14 +176,26 @@ export function InputField({
               <PasswordVisibilityIcon revealed={revealed} />
             </button>
           ) : null}
-        </div>
+          </div>
+        </ExplorerOutline>
         {hasRenderableContent(action) ? <div className={styles.action}>{action}</div> : null}
       </div>
     </FieldChrome>
   )
 }
 
-type FieldMessages = { description?: string; error?: string; counter?: string; hint?: string }
+/** The Explorer field's outline: 4px around the field, where its hover, focus and error rings are drawn. */
+export function ExplorerOutline({
+  surface,
+  children
+}: {
+  surface: 'explorer' | 'web'
+  children: ReactNode
+}) {
+  return surface === 'explorer' ? <div className={styles.outline}>{children}</div> : <>{children}</>
+}
+
+type FieldMessages = { description?: ReactNode; error?: string; counter?: string; hint?: string }
 
 /** Whether a label renders: any node but nothing, `undefined`, `null` or a boolean. An empty string still does. */
 export function hasLabel(label: ReactNode): boolean {
@@ -190,8 +204,11 @@ export function hasLabel(label: ReactNode): boolean {
 
 /** The ids of a field's description and status lines, set only for the lines that have text. */
 export function fieldMessageIds(inputId: string, messages: FieldMessages) {
-  const id = (part: keyof FieldMessages) =>
-    messages[part]?.trim() ? `${inputId}-${part}` : undefined
+  const id = (part: keyof FieldMessages) => {
+    const message = messages[part]
+    const shown = typeof message === 'string' ? message.trim() !== '' : hasLabel(message)
+    return shown ? `${inputId}-${part}` : undefined
+  }
   return {
     descriptionId: id('description'),
     errorId: id('error'),

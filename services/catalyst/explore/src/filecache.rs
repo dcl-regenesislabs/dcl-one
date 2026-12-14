@@ -797,11 +797,8 @@ impl<K: Clone + Hash + Eq> Supply<K> {
         L: FnOnce(Bytes) -> LFut,
         LFut: Future<Output = Result<Outcome>> + Send + 'static,
     {
-        if let Some(bytes) = self.cached(key, rel) {
-            return Ok(Served::Hit(bytes, Source::Store));
-        }
-        if let Some(bytes) = self.landing(key) {
-            return Ok(Served::Hit(bytes, Source::Upstream));
+        if let Some((bytes, source)) = self.held(key, rel) {
+            return Ok(Served::Hit(bytes, source));
         }
         if self.is_known_miss(key) {
             return Ok(Served::Miss);
@@ -810,10 +807,8 @@ impl<K: Clone + Hash + Eq> Supply<K> {
         {
             let _guard = lock.lock().await;
             // a get that held the key meanwhile may have landed it or found it missing
-            if let Some(bytes) = self.cached(key, rel) {
-                Ok(Served::Hit(bytes, Source::Store))
-            } else if let Some(bytes) = self.landing(key) {
-                Ok(Served::Hit(bytes, Source::Upstream))
+            if let Some((bytes, source)) = self.held(key, rel) {
+                Ok(Served::Hit(bytes, source))
             } else if self.is_known_miss(key) {
                 Ok(Served::Miss)
             } else {
@@ -903,8 +898,8 @@ impl<K: Clone + Hash + Eq> Supply<K> {
     /// Memory (a body being kept included) or file, no fetch; an error when
     /// a shared file could not be read.
     pub async fn get_local(&self, key: &K, rel: &str) -> Result<Option<Bytes>> {
-        match self.cached(key, rel).or_else(|| self.landing(key)) {
-            Some(b) => Ok(Some(b)),
+        match self.held(key, rel) {
+            Some((b, _)) => Ok(Some(b)),
             None => self.read_store(key, rel).await,
         }
     }
@@ -913,8 +908,12 @@ impl<K: Clone + Hash + Eq> Supply<K> {
     /// file; a shared publication is never removed here (only a repair
     /// replaces it).
     pub fn discard(&self, key: &K, rel: &str) {
-        self.memory.bytes.lock().remove(key);
-        self.memory.landing.lock().slots.remove(key);
+        {
+            // both under the landing lock, or a keeping ending between them would remember the body
+            let mut landing = self.memory.landing.lock();
+            self.memory.bytes.lock().remove(key);
+            landing.slots.remove(key);
+        }
         if let Tier::Local(store) = &self.tier
             && let Some(path) = store.path(rel)
             && let Err(e) = store.evict_file(&path)
@@ -922,6 +921,15 @@ impl<K: Clone + Hash + Eq> Supply<K> {
         {
             tracing::warn!(path = %path.display(), error = %e, "evicting a bad cache entry failed");
         }
+    }
+
+    /// A body being kept, else one in memory. In that order: a keeping that
+    /// ends between the two reads has remembered its body by the second.
+    fn held(&self, key: &K, rel: &str) -> Option<(Bytes, Source)> {
+        if let Some(bytes) = self.landing(key) {
+            return Some((bytes, Source::Upstream));
+        }
+        self.cached(key, rel).map(|bytes| (bytes, Source::Store))
     }
 
     fn cached(&self, key: &K, rel: &str) -> Option<Bytes> {

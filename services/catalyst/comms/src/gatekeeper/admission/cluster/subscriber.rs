@@ -78,6 +78,23 @@ impl GatewayError {
     }
 }
 
+/// Bounds a fenced recovery's island occupant read (`ListRooms`, then `GetParticipant`) inside
+/// the 10 s recovery budget, so a slow LiveKit ends as a reported failure. A healthy read takes
+/// well under a second and a room no node answers for 503s after about 3 s.
+const OCCUPANT_READ_DEADLINE: Duration = Duration::from_secs(4);
+
+/// A failed island occupant read. Every variant displays only a status or failure class, which is
+/// safe to log.
+#[derive(Debug, thiserror::Error)]
+pub enum OccupantError {
+    #[error("island occupant read timed out")]
+    Deadline,
+    #[error(transparent)]
+    Livekit(#[from] crate::gatekeeper::livekit::RoomServiceError),
+    #[error(transparent)]
+    Gateway(#[from] GatewayError),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IslandOccupant {
     Absent,
@@ -137,14 +154,17 @@ pub trait ClusterGateway: Send + Sync {
         &self,
         room: &str,
         wallet: &str,
-    ) -> Result<IslandOccupant, GatewayError> {
-        self.holds_participant(room, wallet).await.map(|held| {
-            if held {
-                IslandOccupant::Unattributed
-            } else {
-                IslandOccupant::Absent
-            }
-        })
+    ) -> Result<IslandOccupant, OccupantError> {
+        self.holds_participant(room, wallet)
+            .await
+            .map(|held| {
+                if held {
+                    IslandOccupant::Unattributed
+                } else {
+                    IslandOccupant::Absent
+                }
+            })
+            .map_err(OccupantError::from)
     }
 }
 
@@ -1598,18 +1618,35 @@ impl ClusterSubscriber {
         wallet: &str,
         room: &str,
     ) -> Option<IslandOccupant> {
-        match self.gateway.island_occupant(room, wallet).await {
+        let generation = self
+            .assignment_fence
+            .as_ref()
+            .and_then(|authority| authority.selected_occupant_generation(wallet));
+        let occupant = tokio::time::timeout(
+            OCCUPANT_READ_DEADLINE,
+            self.gateway.island_occupant(room, wallet),
+        )
+        .await
+        .unwrap_or(Err(OccupantError::Deadline));
+        if let Some(authority) = &self.assignment_fence {
+            match &occupant {
+                Ok(_) => authority.selected_occupant_read(wallet),
+                Err(_) => authority.selected_occupant_failed(wallet, generation),
+            }
+        }
+        match occupant {
             Ok(occupant @ (IslandOccupant::Absent | IslandOccupant::Session(_))) => Some(occupant),
             Ok(IslandOccupant::Unattributed) => {
                 crate::gatekeeper::admission::cluster::metrics::cluster_reannounce_suppressed();
                 None
             }
-            Err(_) => {
+            Err(error) => {
                 crate::gatekeeper::admission::cluster::metrics::cluster_reannounce_check_failed();
                 tracing::warn!(
                     %wallet,
                     %room,
                     reason = "gateway failure",
+                    %error,
                     "cannot safely recover a fenced island assignment"
                 );
                 None
@@ -1617,15 +1654,23 @@ impl ClusterSubscriber {
         }
     }
 
+    /// The unfenced path's occupant read: bounded like the fenced one, with no wallet slot to slow.
     async fn recovery_room_available(&self, wallet: &str, session: &str, room: &str) -> bool {
-        let occupant = match self.gateway.island_occupant(room, wallet).await {
+        let occupant = tokio::time::timeout(
+            OCCUPANT_READ_DEADLINE,
+            self.gateway.island_occupant(room, wallet),
+        )
+        .await
+        .unwrap_or(Err(OccupantError::Deadline));
+        let occupant = match occupant {
             Ok(occupant) => occupant,
-            Err(_) => {
+            Err(error) => {
                 crate::gatekeeper::admission::cluster::metrics::cluster_reannounce_check_failed();
                 tracing::warn!(
                     %wallet,
                     %room,
                     reason = "gateway failure",
+                    %error,
                     "cannot tell whether the wallet already holds its island; not re-announcing"
                 );
                 return false;

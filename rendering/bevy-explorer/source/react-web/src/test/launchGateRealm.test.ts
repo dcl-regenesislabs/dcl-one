@@ -85,6 +85,30 @@ describe("the launch gate's start-up realm", () => {
     expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(['https://peer.decentraland.zone/lambdas/contracts/servers'])
   })
 
+  it('lets the gate remember a row with a value of its own, and no other', async () => {
+    listing()
+    const rows = async (search: string) => {
+      const m = await load(search)
+      const realmRow = m.untrustedLaunchRealm({ native: false })?.param
+      return Object.fromEntries([...m.untrustedLaunchParams({ native: false }), ...(realmRow != null ? [realmRow] : [])].map((p) => [p.name, p.canRemember]))
+    }
+    const catalyst = encodeURIComponent('https://peer.evil.example')
+    expect(await rows(realm('https://realm.example.test', `&baseDomain=evil.example&catalyst=${catalyst}&contentServer=${catalyst}&pulseCertificateHash=abc`))).toEqual({
+      baseDomain: true,
+      catalyst: true,
+      contentServer: true,
+      pulseCertificateHash: true,
+      realm: true
+    })
+    // a gateway the Explorer will use, against one it refused and ignores
+    expect(await rows(`/?gateway=${encodeURIComponent('https://gateway.evil.example')}`)).toEqual({ gateway: true })
+    expect(await rows('/?gateway=nonsense')).toEqual({ gateway: false })
+    // no value of its own: remembering it would cover the whole param
+    expect(await rows('/?sceneJs')).toEqual({ sceneJs: false })
+    // the interface scene takes the session over, so it is asked about at every launch
+    expect(await rows(`/?systemScene=${encodeURIComponent('https://ui.example.test/scene')}`)).toEqual({ systemScene: false })
+  })
+
   it('gates the realm when the server list cannot be read', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     const pending = (await load(realm('https://realm.example.test'))).untrustedLaunchRealm({ native: false })

@@ -147,5 +147,3 @@ export function parcelsChunks(): ParcelsChunk[] {
 export function satelliteChunkCenter(col: number, row: number): { x: number; y: number } {
   return { x: -133 + col * PARCELS_PER_TILE, y: 132 - row * PARCELS_PER_TILE }
 }
-
-export const satelliteManifestUrl = (): string => `${serviceUrl('abgenCdn')}/SatelliteMaps/manifest.json`

@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi, type MockInstance } from 'vitest'
 
 // The world domain's scene report (bridge-scene/src/domains/world): what its poll reads from the
 // scene API while the player stands still, and what it sends when the realm changes under them.
@@ -41,9 +41,15 @@ function bridge(): { sent: Sent[]; tick: (dt: number) => Promise<void> } {
 }
 
 const sceneReports = (sent: Sent[]): Sent[] => sent.filter((m) => m.kind === 'sceneInfo')
+/** The line the domain logs for each realm it reports. */
+const realmLine = (realm: typeof GENESIS): string =>
+  `[world] realm baseUrl=${realm.realmInfo.baseUrl} name=${realm.realmInfo.realmName} preview=false satelliteView=null`
 
 describe("the bridge's scene report", () => {
+  let logged: MockInstance<typeof console.log>
+  afterEach(() => logged.mockRestore())
   beforeEach(() => {
+    logged = vi.spyOn(console, 'log').mockImplementation(() => undefined)
     getPlayer.mockReset()
     getPlayer.mockReturnValue({ position: { x: 8, y: 0, z: 8 } })
     getRealm.mockReset()
@@ -69,6 +75,7 @@ describe("the bridge's scene report", () => {
     expect(getRealm).not.toHaveBeenCalled()
     expect(BevyApi.liveSceneInfo).not.toHaveBeenCalled()
     expect(sceneReports(b.sent)).toHaveLength(reports)
+    expect(logged.mock.calls).toEqual([[realmLine(GENESIS)]])
   })
 
   it('reports the scene again, with the new realm, when the realm changes on the same parcel', async () => {
@@ -82,6 +89,7 @@ describe("the bridge's scene report", () => {
     expect(b.sent.filter((m) => m.kind === 'realmInfo').at(-1)).toMatchObject({ realm: 'boedo.dcl.eth' })
     expect(sceneReports(b.sent).length).toBeGreaterThan(reports)
     expect(sceneReports(b.sent).at(-1)).toMatchObject({ realm: 'boedo.dcl.eth', title: 'Plaza' })
+    expect(logged.mock.calls).toEqual([[realmLine(GENESIS)], [realmLine(WORLD)]])
   })
 
   it('reports nothing when the realm read fails, and asks again on the next poll', async () => {
@@ -93,5 +101,6 @@ describe("the bridge's scene report", () => {
     getRealm.mockResolvedValue(GENESIS)
     await b.tick(0.3)
     expect(sceneReports(b.sent).at(-1)).toMatchObject({ realm: 'main', title: 'Plaza' })
+    expect(logged.mock.calls).toEqual([])
   })
 })

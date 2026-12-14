@@ -32,7 +32,10 @@ const pillTip = () => screen.queryByText(/and you reacted with :fire:$/, TIP)
 
 async function hoverPill() {
   fireEvent.mouseEnter(pill())
-  return screen.findByText(/and you reacted with :fire:$/, TIP, { timeout: 1000 })
+  const tip = await screen.findByText(/and you reacted with :fire:$/, TIP, { timeout: 1000 })
+  // The tip listens for what closes it from an effect, which runs after it shows.
+  await act(async () => {})
+  return tip
 }
 
 afterEach(() => {

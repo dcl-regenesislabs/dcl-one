@@ -135,9 +135,10 @@
     gap: 4px;
   }
   .step .assetPriceIco {
+    display: block;
+    flex: none;
     width: 24px;
     height: 24px;
-    color: var(--pms-soft-white);
   }
   .assetPrice span:not(.assetPriceIco) {
     font-weight: 600;
@@ -281,9 +282,10 @@
     color: var(--pms-gray4);
   }
   .step .balanceIco {
+    display: block;
+    flex: none;
     width: 13px;
     height: 13px;
-    color: var(--pms-gray4);
   }
   .balanceValue {
     font-size: 10.4px;
@@ -308,9 +310,10 @@
     gap: 6px;
   }
   .step .priceIco {
+    display: block;
+    flex: none;
     width: 24px;
     height: 24px;
-    color: var(--pms-soft-white);
   }
   .price span:not(.priceIco) {
     font-weight: 600;

@@ -11,7 +11,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--dcl-space-12);
   margin-bottom: 10px;
 }
 .shop-rail__title {
@@ -20,22 +20,8 @@
   font-weight: var(--ui-title-weight, 600);
   line-height: 1.5;
   letter-spacing: var(--ui-title-tracking, 0);
-  color: #fcfcfc;
+  color: var(--dcl-text-primary);
   min-width: 0;
-}
-.shop-rail__all {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ui-text);
-  text-decoration: none;
-  font-weight: 600;
-  font-size: 15px;
-  letter-spacing: 0.046em;
-  text-transform: uppercase;
-}
-.shop-rail__all:hover {
-  text-decoration: underline;
 }
 .shop-rail__viewport {
   position: relative;
@@ -45,7 +31,7 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: calc((100% - 16px) / 2);
-  gap: 16px;
+  gap: var(--dcl-space-16);
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   overflow-y: hidden;
@@ -84,33 +70,17 @@
 @media (max-width: 720px) {
   .shop-rail__track {
     grid-auto-columns: calc((100% - 12px) / 2);
-    gap: 12px;
+    gap: var(--dcl-space-12);
   }
 }
-/* The design system's nav-arrow (desktop, filled): a 28px circle of Transparencies/White 10 with its 32px chevron
-   centred over it. shop-carousel/desktop puts it 20px outside the cards (64px sides, 28px arrow) and centres it on
-   them; the track's gutter is even above and below the cards, so 50% of the viewport is their middle. */
+/* The design system's nav-arrow (NavArrow, desktop): shop-carousel/desktop puts it 20px outside the cards (64px sides,
+   28px arrow) and centres it on them; the track's gutter is even above and below the cards, so 50% of the viewport is
+   their middle. On the first and last page it stays, disabled, as Figma's nav-arrow does. */
 .shop-rail__arrow {
   position: absolute;
   top: var(--rail-arrow-top, 50%);
   transform: translateY(-50%);
   z-index: 5;
-  display: grid;
-  /* The 32px chevron is wider than the 28px button: centre the grid track too, or it overflows to the bottom right. */
-  place-content: center;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 100px;
-  background: var(--dcl-transparencies-white-10);
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-.shop-rail__arrow img {
-  display: block;
-  flex: none;
 }
 .shop-rail__arrow[data-side="right"] {
   right: -48px;
@@ -118,60 +88,35 @@
 .shop-rail__arrow[data-side="left"] {
   left: -48px;
 }
-.shop-rail__arrow:disabled {
-  opacity: 0;
-  pointer-events: none;
-}
 @media (max-width: 900px) {
   .shop-rail__arrow {
     display: none;
   }
 }
-/* The design system's pagination-carrousel (dots): a 32px row with 10px sides, 14px dots of Transparencies/White 20
-   8px apart, and the current page as a 40px Primary pill. shop-carousel puts it 12px below the cards
-   (--rail-dots-gap); the track's bottom gutter (--rail-gutter) already covers part of that. */
+/* The design system's pagination-carrousel (PaginationDots): a 32px row with 10px sides. shop-carousel puts it 12px below
+   the cards (--rail-dots-gap); the track's bottom gutter (--rail-gutter) already covers part of that. */
 .shop-rail__dots {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
   min-height: 32px;
   padding: 0 10px;
   margin-top: calc(var(--rail-dots-gap, 12px) - var(--rail-gutter, 18px));
 }
-.shop-rail__dot {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  border-radius: 100px;
-  background: var(--dcl-transparencies-white-20);
-  cursor: pointer;
-  transition: width 0.2s ease, background 0.2s ease;
-}
-.shop-rail__dot[data-active] {
-  width: 40px;
-  background: var(--dcl-primary-primary);
-}
-@media (prefers-reduced-motion: reduce) {
-  .shop-rail__dot {
-    transition: none;
-  }
-}
+/* A suggested card's cell keeps room for what its card grows by when hovered (ShopCard's note, the library's
+   --shop-card-note-growth, with its value as the fallback where the card's stylesheet has not loaded), so the rail does
+   not grow under the pointer: the hovered card takes that room. Where nothing hovers, the note always shows and the
+   card is already that tall. */
 .shop-suggested {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
-.shop-suggested__reason {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ui-muted);
-}
-.shop-suggested__reason a {
-  color: inherit;
+@media (hover: hover) and (min-width: 721px) {
+  .shop-suggested {
+    padding-bottom: var(--shop-card-note-growth, 33.16px);
+  }
+  .shop-suggested:has([data-note]:hover, [data-note] :focus-visible) {
+    padding-bottom: 0;
+  }
 }
 
 .shop-rail[data-variant="collection"] .shop-rail__head { margin-bottom: 20px; }
-.shop-rail[data-variant="collection"] .shop-rail__title { font-size: 22px; font-weight: 700; line-height: normal; }
+/* Figma section-header: the title in heading/2. */
+.shop-rail[data-variant="collection"] .shop-rail__title { font-size: var(--dcl-font-size-heading-2); font-weight: 600; line-height: 1.25; }

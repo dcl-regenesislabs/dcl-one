@@ -44,8 +44,8 @@ reply's horizontal velocity and the move speed the animation reads (`src/horizon
 animator and its state machine (`src/animator.ts`, `src/character-animator.ts`), the animator's
 parameters as the scene derives them from the movement model, with the jump, glide, slope slide and
 emote rules and the gait of a move the engine makes itself (`src/animation-parameters.ts`), that
-move's emote rule (`src/emote.ts`), the transitions that take a playing emote out over 0.25 s
-when the animation turns non-idle (`src/emote-stop.ts`), the movement sounds each tick lists, with the glider's opening
+move's emote rule (`src/emote.ts`), the 0.25 s blend out of standing when the animation turns
+non-idle, a playing emote included (`src/start-blend.ts`), the movement sounds each tick lists, with the glider's opening
 and closing timed with the clips that open and close it (`src/sounds.ts`), the glider's loops, their
 volumes and where they play (`src/glider-sound.ts`), and the files the scene preloads, which must
 hold every audio file under `assets/` (`src/index.ts`).

@@ -29,6 +29,11 @@ export type FriendCTAProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'chil
   loading?: boolean
   /** `desktop` is 40px high, `mobile` 48px. */
   viewport?: 'desktop' | 'mobile'
+  /**
+   * Holds the button at 170px whatever its text, with 8px at its sides, so the text shown on hover moves nothing
+   * beside the button. Without it 170px is a minimum.
+   */
+  fixedWidth?: boolean
   labels?: Partial<FriendCTALabels>
   ref?: Ref<HTMLButtonElement>
 }
@@ -72,6 +77,7 @@ export function FriendCTA({
   status,
   loading = false,
   viewport = 'desktop',
+  fixedWidth = false,
   labels,
   className,
   disabled,
@@ -96,6 +102,7 @@ export function FriendCTA({
       className={[styles.root, className].filter(Boolean).join(' ')}
       data-status={status}
       data-viewport={viewport}
+      data-fixed-width={fixedWidth || undefined}
       data-loading={loading || undefined}
       data-armed={armed || undefined}
       onPointerDown={(event) => {

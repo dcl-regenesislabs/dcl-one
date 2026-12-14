@@ -25,6 +25,13 @@
     height: 48px;
   }
 
+  /* `fixedWidth`: the capture's 170px, kept for every text. 8px at the sides leaves room for the longest pair of
+     icon and text. */
+  .root[data-fixed-width] {
+    width: 170px;
+    padding: 0 var(--dcl-space-8);
+  }
+
   .root:focus-visible {
     outline: 2px solid var(--dcl-neutrals-snow);
     outline-offset: 2px;

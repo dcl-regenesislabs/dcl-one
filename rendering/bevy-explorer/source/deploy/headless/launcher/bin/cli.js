@@ -23,7 +23,7 @@ const USAGE = `
     --production           Production mode (disables preview-only behaviour).
     --orchestrated         Multi-scene mode driven over stdin by an orchestrator
                            (the multiplayer-server worker contract).
-    --tick-hz <n>          Scene tick rate. Default 30.
+    --tick-hz <n>          Scene tick rate. Default 60.
     --timeout <secs>       Exit cleanly after N seconds.
     --scene-host-sandbox <mode> off, on or require. Defaults to off.
     --pulse-realm <key>    Pulse realm to announce verbatim (what sdk-commands mints for a
@@ -87,6 +87,7 @@ function translate(argv) {
     '--preview-gatekeeper': true,
     '--realm-provider': true,
     '--reels': true,
+    '--satellite-maps': true,
     '--social-api': true,
     '--social-rpc': true,
     '--storage': true,

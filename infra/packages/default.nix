@@ -8,12 +8,12 @@ let
   scene-cli = import ./scene-cli.nix { inherit pkgs craneLib; inherit (catalyst) vendorGit; };
   playWeb = pkgs.callPackage ./play.nix { };
   sites = pkgs.callPackage ./sites.nix { inherit playWeb; };
-  # nginx 1.30.7 (stable), ahead of the flake's nixpkgs pin, which carries 1.30.6.
+  # nginx 1.30.9 (stable), ahead of the flake's nixpkgs pin, which carries 1.30.6.
   nginx = pkgs.nginx.overrideAttrs (_: rec {
-    version = "1.30.7";
+    version = "1.30.9";
     src = pkgs.fetchurl {
       url = "https://nginx.org/download/nginx-${version}.tar.gz";
-      hash = "sha256-JWW1yDcFDpWPcPsPc8SOK8pFQq00n9NW9G+wxyYQvG4=";
+      hash = "sha256-rJ0r3ubaH5jhLu3yV3UEjassoiU6SXn1TwQC6q9BQDk=";
     };
   });
   gateway = pkgs.callPackage ../gateway/package.nix { inherit nginx; };

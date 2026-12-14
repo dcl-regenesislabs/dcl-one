@@ -2,7 +2,7 @@ use bevy::{
     asset::WasmLoaderHandle,
     log::{
         tracing_subscriber::{Layer, Registry},
-        BoxedLayer, Level, LogPlugin,
+        BoxedLayer,
     },
     prelude::*,
     render::{render_resource::PipelineCompilationHandler, renderer::RenderDevice},
@@ -15,6 +15,7 @@ use common::sync::MutexExt;
 use common::{
     perf::{HudMainThreadCostDataPoint, LongAnimationFrameSums, ReactCommitSums},
     rpc::RpcResultSender,
+    sets::SceneSets,
     structs::{
         AppConfig, CurrentRealm, EditorMode, PreviewMode, PrimaryUser, StartupScenes, WorldHold,
     },
@@ -26,7 +27,7 @@ use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use input_manager::InputPriorities;
 use once_cell::sync::OnceCell;
 use perf_output::{layer::PerfLogLayer, stream::Stream};
-use scene_runner::vec3_to_parcel;
+use scene_runner::{update_scene::pointer_lock::ExitFullscreenRequest, vec3_to_parcel};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -211,6 +212,12 @@ extern "C" {
     /// heartbeat stops now, and the page's crash watchdog stands down.
     #[wasm_bindgen(js_name = "__engineExit")]
     fn engine_exit();
+
+    /// The player's Cancel found nothing to close (`ExitFullscreenRequest`): boot.js leaves
+    /// fullscreen, through the web shell when the page runs inside it, and does nothing when the
+    /// page is not fullscreen or the HUD closes a surface the engine cannot see (the debug panel).
+    #[wasm_bindgen(js_name = "__bevyExitFullscreen")]
+    fn page_exit_fullscreen();
 }
 
 /// The page function [`perf_panic`] calls, looked up before calling it from a panic hook.
@@ -591,7 +598,7 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
         .map_err(|e| JsValue::from_str(&format!("engine_run: {e}")))?;
     init_runtime();
 
-    let default_filter = "symphonia=warn";
+    let default_filter = "info,symphonia=warn";
     let filter = match std::option_env!("RUST_LOG") {
         Some(env) if !env.is_empty() => format!("{default_filter},{env}"),
         _ => default_filter.to_string(),
@@ -607,10 +614,9 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
             console_hook(info);
         }));
     }
-    let decentraland_app = DecentralandApp::new(LogPlugin {
-        level: Level::INFO,
+    let decentraland_app = DecentralandApp::new(crate::logging::Logging {
         filter,
-        custom_layer: |_| {
+        record_layer: {
             // the benchmark log when the page streams it, then the ring `/scene_logs` reads
             let benchmark_log = perf_output::stream::log_sink().map(PerfLogLayer::new);
             let layer = <Option<PerfLogLayer> as Layer<Registry>>::and_then(
@@ -657,6 +663,10 @@ pub fn engine_run(options: JsValue) -> Result<(), JsValue> {
     app.add_systems(Update, update_winit_fps)
         .add_systems(Update, update_url_params)
         .add_systems(Update, update_text_focus)
+        // in the frame of the Cancel (the sets are chained, `Input` first): the HUD hears of it
+        // apart from the frames and may close the debug panel before the next, and then its
+        // Cancel would leave fullscreen too
+        .add_systems(Update, exit_fullscreen.in_set(SceneSets::PostLoop))
         .add_systems(Last, engine_heartbeat_system);
     if perf_output::stream::started() {
         app.add_systems(Update, perf_stream_drain)
@@ -830,6 +840,12 @@ impl Drop for PerfStreamEnd {
 /// Pings the JS watchdog each frame so it can detect a stalled engine loop.
 fn engine_heartbeat_system(_js: JsThread) {
     engine_heartbeat();
+}
+
+fn exit_fullscreen(mut requests: EventReader<ExitFullscreenRequest>, _js: JsThread) {
+    if requests.read().count() > 0 {
+        page_exit_fullscreen();
+    }
 }
 
 /// The value `engine_set_page_focus` last stored.

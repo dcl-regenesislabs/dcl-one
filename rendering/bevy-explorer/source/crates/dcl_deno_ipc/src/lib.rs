@@ -129,6 +129,11 @@ pub static NEW_SCENE_SENDER: Lazy<
 /// and for tests, which build a fresh runtime per app and must not kill the process.
 pub static EXIT_ON_SIDECAR_LOSS: AtomicBool = AtomicBool::new(false);
 
+/// Set before `init_runtime` on a scene server: the sidecar hands freed memory back to the
+/// system at once, instead of after an allocator delay that a quiet scene thread never reaches,
+/// so what a scene's load frees stops counting against the pod.
+pub static RETURN_FREED_MEMORY: AtomicBool = AtomicBool::new(false);
+
 /// Set before `init_runtime` to have the sidecar run every scene's javascript in V8 instead
 /// of the wasm container. Only a sidecar built with the `v8` feature can: any other says so
 /// and runs them in the container.
@@ -136,6 +141,8 @@ pub static SCENES_IN_V8: AtomicBool = AtomicBool::new(false);
 
 /// What the sidecar is started with, after its socket's name, to run scenes in V8.
 pub const V8_ARGUMENT: &str = "--v8";
+/// Batch capture compiles the interpreter before the host signals readiness.
+pub const PREWARM_ARGUMENT: &str = "--prewarm-interpreter";
 
 // A fresh runtime is created for each test app. A 16-bit random suffix can
 // collide with a previous runtime that is still shutting down in this process.
@@ -189,6 +196,15 @@ pub fn init_runtime() -> anyhow::Result<()> {
 
 /// Starts the shared scene host and returns the sandbox status that it reported.
 pub fn init_runtime_with(sandbox: SandboxMode) -> anyhow::Result<SandboxStatus> {
+    init_host(sandbox, false)
+}
+
+/// Capture runs deployed scenes in a fresh, confined Wasmtime host per batch.
+pub fn init_capture_runtime() -> anyhow::Result<SandboxStatus> {
+    init_host(SandboxMode::Require, true)
+}
+
+fn init_host(sandbox: SandboxMode, prewarm: bool) -> anyhow::Result<SandboxStatus> {
     if sandbox == SandboxMode::Require && !cfg!(target_os = "linux") {
         return Err(anyhow!(SandboxRefused).context("required scene host confinement needs Linux"));
     }
@@ -196,7 +212,7 @@ pub fn init_runtime_with(sandbox: SandboxMode) -> anyhow::Result<SandboxStatus> 
 
     std::thread::Builder::new()
         .name("scene-host-ipc".to_owned())
-        .spawn(move || run_runtime(init_sx, sandbox))
+        .spawn(move || run_runtime(init_sx, sandbox, prewarm))
         .context("start scene host IPC thread")?;
 
     init_rx.blocking_recv()?
@@ -205,13 +221,14 @@ pub fn init_runtime_with(sandbox: SandboxMode) -> anyhow::Result<SandboxStatus> 
 fn run_runtime(
     init_sx: tokio::sync::oneshot::Sender<anyhow::Result<SandboxStatus>>,
     sandbox: SandboxMode,
+    prewarm: bool,
 ) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("build scene host IPC runtime");
     let (rt, mut child, stream, status) = match rt.and_then(|rt| {
-        let (child, stream, status) = rt.block_on(start_host(sandbox))?;
+        let (child, stream, status) = rt.block_on(start_host(sandbox, prewarm))?;
         Ok((rt, child, stream, status))
     }) {
         Ok(started) => started,
@@ -241,7 +258,10 @@ fn run_runtime(
     }
 }
 
-async fn start_host(sandbox: SandboxMode) -> anyhow::Result<(Child, Stream, SandboxStatus)> {
+async fn start_host(
+    sandbox: SandboxMode,
+    prewarm: bool,
+) -> anyhow::Result<(Child, Stream, SandboxStatus)> {
     let name_str = ipc_socket_name();
     let name = name_str.clone().to_fs_name::<GenericFilePath>()?;
     let listener = ListenerOptions::new()
@@ -283,7 +303,12 @@ async fn start_host(sandbox: SandboxMode) -> anyhow::Result<(Child, Stream, Sand
                 }));
         }
     }
-    if SCENES_IN_V8.load(Ordering::SeqCst) {
+    if RETURN_FREED_MEMORY.load(Ordering::SeqCst) {
+        command.env("MIMALLOC_PURGE_DELAY", "0");
+    }
+    if prewarm {
+        command.arg(PREWARM_ARGUMENT);
+    } else if SCENES_IN_V8.load(Ordering::SeqCst) {
         command.arg(V8_ARGUMENT);
     }
     #[cfg(target_os = "linux")]

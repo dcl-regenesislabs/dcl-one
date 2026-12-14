@@ -249,7 +249,8 @@
 .button:active:not(:disabled, [aria-disabled="true"]) {
   transform: translateY(0);
 }
-.button:focus-visible {
+.button:focus-visible,
+.moreButton:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
@@ -313,9 +314,6 @@
 /* A click leaves upstream's button focused in the theme's ruby; a keyboard focus stays white. */
 .moreButton:focus:not(:focus-visible) {
   color: var(--ruby);
-}
-.moreButton:focus-visible {
-  outline: none;
 }
 .moreButton svg {
   width: 24px;

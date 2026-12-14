@@ -322,7 +322,7 @@ What the driver does for every scenario, so a spec need not:
   change and its restore would otherwise fail silently and leave the shared account changed.
 
 The in-world scenario in `specs/debug-panel.test.ts` checks that the lower-right bug button is hidden by
-default and opens the panel through Sidebar settings → Debug panel. To exercise the launcher, pass
+default and opens the panel through Sidebar settings → Open Debug Panel. To exercise the launcher, pass
 `--debug-panel` in `DCL_E2E_NATIVE_ARGS` when the driver starts desktop Explorer, or add
 `debugPanel=1` to `DCL_E2E_WEB_URL`. When attaching to desktop Explorer, start the client with
 `--debug-panel` before running the scenario. The driver uses whichever control the running HUD shows.
@@ -342,6 +342,7 @@ sets the `Chat Reactions` setting from the bar's switch.
 `specs/ban-block-state.test.ts` reads the engine's ban and block status (`/ban_block_state`), blocks
 and unblocks a second configured account through `/block_user` and `/unblock_user`, and checks the
 "Bans and blocks" debug section is registered. With one account key the blocking scenario is a todo.
+`specs/auto-graphics.test.ts` turns Auto Graphics off on the Settings page's Performance tab (and back on afterwards), waits for no Auto Graphics toast, then raises the sample message (`/auto_graphics_notice`), repeating the command until the toast shows, and presses its `Open graphics settings` button, which opens Settings on the Performance tab.
 `specs/platform-ban.test.ts` reads the platform-ban check against zone, then, on the standalone only,
 boots a second client with `--comms-gatekeeper` pointed at `driver/gatekeeper-stub.ts` (a loopback
 gatekeeper answering as scripted, `DCL_E2E_GATEKEEPER_PORT`, 18745 by default, one shared by
@@ -436,7 +437,7 @@ Each new file's header classes its cases as above. The chat helpers the chat spe
 | Emotes | Equip, Replace equipped, Pagination | `backpack-emotes` | Partial |
 | Emotes | Animations | `backpack-emotes` (a slot's emote plays on the preview avatar) | Port |
 | Emotes | Wheel | `emote-wheel`, `emote-slots` | Port |
-| Emotes | Play | `emote-wheel` (a click), `emote-slots` (B, then the slot's numpad key: quick emotes are bound to the numpad, and play only while the wheel is open) | Port |
+| Emotes | Play | `emote-wheel` (a click), `emote-slots` (B, then the slot's digit, top-row or numpad: quick emotes are bound to both, and play only while the wheel is open) | Port |
 | Profile | Passport, Overview, Edit name, Equipped items | `passport` | Port, Partial |
 | Profile | Edit name color | `passport-links` (a preset is saved and put back; skipped for an unclaimed name, or one that shows no preset colour) | Partial |
 | Profile | Edit about me | `passport` (bio), `passport-links` (links) | Partial |

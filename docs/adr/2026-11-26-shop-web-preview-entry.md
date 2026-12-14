@@ -10,7 +10,7 @@ The web Shop embeds an avatar preview iframe in item details, outfits and home p
 
 ## Decision
 
-The web Shop imports the iframe presentation through `@dcl/one-ui/apps/shop/preview`. Its ItemPreview, AvatarStage and LivePromo adapters, the NAMEs hero's live avatar (NamesLiveAvatar) and the AvatarStage test may import this entry. The Shop and public UI root entries stay independent of it. Consumers keep the preview's internal modules and stylesheets private.
+The web Shop imports the iframe presentation through `@dcl/one-ui/apps/shop/preview`. Its ItemPreview, AvatarStage and LivePromo adapters, the NAMEs hero's live avatar (NamesLiveAvatar), the AvatarStage test and the item page's loading-overlay browser fixture (previewPending.browser.tsx) may import this entry. The Shop and public UI root entries stay independent of it. Consumers keep the preview's internal modules and stylesheets private.
 
 The app supplies device capabilities, feature flags, the session profile and the router link. Pure renderer selection lives in `library/shop/detail/lib`. The Explorer host supplies its own rendering surface.
 

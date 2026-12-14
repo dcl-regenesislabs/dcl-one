@@ -51,6 +51,28 @@ async fn serve(state: &SharedState, entity: &str, kind: ImageKind) -> Response {
     }
 }
 
+/// The HUD's neutral portrait is always available, even on a node with no
+/// profile origin, renderer or uploaded snapshots.
+pub async fn default_avatar() -> Response {
+    png_response(Bytes::from_static(include_bytes!(concat!(
+        env!("DCL_ONE_ROOT"),
+        "/library/ui/apps/hud/assets/lobby/default-profile-thumbnail.png"
+    ))))
+}
+
+/// Never cache a placeholder under a profile's URL. The picture can appear
+/// on the next request. Invalid IDs and transient failures keep their status.
+pub async fn event_fallback(response: Response) -> Response {
+    if response.status() != StatusCode::NOT_FOUND {
+        return response;
+    }
+    let mut image = default_avatar().await;
+    image
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    image
+}
+
 fn unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,

@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   resolveEquippedSet: vi.fn().mockResolvedValue([]),
   resolveEquippedEmotes: vi.fn().mockResolvedValue([]),
   getUserProfile: vi.fn<(address: string) => Promise<unknown>>(),
+  getCompactProfiles: vi.fn<(addresses: string[]) => Promise<unknown[]>>(),
   getOfficialWallets: undefined as (() => Promise<string[]>) | undefined,
   getJson: vi.fn<(url: string) => Promise<unknown>>()
 }))
@@ -23,7 +24,7 @@ vi.mock('../../bridge-scene/node_modules/@dcl/sdk/players/index.js', () => ({ ge
 
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/ecs.js', () => ({ engine: {} }))
 const { startBridge } = await import('../../bridge-scene/src/bridge')
-const { registerProfile } = await import('../../bridge-scene/src/domains/profile')
+const { registerProfile, fetchIdentities } = await import('../../bridge-scene/src/domains/profile')
 
 async function read(request: GetUserProfileRequest): Promise<SceneToPage[]> {
   const sent: SceneToPage[] = []
@@ -42,6 +43,20 @@ beforeEach(() => {
   api.getJson.mockReset()
   api.getPlayer.mockReset().mockReturnValue(null)
   api.getOfficialWallets = undefined
+})
+
+describe('bridge list identities', () => {
+  it("keeps the colour chosen for a claimed name, so a list row shows the name as its owner set it", async () => {
+    api.getCompactProfiles.mockResolvedValue([
+      { pointer: '0xaaa', name: 'Chosen', hasClaimedName: true, nameColor: { r: 0.25, g: 0.92, b: 1 }, thumbnailUrl: 'https://cdn.test/face.png' },
+      { pointer: '0xbbb', name: 'Plain', hasClaimedName: true, nameColor: null, thumbnailUrl: '' }
+    ])
+    const identity = await fetchIdentities(['0xAAA', '0xbbb', '0xccc'])
+    expect(identity('0xAAA')).toEqual({ name: 'Chosen', picture: 'https://cdn.test/face.png', hasClaimedName: true, nameColor: { r: 0.25, g: 0.92, b: 1 } })
+    expect(identity('0xbbb')).toEqual({ name: 'Plain', picture: undefined, hasClaimedName: true })
+    // an address with no profile: its own text, and no colour
+    expect(identity('0xccc')).toEqual({ name: '0xccc', picture: undefined, hasClaimedName: false })
+  })
 })
 
 describe('bridge profile reads', () => {
@@ -64,6 +79,39 @@ describe('bridge profile reads', () => {
       { kind: 'userProfile', address: '0xabc', requestId: 17, profile: { badges: [{ id: 'badge' }] } },
       { kind: 'userProfile', address: '0xabc', requestId: 17, profile: { badges: [{ id: 'badge', tiers: [{ id: 'tier' }] }] } }
     ])
+  })
+
+  it("lists the badges with their category in the service's order, the earned ones before the locked", async () => {
+    api.getJson.mockResolvedValueOnce({
+      data: {
+        achieved: [
+          { id: 'old', name: 'Old', category: 'Collector', completedAt: '1000' },
+          { id: 'new', name: 'New', category: 'Explorer', completedAt: '9000' }
+        ],
+        notAchieved: [
+          { id: 'locked', name: 'Locked', category: ' Builder ' },
+          { id: 'bare', name: 'Bare' },
+          { id: 'empty', name: 'Empty', category: '' },
+          { id: 'blank', name: 'Blank', category: '  ' }
+        ]
+      }
+    })
+    const [reply] = await read({ kind: 'getUserProfile', address: '0xabc', requestId: 23, extras: true })
+    expect(reply).toMatchObject({
+      profile: {
+        badges: [
+          { id: 'old', category: 'Collector', unlockedAt: 1000 },
+          { id: 'new', category: 'Explorer', unlockedAt: 9000 },
+          { id: 'locked', category: 'Builder', locked: true },
+          { id: 'bare', locked: true },
+          { id: 'empty', locked: true },
+          { id: 'blank', locked: true }
+        ]
+      }
+    })
+    const sent = (reply as { profile: { badges: Array<{ category?: string }> } }).profile.badges
+    // no category, an empty one and a blank one are all none
+    expect(sent.slice(3).map((b) => b.category)).toEqual([undefined, undefined, undefined])
   })
 
   it("marks an official wallet on the passport's profile, and none on an engine without the read", async () => {

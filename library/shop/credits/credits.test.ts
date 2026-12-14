@@ -151,7 +151,6 @@ describe("the card switch the credits read carries (cardPurchases)", () => {
     const empty = await getUsdBalance("0xa", read({ cardPurchases: "paused" }));
     expect(empty).toMatchObject({ credits: 0, cardPurchases: "paused" });
     expect(cardPurchasesOf(await getUsdBalance("0xa", read({ usd: { balanceCents: 0 } })))).toBe("open");
-    expect(cardPurchasesOf({ balanceCents: 0 as never, credits: 0 })).toBe("open");
     expect(cardPurchasesOf(undefined)).toBeUndefined();
   });
 

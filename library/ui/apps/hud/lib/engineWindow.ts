@@ -9,8 +9,12 @@ import { holeClip } from '@explorer-core/lib/holeClip'
 type Rect = { x: number; y: number; width: number; height: number }
 type Corners = { topLeft?: number; topRight?: number; bottomRight?: number; bottomLeft?: number }
 
+/** The owner of a window over every popup: the web shell's purchase dialog, drawn over the whole app, whose avatar
+ *  window cuts every layer of the page. */
+export const OVER_EVERY_POPUP = -2
+
 export type EngineWindow = {
-  /** The popup that owns it (its PopupIdContext). */
+  /** The popup that owns it (its PopupIdContext), or OVER_EVERY_POPUP. */
   popup: number
   /** On screen, in CSS pixels. */
   rect: Rect

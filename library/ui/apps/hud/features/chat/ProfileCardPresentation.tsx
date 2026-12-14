@@ -2,11 +2,9 @@
 // sender's name/avatar, an @mention, or a nearby avatar in the world. Header with
 // avatar / name+copy / address+copy, a relationship-driven friend CTA (Add / Accept +
 // Reject / Requested), then the action list — mirroring bevy-ui-scene's profile-menu:
-// View Passport · Mention · Block/Unblock. A community card's member row opens it as the member
-// menu (context 'community'): View Profile · Chat · Call, the owner's and moderators' actions,
-// then Block · Report, then Invite to Community.
+// View Passport · Mention · Block/Unblock. (A community card's member menu is its own: MemberMenu.)
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Avatar, BlockUserIcon, ContextMenu, Message, ReportFlag, Submenu, VerifiedBadge, type ContextMenuItem } from '../../design'
 import { inviteSubmenuItem } from '../communities/InviteToCommunity'
 import callIcon from '../../assets/voice/call.png'
@@ -19,7 +17,7 @@ import { looksClaimed, mentionName } from '@explorer-core/engine/mention'
 import { peekProfile } from '../session/profileStore'
 import type { Relationship } from '@explorer-core/lib/relationship'
 import styles from './ProfileCard.module.css'
-import { MaskIcon, Tooltip } from '@dcl/one-ui'
+import { MaskIcon } from '@dcl/one-ui'
 
 export type { Relationship } from '@explorer-core/lib/relationship'
 
@@ -66,16 +64,7 @@ function MentionIcon(): React.JSX.Element {
   )
 }
 
-export type MenuContext = 'default' | 'friend' | 'request' | 'blocked' | 'community'
-
-/** An extra row of the 'community' menu: a role action on the member. */
-export interface CardAction {
-  label: string
-  icon: React.ReactNode
-  onClick: () => void
-  /** Shown greyed out with this explanation on hover, instead of running. */
-  disabledReason?: string
-}
+export type MenuContext = 'default' | 'friend' | 'request' | 'blocked'
 
 export function ProfileCardPresentation({
   user,
@@ -84,9 +73,7 @@ export function ProfileCardPresentation({
   above = false,
   me,
   relationship = 'none',
-  blockedBy = false,
   context = 'default',
-  communityActions = [],
   inviteItems = [],
   onAddFriend,
   onUnfriend,
@@ -112,12 +99,8 @@ export function ProfileCardPresentation({
   me?: { address?: string } | null
   /** Relationship of the local user to this profile — drives the friendship button. */
   relationship?: Relationship
-  /** This user blocked the local user ('community' hides Block then, as unity-explorer does). */
-  blockedBy?: boolean
   /** Which list opened it: the item set follows the reference menu for that list. */
   context?: MenuContext
-  /** 'community' only: the owner's or moderator's actions on this member. */
-  communityActions?: CardAction[]
   /** The Invite to Community submenu's communities; the option shows only when there are some. */
   inviteItems?: ContextMenuItem[]
   onAddFriend?: (user: ChatUser) => void
@@ -137,8 +120,7 @@ export function ProfileCardPresentation({
   hushed?: boolean
   /** Mute (true) or unmute the user's nearby voice. */
   onSetHushed?: (user: ChatUser, hushed: boolean) => void
-  /** Travel to where this friend is; set only for a friend who is not offline (unity-explorer's
-   *  Jump to Location). */
+  /** Travel to where this friend is (Jump to Location); set only for a friend who is not offline. */
   onJump?: (user: ChatUser) => void
   onViewProfile?: (user: ChatUser) => void
   onClose: () => void
@@ -151,7 +133,6 @@ export function ProfileCardPresentation({
     return () => clearTimeout(t)
   }, [copied])
   const cardRef = useRef<HTMLDivElement>(null)
-  const reasonId = useId()
   // Start at the anchor; once laid out, clamp to the viewport using the card's REAL size.
   const [pos, setPos] = useState({ left: x, top: y })
   // the Invite to Community row arrives after the card opens and makes it taller
@@ -182,25 +163,18 @@ export function ProfileCardPresentation({
   }
 
   const other = !isMe && !!user.address
-  const community = context === 'community'
-  // unity-explorer's member menu also hides Block when the member blocked you
-  const canBlock = other && relationship !== 'blocked' && !(community && blockedBy) && !!onBlock
+  const canBlock = other && relationship !== 'blocked' && !!onBlock
   const canReport = other && !!onReport
-  const showMention = context !== 'request' && context !== 'blocked' && !community && !!onMention
-  // unity-explorer's member menu offers Chat to every other member
-  const showMessage = other && (community || (relationship !== 'blocked' && context !== 'blocked')) && !!onMessage
+  const showMention = context !== 'request' && context !== 'blocked' && !!onMention
+  const showMessage = other && relationship !== 'blocked' && context !== 'blocked' && !!onMessage
   const showCall = other && relationship !== 'blocked' && context !== 'blocked' && !!onCall
-  // the member menu keeps Gift but greys it for a blocked member (either way); the other menus offer it
   const showGift = other && context !== 'request' && context !== 'blocked' && !!onGift
-  const giftBlocked = community && (relationship === 'blocked' || blockedBy === true)
   // offered for a blocked user too
   const showHush = other && (context === 'default' || context === 'friend') && !!onSetHushed
-  // the user menus offer it; the community card's member menu does not, as in unity-explorer
   const showJump = other && (context === 'default' || context === 'friend') && !!onJump
 
   let cta: React.ReactNode = null
-  // the member menu's header button only shows a friendship (to remove it): the row carries the rest
-  if (other && relationship !== 'blocked' && (!community || relationship === 'friend')) {
+  if (other && relationship !== 'blocked') {
     if (relationship === 'friend' && onUnfriend) {
       cta = (
         <button type="button" className={`${styles.cta} ${styles.ctaFriend}`} onClick={run(onUnfriend)}>
@@ -262,19 +236,12 @@ export function ProfileCardPresentation({
       <span>Call</span>
     </button>
   )
-  const gift =
-    showGift &&
-    (giftBlocked ? (
-      <button type="button" className={styles.row} aria-disabled="true">
-        <MaskIcon src={giftIcon} size={16} />
-        <span>Gift</span>
-      </button>
-    ) : (
-      <button type="button" className={styles.row} onClick={run(onGift)}>
-        <MaskIcon src={giftIcon} size={16} />
-        <span>Gift</span>
-      </button>
-    ))
+  const gift = showGift && (
+    <button type="button" className={styles.row} onClick={run(onGift)}>
+      <MaskIcon src={giftIcon} size={16} />
+      <span>Gift</span>
+    </button>
+  )
   const hush = showHush && (
     <button type="button" className={styles.row} onClick={() => { onClose(); onSetHushed?.(user, !hushed) }}>
       <MaskIcon src={hushed ? hearIcon : hushIcon} size={16} />
@@ -287,7 +254,7 @@ export function ProfileCardPresentation({
       <span>Jump to Location</span>
     </button>
   )
-  const hasMenu = !isMe && (!!viewProfile || showMention || showMessage || showCall || showGift || showHush || showJump || hasDestructive || communityActions.length > 0 || !!invite)
+  const hasMenu = !isMe && (!!viewProfile || showMention || showMessage || showCall || showGift || showHush || showJump || hasDestructive || !!invite)
   const message = showMessage && (
     <button type="button" className={styles.row} onClick={run(onMessage)}>
       <Message />
@@ -323,36 +290,7 @@ export function ProfileCardPresentation({
       {hasMenu && (
         <div className={styles.menu}>
           <div className={styles.divider} />
-          {community ? (
-            <>
-              {viewProfile}
-              {message}
-              {call}
-              {gift}
-              {communityActions.length > 0 && <div className={styles.divider} />}
-              {communityActions.map((a, i) =>
-                a.disabledReason != null ? (
-                  // aria-disabled, not disabled: it stays focusable, so the reason is reachable without a mouse
-                  <Tooltip appearance="hud" key={a.label} label={a.disabledReason} side="bottom" multiline className={styles.rowTip}>
-                    <button type="button" className={styles.row} aria-disabled="true" aria-describedby={`${reasonId}-${i}`}>
-                      {a.icon}
-                      <span>{a.label}</span>
-                    </button>
-                    <span id={`${reasonId}-${i}`} className={styles.srOnly}>{a.disabledReason}</span>
-                  </Tooltip>
-                ) : (
-                  <button type="button" key={a.label} className={styles.row} onClick={() => { onClose(); a.onClick() }}>
-                    {a.icon}
-                    <span>{a.label}</span>
-                  </button>
-                )
-              )}
-              {hasDestructive && <div className={styles.divider} />}
-              {block}
-              {report}
-              {invite}
-            </>
-          ) : context === 'request' ? (
+          {context === 'request' ? (
             <>
               {viewProfile}
               {hasDestructive && <div className={styles.divider} />}

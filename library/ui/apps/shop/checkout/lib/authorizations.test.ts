@@ -574,6 +574,13 @@ describe("an exact grant that may still land", () => {
     await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
   });
 
+  it("on a deployment whose relay runs on another chain, the same record says the approval can't be sent from here", async () => {
+    const { ctx } = rail("fail-after-send");
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY };
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+  });
+
   it("a record whose call is not this account's approve of its amount is none: nothing is sent from it", async () => {
     const { relay, ctx, signed } = rail("fail-after-send");
     relay.state.mode = "ok";
@@ -692,6 +699,15 @@ describe("an exact grant that may still land", () => {
 
   it("relay only: with the relay off an exact grant sends nothing", async () => {
     (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
+    const { relay, wallet, ctx, sent } = rail("fail-after-send");
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+    expect(wallet.requests.filter((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toEqual([]);
+    expect(relay.posts).toHaveLength(0);
+    expect(sent()).toEqual([]);
+  });
+
+  it("relay only: on a deployment whose relay runs on another chain, an exact grant sends nothing", async () => {
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY };
     const { relay, wallet, ctx, sent } = rail("fail-after-send");
     await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
     expect(wallet.requests.filter((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toEqual([]);

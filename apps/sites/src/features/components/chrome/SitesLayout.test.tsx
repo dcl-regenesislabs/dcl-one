@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ChromeAuthContext } from "@dcl/one-ui";
+import { ChromeAuthContext, SitesLocaleContext } from "@dcl/one-ui";
 import { createShopClient } from "@shop/api/shop";
 import { CREDITS_BALANCE_QUERY_KEY } from "@shop/credits/balance-query";
 import { sitesShopClient } from "@/data/lib/auth/shop-client";
@@ -71,6 +71,23 @@ describe.each([
   });
 });
 
+describe("when a page leaves footer copy to SitesLayout", () => {
+  it("should render the regular footer in the selected language", () => {
+    render(
+      <MemoryRouter initialEntries={["/blog"]}>
+        <QueryClientProvider client={new QueryClient()}>
+          <SitesLocaleContext.Provider value={{ locale: "es", onSelect: vi.fn() }}>
+            <SitesLayout>Blog</SitesLayout>
+          </SitesLocaleContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const footer = within(screen.getByRole("contentinfo"));
+    expect(footer.getByRole("button", { name: "Suscribirse" })).toBeTruthy();
+    expect(footer.getByRole("link", { name: "Política de privacidad" }).getAttribute("href")).toBe("/privacy");
+  });
+});
+
 describe("when Sites renders the credits chip", () => {
   let queryClient: QueryClient;
   const transport = vi.fn();
@@ -108,7 +125,11 @@ describe("when Sites renders the credits chip", () => {
     transport.mockResolvedValueOnce({ status: 200, body: JSON.stringify({ usd: { balanceCents: 12340 } }) });
     show(true);
 
-    expect((await screen.findByRole("link", { name: "1,234 credits" })).getAttribute("href")).toBe("/shop/credits");
+    const chip = await screen.findByRole("link", { name: "1,234" });
+    expect(chip.getAttribute("href")).toBe("/shop/credits");
+    await userEvent.setup().hover(chip);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Credits");
+    expect(await screen.findByRole("link", { name: "1,234", description: "Credits" })).toBe(chip);
     expect(queryClient.getQueryData([CREDITS_BALANCE_QUERY_KEY, account])).toMatchObject({ credits: 1234 });
   });
 
@@ -117,6 +138,6 @@ describe("when Sites renders the credits chip", () => {
     show(true);
 
     await waitFor(() => expect(queryClient.getQueryState([CREDITS_BALANCE_QUERY_KEY, account])?.status).toBe("error"));
-    expect(screen.queryByRole("link", { name: /credits/i })).toBeNull();
+    expect(screen.queryByTestId("navbar-credits")).toBeNull();
   });
 });

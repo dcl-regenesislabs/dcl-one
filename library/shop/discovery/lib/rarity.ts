@@ -84,55 +84,6 @@ export function rarityTint(rarity?: string | null, alpha = 0.3): string {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
 }
 
-const GLOW_COLORS: Record<string, { color: string; saturation?: number }> = {
-  exotic: { color: "#44c75b", saturation: 0.81 },
-  rare: { color: "#3fd39a" },
-};
-
-function glowEntry(rarity?: string | null) {
-  return GLOW_COLORS[(rarity ?? "").toLowerCase()];
-}
-
-function glowColor(rarity?: string | null): string {
-  return glowEntry(rarity)?.color || rarityColor(rarity);
-}
-
-/** The glow's outer halo as a bare "r g b" triple. */
-export function rarityGlowRgb(rarity?: string | null): string {
-  const rgb = parseHex(glowColor(rarity));
-  return rgb ? rgb.join(" ") : "160 155 168";
-}
-
-/** The glow's centre: the rarity's hue at a fixed saturation and lightness, as "r g b". */
-export function rarityGlowCoreRgb(rarity?: string | null, lightness = 0.66, saturation?: number): string {
-  const rgb = parseHex(glowColor(rarity));
-  if (!rgb) return "160 155 168";
-  const sat = saturation ?? glowEntry(rarity)?.saturation ?? 0.95;
-  const [r, g, b] = rgb.map((c) => c / 255) as [number, number, number];
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-  if (!delta) return rgb.join(" ");
-  let hue: number;
-  if (max === r) hue = (g - b) / delta;
-  else if (max === g) hue = (b - r) / delta + 2;
-  else hue = (r - g) / delta + 4;
-  hue = (((hue * 60) % 360) + 360) % 360;
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * sat;
-  const second = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const lift = lightness - chroma / 2;
-  const sectors: [number, number, number][] = [
-    [chroma, second, 0],
-    [second, chroma, 0],
-    [0, chroma, second],
-    [0, second, chroma],
-    [second, 0, chroma],
-    [chroma, 0, second],
-  ];
-  const sector = sectors[Math.floor(hue / 60) % 6]!;
-  return sector.map((channel) => Math.round((channel + lift) * 255)).join(" ");
-}
-
 /** Text colour for a tinted rarity chip: the hue, darkened until it reads on the pale fill. */
 export function rarityInk(rarity?: string | null, target = 120): string {
   const color = rarityColor(rarity);

@@ -1,19 +1,14 @@
-import { useEffect, useLayoutEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import type { AnchoredMenuProps } from '../../../components/ContextMenu/AnchoredMenu'
 
 /** The room between a Share button and its menu. */
 const GAP = 4
-// AnchoredMenu opens 11px right of and 18px above its point.
-const OFFSET_X = 11
-const OFFSET_Y = 18
 
-type Open = { opener: HTMLElement; x: number; y: number; placed: boolean }
+type Open = { opener: HTMLElement; buttonRect: DOMRect }
 
 /**
- * A card's Share button and the AnchoredMenu it opens (Share on X, Copy link, as the Explorer HUD's cards do). The menu
- * is drawn over the page, so a card that clips its overflow does not cut it: under the button at its left, or above it
- * where the window has no room below. A scroll that moves the button (the page's, a rail's) closes it, since the menu
- * would no longer sit by it. `label` names the button and the menu.
+ * The menu sits outside the card so overflow cannot clip it. Close it when a page or rail scroll
+ * moves the button away from the position captured on click.
  */
 export function useShareMenu(label: string): {
   trigger: {
@@ -25,16 +20,6 @@ export function useShareMenu(label: string): {
   menu: Pick<AnchoredMenuProps, 'open' | 'anchor' | 'ignore' | 'onClose' | 'aria-label'>
 } {
   const [open, setOpen] = useState<Open | null>(null)
-
-  useLayoutEffect(() => {
-    if (!open || open.placed) return
-    const menu = document.querySelector(`[role="menu"][aria-label=${JSON.stringify(label)}]`)
-    const button = open.opener.getBoundingClientRect()
-    const height = menu?.getBoundingClientRect().height ?? 0
-    const above =
-      button.bottom + GAP + height > window.innerHeight && button.top - GAP - height >= 0
-    setOpen({ ...open, placed: true, y: above ? button.top - GAP - height + OFFSET_Y : open.y })
-  }, [open, label])
 
   useEffect(() => {
     if (!open) return
@@ -56,13 +41,12 @@ export function useShareMenu(label: string): {
       onClick: (event) => {
         if (open) return setOpen(null)
         const opener = event.currentTarget
-        const rect = opener.getBoundingClientRect()
-        setOpen({ opener, placed: false, x: rect.left - OFFSET_X, y: rect.bottom + GAP + OFFSET_Y })
+        setOpen({ opener, buttonRect: opener.getBoundingClientRect() })
       }
     },
     menu: {
       open: open != null,
-      anchor: open ?? { x: 0, y: 0 },
+      anchor: open ? { buttonRect: open.buttonRect, gap: GAP } : { x: 0, y: 0 },
       ignore: open?.opener,
       onClose: () => setOpen(null),
       'aria-label': label

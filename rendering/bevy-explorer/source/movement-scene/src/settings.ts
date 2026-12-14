@@ -17,6 +17,9 @@ export const settings = {
   // movement blend's midpoint between two gaits, half a gait after the tree starts moving weight to the next one, so a
   // short fade keeps the shown gait close to the ground speed.
   transLocomotion: 0.1,
+  // Cross-fade time (s) into Idle when a stop starts on Walk: the clip switches on the stop's first tick, not at the
+  // blend's midpoint, so the fade stands for the blend's fall.
+  transWalkStop: 0.2,
   // --- Glide pose selection ---
   // Turn rate (deg/s) at which the glide bank reaches its full angle (GLIDE_TILT_FULL_ANGLE).
   glideLeanRate: 300,

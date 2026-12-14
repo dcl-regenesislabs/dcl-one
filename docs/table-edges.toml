@@ -109,6 +109,7 @@ comms = [
   "social.private_voice_chat_participants",
   "social.private_voice_chats",
   "social.pulse_authority_generation",
+  "social.pulse_world_password_admissions",
   "social.room_metadata_projection",
   "social.room_presenters",
   "social.scene_admins",
@@ -237,6 +238,7 @@ social = [
   "shop.chain_cursor",
   "shop.collections",
   "shop.items",
+  "shop.nft_contract",
   "shop.nft_event",
   "shop.sale_event",
   "shop.trade_event",
@@ -269,7 +271,7 @@ worlds = [
 [upward]
 "builder -> shop" = "reads: the Polygon catalogue and its mirror state, for a collection's chain state (AGENTS.md, builder)"
 "chain_index -> shop" = "keeps: the chain indexes write the catalogue, committee, third-party and curation repair tables that shop and builder read"
-"comms -> social" = "keeps: the gatekeeper's room, webhook, island, moderation, report, stream and voice tables live in the social schema; it also locks social.communities for a community voice chat"
+"comms -> social" = "keeps: the gatekeeper's room, webhook, island, moderation, report, stream, voice and World password admission tables live in the social schema; it also locks social.communities for a community voice chat"
 "comms -> worlds" = "reads: the world row an admission locks and the world scene a stream key binds to"
 "content -> social" = "triggers: each insert of a profile deployment runs Social's function that queues its profile image job, while a profile-images worker was seen in the last seven days (AGENTS.md, social)"
 "content -> worlds" = "reads: a legacy thumbnail hash's blob, to serve it from /contents"

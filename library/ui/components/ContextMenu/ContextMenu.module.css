@@ -121,6 +121,29 @@
   cursor: not-allowed;
   opacity: 0.4;
 }
+/* The anchor of a disabled row's tip spans the menu as a row does. */
+.reasonTip {
+  display: flex;
+}
+.reasonTip > [role='tooltip'] {
+  box-sizing: border-box;
+  max-width: min(100%, 360px);
+  overflow-wrap: anywhere;
+}
+.reasonTip > .item {
+  flex: 1;
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 /* The switch row's switch, drawn for its state only. */
 .toggleMark {
   display: inline-flex;

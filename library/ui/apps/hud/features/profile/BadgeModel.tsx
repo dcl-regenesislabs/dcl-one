@@ -4,9 +4,10 @@
 // occlusion mapping (amplitude 5, 20 steps). The light stays put while the badge moves, so its
 // shading changes as it turns, which a flat picture with its lighting baked in cannot do.
 // While unlocked it floats: a 3.98 s loop that rises 0.5 units and turns from -10° to 0° about
-// its vertical axis; locked, or with reduced motion, it rests at the loop's start. Until the
-// textures are drawn, or where WebGL2 or the textures' CORS are missing, it shows the flat
-// picture instead.
+// its vertical axis; locked, or with reduced motion, it rests at the loop's start. A spinner
+// holds its place while the textures load; the flat picture is only the fallback, where WebGL2
+// is missing or a texture fails (including one served without CORS).
+import { Spinner } from '@dcl/one-ui'
 import { useEffect, useRef, useState } from 'react'
 import type { BadgeTextures3d } from '@explorer-core/engine/protocol'
 
@@ -245,7 +246,7 @@ const reducedMotion = (): boolean => typeof window.matchMedia === 'function' && 
 /** Whether this page can draw the badge at all (jsdom and old engines cannot). */
 const canDraw = (): boolean => typeof WebGL2RenderingContext !== 'undefined'
 
-/** `children` is the flat picture, shown until the model is drawn. */
+/** `children` is the flat picture, shown only where the model cannot be drawn. */
 export function BadgeModel({ textures, still, alt, children }: { textures: BadgeTextures3d; still: boolean; alt: string; children: React.ReactNode }): React.JSX.Element {
   // A fresh canvas for each badge: a disposed one keeps its lost context and cannot draw again.
   const key = `${textures.baseColor} ${textures.normal} ${textures.hrm} ${still}`
@@ -258,7 +259,7 @@ export function BadgeModel({ textures, still, alt, children }: { textures: Badge
 
 function ModelCanvas({ textures, still, alt, children }: { textures: BadgeTextures3d; still: boolean; alt: string; children: React.ReactNode }): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [drawn, setDrawn] = useState(false)
+  const [state, setState] = useState<'loading' | 'drawn' | 'failed'>(() => (canDraw() ? 'loading' : 'failed'))
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -277,13 +278,14 @@ function ModelCanvas({ textures, still, alt, children }: { textures: BadgeTextur
           if (moving) frame = requestAnimationFrame(tick)
         }
         tick(start)
-        setDrawn(true)
+        setState('drawn')
       })
       .catch(() => {
-        // A texture that would not load, or no WebGL2 here: the picture stays.
+        // A texture that would not load, or no WebGL2 here: the flat picture stands in.
         renderer?.dispose()
         renderer = undefined
         canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+        if (!cancelled) setState('failed')
       })
     return () => {
       cancelled = true
@@ -294,8 +296,9 @@ function ModelCanvas({ textures, still, alt, children }: { textures: BadgeTextur
 
   return (
     <>
-      <canvas ref={canvasRef} hidden={!drawn} role="img" aria-label={alt} data-badge-model="" />
-      {!drawn && children}
+      <canvas ref={canvasRef} hidden={state !== 'drawn'} role="img" aria-label={alt} data-badge-model="" />
+      {state === 'loading' && <Spinner variant="thin" size={70} />}
+      {state === 'failed' && children}
     </>
   )
 }

@@ -153,7 +153,8 @@ function groupBadges(badges: Badge[]): BadgeGroup[] {
 }
 
 // The badge picture in a circle: the 56px tile by default, `className` for the other sizes. With
-// `model` (the detail's hero) it draws the lit, floating 3D badge, the picture standing in until then.
+// `model` (the detail's hero) it draws the lit, floating 3D badge, with a spinner while it loads and the
+// picture only where the model cannot be drawn.
 function BadgeIcon({ image, alt, className = '', model }: { image?: string; alt: string; className?: string; model?: { textures: BadgeTextures3d; still: boolean } }): React.JSX.Element {
   const picture = image ? <img src={image} alt={alt} /> : <span className={styles.badgePlaceholder} />
   return (

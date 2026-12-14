@@ -18156,7 +18156,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
-      "sha256": "2dfb84bb13db81327f8f40740270593a76ee24fe9af6be31182de4a70a577242"
+      "sha256": "7b1c3d9a9b62c6db7f728d92dd68b0271a2cefb427eaa740be90f471d069b58e"
     },
     {
       "path": "library/ui/apps/hud/features/profile/NameEditModal.module.css",
@@ -18196,11 +18196,11 @@
     },
     {
       "path": "library/ui/apps/hud/features/profile/ProfilePassport.module.css",
-      "sha256": "8568036507dca824e5b923ddbe5fb9fa1eaf561289f29c854babad799e64394f"
+      "sha256": "1fcbac7e8d6c5c6679416f2e975fbd1aadc8c7c51014e770fecae450bb344960"
     },
     {
       "path": "library/ui/apps/hud/features/profile/ProfilePassport.tsx",
-      "sha256": "7e6a8388f6cb8158e9c7dab5f0403ea1ce6eddbc7be10429e991cc683c56a95b"
+      "sha256": "30c96b92cf03100babf60bc11bdcc81d7fc09fc513529edf7dac5fb7d9622752"
     },
     {
       "path": "library/ui/apps/hud/features/profile/profileFieldIcons.ts",
@@ -18596,7 +18596,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/badgeModel.test.tsx",
-      "sha256": "6f0232ae555763484ccef5a80e32b9032e3125a213a5fb92ddfaebc45be44d86"
+      "sha256": "b758542122a87203f6557f9c8c030fd38a4c17cd427597c24c232e0ec1b00077"
     },
     {
       "path": "library/ui/apps/hud/test/bindingLabels.bench.ts",
@@ -47806,6 +47806,21 @@
     },
     {
       "from": "library/ui/apps/hud/features/profile/AddLinkModal.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/profile/BadgeModel.tsx",
       "to": "library/ui/index.ts",
       "kind": "test:runtime"
     },

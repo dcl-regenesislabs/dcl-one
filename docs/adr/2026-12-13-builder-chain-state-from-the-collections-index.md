@@ -63,14 +63,20 @@ timing opts in per database (`docs/development.md`, "Data profiles").
   writes into 503 after 30 minutes, as a stale mirror does.
 - **Deployment.** The node's Polygon RPC (`TRADE_RPC_URLS`, else
   `RPC_ENDPOINT_POLYGON`) must serve the walk. Until the index's first
-  publication, a node that hands it `matic` answers 503 on the builder's
-  chain reads. Warm the walk on the index worker before handing it the
+  publication, the builder keeps reading the mirror's last complete pass,
+  and its writes answer 503 once that pass is more than 30 minutes old. A
+  database with no complete pass, such as a new one under the `mirror`
+  posture, which leaves the mirrors off, answers 503 on the builder's chain
+  reads until then. Warm the walk on the index worker before handing it the
   network: `infra/containers/README.md` and `DATABASE.md` "Mainnet
   catalogue cutover" give the procedure.
 - **Ownership is sticky.** Once the index owns a network, turning the walk
   off or dropping the network from the list leaves the database's ownership
-  in place. The builder then answers 503 until a hand-back. This applies to
-  a development stack that opted in.
+  in place, and the catalogue stays at its last publication. Descriptive
+  reads keep serving it; the builder's writes and access decisions, and the
+  Shop's priced Polygon reads, answer 503 once it is more than 30 minutes
+  old, until a hand-back. This applies to a development stack that opted
+  in.
 - **Development timing.** On a default development stack, chain changes
   still reach `/create` after the mirror's 5 to 15 minutes. Timing measured
   there does not predict production.

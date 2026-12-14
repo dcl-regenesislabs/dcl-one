@@ -1365,17 +1365,26 @@ async fn scripted_rpc(script: Vec<Value>) -> (String, Arc<AtomicUsize>) {
                 count.fetch_add(1, Ordering::SeqCst);
                 let request: Value = serde_json::from_slice(&buf[head_end..]).unwrap_or_default();
                 let next = script.lock().unwrap().pop_front();
+                if let Some(seconds) = next.as_ref().and_then(|v| v["advance"].as_u64()) {
+                    tokio::time::advance(Duration::from_secs(seconds)).await;
+                }
                 if next.as_ref().is_some_and(|a| a["hold"] == json!(true)) {
-                    // Received, never answered.
-                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    // Stay open until the client abandons the request.
+                    let _ = sock.read(&mut tmp).await;
                     return;
                 }
                 let reply = match next {
+                    Some(answer) if answer["html"] == true => http(
+                        answer["status"].as_u64().unwrap().try_into().unwrap(),
+                        "content-type: text/html\r\n",
+                        "<html>Gateway timeout</html>",
+                    ),
                     Some(mut answer) => {
                         answer["jsonrpc"] = json!("2.0");
                         answer["id"] = request["id"].clone();
+                        let status = answer.get("status").and_then(Value::as_u64).unwrap_or(200);
                         http(
-                            200,
+                            u16::try_from(status).unwrap(),
                             "content-type: application/json\r\n",
                             &answer.to_string(),
                         )
@@ -1388,6 +1397,548 @@ async fn scripted_rpc(script: Vec<Value>) -> (String, Arc<AtomicUsize>) {
         }
     });
     (format!("http://127.0.0.1:{}", addr.port()), seen)
+}
+
+/// Count actual HTTP requests for an ordinary catch-up window and a failed one.
+#[tokio::test]
+async fn log_range_request_costs() {
+    for (message, expected) in [
+        ("upstream unavailable", 1),
+        ("rate limit exceeded", 1),
+        ("rate limit 200 exceeds limit of 100 requests per second", 1),
+        ("invalid API key", 1),
+        ("undocumented failure", 4),
+        ("range 10000 exceeds limit of 1000", 2),
+        ("exceed max addresses or topics per search position", 1),
+    ] {
+        let mut script = vec![json!({"error": {"code": -32000, "message": message}}); 15];
+        let width = message.starts_with("range");
+        if width {
+            script[1] = json!({"result": []});
+        }
+        let (url, seen) = scripted_rpc(script).await;
+        let sent = AtomicUsize::new(0);
+        let http = crate::http::Outbound::for_tests();
+        let rpc = crate::rpc::Rpc::at(&http, &url).counting(&sent);
+        let result = rpc
+            .get_logs_matching(100, 10_099, &json!([A]), &json!([T0]))
+            .await;
+        if width {
+            assert_eq!(result.unwrap().1, 1099);
+        } else {
+            assert!(result.is_err());
+        }
+        let count = seen.load(Ordering::SeqCst);
+        assert_eq!(count, expected, "{message}");
+        assert_eq!(count, sent.load(Ordering::SeqCst));
+    }
+}
+
+/// Representative QuickNode, Alchemy and Ankr range refusal shapes.
+/// Include plan wording that also occurs in endpoint failures.
+#[tokio::test]
+async fn log_range_hints_do_not_hold_a_provider() {
+    let http = crate::http::Outbound::for_tests();
+    for (message, expected) in [
+        (
+            "eth_getLogs is limited to a 10,000 block range. See plan rate limits.",
+            150,
+        ),
+        (
+            "Log response size exceeded. Based on your parameters and the response size limit, this block range should work: [0x64, 0x88]",
+            136,
+        ),
+        ("Range 101 Exceeds Limit Of 20 (rate limit by plan)", 119),
+        ("Try [0X64, 0X88] (rate limit by plan)", 136),
+    ] {
+        let holds = crate::rpc::Cooldowns::default();
+        let (url, seen) = scripted_rpc(vec![
+            json!({"status":400,"error":{"code":-32602,"message":message}}),
+            json!({"result":[]}),
+            json!({"status":429,"error":{"message":message}}),
+        ])
+        .await;
+        let rpc = crate::rpc::Rpc::at(&http, &url).with_cooldowns(&holds);
+        let (_, upper, sent) = rpc
+            .get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+            .await
+            .unwrap();
+        assert_eq!((upper, sent), (expected, 2), "{message}");
+        assert!(holds.until(&url).is_none(), "{message}");
+        assert!(
+            rpc.get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+                .await
+                .is_err()
+        );
+        assert!(holds.until(&url).is_some(), "{message}");
+        assert_eq!(seen.load(Ordering::SeqCst), 3);
+    }
+}
+
+#[tokio::test]
+async fn gateway_timeouts_narrow_logs_without_holding_other_walks() {
+    let recorder = dcl_metrics::Registry::new(&[crate::rpc::FAMILIES])
+        .unwrap()
+        .builder(dcl_metrics::PrometheusBuilder::new())
+        .unwrap()
+        .build_recorder();
+    let handle = recorder.handle();
+    let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+    let mut refused = 0;
+    let http = crate::http::Outbound::for_tests();
+    for status in [504, 524] {
+        for html in [true, false] {
+            let timeout =
+                json!({"status":status,"html":html,"error":{"message":"gateway timeout"}});
+            let (url, seen) = scripted_rpc(vec![
+                timeout.clone(),
+                json!({"result":[]}),
+                timeout.clone(),
+                timeout,
+            ])
+            .await;
+            let holds = crate::rpc::Cooldowns::default();
+            let rpc = crate::rpc::Rpc::at(&http, &url).with_cooldowns(&holds);
+            let (_, upper, sent) = rpc
+                .get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+                .await
+                .unwrap();
+            assert_eq!((upper, sent), (150, 2));
+            let read = rpc
+                .get_logs_bounded(100, 200, &json!([A]), &json!([T0]), 1)
+                .await;
+            assert!(matches!(
+                read,
+                Err(crate::rpc::RpcError::Budget {
+                    upper: 150,
+                    requests: 1
+                })
+            ));
+            assert!(
+                rpc.get_logs_matching(100, 100, &json!([A]), &json!([T0]))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(seen.load(Ordering::SeqCst), 4);
+            assert!(holds.until(&url).is_none());
+            refused += 3;
+            let scrape = handle.render();
+            let expected =
+                format!(r#"catalyst_chain_rpc_refusals_total{{reason="log_transport"}} {refused}"#);
+            assert!(scrape.lines().any(|line| line == expected), "{scrape}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn gateway_error_envelopes_preserve_endpoint_failures_and_range_hints() {
+    let http = crate::http::Outbound::for_tests();
+    for status in [504, 524] {
+        for message in [
+            "rate limit exceeded",
+            "unauthorized",
+            "upstream unavailable",
+        ] {
+            let (url, seen) = scripted_rpc(vec![
+                json!({"status":status,"error":{"message":message}}),
+                json!({"result":[]}),
+            ])
+            .await;
+            let holds = crate::rpc::Cooldowns::default();
+            let rpc = crate::rpc::Rpc::at(&http, &url).with_cooldowns(&holds);
+            assert!(
+                rpc.get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+                    .await
+                    .is_err()
+            );
+            assert!(holds.until(&url).is_some(), "{message}");
+            assert_eq!(seen.load(Ordering::SeqCst), 1);
+        }
+        for (message, expected) in [
+            ("Exceeds Limit Of 20", 119),
+            ("Try [0X64, 0X88] (rate limit by plan)", 136),
+        ] {
+            let (url, _) = scripted_rpc(vec![
+                json!({"status":status,"error":{"message":message}}),
+                json!({"result":[]}),
+            ])
+            .await;
+            let holds = crate::rpc::Cooldowns::default();
+            let rpc = crate::rpc::Rpc::at(&http, &url).with_cooldowns(&holds);
+            let (_, upper, sent) = rpc
+                .get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+                .await
+                .unwrap();
+            assert_eq!((upper, sent), (expected, 2));
+            assert!(holds.until(&url).is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_persistent_gateway_timeout_stops_at_the_single_block_probe() {
+    let (url, seen) = scripted_rpc(vec![json!({"status":504,"html":true}); 5]).await;
+    let http = crate::http::Outbound::for_tests();
+    let rpc = crate::rpc::Rpc::at(&http, &url);
+    let read = rpc
+        .get_logs_matching(100, 10_099, &json!([A]), &json!([T0]))
+        .await;
+    assert!(matches!(
+        read,
+        Err(crate::rpc::RpcError::Provider(
+            crate::http::jsonrpc::RpcError::Status(504)
+        ))
+    ));
+    assert_eq!(seen.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn stalled_retries_share_a_deadline_even_after_a_successful_probe() {
+    let recorder = dcl_metrics::Registry::new(&[crate::rpc::FAMILIES])
+        .unwrap()
+        .builder(dcl_metrics::PrometheusBuilder::new())
+        .unwrap()
+        .build_recorder();
+    let handle = recorder.handle();
+    let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+    let http = crate::http::Outbound::for_tests();
+    // Two stalls per case and three gateway refusals before the probe.
+    for (probe, budget, count) in [(false, usize::MAX, 2), (false, 8, 4), (true, 8, 9)] {
+        let mut script = Vec::new();
+        if probe {
+            script.extend(vec![json!({"status":504,"html":true}); 3]);
+            script.push(json!({"result":[]}));
+        }
+        let first_stall = script.len() + 1;
+        script.extend(vec![json!({"hold":true}); 2]);
+        script.push(json!({"result":[]}));
+        let (url, seen) = scripted_rpc(script).await;
+        let rpc = crate::rpc::Rpc::at(&http, &url);
+        let address = json!([A]);
+        let topics = json!([T0]);
+        let read = rpc.get_logs_bounded(100, 10_099, &address, &topics, budget);
+        tokio::pin!(read);
+        tokio::time::pause();
+        // Poll the first client timeout at 80 s. The second request's
+        // own timer expires at 140 s, well after the shared deadline.
+        for (attempt, seconds) in [(first_stall, 80), (first_stall + 1, 41)] {
+            tokio::select! {
+                result = &mut read => panic!("read ended before stall {attempt}: {result:?}"),
+                () = async {
+                    while seen.load(Ordering::SeqCst) < attempt {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+        }
+        let read = tokio::time::timeout(Duration::from_secs(1), read)
+            .await
+            .expect("the shared deadline cancels the second stall");
+        tokio::time::resume();
+        if probe {
+            let (logs, upper, sent) = read.unwrap();
+            assert!(logs.is_empty());
+            assert_eq!((upper, sent), (100, 6));
+        } else if budget == usize::MAX {
+            assert!(matches!(read, Err(crate::rpc::RpcError::Transport(_))));
+        } else {
+            assert!(
+                matches!(
+                    read,
+                    Err(crate::rpc::RpcError::Budget {
+                        upper: 5099,
+                        requests: 2
+                    })
+                ),
+                "{read:?}"
+            );
+        }
+        assert_eq!(seen.load(Ordering::SeqCst), first_stall + 1);
+        let expected =
+            format!(r#"catalyst_chain_rpc_refusals_total{{reason="log_transport"}} {count}"#);
+        let scrape = handle.render();
+        assert!(scrape.lines().any(|line| line == expected), "{scrape}");
+    }
+}
+
+/// One group succeeds. The next narrows twice before its deadline
+/// interrupts a third request. Only archive reads have a finite budget.
+async fn second_group_deadline(archive: bool) -> RpcError {
+    let (url, seen) = scripted_rpc(vec![
+        json!({"result":[]}),
+        json!({"advance":45, "status":400, "error":{"message":"query timeout"}}),
+        json!({"advance":45, "error":{"message":"query timeout"}}),
+        json!({"hold":true}),
+    ])
+    .await;
+    let http = crate::http::Outbound::for_tests();
+    let source = crate::logs::RpcSource::new(crate::rpc::Rpc::at(&http, &url));
+    let groups = [group(&[A], json!([T0])), group(&[B], json!([T1]))];
+    let mut chunk = 1000;
+    tokio::time::pause();
+    // Keep the clock under the server's control while loopback I/O is pending.
+    let mut read = if archive {
+        source.archive_window(100, 10_099, &groups, &mut chunk, 8)
+    } else {
+        source.window(100, 10_099, &groups, &mut chunk)
+    };
+    tokio::select! {
+        result = &mut read => panic!("read ended before the stall: {result:?}"),
+        () = async {
+            while seen.load(Ordering::SeqCst) < 4 {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    tokio::time::advance(Duration::from_secs(31)).await;
+    let error = read.await.unwrap_err();
+    tokio::time::resume();
+    assert_eq!(seen.load(Ordering::SeqCst), 4);
+    error
+}
+
+#[tokio::test]
+async fn an_unbounded_window_keeps_its_transport_error_after_the_first_group() {
+    let error = second_group_deadline(false).await;
+    assert!(matches!(error, RpcError::Transport(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_slow_archive_read_keeps_its_narrowed_range_for_the_next_pass() {
+    let RpcError::Budget { upper, requests } = second_group_deadline(true).await else {
+        panic!("the deadline lost the narrowed range");
+    };
+    assert_eq!((upper, requests), (2599, 4));
+    let (url, seen) = scripted_rpc(vec![json!({"result":[]}); 2]).await;
+    let http = crate::http::Outbound::for_tests();
+    let source = crate::logs::RpcSource::new(crate::rpc::Rpc::at(&http, &url));
+    let groups = [group(&[A], json!([T0])), group(&[B], json!([T1]))];
+    let window = source
+        .archive_window(100, upper, &groups, &mut 1000, 8)
+        .await
+        .unwrap();
+    assert_eq!((window.reached, window.requests), (2599, 2));
+    assert_eq!(seen.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_stalled_log_read_narrows_after_the_client_deadline() {
+    let (url, seen) = scripted_rpc(vec![json!({"hold":true}), json!({"result":[]})]).await;
+    let http = crate::http::Outbound::for_tests();
+    let holds = crate::rpc::Cooldowns::default();
+    let rpc = crate::rpc::Rpc::at(&http, &url).with_cooldowns(&holds);
+    let advance = async {
+        while seen.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+    };
+    let address = json!([A]);
+    let topics = json!([T0]);
+    let (read, ()) = tokio::join!(rpc.get_logs_matching(100, 200, &address, &topics), advance);
+    let (_, upper, sent) = read.unwrap();
+    assert_eq!((upper, sent), (150, 2));
+    assert_eq!(seen.load(Ordering::SeqCst), 2);
+    assert!(holds.until(&url).is_none());
+}
+
+#[tokio::test]
+async fn an_interrupted_probe_keeps_the_halved_range_for_the_next_pass() {
+    let http = crate::http::Outbound::for_tests();
+    for budget in [4, 8] {
+        let mut script = vec![json!({"advance":30, "error":{"message":"query timeout"}}); 3];
+        script.push(json!({"hold":true}));
+        let (url, seen) = scripted_rpc(script).await;
+        let rpc = crate::rpc::Rpc::at(&http, &url);
+        let address = json!([A]);
+        let topics = json!([T0]);
+        tokio::time::pause();
+        let read = rpc.get_logs_bounded(100, 10_099, &address, &topics, budget);
+        tokio::pin!(read);
+        tokio::select! {
+            result = &mut read => panic!("read ended before the probe: {result:?}"),
+            () = async {
+                while seen.load(Ordering::SeqCst) < 4 {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        tokio::time::advance(Duration::from_secs(31)).await;
+        let error = read.await.unwrap_err();
+        tokio::time::resume();
+        assert!(
+            matches!(
+                error,
+                RpcError::Budget {
+                    upper: 1349,
+                    requests: 4
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(seen.load(Ordering::SeqCst), 4);
+    }
+}
+
+#[tokio::test]
+async fn an_opaque_range_can_still_make_progress_and_respects_a_smaller_budget() {
+    let http = crate::http::Outbound::for_tests();
+    let mut script = vec![json!({"error":{"message":"unrecognized"}}); 3];
+    script.push(json!({"result":[]}));
+    for budget in [0, 1, 3, 4] {
+        let (url, seen) = scripted_rpc(script.clone()).await;
+        let rpc = crate::rpc::Rpc::at(&http, &url);
+        let read = rpc
+            .get_logs_bounded(100, 10_099, &json!([A]), &json!([T0]), budget)
+            .await;
+        if budget == 4 {
+            assert_eq!(read.unwrap().1, 100);
+        } else {
+            assert!(
+                matches!(read, Err(crate::rpc::RpcError::Budget {requests, ..}) if requests == budget)
+            );
+        }
+        assert_eq!(seen.load(Ordering::SeqCst), budget);
+    }
+}
+
+#[tokio::test]
+async fn a_successful_probe_resumes_narrowing_an_opaque_size_limit() {
+    let error = json!({"error":{"message":"unrecognized"}});
+    let ok = json!({"result":[]});
+    let (url, seen) = scripted_rpc(vec![
+        error.clone(),
+        error.clone(),
+        error.clone(),
+        ok.clone(),
+        error,
+        ok,
+    ])
+    .await;
+    let http = crate::http::Outbound::for_tests();
+    let rpc = crate::rpc::Rpc::at(&http, &url);
+    let (_, upper, requests) = rpc
+        .get_logs_matching(100, 10_099, &json!([A]), &json!([T0]))
+        .await
+        .unwrap();
+    assert_eq!((upper, requests, seen.load(Ordering::SeqCst)), (724, 6, 6));
+}
+
+#[tokio::test]
+async fn only_an_endpoint_error_holds_other_walks() {
+    let recorder = dcl_metrics::Registry::new(&[crate::rpc::FAMILIES])
+        .unwrap()
+        .builder(dcl_metrics::PrometheusBuilder::new())
+        .unwrap()
+        .build_recorder();
+    let handle = recorder.handle();
+    let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+    let http = crate::http::Outbound::for_tests();
+    let holds = crate::rpc::Cooldowns::default();
+    let mut range = narrowing();
+    range["status"] = json!(400);
+    let (url, seen) = scripted_rpc(vec![
+        range,
+        json!({"result":[]}),
+        json!({"status":429, "error":{"message":"over quota"}}),
+    ])
+    .await;
+    let rpc = crate::rpc::Rpc::at(&http, &url).with_cooldowns(&holds);
+    assert_eq!(
+        rpc.get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+            .await
+            .unwrap()
+            .1,
+        150
+    );
+    assert!(holds.until(&url).is_none());
+    assert!(
+        rpc.get_logs_matching(100, 200, &json!([A]), &json!([T0]))
+            .await
+            .is_err()
+    );
+    assert_eq!(seen.load(Ordering::SeqCst), 3);
+    assert!(holds.until(&url).is_some());
+    assert!(holds.until("https://other.invalid/").is_none());
+    let rendered = handle.render();
+    assert!(
+        rendered.contains("catalyst_chain_rpc_sends_total{method=\"eth_getLogs\"} 3"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("catalyst_chain_rpc_refusals_total{reason=\"rate_limit\"} 1"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains(&url));
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(6)).await;
+    assert!(holds.until(&url).is_none());
+}
+
+/// Explicit endpoint failures win even when an error also names the
+/// filter. Splitting that filter would immediately send more requests.
+#[tokio::test]
+async fn a_throttled_address_filter_is_not_split() {
+    let (url, seen) = scripted_rpc(vec![json!({
+        "status":429,"error":{"message":"too many addresses or requests"}
+    })])
+    .await;
+    let http = crate::http::Outbound::for_tests();
+    let source = crate::logs::RpcSource::new(crate::rpc::Rpc::at(&http, &url));
+    let mut chunk = 2;
+    let read = source
+        .window(100, 200, &[group(&[A, X], json!([T0]))], &mut chunk)
+        .await;
+    assert!(read.is_err());
+    assert_eq!((seen.load(Ordering::SeqCst), chunk), (1, 2));
+}
+
+#[tokio::test]
+async fn strict_status_preserves_the_error_and_holds_never_shorten() {
+    let (url, seen) = scripted_rpc(vec![
+        json!({"status":429, "error":{"message":"over quota"}}),
+        json!({"status":403, "error":{"message":"forbidden"}}),
+        json!({"status":503, "error":{"message":"unavailable"}}),
+    ])
+    .await;
+    let http = crate::http::Outbound::for_tests();
+    let holds = crate::rpc::Cooldowns::default();
+    let rpc = crate::rpc::Rpc::at(&http, &url)
+        .with_cooldowns(&holds)
+        .with_strict_status();
+    let mut deadlines = Vec::new();
+    for status in [429, 403, 503] {
+        let err = rpc.head_block().await.unwrap_err();
+        assert!(
+            matches!(err, crate::rpc::RpcError::Provider(crate::http::jsonrpc::RpcError::Status(actual)) if actual==status)
+        );
+        deadlines.push(holds.until(&url).unwrap());
+    }
+    assert!(deadlines[0] < deadlines[1]);
+    assert_eq!(deadlines[1], deadlines[2]);
+    assert_eq!(seen.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn one_block_at_a_time_hints_still_have_a_hard_bound() {
+    let mut script: Vec<_> = (0..64)
+        .map(|i| json!({"error":{"message":format!("try [0x64, 0x{:x}]",9999-i)}}))
+        .collect();
+    script.push(json!({"result":[]}));
+    let (url, seen) = scripted_rpc(script).await;
+    let http = crate::http::Outbound::for_tests();
+    let rpc = crate::rpc::Rpc::at(&http, &url);
+    let (_, upper, requests) = rpc
+        .get_logs_matching(100, 10_000, &json!([A]), &json!([T0]))
+        .await
+        .unwrap();
+    assert_eq!(
+        (upper, requests, seen.load(Ordering::SeqCst)),
+        (100, 65, 65)
+    );
 }
 
 fn narrowing() -> Value {
@@ -1574,6 +2125,18 @@ fn a_failed_rpc_read_counts_the_requests_it_sent() {
         .get("chain_logs_source_rpc_sends_total{kind=fallback,net=matic}")
         .map(|c| c.load(Ordering::SeqCst));
     assert_eq!(fallback, Some(2));
+    assert_eq!(
+        values["catalyst_chain_rpc_sends_total{method=eth_getLogs}"].load(Ordering::SeqCst),
+        2
+    );
+    assert_eq!(
+        values["catalyst_chain_rpc_refusals_total{reason=range}"].load(Ordering::SeqCst),
+        1
+    );
+    assert_eq!(
+        values["catalyst_chain_rpc_refusals_total{reason=unavailable}"].load(Ordering::SeqCst),
+        1
+    );
 }
 
 /// A window read whole from the RPC (its walk read no chain id) is dropped
@@ -1623,6 +2186,10 @@ fn a_dropped_rpc_read_counts_the_request_it_sent() {
         .get("chain_logs_source_rpc_sends_total{kind=fallback,net=matic}")
         .map(|c| c.load(Ordering::SeqCst));
     assert_eq!(fallback, Some(1));
+    assert_eq!(
+        values["catalyst_chain_rpc_sends_total{method=eth_getLogs}"].load(Ordering::SeqCst),
+        1
+    );
 }
 
 /// A hold set while a probe is in flight outlives that probe: its success

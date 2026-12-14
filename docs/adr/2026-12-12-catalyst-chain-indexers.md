@@ -78,7 +78,8 @@ a decision when the publication is unavailable.
    [migration](../../schemas/migrations) for existing databases. Record
    cross-area reads in [table edges](../table-edges.toml) and document
    ownership and workload in [DATABASE.md](../../DATABASE.md#market-chain-index-cursors).
-3. **Implement `ChainIndex`.** Return the filters for the requested range
+3. **Select the writer.** Use the event adapter below for simple event histories.
+   For a custom `ChainIndex`, return the filters for the requested range
    from `groups`. Validate emitters and payloads in the decoder. Use the
    connection passed to `write` for all window writes and report rows
    actually written. Use `record_coverage` for additional filter evidence.
@@ -104,6 +105,77 @@ a decision when the publication is unavailable.
    when the fold must match the latest walk. Read readiness and data
    in one statement or a consistent snapshot. Exercise the consumer's
    unavailable response as well as its successful empty response.
+
+### Choosing the implementation
+
+| History and reader contract | Implementation | Reference |
+| --- | --- | --- |
+| One signature, static contracts, answers derived from published events | Implement `StoredEvent` and use `EventIndex<E>` | Committee membership |
+| Derived rows, queues, time-based work or custom publication | Implement `ChainIndex` and share fold preparation where appropriate | Rentals and sales |
+| Dynamic filters or incomplete older ranges | Use `ChainIndex` with pass initialization and the required coverage and backfill hooks | Collections and NFTs |
+
+### A complete event example
+
+Start from `MemberSet` in the [committee writer](../../services/catalyst/shop/src/market/committee_index.rs).
+The event tells whether a wallet belongs to the committee. One wallet can
+appear several times in a block, so a key of just wallet and height would
+lose the event that decides membership.
+
+1. The adapter is internal to Shop's `market` module. Read the contract
+   for `StoredEvent` in `market/event_index.rs`. Define
+   a payload and set its `INDEXER`, `NETWORK` and `TOPIC`. Use a separate
+   `EventIndex::new(chain_id, contracts, start_block)` for each deployment.
+   Supply lowercase addresses. Select by chain ID because Polygon and Amoy
+   share the database label `matic`.
+2. Implement `decode` for the indexed arguments after the signature and the
+   data bytes. For `MemberSet`, require one indexed address and a single
+   ABI boolean word. The adapter checks the emitter, signature, block,
+   log index and timestamp. A decoding error fails the entire batch.
+3. In `insert`, bind the `EventRow` columns on the supplied connection.
+   Preserve log order and report affected rows. An empty window skips
+   this call but still proves progress. In `rewind`, delete only the
+   network's suffix strictly above the retained block.
+4. Register the deployment and bind the reader as in step 6 above.
+   The adapter needs no separate materialized fold. The committee reader
+   checks readiness and returns the latest value in block and log order
+   across the configured contracts. A later unpublished removal must leave
+   the previous published grant visible.
+5. Use `market/index_tests/replay.rs` to compare isolated databases with
+   identical canonical histories. Check both stored rows and published
+   answers after a restart and after replacing a fork. Change the selected
+   deployment and confirm the old database cannot answer for the new chain.
+
+### Materialized and backfilled projections
+
+Keep the projection's existing transaction, statement settings and lock
+order. Rental, sales and NFT event logs share fold preparation.
+Call `EventLog::prepare` on that transaction with the previous fold boundary.
+Use `None` for a rebuild.
+The returned range supplies the lower bound used by SQL. When independent
+repairs require a query on every pass, run it even on an empty range.
+For event-driven output, `range.plan` runs the supplied probe only during
+incremental work. Propagate its error. Keep the owner fence and publication
+checks outside the idle shortcut.
+
+The [rental fold](../../services/catalyst/shop/src/rentals/index.rs) rebuilds
+on the first fold of a new cursor owner generation on Sepolia.
+Expiry is a separate status job.
+The [bid fold](../../services/catalyst/shop/src/market/sales_index.rs) processes
+its network's late seller and acceptance repairs. NFT order and LAND
+events can require work even if no ownership keys changed.
+
+Check where the target version calls `begin_pass`. When both shared and
+solo walks call it, reset pass-local filters there. Versions that call it
+only for shared walks also need a reset in the solo walk's `lanes` hook.
+
+For older ranges, use `Backfill::read` when the `lanes` hook receives a
+`Backfill` reader. It counts requests and checks the branch against the
+cursor when one is present.
+Resume after the returned `window.reached`, even if the request asked for a
+later end. Commit rows and progress in the same fenced transaction. A stop
+between windows leaves work for the next pass. A collection waiting for a
+seed can retain its prior published catalogue. An NFT fold that committed
+partial results must withdraw its publication in that transaction.
 
 ## Maintaining an index
 
@@ -133,6 +205,38 @@ cargo test --locked -p catalyst-shop --features test-support --lib -- committee_
 cargo test --locked -p catalyst-shop --features test-support --lib -- chain_walk chain_jobs index_tests --nocapture
 cargo test --locked -p catalyst-chain-index --lib
 ```
+
+Run the replay commands below in a shell script. Cargo can report success
+with zero matching tests, so check for both chains and the benchmark
+before running them. Use a quiet, disposable cluster with
+`pg_stat_statements` preloaded and a scratch superuser to install the
+extension.
+
+```sh
+set -eu
+: "${CATALYST_TEST_DATABASE_URL:?Set a disposable PostgreSQL URL}"
+tests=$(cargo test --locked -p catalyst-shop --features test-support --lib -- --list)
+for name in polygon_committee_replay_matches_a_single_window \
+            amoy_committee_replay_matches_a_single_window \
+            benchmark_committee_replay; do
+  printf '%s\n' "$tests" | grep -F "::$name: test" >/dev/null || {
+    echo "Missing $name. Check that the replay fixture is present." >&2
+    exit 1
+  }
+done
+cargo test --locked -p catalyst-shop --features test-support --lib committee_replay_matches
+cargo test --locked -p catalyst-shop --features test-support --lib benchmark_committee_replay -- --ignored --nocapture
+```
+
+Compare cold and warm samples separately. For source investigations use
+`catalyst shop compare-sources` on the same network, range, index and filter
+fingerprints. The committee comparison selects Polygon mainnet. Use
+the replay tests for Amoy. Inspect coverage and equality first.
+Compare `sends` for HTTP requests. When the report includes
+`totals.rpc_reads` and `totals.portal_reads`, compare the elapsed time
+and call count for each source. Short pages can trigger alignment retries.
+See the [measurement guide](../../METRICS.md) for loopback measurements.
+Neither source timings nor HTTP counts establish a provider's bill.
 
 For rollout, apply the schema upgrade before enabling a writer that depends
 on it. Compare the new reader with the existing answer at the same block

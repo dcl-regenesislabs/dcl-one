@@ -696,11 +696,19 @@ jobs:
       - name: Check the scene host sandbox
         run: ../../../apps/bevy-explorer/dist/headless/native/dcl_deno_ipc --sandbox-self-test --require
       - name: Smoke test
+        timeout-minutes: 4
         run: |
-          set -o pipefail
+          : > smoke.log
           ../../../apps/bevy-explorer/dist/headless/native/headless \
             --realm https://decentraland.github.io/scene-explorer-tests/scene-explorer-tests \
-            --location 52,-52 --server-mode --preview --timeout 30 --scene-host-sandbox require 2>&1 | tee smoke.log
+            --location 52,-52 --server-mode --preview --timeout 120 --scene-host-sandbox require > smoke.log 2>&1 &
+          engine=$!
+          while kill -0 "$engine" 2>/dev/null && [ "$(grep -cE 'max_tick=([6-9]|[1-9][0-9]+),' smoke.log)" -lt 4 ]; do sleep 1; done
+          kill -TERM "$engine" 2>/dev/null || true
+          status=0
+          wait "$engine" || status=$?
+          cat smoke.log
+          exit "$status"
       - name: Assert scenes ticked
         run: |
           if ! grep -q "first tick reached" smoke.log; then
@@ -716,7 +724,7 @@ jobs:
           ticks=$(grep -o "max_tick=[0-9]*" smoke.log | cut -d= -f2)
           first=$(echo "$ticks" | head -1)
           last=$(echo "$ticks" | tail -1)
-          if [ -z "$last" ] || [ "$last" -le "$first" ]; then
+          if [ -z "$last" ] || [ "$last" -le 5 ] || [ "$last" -le "$first" ]; then
             echo "::error::scene ticks stalled (first=$first last=$last)"
             exit 1
           fi

@@ -184,6 +184,7 @@ pub struct Supervisor {
     pub name: String,
     pub pool: PgPool,
     pub http: crate::http::Outbound,
+    pub cooldowns: crate::chain_index::rpc::Cooldowns,
     pub settings: IndexSettings,
     pub projections: Vec<Projection>,
     /// How long a projection's own step in a shared walk (its gate, its
@@ -475,6 +476,11 @@ async fn run(
                 slot.line = "asking for the lease".into();
                 continue;
             }
+            // Defer even a carried solo fallback before its gate, lease
+            // ownership checks or RPC preflight. Keep its budget in place.
+            if defer_for_rpc(&supervisor, i, &mut slots[i]) {
+                continue;
+            }
             let others = companions(&supervisor, &slots, i, now);
             if others.is_empty() {
                 dispatch_attempt(
@@ -549,6 +555,16 @@ async fn run(
         }
     }
     Ok(())
+}
+
+fn defer_for_rpc(supervisor: &Supervisor, i: usize, slot: &mut Slot) -> bool {
+    let Some(until) = supervisor.cooldowns.until(&supervisor.projections[i].url) else {
+        return false;
+    };
+    slot.due = until + Duration::from_millis(rand::random_range(0..=1_000));
+    slot.invitable = false;
+    slot.line = "waiting for the RPC endpoint to recover".into();
+    true
 }
 
 /// The projections that walk with slot `i`, due now: idle ones holding their
@@ -659,8 +675,7 @@ fn dispatch_group(
     let handle = tasks.spawn(async move {
         let walk = chain_group::walk_together(
             &sup.pool,
-            &sup.http,
-            &url,
+            crate::chain_index::rpc::Rpc::at(&sup.http, &url).with_cooldowns(&sup.cooldowns),
             &sup.settings,
             walkers,
             &at,
@@ -720,10 +735,10 @@ fn dispatch_close(
             let projection = &sup.projections[i];
             let source = Shadowed::new(
                 AdmittedPortal::new(
-                    chain_walk::RpcSource::new(crate::chain_index::rpc::Rpc::at(
-                        &sup.http,
-                        &projection.url,
-                    )),
+                    chain_walk::RpcSource::new(
+                        crate::chain_index::rpc::Rpc::at(&sup.http, &projection.url)
+                            .with_cooldowns(&sup.cooldowns),
+                    ),
                     sup.portal.as_deref(),
                 ),
                 sup.shadow.as_deref(),
@@ -1362,10 +1377,10 @@ async fn attempt(
         }
         let source = Shadowed::new(
             AdmittedPortal::new(
-                chain_walk::RpcSource::new(crate::chain_index::rpc::Rpc::at(
-                    &supervisor.http,
-                    &projection.url,
-                )),
+                chain_walk::RpcSource::new(
+                    crate::chain_index::rpc::Rpc::at(&supervisor.http, &projection.url)
+                        .with_cooldowns(&supervisor.cooldowns),
+                ),
                 supervisor.portal.as_deref(),
             ),
             supervisor.shadow.as_deref(),
@@ -1762,6 +1777,7 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bo
                 name: job_name(net),
                 pool: state.pool.clone(),
                 http: state.http.clone(),
+                cooldowns: Default::default(),
                 settings: state.settings.market.indexes.clone(),
                 projections,
                 member_deadline: Duration::from_secs(60),
@@ -2101,12 +2117,50 @@ mod tests {
                 .connect_lazy("postgres://localhost/unused")
                 .unwrap(),
             http: crate::http::Outbound::for_tests(),
+            cooldowns: Default::default(),
             settings: IndexSettings::default(),
             projections,
             member_deadline: Duration::from_secs(60),
             stats: Arc::default(),
             shadow: None,
             portal: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_endpoint_delays_its_fallbacks_without_consuming_their_budget() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let sup = supervisor(vec![
+            projection("a", &url),
+            projection("b", &url),
+            projection("c", "https://other.invalid/"),
+        ]);
+        let rpc = crate::chain_index::rpc::Rpc::at(&sup.http, &url).with_cooldowns(&sup.cooldowns);
+        assert!(rpc.head_block().await.is_err());
+        let until = sup.cooldowns.until(&url).unwrap();
+        let now = Instant::now();
+        let budget = Budget {
+            remaining: 3,
+            first_window_used: true,
+        };
+        for (i, p) in sup.projections.iter().enumerate() {
+            let mut s = slot(p, Some(checkpoint(50)), now);
+            fall_back(&mut s, budget, now);
+            assert_eq!(defer_for_rpc(&sup, i, &mut s), i < 2);
+            assert_eq!(s.carry, Some(budget));
+            assert!(s.solo_once);
+            if i < 2 {
+                assert!(s.due >= until && s.due <= until + Duration::from_secs(1));
+                assert!(!s.invitable);
+            } else {
+                assert_eq!(s.due, now);
+            }
         }
     }
 

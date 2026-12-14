@@ -62,6 +62,7 @@ fn registry() -> anyhow::Result<dcl_metrics::Registry> {
         crate::content::sync::metrics::FAMILIES,
         comms::archipelago::metrics::FAMILIES,
         crate::chain_index::portal::FAMILIES,
+        crate::chain_index::rpc::FAMILIES,
         crate::explore::api::auth_api::FAMILIES,
         crate::explore::api::map::FAMILIES,
         crate::explore::api::map::TILE_FAMILIES,

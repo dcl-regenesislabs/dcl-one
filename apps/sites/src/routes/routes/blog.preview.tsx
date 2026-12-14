@@ -13,7 +13,6 @@ export async function loader({ request }: Route.LoaderArgs) {
     const { status, payload } = await loadBlogPreview(request);
     return data(payload, { status, headers: PREVIEW_HEADERS });
   } catch (error) {
-    // An unexpected failure still answers with the preview headers: the root error page has none, and the URL holds the token.
     request.signal.throwIfAborted();
     console.error("blog preview failed", error instanceof Error ? error.name : typeof error);
     return data({ state: "unavailable" } as const, { status: 503, headers: PREVIEW_HEADERS });
@@ -30,6 +29,11 @@ export function headers({ parentHeaders }: HeadersArgs): Headers {
 export function meta({ loaderData }: Route.MetaArgs) {
   const title = loaderData?.state === "ok" ? `Preview: ${loaderData.post.title}` : "Blog preview";
   return [{ title: `${title} | Decentraland` }, { name: "robots", content: "noindex, nofollow" }];
+}
+
+// Keep render failures on this route. The root boundary reports the full URL, including the preview token.
+export function ErrorBoundary() {
+  return <BlogUnavailable />;
 }
 
 export default function BlogPreviewRoute({ loaderData }: Route.ComponentProps) {

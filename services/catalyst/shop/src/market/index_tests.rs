@@ -11777,6 +11777,7 @@ mod supervisor {
             name: chain_jobs::job_name(net),
             pool: st.pool.clone(),
             http: st.http.clone(),
+            cooldowns: Default::default(),
             settings: st.settings.market.indexes.clone(),
             projections,
             member_deadline: Duration::from_secs(60),
@@ -12366,8 +12367,7 @@ mod supervisor {
         let counted = AtomicUsize::new(0);
         let ends = chain_group::walk_together(
             &together.pool,
-            &st_together.http,
-            &url,
+            Rpc::at(&st_together.http, &url),
             &settings,
             members,
             &at,
@@ -12564,8 +12564,7 @@ mod supervisor {
             Duration::from_secs(5),
             chain_group::walk_together(
                 &db.pool,
-                &st.http,
-                &url,
+                Rpc::at(&st.http, &url),
                 &settings,
                 members,
                 &at,
@@ -13317,8 +13316,7 @@ mod supervisor {
                     .collect();
                 let ends = chain_group::walk_together(
                     &pool,
-                    &http,
-                    &url,
+                    Rpc::at(&http, &url),
                     &settings,
                     members,
                     &at,
@@ -13466,8 +13464,7 @@ mod supervisor {
                 .collect();
             chain_group::walk_together(
                 &db.pool,
-                &st.http,
-                &url,
+                Rpc::at(&st.http, &url),
                 &settings,
                 members,
                 &at,
@@ -13618,8 +13615,7 @@ mod supervisor {
                 .collect();
             chain_group::walk_together(
                 &db.pool,
-                &st.http,
-                &url,
+                Rpc::at(&st.http, &url),
                 &settings,
                 members,
                 &at,
@@ -13989,8 +13985,7 @@ mod supervisor {
         let counted = AtomicUsize::new(0);
         let ends = chain_group::walk_together(
             &db.pool,
-            &st.http,
-            &url,
+            Rpc::at(&st.http, &url),
             &settings,
             members,
             &at,
@@ -17206,6 +17201,41 @@ mod compare_sources_tests {
         assert_eq!(err, "sslmode=verify-ca is not supported");
     }
 
+    /// Run explicitly with PostgreSQL. The two loopback services expose
+    /// the same 300 blocks and logs. Only the portal page size changes.
+    #[tokio::test]
+    #[ignore = "local source comparison benchmark"]
+    async fn benchmark_source_windows() {
+        let db = ScratchDb::create()
+            .await
+            .expect("set CATALYST_TEST_DATABASE_URL");
+        let chain = chain();
+        let rpc = serve(chain.clone()).await;
+        for page_blocks in [None, Some(10)] {
+            let portal = serve_portal(
+                chain.clone(),
+                Quirks {
+                    page_blocks,
+                    ..Default::default()
+                },
+            )
+            .await;
+            for run in 0..=5 {
+                let r = compare(&db, &rpc, &portal, 101, 400).await;
+                assert_eq!(r.outcome, "equal", "{r:#?}");
+                assert_eq!((r.totals.rpc_logs, r.totals.portal_logs), (3, 3));
+                eprintln!(
+                    "page_blocks={page_blocks:?} run={run} rpc_requests={} portal_pages={} rpc_us={} portal_us={}",
+                    r.sends.rpc_requests,
+                    r.sends.portal.pages,
+                    r.totals.rpc_reads.elapsed_us,
+                    r.totals.portal_reads.elapsed_us
+                );
+            }
+        }
+        db.drop().await;
+    }
+
     #[tokio::test]
     async fn equal_sources_compare_the_whole_range() {
         let Some(db) = ScratchDb::create().await else {
@@ -17230,6 +17260,10 @@ mod compare_sources_tests {
                 .collect::<Vec<_>>(),
             [(1, 1), (1, 1), (1, 1)]
         );
+        assert_eq!(
+            (r.totals.rpc_reads.calls, r.totals.portal_reads.calls),
+            (3, 3)
+        );
         assert!(r.sends.rpc_requests > 0 && r.sends.portal.pages >= 3);
         assert_eq!(r.windows[0].filter_fingerprint.len(), 64);
         db.drop().await;
@@ -17247,19 +17281,19 @@ mod compare_sources_tests {
         let portal = serve_portal(
             chain,
             Quirks {
-                page_blocks: Some(30),
+                page_blocks: Some(10),
                 ..Default::default()
             },
         )
         .await;
         let r = compare(&db, &rpc, &portal, 101, 400).await;
         assert_eq!(r.outcome, "equal", "{r:#?}");
-        let mut next = 101;
-        for (a, b) in &r.compared {
-            assert_eq!(*a, next, "contiguous");
-            next = b + 1;
-        }
-        assert_eq!(next, 401, "the whole range");
+        // Nine pages cover only 90 blocks. The first three windows
+        // require a second RPC read to agree with the portal's end.
+        assert_eq!(r.compared, [(101, 190), (191, 280), (281, 370), (371, 400)]);
+        assert_eq!(r.totals.rpc_reads.calls, 7);
+        assert_eq!(r.totals.portal_reads.calls, 4);
+        assert_eq!(r.sends.portal.pages, 30);
         db.drop().await;
     }
 
@@ -17454,6 +17488,10 @@ mod compare_sources_tests {
             last.reason, "read_failed: rpc window [201, 300]: rpc_error",
             "{last:?}"
         );
+        assert_eq!(
+            (r.totals.rpc_reads.calls, r.totals.portal_reads.calls),
+            (2, 1)
+        );
         assert!(r.sends.rpc_requests > 0 && r.sends.portal.pages > 0);
         db.drop().await;
     }
@@ -17490,6 +17528,10 @@ mod compare_sources_tests {
             "database_unavailable: probe: database_error"
         );
         assert_eq!((r.uncovered[0].from, r.uncovered[0].to), (101, 400));
+        assert_eq!(
+            (r.totals.rpc_reads.calls, r.totals.portal_reads.calls),
+            (0, 0)
+        );
         assert_eq!(r.sends.rpc_requests, 0);
         assert_eq!(r.sends.portal, Default::default());
         assert_eq!(chain.requests.load(Ordering::SeqCst), 0);

@@ -117,6 +117,32 @@ On PostgreSQL 17.6 with 128 MiB of shared buffers and 16 MiB of session work mem
 
 The partial receipt index occupied 872 KiB for 10,000 receipts. A separate single insert of 10,000 synthetic events (90% transfers, 5% Issues, 5% NAME registrations) into two initially empty copies with the normal event indexes wrote 8,263,191 WAL bytes without the extra index and 8,434,443 bytes with it. These are local single-writer measurements.
 
+## Chain RPC attempts and refusals
+
+The index and serve processes expose two counters for `catalyst-chain-index` RPC reads.
+
+- `catalyst_chain_rpc_sends_total{method}` counts each HTTP attempt when handed to the guarded client, including local refusals, retries, errors and cancellations. Methods are `eth_chainId`, `eth_blockNumber`, `eth_getBlockByNumber`, `eth_getLogs`, `eth_getTransactionReceipt`, `eth_call`, `batch` (one attempt for the whole batch) and `other`. The same request can appear in the portal attribution metrics. Use this counter alone for the total. Provider billing units and individual operations inside a batch are outside its scope.
+- `catalyst_chain_rpc_refusals_total{reason}` counts classified transport and single-call failures (`credentials`, `rate_limit`, `unavailable`, `log_transport`) and rejected log filters (`range`, `address`, `unknown`). Individual responses in a batch, malformed payloads and dropped futures can end without a classified refusal. The counters carry no endpoint or upstream message.
+
+For `eth_getLogs`, transport errors and unclassified HTTP 504 or 524 gateway timeouts count as `log_transport` without holding the URL. The reader checks JSON error bodies for endpoint failures and filter hints before treating a gateway timeout as opaque. Credential and throttling codes retain priority. An explicit range hint can mention plan rate limits without causing a hold.
+
+A wide range can exceed a gateway timeout, client timeout or response size limit. Untyped transport errors, including connection failures, follow the same narrowing policy as opaque refusals. The caller's request budget and a shared 120 s deadline bound each log range read. This allows a 60 s request timeout and one narrower retry. A successful single-block probe can supply that block if the deadline interrupts a later attempt. Without a successful probe, the deadline ends the read in error. For a finite request budget, the error carries any narrowed upper bound so the next pass can retry from the same starting block through that bound. If the deadline interrupts a single-block probe, the retry hint keeps the halved range. LAND transfer repair remembers that hint independently of the live walk while the first missing block stays the same. The 30 s repair limit expires before the 120 s log deadline. Before awaiting logs, the repair saves a halved range for the next attempt. A request-budget error replaces it with the reader's bound. Committing the repair clears it.
+
+Shop's chain-walk supervisor defers new attempts using a failed URL, including solo fallback after a grouped read. The hold lasts 2 seconds for availability failures, 5 for throttling and 30 for credentials. Each delayed attempt adds up to one second of jitter. A later failure can extend a hold. Existing work, other supervisors and independent RPC users continue. The carried budget and checkpoint survive the wait.
+
+**Loopback measurements (2026-12-12).** The `log_range_request_costs` test counts requests received by a local HTTP server on a 10,000-block `eth_getLogs` call. The control used the original reader on the same scripted replies. No provider cost or production failure frequency is inferred.
+
+| Reply | Control attempts | Attempts with classification |
+| --- | ---: | ---: |
+| Upstream unavailable | 15 | 1 |
+| Rate limit exceeded | 15 | 1 |
+| Invalid API key | 15 | 1 |
+| Persistent unknown refusal | 15 | 4 |
+| Width hint of 1,000 blocks then success | 2 | 2 |
+| Address count refused, before splitting | 1 | 1 |
+
+After three opaque refusals the reader probes a single block. If that succeeds, the reader can resume narrowing to avoid processing the entire history one block at a time. Explicit range hints retain priority. The caller's hard send budget always applies.
+
 ## Marketplace sales indexing
 
 The index process records `catalyst_index_sales_transaction_seconds{network,outcome}` from the client's successful BEGIN until commit acknowledgement (`committed`) or the fold dropping the transaction (`abandoned`, including cancellation). Pool waits before BEGIN and server rollback after cancellation fall outside it. An unfinished transaction contributes no sample yet. Inspect `pg_stat_activity.xact_start` for work still open.
@@ -323,6 +349,41 @@ fixed both. The work per dirty key is the unchanged per-key statement, about
 keys over one, on the development database. The first fold after the
 upgrade revisits every seller-less bid at or below the walk, and every open
 bid with a later acceptance, once, as each pass did before.
+
+## Comparing historical Shop log sources
+
+`catalyst shop compare-sources` reports `totals.rpc_reads` and
+`totals.portal_reads`. Each has a `calls` count and cumulative `elapsed_us`
+measured with a monotonic clock. One call covers a logical window read.
+RPC reads include header checks and timestamp enrichment. Portal reads
+include paging and rate limiter waits. Both include failed reads and
+retries to reach a common end. Setup, database filter selection and local
+comparison are outside the timers. Use `sends` for HTTP counts. A portal's
+upstream calls and a provider's billing units are invisible to this client.
+
+For a repeatable comparison, use the same chain, range, projection, window
+size and filter fingerprints. Check that the verdict is `equal` and the
+expected logs are present before comparing times. A shortened page can
+force the comparator to read an RPC prefix again, so the two sides' costs
+are coupled. The command does not change production routing.
+
+The 2026-12-12 debug build (`cargo test`, without `--release`) used a local
+PostgreSQL scratch database and loopback servers for Polygon blocks 101–400
+with three MANA transfers and a 100-block window. The median was calculated
+manually from the five samples after one warm-up. The portal limiter allows
+1,000 requests per second. Tokio rounds sleeps to whole milliseconds, so
+limiter waits account for much of the roughly 2 ms per page. Both cases returned
+the same three transfers. These numbers measure fixture behavior. Live
+network latency, provider cost and publication time require separate
+measurements.
+
+| Portal page limit | RPC requests | Portal pages | RPC window time | Portal window time |
+| --- | ---: | ---: | ---: | ---: |
+| Full window | 15 | 3 | 1.792 ms | 4.024 ms |
+| 10 blocks | 31 | 30 | 4.130 ms | 63.673 ms |
+
+From `services/catalyst` with `CATALYST_TEST_DATABASE_URL` pointing to a disposable PostgreSQL cluster, run
+`cargo test --locked -p catalyst-shop --features test-support --lib benchmark_source_windows -- --ignored --nocapture`.
 
 ## Marketplace legacy book publication
 

@@ -55,6 +55,13 @@ modules they import (`test/tsconfig.json`), with Node.js's types in place of the
 The tests and `test/run.mjs` are not part of the deployed scene (`.dclignore`). The Explorer CI job
 *Movement scene* runs both commands when the scene's directory or that workflow changes.
 
+## Updating the glider
+
+The seven `Gliding_*.glb` clips in `assets/animations` reference the same four `glider-*.png`
+files by relative URI. Keep the images beside the clips when exporting new animations.
+Embedding them in each clip makes the renderer upload a separate copy for every clip.
+Run `pnpm test` with Git LFS assets checked out to verify the references.
+
 ## Ground handling
 
 The engine moves the avatar by collide-and-slide alone (step 6 of the algorithm described in

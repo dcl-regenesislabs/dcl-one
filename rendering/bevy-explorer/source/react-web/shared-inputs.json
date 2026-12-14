@@ -1187,6 +1187,14 @@
           "kind": "regular"
         },
         {
+          "name": "allowance.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "allowance.ts",
+          "kind": "regular"
+        },
+        {
           "name": "api.test.ts",
           "kind": "regular"
         },

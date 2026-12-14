@@ -12,6 +12,8 @@ import { formatMana, type ManaWei } from "@shop/model/money";
 import { contractAt } from "@dcl/one-ui/apps/shop/checkout/chain/contracts";
 import { TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
 import {
+  AllowanceUnreadError,
+  DirectGrantInFlightError,
   ExactGrantUnavailableError,
   GrantCancelledError,
   GrantInProgressElsewhereError,
@@ -28,14 +30,19 @@ export type AuthorizeStepProps = {
   auth: ShopAuthorization;
   step?: { index: number; total: number };
   requiredWei?: bigint;
-  /** Grants the approval (lib/authorizations setAuthorization); throws on a declined prompt or a failure. */
+  /**
+   * Off the relay's chain: the wallet grants exactly `requiredWei`, the most the sale can pull (`grantDirect`), shown as
+   * that cap; `usdPegged` when a USD-pegged price makes it more than the price.
+   */
+  direct?: { usdPegged: boolean };
+  /** Grants the approval (lib/authorizations setAuthorization, or grantDirect); throws on a declined prompt or a failure. */
   grant(): Promise<void>;
   onAuthorized(): void;
   onCancel(): void;
   closeOnEscape?: boolean;
 };
 
-export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthorized, onCancel, closeOnEscape }: AuthorizeStepProps) {
+export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, onAuthorized, onCancel, closeOnEscape }: AuthorizeStepProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const spender = contractAt(auth.chainId, auth.spenderAddress);
@@ -63,17 +70,19 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
       setError(
         isRejection(e)
           ? "You declined the approval in your wallet."
-          : e instanceof GrantInProgressElsewhereError
+          : e instanceof GrantInProgressElsewhereError || e instanceof DirectGrantInFlightError || e instanceof AllowanceUnreadError
             ? e.message
-            : isAuthorizationPending(e) || e instanceof TxPendingError
-              ? "Your approval was sent and is still confirming. Try again in a moment: no second approval goes out until it lands."
-              : e instanceof GrantNotRecordedError ||
-                  e instanceof ExactGrantUnavailableError ||
-                  e instanceof GrantCancelledError ||
-                  e instanceof GrantNotInEffectError ||
-                  e instanceof GrantUncheckedError
-                ? e.message
-                : friendlyError(e, "The approval didn't go through. Try again."),
+            : direct && e instanceof TxPendingError
+              ? "Your approval was sent and is still confirming. Try again once it lands."
+              : isAuthorizationPending(e) || e instanceof TxPendingError
+                ? "Your approval was sent and is still confirming. Try again in a moment: no second approval goes out until it lands."
+                : e instanceof GrantNotRecordedError ||
+                    e instanceof ExactGrantUnavailableError ||
+                    e instanceof GrantCancelledError ||
+                    e instanceof GrantNotInEffectError ||
+                    e instanceof GrantUncheckedError
+                  ? e.message
+                  : friendlyError(e, "The approval didn't go through. Try again."),
       );
       setBusy(false);
     }
@@ -103,16 +112,30 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
             {step.index} of {step.total}
           </span>
         ) : null}
-        <p>
-          To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move MANA from your wallet
-          {requiredWei ? (
-            <>
-              {" "}
-              (this purchase needs <b>{formatMana(requiredWei as ManaWei, { group: true })} MANA</b>)
-            </>
-          ) : null}
-          . Your wallet asks you to confirm it once.
-        </p>
+        {direct && requiredWei ? (
+          <p>
+            To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move up to{" "}
+            <b>{formatMana(requiredWei as ManaWei, { group: true })} MANA</b> from your wallet, the most this purchase can take.
+            Your wallet asks you to confirm it once.
+          </p>
+        ) : (
+          <p>
+            To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move MANA from your wallet
+            {requiredWei ? (
+              <>
+                {" "}
+                (this purchase needs <b>{formatMana(requiredWei as ManaWei, { group: true })} MANA</b>)
+              </>
+            ) : null}
+            . Your wallet asks you to confirm it once.
+          </p>
+        )}
+        {direct?.usdPegged ? (
+          <p className={styles.note} data-testid="authorize-step-pegged">
+            This price is set in US dollars, so its MANA is fixed when the sale goes through: the approval allows 2% more in
+            case MANA&apos;s rate moves before then.
+          </p>
+        ) : null}
         <p className={styles.note}>You can revoke it any time from the Shop settings.</p>
         {error ? (
           <p className={styles.error} role="alert">

@@ -2,6 +2,8 @@
 import "../test-setup";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { decodeFunctionData, type Hex } from "viem";
+import { ERC20_ABI, MARKETPLACE_ABI } from "@shop/checkout/chain/abi";
 
 import { newCheckout } from "@shop/cart/machine";
 import { partitionCart } from "@shop/cart/partition";
@@ -162,6 +164,41 @@ describe("the cart page", () => {
     expect(demo.cart.getSnapshot().checkout).toBeNull();
     const auth = demo.shop.log.find((r) => r.name === "authorizeCreditBatch")!;
     expect((auth.body as { items: { usdPriceCents: number }[] }).items).toEqual([{ usdPriceCents: 115, contractAddress: BOOK.collection, itemId: "7" }]);
+  });
+
+  it("off the relay's chain, the step asks for the most the sale can pull, and the wallet approves exactly that before the sale", async () => {
+    onTestFinished(marketplaceOn());
+    // A Polygon resale on an Amoy deployment: the relay runs Amoy only, so the buyer's wallet approves and buys.
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: 80002 };
+    onTestFinished(() => void delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__);
+    const { demo } = renderCart({ session: "web3", lines: [MIXED![1]!] }, (demo) => {
+      // What the wallet sends mines: an approve sets the allowance it names.
+      const request = demo.wallet.request.bind(demo.wallet);
+      demo.wallet.request = async (args) => {
+        const answer = await request(args);
+        if (args.method === "eth_sendTransaction") {
+          const tx = (args.params as [{ data: Hex }])[0];
+          if (tx.data.startsWith("0x095ea7b3")) {
+            const [spender, amount] = decodeFunctionData({ abi: ERC20_ABI, data: tx.data }).args as [string, bigint];
+            demo.chain.allowances.set(`137:${BOOK.buyer.toLowerCase()}:${spender.toLowerCase()}`, amount);
+          }
+          demo.chain.receipts.set(String(answer).toLowerCase(), "success");
+        }
+        return answer;
+      };
+    });
+    await clickWhenEnabled(confirmButton);
+    const approve = await screen.findByTestId("authorize-step-action");
+    // The resale's price is set in US dollars: 2 MANA now, and up to 2% more at settlement.
+    expect(screen.getByTestId("authorize-step").textContent).toContain("move up to 2.04 MANA from your wallet");
+    expect(screen.getByTestId("authorize-step-pegged")).toBeTruthy();
+    await act(async () => fireEvent.click(approve));
+    await screen.findByText("SUCCESS PAGE", undefined, { timeout: 5000 });
+    const [grant, sale] = demo.wallet.sent;
+    expect(decodeFunctionData({ abi: ERC20_ABI, data: grant!.data })).toMatchObject({ functionName: "approve", args: [expect.stringMatching(/^0x/), 2_040_000_000_000_000_000n] });
+    expect(decodeFunctionData({ abi: MARKETPLACE_ABI, data: sale!.data }).functionName).toBe("accept");
+    expect(demo.wallet.sent).toHaveLength(2);
+    expect(demo.relay.posts).toHaveLength(0);
   });
 
   describe("a cart that changes while the wallet signs", () => {

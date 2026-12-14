@@ -24,11 +24,13 @@ import type { CartGroup } from "@shop/cart/partition";
 import type { CartStore } from "@shop/cart/store";
 import type { GroupFailure, GroupProgress, PurchaseState } from "@shop/model/purchase";
 import { authorizeUsdCreditGroup, cancelUsdIntents, fetchUserPurchases, type NamedAuthorization, type SignedSession } from "@shop/credits/credits";
-import { gaslessEnabled } from "../chain/config";
+import { gaslessEnabled, settlementChainId } from "../chain/config";
 import { isGaslessUnavailable, isSignatureDeclined } from "../chain/metatx";
 import { assertSender, isNoSender, relayRuns } from "../chain/sender";
 import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, RefusedBeforeWallet } from "../chain/wallet";
-import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, type ShopAuthorization } from "../lib/authorizations";
+import { AllowanceShortError, AllowanceUnreadError, AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, type ShopAuthorization } from "../lib/authorizations";
+import { manaAllowance } from "@shop/checkout/lib/allowance";
+import { ASSET_TYPE } from "@shop/checkout/lib/trade";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
@@ -42,7 +44,12 @@ import type { RailContext } from "./rail";
 import { createSpendGuard, type SpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { isMetaTxPending, isMetaTxReverted } from "./tx-confirm";
 
-export type ApprovalRequest = { auth: ShopAuthorization; index: number; total: number; requiredWei: bigint; keyId: string };
+/**
+ * One approval a group needs before its sale. `direct`: off the relay's chain, where the buyer's wallet grants exactly
+ * `requiredWei` (`grantDirect`), the most the sale can pull, and never in full; `usdPegged` when a USD-pegged price makes
+ * that more than its quote.
+ */
+export type ApprovalRequest = { auth: ShopAuthorization; index: number; total: number; requiredWei: bigint; keyId: string; direct?: { usdPegged: boolean } };
 
 /**
  * Paying ONE unit with Credits and MANA together: a credit for the Credits part (`creditsCents` of the line's whole quote),
@@ -205,6 +212,8 @@ function failureFor(e: unknown, kind?: GroupFailure["kind"]): GroupFailure {
   if (e instanceof ReviewEndedError) return { kind: "refused", message: e.message };
   // No one here may send it on its chain (chain/sender): refused before anything was signed or sent.
   if (isNoSender(e)) return { kind: "refused", message: e.message };
+  // Off the relay's chain, an allowance unread before the step, or short right before the sale: nothing was sent for it.
+  if (e instanceof AllowanceUnreadError || e instanceof AllowanceShortError) return { kind: "refused", message: e.message };
   if (isRejection(e) || isSignatureDeclined(e)) return { kind: "rejected", message: friendlyError(e, FALLBACK) };
   if (isShopApiError(e)) return { kind: "refused", message: friendlyError(e, FALLBACK, { sale: true }) };
   return { kind: "error", message: friendlyError(e, FALLBACK, { sale: true }) };
@@ -616,18 +625,33 @@ async function runCreditsGroup(deps: CheckoutDeps, group: CartGroup, lines: Reso
   }
 }
 
-/** The MANA each spender of a group must be allowed to pull (the group total, per spender). */
-function spendersOf(lines: ResolvedLine[]): { spender: string; chainId: number; requiredWei: bigint }[] {
-  const bySpender = new Map<string, { spender: string; chainId: number; requiredWei: bigint }>();
+type Spender = { spender: string; chainId: number; requiredWei: bigint; usdPegged: boolean };
+
+/**
+ * The MANA each spender of a group must be allowed to pull (the group total, per spender). Off the relay's chain that is
+ * what the sale can pull, as the node sizes it (`manaAllowance`): a USD-pegged price's 2% more included, since the
+ * buyer's wallet grants exactly that.
+ */
+function spendersOf(lines: ResolvedLine[]): Spender[] {
+  const bySpender = new Map<string, Spender>();
   for (const unit of toUnits(lines)) {
-    const { spender, chainId } = manaSpenderFor("mana", purchaseTargetFor(unit));
-    const amount = unit.quote.method === "mana" ? unit.quote.amount : 0n;
+    const target = purchaseTargetFor(unit);
+    const { spender, chainId } = manaSpenderFor("mana", target);
+    const quoted = unit.quote.method === "mana" ? unit.quote.amount : 0n;
+    const usdPegged = target.kind === "trade" && Number(target.trade.received[0]?.assetType) === ASSET_TYPE.USD_PEGGED_MANA;
+    const amount = isDirect(chainId) ? manaAllowance(quoted, usdPegged) : quoted;
     const key = `${chainId}:${spender}`;
-    const entry = bySpender.get(key) ?? { spender, chainId, requiredWei: 0n };
+    const entry = bySpender.get(key) ?? { spender, chainId, requiredWei: 0n, usdPegged: false };
     entry.requiredWei += amount;
+    entry.usdPegged ||= usdPegged;
     bySpender.set(key, entry);
   }
   return [...bySpender.values()];
+}
+
+/** A group off the relay's chain: its approval and its sale leave from the buyer's own wallet. */
+function isDirect(chainId: number): boolean {
+  return chainId !== settlementChainId();
 }
 
 /** MANA group: allowance (explicit for a self-custody wallet), then accept or mint. */
@@ -638,17 +662,22 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
   try {
     // A group the relay can't run, that no wallet here may send, asks for no approval either.
     for (const { chainId } of spenders) assertSender({ chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
-    const pending: { auth: ShopAuthorization; requiredWei: bigint }[] = [];
-    for (const { spender, chainId, requiredWei } of spenders) {
+    const pending: { auth: ShopAuthorization; requiredWei: bigint; direct?: { usdPegged: boolean } }[] = [];
+    for (const { spender, chainId, requiredWei, usdPegged } of spenders) {
       const auth: ShopAuthorization = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };
-      const authorized = await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => true);
-      if (!authorized) pending.push({ auth, requiredWei });
+      const direct = isDirect(chainId);
+      // Off the relay's chain an allowance that can't be read is not taken for enough: nothing is asked for or sent.
+      const authorized = await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => {
+        if (direct) throw new AllowanceUnreadError();
+        return true;
+      });
+      if (!authorized) pending.push({ auth, requiredWei, ...(direct ? { direct: { usdPegged } } : {}) });
     }
-    for (const [i, { auth, requiredWei }] of pending.entries()) {
+    for (const [i, { auth, requiredWei, direct }] of pending.entries()) {
       // Each approval starts only while the purchase is still its caller's: the one before may have waited on the wallet.
       if (!ctx.review.live()) throw new SaleCancelledError();
       if (deps.approvalStepAlways === true || needsApprovalStep(ctx.walletKind, false)) {
-        const granted = deps.requestApproval ? await deps.requestApproval({ auth, index: i + 1, total: pending.length, requiredWei, keyId }) : false;
+        const granted = deps.requestApproval ? await deps.requestApproval({ auth, index: i + 1, total: pending.length, requiredWei, keyId, ...(direct ? { direct } : {}) }) : false;
         if (!granted) {
           const failure: GroupFailure = { kind: "rejected", message: "MANA spending was not approved, so nothing was bought." };
           dispatchSafe(store, keyId, { type: "failed", failure });

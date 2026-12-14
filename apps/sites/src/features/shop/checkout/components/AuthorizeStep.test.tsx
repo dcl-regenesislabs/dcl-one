@@ -7,7 +7,13 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import AuthorizeStep from "./AuthorizeStep";
-import { AuthorizationKind, type ShopAuthorization } from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
+import {
+  AllowanceUnreadError,
+  AuthorizationKind,
+  DirectGrantInFlightError,
+  type ShopAuthorization,
+} from "@dcl/one-ui/apps/shop/checkout/lib/authorizations";
+import { TxPendingError } from "@dcl/one-ui/apps/shop/checkout/chain/wallet";
 
 const auth: ShopAuthorization = {
   kind: AuthorizationKind.Allowance,
@@ -44,5 +50,41 @@ describe("the approval step", () => {
     view.unmount();
     await answer();
     expect(authorized).not.toHaveBeenCalled();
+  });
+});
+
+describe("an Ethereum sale's own approval step", () => {
+  const ethereum: ShopAuthorization = { ...auth, chainId: 1 };
+  const CAP = 2_040_000_000_000_000_000n;
+  const copy = () => screen.getByTestId("authorize-step").textContent ?? "";
+
+  it("asks for exactly the most the purchase can take", () => {
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
+    expect(copy()).toContain("move up to 2.04 MANA from your wallet, the most this purchase can take");
+    expect(screen.queryByTestId("authorize-step-pegged")).toBeNull();
+  });
+
+  it("says why a price set in US dollars asks for 2% more", () => {
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: true }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
+    expect(screen.getByTestId("authorize-step-pegged").textContent).toContain("the approval allows 2% more");
+  });
+
+  it("keeps the relayed approval's copy off the relay's chain's step", () => {
+    render(<AuthorizeStep auth={auth} requiredWei={CAP} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
+    expect(copy()).toContain("(this purchase needs 2.04 MANA)");
+    expect(copy()).not.toContain("up to");
+  });
+
+  it.each([
+    { name: "an approval still in the wallet", error: new DirectGrantInFlightError(false), text: "no second approval goes out until then" },
+    { name: "a sent one still confirming", error: new DirectGrantInFlightError(true), text: "still confirming. Try again once it lands" },
+    { name: "an allowance it couldn't read", error: new AllowanceUnreadError(), text: "We couldn't read your MANA approval, so nothing was sent." },
+    { name: "its own approval still confirming", error: new TxPendingError("0x01"), text: "Your approval was sent and is still confirming. Try again once it lands." },
+  ])("tells $name as it is", async ({ error, text }) => {
+    render(
+      <AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={() => Promise.reject(error)} onAuthorized={() => {}} onCancel={() => {}} />,
+    );
+    await act(async () => fireEvent.click(screen.getByTestId("authorize-step-action")));
+    expect(copy()).toContain(text);
   });
 });

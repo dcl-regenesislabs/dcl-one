@@ -474,6 +474,7 @@ function CartScreen() {
           auth={co.approval.request.auth}
           step={{ index: co.approval.request.index, total: co.approval.request.total }}
           requiredWei={co.approval.request.requiredWei}
+          direct={co.approval.request.direct}
           grant={co.approval.grant}
           onAuthorized={() => co.approval?.resolve(true)}
           onCancel={() => co.approval?.resolve(false)}

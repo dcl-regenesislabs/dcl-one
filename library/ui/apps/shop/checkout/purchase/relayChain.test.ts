@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The relay runs calls on the chain this deployment settles on (Polygon, or Amoy on a test deployment) and on no other:
-// an Ethereum sale and its approval leave from a wallet that pays its own gas, with no meta-transaction signed and
+// an Ethereum sale and its approval (granted at its step, before the sale, which only reads it) leave from a wallet that
+// pays its own gas, with no meta-transaction signed and
 // nothing posted to the relay, and a caller with no such wallet (a managed one, one of no known kind, the in-world
 // relay-only Shop) sends nothing, not even the approval. The deployment's own chain keeps its relayed path.
 
@@ -15,7 +16,7 @@ import type { WalletKind } from "../../session";
 import { requireContracts } from "../chain/contracts";
 import { isNoSender } from "../chain/sender";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, resaleTrade } from "../fakes";
-import { AuthorizationKind, ExactGrantUnavailableError, setAuthorization } from "../lib/authorizations";
+import { AllowanceShortError, AuthorizationKind, ExactGrantUnavailableError, grantDirect, setAuthorization } from "../lib/authorizations";
 import { ASSET_TYPE, type SignedTrade } from "./encoding";
 import { acceptPayingMana, buyWithCreditsAndMana, mintPayingMana } from "./mana";
 import type { RailContext } from "./rail";
@@ -131,13 +132,31 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
     expect(r.relay.posts).toHaveLength(0);
   });
 
-  it("short of allowance, its approval leaves from the wallet too, at Ethereum MANA for the marketplace, never relayed", async () => {
+  it("short of allowance, it buys nothing and asks for no approval of its own: its step grants that, before it", async () => {
     const r = rail({ chainId: CHAIN.ETHEREUM });
+    r.chain.allowances.set(`${CHAIN.ETHEREUM}:${BUYER}:${ETH_MARKET.address.toLowerCase()}`, PRICE - 1n);
+    await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(AllowanceShortError);
+    expect(r.sends()).toHaveLength(0);
+    expect(r.signatures()).toHaveLength(0);
+    expect(r.relay.posts).toHaveLength(0);
+  });
+
+  it("an allowance it can't read is not taken for enough: it buys nothing and asks for nothing", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM });
+    r.ctx.reader = { ...r.chain, call: () => Promise.reject(new Error("the RPC is down")) };
+    await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(AllowanceShortError);
+    expect(r.sends()).toHaveLength(0);
+  });
+
+  it("after its step's approval, at Ethereum MANA for the marketplace and exactly its cap, the accept leaves from the wallet", async () => {
+    const r = rail({ chainId: CHAIN.ETHEREUM });
+    const auth = { kind: AuthorizationKind.Allowance, contractAddress: ETH_MANA, spenderAddress: ETH_MARKET.address.toLowerCase(), chainId: CHAIN.ETHEREUM } as const;
+    await grantDirect({ auth, cap: PRICE, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, review: reviewAttempt(), wait: r.ctx.wait });
     await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
     expect(r.wallet.sent.map((t) => t.to.toLowerCase())).toEqual([ETH_MANA, ETH_MARKET.address.toLowerCase()]);
     const approve = decodeFunctionData({ abi: ERC20_ABI, data: r.wallet.sent[0]!.data });
     expect(approve.functionName).toBe("approve");
-    expect((approve.args as [string, bigint])[0].toLowerCase()).toBe(ETH_MARKET.address.toLowerCase());
+    expect(approve.args).toEqual([expect.stringMatching(new RegExp(ETH_MARKET.address.slice(2), "i")), PRICE]);
     expect(marketCall(r.wallet.sent[1]!.data)).toBe("accept");
     expect(r.signatures()).toHaveLength(0);
     expect(r.relay.posts).toHaveLength(0);

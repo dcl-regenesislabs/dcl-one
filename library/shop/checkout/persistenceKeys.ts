@@ -14,6 +14,11 @@ export function pendingGrantKey(auth: GrantTarget, account: string): string {
   return `dcl-shop-exact-grant:v2:${grantScope(auth, account)}`;
 }
 
+/** A direct approval (off the relay's chain, from the buyer's wallet) handed to the wallet and not answered yet. */
+export function directGrantKey(auth: GrantTarget, account: string): string {
+  return `dcl-shop-direct-grant:v1:${grantScope(auth, account)}`;
+}
+
 export function exactGrantLock(auth: GrantTarget, account: string): string {
   return `dcl-shop-exact-grant:${grantScope(auth, account)}`;
 }

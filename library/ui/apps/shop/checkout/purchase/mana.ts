@@ -12,12 +12,12 @@ import type { Hex } from "viem";
 import { ReviewEndedError } from "@shop/model/review";
 
 import type { ChainId } from "@shop/model/chain";
-import { gaslessEnabled } from "../chain/config";
+import { gaslessEnabled, settlementChainId } from "../chain/config";
 import { assertSender, relayRuns } from "../chain/sender";
 import { requireContracts } from "../chain/contracts";
 import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, provedNotSent, relayMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
-import { AuthorizationKind, ensureAuthorization, GrantCancelledError } from "../lib/authorizations";
+import { AllowanceShortError, AuthorizationKind, ensureAuthorization, getAuthorizationStatus, GrantCancelledError } from "../lib/authorizations";
 import { getMarketplaceForTrade } from "../lib/marketplace";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { buildGroupUseCreditsArgs, buyOneWithCredits, creditsManagerFor, groupPurchases, type AnyPurchase } from "./credits";
@@ -60,8 +60,16 @@ export function manaSpenderFor(rail: "mana" | "combined", target: PurchaseTarget
 
 /** `exact`: an allowance short of `requiredWei` is set to exactly `requiredWei` instead of in full. */
 async function ensureManaAllowance(ctx: RailContext, chainId: ChainId, spender: string, requiredWei: bigint | undefined, exact = false): Promise<void> {
+  const auth = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };
+  // Off the relay's chain the sale spends only what the buyer's wallet allowed at its step (`grantDirect`): read here and
+  // never granted, so no second or wider approval follows the one the buyer gave.
+  if (!exact && chainId !== settlementChainId()) {
+    const ready = requiredWei !== undefined && (await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => false));
+    if (!ready) throw new AllowanceShortError();
+    return;
+  }
   await ensureAuthorization({
-    auth: { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId },
+    auth,
     provider: ctx.provider,
     account: ctx.buyer,
     walletKind: ctx.walletKind,

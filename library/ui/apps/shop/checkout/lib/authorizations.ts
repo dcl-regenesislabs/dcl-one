@@ -12,12 +12,12 @@ import { assertSender, relayRuns } from "../chain/sender";
 import { COLLECTION_V2_DOMAIN, requireContracts } from "../chain/contracts";
 import { decodeExecuteMetaTransaction, isSignatureDeclined, NonceMovedError, provedNotSent, readMetaTxNonce, relayMetaTransaction, relaySignedMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { shopChainReader, waitForReceipt, type ChainReader } from "../chain/rpc";
-import { sendAndConfirm, TxPendingError, TxRevertedError } from "../chain/wallet";
+import { isWalletRefusal, sendAndConfirm, TxPendingError, TxRevertedError, type SendOptions } from "../chain/wallet";
 import { readChainId as activeChainId } from "@shop/checkout/chain/wallet-network";
 import { pageLocalStorage } from "../../../../../web-core/pageStorage";
 import { createPendingGrantStore, PENDING_GRANT_HOLD_MS, type PendingGrant } from "@shop/checkout/pendingGrant";
 export { PENDING_GRANT_HOLD_MS } from "@shop/checkout/pendingGrant";
-import { exactGrantLock } from "@shop/checkout/persistenceKeys";
+import { directGrantKey, exactGrantLock } from "@shop/checkout/persistenceKeys";
 export { exactGrantLock } from "@shop/checkout/persistenceKeys";
 import { newAttemptId, pageLocks, webLock } from "../../../../../web-core/web-lock";
 import { canPayGasItself, showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
@@ -203,6 +203,153 @@ export class ExactGrantUnavailableError extends Error {
   constructor(message = "The MANA approval can't be sent from here right now, so nothing was sent. Try again later.") {
     super(message);
     this.name = "ExactGrantUnavailableError";
+  }
+}
+
+/**
+ * Off the relay's chain an allowance that can't be read is never taken for enough (it may be short): nothing is asked for
+ * or sent for the sale.
+ */
+export class AllowanceUnreadError extends Error {
+  constructor() {
+    super("We couldn't read your MANA approval, so nothing was sent.");
+    this.name = "AllowanceUnreadError";
+  }
+}
+
+/**
+ * Off the relay's chain a sale spends only what the buyer's wallet already allowed at its step (`grantDirect`): short or
+ * unread right before the sale, nothing is bought, and no second or wider approval is asked for in its place.
+ */
+export class AllowanceShortError extends Error {
+  constructor() {
+    super("The approval hasn't taken effect yet, so nothing was bought.");
+    this.name = "AllowanceShortError";
+  }
+}
+
+/**
+ * A direct approval this account handed its wallet, in any tab of this browser, whose outcome isn't known: the wallet
+ * hasn't answered, it answered with an error that doesn't prove nothing was sent, or it sent one that hasn't mined. It may
+ * still land, so no other one goes out beside it: a late one could restore an allowance a sale has spent since.
+ */
+export class DirectGrantInFlightError extends AuthorizationPendingError {
+  constructor(sent: boolean) {
+    super(
+      sent
+        ? "Your earlier MANA approval was sent and is still confirming. Try again once it lands: no second approval goes out until then."
+        : "Your wallet may still be handling an earlier MANA approval. Answer it there, then try again: no second approval goes out until then.",
+    );
+    this.name = "DirectGrantInFlightError";
+  }
+}
+
+/**
+ * How long a direct approval handed to the wallet with no hash back (unanswered, the page closed meanwhile, or an error
+ * that doesn't prove it wasn't sent) holds the next one: past the 15 minutes a WalletConnect request lives
+ * (`wc_sessionRequest`), after which no wallet still holds its prompt. One with a hash holds until its receipt.
+ */
+export const DIRECT_GRANT_HOLD_MS = 20 * 60_000;
+
+type DirectGrant = { at: number; attempt: string; hash?: string };
+
+function readDirectGrant(key: string): DirectGrant | null {
+  try {
+    const raw = pageLocalStorage()?.getItem(key) ?? null;
+    const g = raw ? (JSON.parse(raw) as Record<string, unknown> | null) : null;
+    if (!g || typeof g.at !== "number" || typeof g.attempt !== "string") return null;
+    return { at: g.at, attempt: g.attempt, ...(typeof g.hash === "string" ? { hash: g.hash } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the record was kept (written and read back): the approval is handed over only once it is. */
+function writeDirectGrant(key: string, grant: DirectGrant): boolean {
+  try {
+    const storage = pageLocalStorage();
+    if (!storage) return false;
+    const value = JSON.stringify(grant);
+    storage.setItem(key, value);
+    return storage.getItem(key) === value;
+  } catch {
+    return false;
+  }
+}
+
+function clearDirectGrant(key: string, attempt: string): void {
+  try {
+    if (readDirectGrant(key)?.attempt === attempt) pageLocalStorage()?.removeItem(key);
+  } catch {
+    // Nothing was stored.
+  }
+}
+
+/**
+ * A sale's own approval off the relay's chain (an Ethereum sale's), from the buyer's wallet: exactly `cap`, the most the
+ * sale can pull (`@shop/checkout/lib/allowance`), never in full and never relayed. An allowance that already covers `cap`
+ * is used as it is, with nothing sent. The wallet sends it (`sendAndConfirm` checks its chain and never switches it), the
+ * review read right before it is handed over: ended by then, nothing is sent (`GrantCancelledError`). Once the wallet holds
+ * the prompt it may send it whatever happens here, so it is recorded first, and until its outcome is known (the wallet
+ * turned it down, or it mined or reverted) no other direct approval to the same spender goes out from this browser
+ * (`DirectGrantInFlightError`). Never retried here.
+ */
+export async function grantDirect(opts: DirectGrantOptions): Promise<void> {
+  return asGrantCancelled(() => grantDirectNow(opts));
+}
+
+/** `wait`: how long it waits for the receipt (`sendAndConfirm`'s default unless set). */
+type DirectGrantOptions = AuthorizationContext & { auth: ShopAuthorization; cap: bigint; wait?: SendOptions["wait"] };
+
+async function grantDirectNow(opts: DirectGrantOptions): Promise<void> {
+  const { auth, cap, provider, account } = opts;
+  if (auth.kind !== AuthorizationKind.Allowance || cap <= 0n) throw new Error("A direct grant is a positive MANA allowance");
+  assertSender({ chainId: auth.chainId, walletKind: opts.walletKind });
+  const reader = opts.reader ?? readProvider();
+  const covered = () =>
+    getAuthorizationStatus(auth, account, cap, reader).catch(() => {
+      throw new AllowanceUnreadError();
+    });
+  if (await covered()) return;
+  const key = directGrantKey(auth, account);
+  const held = readDirectGrant(key);
+  if (held?.hash) {
+    // Sent: only its receipt, mined or reverted, says it can't land any more.
+    const receipt = await reader.receipt(auth.chainId, held.hash).catch(() => null);
+    if (!receipt) throw new DirectGrantInFlightError(true);
+    clearDirectGrant(key, held.attempt);
+    if (await covered()) return;
+  } else if (held && Date.now() - held.at < DIRECT_GRANT_HOLD_MS) {
+    throw new DirectGrantInFlightError(false);
+  }
+  const attempt = newAttemptId();
+  let hash: Hex | null = null;
+  try {
+    await sendAndConfirm({
+      provider,
+      reader,
+      chainId: auth.chainId,
+      from: account,
+      to: auth.contractAddress,
+      data: encodeAuthorizationCall(auth, true, cap),
+      what: "The authorization",
+      review: opts.review,
+      wait: opts.wait,
+      // Kept before the wallet is asked: should this page close with the prompt open, the next approval waits for it.
+      onHandoff: () => {
+        if (!writeDirectGrant(key, { at: Date.now(), attempt })) throw new GrantNotRecordedError();
+      },
+      onBroadcast: (txHash) => {
+        hash = txHash;
+        writeDirectGrant(key, { at: Date.now(), attempt, hash: txHash });
+      },
+    });
+    clearDirectGrant(key, attempt);
+  } catch (e) {
+    // Turned down in the wallet: nothing went out. Anything else may still land and stays held; one with a hash until its
+    // receipt (a revert's included) is read on the next attempt.
+    if (hash === null && isWalletRefusal(e)) clearDirectGrant(key, attempt);
+    throw e;
   }
 }
 

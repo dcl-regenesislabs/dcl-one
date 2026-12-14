@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { decodeFunctionData, type Hex } from "viem";
 import { ReviewEndedError, reviewAttempt } from "@shop/model/review";
-import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
+import { CREDITS_MANAGER_ABI, MARKETPLACE_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSplitPaymentForTests } from "@shop/payment/present";
 
@@ -42,9 +42,10 @@ import {
 } from "../fakes";
 import { getCouponManagerForTrade } from "../lib/marketplace";
 import { ASSET_TYPE, type ListingCoupon } from "./encoding";
+import { manaAllowance } from "@shop/checkout/lib/allowance";
 import { reviewCart, resolveLine, liveResolvers, partitionReservations, couponForTrade, classifyTrade, classifyStoreMint, isLineBuyable, tradeManaPrice, type ResolvedLine, type SettlementResolvers } from "./cart";
 import { createShopClient } from "@shop/api/shop";
-import { ACCOUNT_READ_MS, AFTER_PENDING, NAMED_ONE_AT_A_TIME, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type CheckoutDeps } from "./executor";
+import { ACCOUNT_READ_MS, AFTER_PENDING, NAMED_ONE_AT_A_TIME, resumeCheckout, runGroup, runGroups, splitPriceOf, watchGroup, type ApprovalRequest, type CheckoutDeps } from "./executor";
 import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPayableOption } from "@shop/checkout/purchase/payment-options";
 import type { RailContext } from "./rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
@@ -1534,6 +1535,66 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
     expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
     expect(h.wallet.sent).toHaveLength(1);
     expect(h.wallet.requests.some((r) => r.method === "eth_signTypedData_v4")).toBe(false);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("its approval is asked for as the sale's own, at the most it can pull (a USD-pegged price's 2% more), before anything is sent", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    h.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+    const requestApproval = vi.fn(async ({ auth, requiredWei }: ApprovalRequest) => {
+      expect(h.wallet.sent).toHaveLength(0);
+      h.chain.allowances.set(`${auth.chainId}:${BOOK.buyer}:${auth.spenderAddress}`, requiredWei);
+      return true;
+    });
+    expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+    const quoted = [...h.resolved.values()][0]!.quote;
+    expect(quoted.method).toBe("mana");
+    const amount = quoted.method === "mana" ? quoted.amount : 0n;
+    expect(requestApproval).toHaveBeenCalledOnce();
+    // The resale is priced in US dollars: its MANA is fixed at settlement, so the most it can pull is 2% more.
+    expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ direct: { usdPegged: true }, requiredWei: manaAllowance(amount, true) }));
+    expect(manaAllowance(amount, true)).toBe((amount * 102n) / 100n);
+    expect(h.wallet.sent.map((tx) => decodeFunctionData({ abi: MARKETPLACE_ABI, data: tx.data }).functionName)).toEqual(["accept"]);
+  });
+
+  it("a purchase that ends while its approval is granted keeps the approval and sends no sale", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    const review = reviewAttempt();
+    const requestApproval = vi.fn(async ({ auth, requiredWei }: ApprovalRequest) => {
+      h.chain.allowances.set(`${auth.chainId}:${BOOK.buyer}:${auth.spenderAddress}`, requiredWei);
+      review.revoke();
+      return true;
+    });
+    const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, review }, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+    expect(h.chain.allowances.get(`137:${BOOK.buyer}:${BOOK.marketplace.contract}`)).toBeGreaterThan(0n);
+  });
+
+  it("an allowance it can't read is refused before any approval: nothing asked for, signed or sent", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    const reader = { ...h.chain, call: () => Promise.reject(new Error("the RPC is down")) };
+    const requestApproval = vi.fn(async () => true);
+    const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "We couldn't read your MANA approval, so nothing was sent." } });
+    expect(requestApproval).not.toHaveBeenCalled();
+    expect(h.wallet.requests).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
+  it("an approval that hasn't taken effect by the sale buys nothing, and asks for no second one", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    // The step says yes, and the allowance stays short.
+    const requestApproval = vi.fn(async () => true);
+    const result = await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "The approval hasn't taken effect yet, so nothing was bought." } });
+    expect(requestApproval).toHaveBeenCalledOnce();
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
     expect(h.relay.posts).toHaveLength(0);
   });
 

@@ -56,8 +56,8 @@ export type PreviewFrameOptions = {
 const PARAM_NAMES: Record<string, string> = { urns: "urn", base64s: "base64", unityMode: "mode" };
 
 /**
- * How long Unity may go without drawing or failing before the page falls back to Babylon: when it cannot read its config
- * it shows the error on its own canvas and tells the page nothing. The three.js preview it replaced allowed a load the
+ * How long Bevy or Unity may go without drawing or failing before the page gives way to the next renderer, or to its
+ * still image: Unity that cannot read its config shows the error on its own canvas and tells the page nothing. The three.js preview it replaced allowed a load the
  * same 45 seconds.
  */
 export const UNITY_LOAD_TIMEOUT_MS = 45_000;

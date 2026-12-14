@@ -24,7 +24,7 @@ type Labels = [&'static str; 3];
 static SINK: OnceLock<mpsc::Sender<Event>> = OnceLock::new();
 
 /// Install once at index startup. Use opaque labels, a common scope for
-/// comparable sources, and a distinct replica name per process lifetime.
+/// comparable sources, and a distinct replica name per concurrent process.
 pub fn observe_log_reads(scope: &str, replica: &str) -> anyhow::Result<()> {
     if scope.is_empty() && replica.is_empty() {
         return Ok(());
@@ -43,10 +43,11 @@ pub fn observe_log_reads(scope: &str, replica: &str) -> anyhow::Result<()> {
     std::thread::Builder::new()
         .name("index-observations".into())
         .spawn(move || {
+            let boot = now_ms();
             for (sequence, event) in std::iter::from_fn(|| rx.blocking_recv()).enumerate() {
                 tracing::info!(
                     "index_rpc_observation {}",
-                    event.record(&scope, &replica, sequence)
+                    event.record(&scope, &replica, boot, sequence)
                 );
             }
         })?;
@@ -93,10 +94,10 @@ enum Detail {
 }
 
 impl Event {
-    fn record(self, scope: &str, replica: &str, sequence: usize) -> Value {
+    fn record(self, scope: &str, replica: &str, boot: u64, sequence: usize) -> Value {
         let [indexer, network, phase] = self.labels;
         let mut record = json!({
-            "scope":scope, "replica":replica, "seq":sequence, "at_ms":self.at_ms,
+            "scope":scope, "replica":replica, "boot":boot, "seq":sequence, "at_ms":self.at_ms,
             "indexer":indexer, "network":network,"phase":phase,
             "filter":hex(&self.filter), "first":self.first,"last":self.last
         });
@@ -356,12 +357,14 @@ mod tests {
             labels: ["shared", "matic", "group"],
             filter: request_key(&json!("0xdeadbeef"), &json!([])).unwrap(),
         };
-        let failed = read.attempt(10, 50, 1).event().record("test", "a", 0);
+        let failed = read.attempt(10, 50, 1).event().record("test", "a", 123, 0);
         assert_eq!(failed["logs"], Value::Null);
         assert!(!failed.to_string().contains("0xdeadbeef"));
         let mut retry = read.attempt(10, 20, 2);
         retry.success(0);
-        let ok = retry.event().record("test", "a", 1);
+        let ok = retry.event().record("test", "a", 123, 1);
+        assert_eq!(failed["boot"], 123);
+        assert_eq!(ok["boot"], failed["boot"]);
         assert_eq!(ok["ordinal"], 2);
         assert_eq!(ok["last"], 20);
         assert_eq!(ok["logs"], 0);

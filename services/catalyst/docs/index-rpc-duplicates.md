@@ -8,7 +8,7 @@ not trigger chain reads, store payloads, change cursors or serve responses.
 
 1. Choose processes that use the same deployment, chain bindings and
    source policy. Set `CHAIN_RPC_OBSERVE_SCOPE` to the same opaque experiment
-   label on all of them. Give each process start a distinct opaque
+   label on all of them. Give each concurrent process a distinct opaque
    `CHAIN_RPC_OBSERVE_REPLICA` label. Use 1–64 ASCII letters, digits,
    hyphens or underscores. Keep hosts, credentials and personal identifiers
    out of both labels. Leave both empty to disable collection. One missing
@@ -70,8 +70,12 @@ are linkable and small known filter sets may be guessed. Restrict log access.
 The producer skips unsupported or oversized filters. Each fingerprint
 allows 1,024 strings of up to 66 bytes each, up to four topic positions
 per group and 128 groups per accepted window. The analyzer removes duplicate
-delivery by scope, replica and sequence. Conflicting sequence numbers
-indicate a reused process label or a damaged capture.
+delivery by scope, replica, observer start time (`boot` in Unix milliseconds)
+and sequence. A restart can reuse a replica label. Reports count distinct
+process lifetimes, so a cross-replica match can span a restart. Older exports
+without `boot` need unique labels per start. Unrelated JSON objects are
+ignored. Malformed marked records or conflicting sequence numbers within
+one lifetime invalidate the capture.
 
 A request match is an opportunity to investigate. It can include simultaneous
 work, divergent branches, uncommitted results or responses that cannot be

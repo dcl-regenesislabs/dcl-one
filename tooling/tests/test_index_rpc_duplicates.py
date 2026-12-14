@@ -46,6 +46,22 @@ class TestDuplicateReads(unittest.TestCase):
         self.assertEqual(row["accepted_windows"], 4)
         self.assertEqual(row["cross_replica_same_branch_windows"], 1)
 
+    def test_restart_can_reuse_sequence_and_label(self):
+        row = analyze(event(0, boot=100), event(0, boot=101, at_ms=1),
+                      event(0, boot=101, at_ms=1))[0]
+        self.assertEqual((row["replicas"], row["attempts"]), (2, 2))
+        self.assertEqual(row["cross_replica_exact"], 1)
+        with self.assertRaises(ValueError):
+            analyze(event(0, boot=100), event(0, boot=100, logs=4))
+        with self.assertRaises(ValueError):
+            analyze(event(0, boot=True))
+
+    def test_unrelated_json_is_skipped_but_marked_corruption_fails(self):
+        lines = ['{"level":"INFO"}', 'plain text', json.dumps(event(1))]
+        self.assertEqual(list(tool["records"](lines)), [event(1)])
+        with self.assertRaises(ValueError):
+            list(tool["records"](['index_rpc_observation {}']))
+
     def test_reused_replica_or_missing_capture_fails(self):
         with self.assertRaises(ValueError):
             analyze(event(1), event(1, logs=4))

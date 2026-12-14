@@ -9748,6 +9748,8 @@ async fn a_backfill_stops_between_narrowed_windows_on_cancel_or_budget() {
 
 /// A source recording every window the walk accepts.
 struct Recording<'a> {
+    bad_header: Option<u64>,
+    bad_prefix: bool,
     inner: chain_walk::RpcSource<'a>,
     offers: Mutex<Vec<(u64, u64, String)>>,
 }
@@ -9775,7 +9777,11 @@ impl chain_walk::LogSource for Recording<'_> {
         chain_walk::Read<crate::chain_index::rpc::BlockHeader>,
         crate::chain_index::rpc::RpcError,
     > {
-        self.inner.header(number).await
+        let mut read = self.inner.header(number).await?;
+        if self.bad_header == Some(number) {
+            read.value.number += 1;
+        }
+        Ok(read)
     }
     async fn window(
         &self,
@@ -9784,7 +9790,11 @@ impl chain_walk::LogSource for Recording<'_> {
         groups: &[chain_walk::LogGroup],
         chunk: &mut usize,
     ) -> Result<chain_walk::Window, crate::chain_index::rpc::RpcError> {
-        self.inner.window(from, to, groups, chunk).await
+        let mut window = self.inner.window(from, to, groups, chunk).await?;
+        if self.bad_prefix {
+            window.reached = to + 1;
+        }
+        Ok(window)
     }
     async fn block_times(
         &self,
@@ -9797,6 +9807,56 @@ impl chain_walk::LogSource for Recording<'_> {
             .lock()
             .push((read.from, read.reached, read.reached_hash.to_string()));
     }
+}
+
+/// The first request covers 0..=29. The provider narrows it to 0..=9.
+/// Corrupt the source's answer after RPC decoding to exercise the walker's
+/// guards even when a transport would reject the same response earlier.
+#[tokio::test]
+async fn invalid_window_evidence_never_advances_the_cursor() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let chain = FakeChain::new(100, vec![], 10, 1000);
+    let url = serve(chain).await;
+    let settings = index_settings(100, 30);
+    let st = state_over(db.pool.clone(), &url, settings.clone(), false);
+    let ix = super::mana_transfers::ManaTransfersIndex {
+        net: ChainNet::Matic,
+    };
+    let owner = chain_walk::test_owner(&db.pool, &ix, &settings).await;
+    for (bad_header, bad_prefix, reason) in [
+        (Some(29), false, "window opening header mismatch"),
+        (Some(9), false, "window end header mismatch"),
+        (None, true, "outside requested range"),
+    ] {
+        let source = Recording {
+            bad_header,
+            bad_prefix,
+            inner: chain_walk::RpcSource::new(Rpc::at(&st.http, &url)),
+            offers: Mutex::new(Vec::new()),
+        };
+        let err = chain_walk::run_pass(&db.pool, &source, &ix, &settings, &owner, None, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains(reason), "{err:#}");
+        assert!(source.offers.lock().is_empty());
+        let cur = chain_walk::cursor(&db.pool, ix.indexer(), ix.net())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cur.last_block, -1);
+        assert!(cur.last_block_hash.is_none());
+        assert!(cur.folded_block.is_none());
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shop.chain_checkpoint")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+    db.drop().await;
 }
 
 /// Only a window whose bracket held is offered: a fork while its logs are
@@ -9814,6 +9874,8 @@ async fn only_a_window_whose_bracket_held_is_offered() {
         net: ChainNet::Matic,
     };
     let source = Recording {
+        bad_header: None,
+        bad_prefix: false,
         inner: chain_walk::RpcSource::new(Rpc::at(&st.http, &url)),
         offers: Mutex::new(Vec::new()),
     };
@@ -14160,20 +14222,8 @@ mod supervisor {
         assert_eq!(
             budgets,
             vec![
-                (
-                    0,
-                    chain_walk::Budget {
-                        remaining: 0,
-                        first_window_used: true
-                    }
-                ),
-                (
-                    1,
-                    chain_walk::Budget {
-                        remaining: 3,
-                        first_window_used: true
-                    }
-                ),
+                (0, chain_walk::Budget::strict(0, 0)),
+                (1, chain_walk::Budget::strict(3, 0)),
             ],
             "three windows paid at two and one requests each"
         );
@@ -14194,10 +14244,7 @@ mod supervisor {
             &settings,
             &holdings[0],
             None,
-            chain_walk::Budget {
-                remaining: 0,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(0, 0),
             None,
             &|_| {},
         )
@@ -14218,10 +14265,7 @@ mod supervisor {
             &settings,
             &holdings[1],
             None,
-            chain_walk::Budget {
-                remaining: 0,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(0, 0),
             None,
             &|_| {},
         )
@@ -14241,10 +14285,7 @@ mod supervisor {
             &settings,
             &holdings[1],
             None,
-            chain_walk::Budget {
-                remaining: 3,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(3, 0),
             None,
             &|_| {},
         )
@@ -17900,10 +17941,7 @@ mod compare_sources_tests {
                 &settings,
                 &Arc::default(),
                 None,
-                chain_walk::Budget {
-                    remaining: 0,
-                    first_window_used: true,
-                },
+                chain_walk::Budget::strict(0, 0),
                 None,
                 &|_| {},
             )

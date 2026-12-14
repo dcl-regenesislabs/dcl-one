@@ -165,10 +165,10 @@ pub type Gate = Arc<dyn Fn() -> BoxFuture<'static, anyhow::Result<Option<String>
 mod registration;
 
 /// A fresh index for each lease acquisition.
-pub type MakeIndex = registration::Factory<dyn ChainIndex>;
+pub type MakeIndex = registration::Factory;
 
 /// One projection a supervisor walks.
-pub type Projection = registration::Runnable<dyn ChainIndex>;
+pub type Projection = registration::Runnable;
 
 /// The projections of one network and what their attempts read with.
 pub struct Supervisor {
@@ -1381,17 +1381,8 @@ fn visit_projections(
     state: &Arc<MarketplaceState>,
     net: ChainNet,
     rentals: Option<bool>,
-    mut visit: impl FnMut(registration::Registration<dyn ChainIndex>),
+    mut visit: impl FnMut(registration::Registration),
 ) {
-    let mut add = |job, url, make: MakeIndex, gate, cfg| {
-        visit(registration::Registration {
-            job,
-            url,
-            make,
-            gate,
-            cfg,
-        });
-    };
     let settings = &state.settings.market.indexes;
     let market_cfg = || {
         PeriodicCfg::every(settings.interval)
@@ -1413,28 +1404,28 @@ fn visit_projections(
                 .boxed()
             })
         };
-        add(
-            "nft-index",
-            state.catalogue_rpc_url(net),
-            Arc::new(move || {
+        visit(registration::Registration {
+            job: "nft-index",
+            url: state.catalogue_rpc_url(net),
+            make: Arc::new(move || {
                 Arc::new(
                     super::nft_index::NftIndex::for_chain(net, chain_id)
                         .expect("validated NFT index chain")
                         .with_catalogue_gate(),
                 )
             }),
-            Some(gate),
-            market_cfg(),
-        );
+            gate: Some(gate),
+            cfg: market_cfg(),
+        });
     }
     if settings.sales_enabled && net == ChainNet::Ethereum && mainnet {
-        add(
-            "sales-index",
-            state.chain_rpc_url(net),
-            Arc::new(|| Arc::new(super::ethereum_sales::EthereumSalesIndex)),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "sales-index",
+            url: state.chain_rpc_url(net),
+            make: Arc::new(|| Arc::new(super::ethereum_sales::EthereumSalesIndex)),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.sales_enabled
         && (net == ChainNet::Matic || chain_id == ChainNet::Ethereum.testnet_chain_id())
@@ -1462,35 +1453,37 @@ fn visit_projections(
                 .boxed()
             })
         };
-        add(
-            "sales-index",
+        visit(registration::Registration {
+            job: "sales-index",
             url,
-            Arc::new(move || Arc::new(index)),
-            (net == ChainNet::Matic).then_some(gate),
-            market_cfg(),
-        );
+            make: Arc::new(move || Arc::new(index)),
+            gate: (net == ChainNet::Matic).then_some(gate),
+            cfg: market_cfg(),
+        });
     }
     if settings.trade_events_enabled {
         let chain_id = settings.chain_id(net);
-        add(
-            "trade-events-index",
-            state.trade_events_rpc_url(net),
-            Arc::new(move || Arc::new(super::trade_events::TradeEventsIndex { net, chain_id })),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "trade-events-index",
+            url: state.trade_events_rpc_url(net),
+            make: Arc::new(move || {
+                Arc::new(super::trade_events::TradeEventsIndex { net, chain_id })
+            }),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.committee_enabled && net == ChainNet::Matic {
         let index = super::committee_index::CommitteeIndex::for_chain(chain_id)
             .expect("validated Polygon index chain");
         if let Some(url) = state.polygon_index_rpc_url() {
-            add(
-                "committee-index",
-                Some(url),
-                Arc::new(move || Arc::new(index)),
-                None,
-                market_cfg(),
-            );
+            visit(registration::Registration {
+                job: "committee-index",
+                url: Some(url),
+                make: Arc::new(move || Arc::new(index)),
+                gate: None,
+                cfg: market_cfg(),
+            });
         }
     }
     if settings.collections_enabled && net == ChainNet::Matic {
@@ -1529,10 +1522,10 @@ fn visit_projections(
                 .boxed()
             })
         };
-        add(
-            "collections-index",
-            url.clone(),
-            {
+        visit(registration::Registration {
+            job: "collections-index",
+            url: url.clone(),
+            make: {
                 let project = settings.collections_owned.contains(&ChainNet::Matic);
                 let http = state.http.clone();
                 Arc::new(move || {
@@ -1543,74 +1536,74 @@ fn visit_projections(
                     })
                 })
             },
-            Some(gate),
-            market_cfg(),
-        );
+            gate: Some(gate),
+            cfg: market_cfg(),
+        });
     }
     if settings.collections_enabled && net == ChainNet::Ethereum && mainnet {
         // The closed collections-v1 set: a static filter, no gate.
         let project = settings.collections_owned.contains(&ChainNet::Ethereum);
-        add(
-            "collections-index",
-            state.chain_rpc_url(net),
-            Arc::new(move || {
+        visit(registration::Registration {
+            job: "collections-index",
+            url: state.chain_rpc_url(net),
+            make: Arc::new(move || {
                 Arc::new(super::collections_v1::CollectionsV1Index::projecting(
                     project,
                 ))
             }),
-            None,
-            market_cfg(),
-        );
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.third_party_registry_enabled && net == ChainNet::Matic {
         let index = super::third_party_registry::ThirdPartyRegistryIndex::for_chain(chain_id)
             .expect("validated Polygon index chain");
-        add(
-            "third-party-registry-index",
-            state.polygon_index_rpc_url(),
-            Arc::new(move || Arc::new(index)),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "third-party-registry-index",
+            url: state.polygon_index_rpc_url(),
+            make: Arc::new(move || Arc::new(index)),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.mana_transfers_enabled && mainnet {
-        add(
-            "mana-transfers-index",
-            state.chain_rpc_url(net),
-            Arc::new(move || Arc::new(super::mana_transfers::ManaTransfersIndex { net })),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "mana-transfers-index",
+            url: state.chain_rpc_url(net),
+            make: Arc::new(move || Arc::new(super::mana_transfers::ManaTransfersIndex { net })),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if net == ChainNet::Ethereum && rentals != Some(false) {
         use crate::rentals::index::RentalsIndex;
         let mainnet_url = state.venue_rpc_url(1);
         if rentals.unwrap_or(mainnet_url.is_some()) {
-            add(
-                "rentals-index",
-                mainnet_url,
-                Arc::new(|| Arc::new(RentalsIndex::mainnet())),
-                None,
+            visit(registration::Registration {
+                job: "rentals-index",
+                url: mainnet_url,
+                make: Arc::new(|| Arc::new(RentalsIndex::mainnet())),
+                gate: None,
                 // LAND owner pages require a fresh mainnet Rentals publication.
-                market_cfg().with_jitter(Duration::from_secs(20)),
-            );
+                cfg: market_cfg().with_jitter(Duration::from_secs(20)),
+            });
         }
         // A Sepolia endpoint opts the worker into the separate testnet history.
         if let Some(url) = state.sepolia_rentals_rpc_url() {
             let fold_listings = settings.chain_id_ethereum == ChainNet::Ethereum.testnet_chain_id();
-            add(
-                "rentals-index-sepolia",
-                Some(url),
-                Arc::new(move || Arc::new(RentalsIndex::sepolia(fold_listings))),
-                None,
-                if fold_listings {
+            visit(registration::Registration {
+                job: "rentals-index-sepolia",
+                url: Some(url),
+                make: Arc::new(move || Arc::new(RentalsIndex::sepolia(fold_listings))),
+                gate: None,
+                cfg: if fold_listings {
                     market_cfg().with_jitter(Duration::from_secs(20))
                 } else {
                     PeriodicCfg::every(settings.interval)
                         .with_jitter(Duration::from_secs(20))
                         .with_error_backoff(Duration::from_secs(1800))
                 },
-            );
+            });
         }
     }
 }
@@ -2046,10 +2039,7 @@ mod tests {
         assert!(rpc.head_block().await.is_err());
         let until = sup.cooldowns.until(&url).unwrap();
         let now = Instant::now();
-        let budget = Budget {
-            remaining: 3,
-            first_window_used: true,
-        };
+        let budget = Budget::strict(3, 0);
         for (i, p) in sup.projections.iter().enumerate() {
             let mut s = slot(p, Some(checkpoint(50)), now);
             fall_back(&mut s, budget, now);

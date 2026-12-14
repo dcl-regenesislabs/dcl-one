@@ -361,6 +361,59 @@ fn timestamp_header(block: &Value, expected: u64) -> Option<BlockHeader> {
     })
 }
 
+/// A provider can narrow a read, and timestamp hydration can narrow it again.
+/// Reject out-of-range logs before they can supply a timestamp barrier or
+/// enter a transaction with a cursor that does not cover them.
+fn timestamp_window(
+    request: ScanRange,
+    read_end: u64,
+    logs: &mut Vec<RpcLog>,
+) -> Result<(ScanRange, bool), IndexError> {
+    request
+        .check_prefix(read_end)
+        .map_err(|e| IndexError::Rpc(e.to_string()))?;
+    let mut missing = std::collections::BTreeSet::new();
+    for log in logs.iter() {
+        let block = hex_to_i64(&log.block_number)
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| (request.from..=read_end).contains(n))
+            .ok_or_else(|| {
+                IndexError::Rpc(format!(
+                    "invalid blockNumber for read {}..={read_end}",
+                    request.from
+                ))
+            })?;
+        if log
+            .block_timestamp
+            .as_deref()
+            .and_then(hex_to_i64)
+            .is_none_or(|time| time <= 0)
+        {
+            missing.insert(block);
+        }
+    }
+    let needs_headers = !missing.is_empty();
+    let mut read = ScanRange {
+        from: request.from,
+        to: read_end,
+    };
+    if let Some(first_uncovered) = missing.into_iter().nth(HEADER_BATCH) {
+        read.to = first_uncovered - 1;
+        logs.retain(|log| hex_to_i64(&log.block_number).is_some_and(|n| n <= row_block(read.to)));
+    }
+    Ok((read, needs_headers))
+}
+
+fn hydrated_end(read: ScanRange, unresolved: Option<u64>) -> Result<Option<u64>, IndexError> {
+    if unresolved == Some(read.from) {
+        return Ok(None);
+    }
+    let reached = unresolved.map_or(read.to, |block| block.saturating_sub(1));
+    read.check_prefix(reached)
+        .map_err(|e| IndexError::Rpc(e.to_string()))?;
+    Ok(Some(reached))
+}
+
 /// Resolve missing times and return the first unresolved block. Only logs
 /// strictly before it may advance the durable cursor. Matching the header hash
 /// prevents combining logs from one fork with a same-height header from another.
@@ -1886,7 +1939,7 @@ pub async fn sync_range(
     .flatten();
     let mut next = from;
     while next <= to {
-        let mut budget = Budget::strict(request_budget, outcome.requests);
+        let budget = Budget::strict(request_budget, outcome.requests);
         if ctx.is_some_and(|c| c.is_cancelled()) || !budget.admits(1) {
             outcome.paused = true;
             return Ok(());
@@ -1924,13 +1977,13 @@ pub async fn sync_range(
                 )));
             }
         }
-        let (mut logs, mut reached, used) = match rpc
+        let (mut logs, read_end, used) = match rpc
             .get_logs_bounded(
                 next,
                 upper,
                 &json!([state.settings.land_registry, state.settings.estate_registry]),
                 &json!([ALL_TOPICS]),
-                budget.remaining,
+                budget.remaining(),
             )
             .await
             .map_err(IndexError::from)
@@ -1944,64 +1997,43 @@ pub async fn sync_range(
             }
             Err(error) => return Err(error),
         };
-        let range = ScanRange {
-            from: next,
-            to: upper,
-        };
-        range
-            .check_prefix(reached)
-            .map_err(|e| IndexError::Rpc(e.to_string()))?;
-        // The LAND registry's parcel data documents are not indexed: drop
-        // them before their timestamps are fetched.
-        logs.retain(|log| kept_log(log, &state.settings.estate_registry));
-        // Cap hydration at one batch and commit only that verified prefix.
-        // If log retries used the budget, keep their narrowed hint for the
-        // next pass; no cursor advance can outrun its mandatory timestamps.
-        let missing: std::collections::BTreeSet<i64> = logs
-            .iter()
-            .filter(|log| {
-                log.block_timestamp
-                    .as_deref()
-                    .and_then(hex_to_i64)
-                    .is_none_or(|time| time <= 0)
-            })
-            .filter_map(|log| hex_to_i64(&log.block_number))
-            .collect();
-        let needs_headers = !missing.is_empty();
-        if let Some(first_uncovered) = missing.into_iter().nth(HEADER_BATCH) {
-            reached = u64::try_from(first_uncovered - 1)
-                .map_err(|_| IndexError::Rpc(format!("bad blockNumber {first_uncovered}")))?;
-            logs.retain(|log| hex_to_i64(&log.block_number).is_some_and(|n| n < first_uncovered));
-        }
         outcome.requests += used;
-        budget.charge(used);
-        if needs_headers && !budget.admits(1) {
-            state.retry_upper.store(reached, Ordering::SeqCst);
+        // The LAND registry's parcel data documents need no timestamps.
+        logs.retain(|log| kept_log(log, &state.settings.estate_registry));
+        let (read, needs_headers) = timestamp_window(
+            ScanRange {
+                from: next,
+                to: upper,
+            },
+            read_end,
+            &mut logs,
+        )?;
+        // Both allowances are snapshots of the same request count.
+        let headers = Budget::strict(request_budget, outcome.requests);
+        if needs_headers && !headers.admits(1) {
+            state.retry_upper.store(read.to, Ordering::SeqCst);
             outcome.paused = true;
             return Ok(());
         }
-        if let Some(unresolved) = fill_missing_timestamps(
+        let unresolved = fill_missing_timestamps(
             state,
             rpc,
             &mut logs,
-            budget.remaining,
+            headers.remaining(),
             &mut outcome.requests,
         )
-        .await?
-        {
-            reached = unresolved.saturating_sub(1);
-            state.retry_upper.store(reached.max(next), Ordering::SeqCst);
-            if reached < next {
-                outcome.paused = true;
-                return Ok(());
-            }
+        .await?;
+        let Some(reached) = hydrated_end(read, unresolved)? else {
+            state.retry_upper.store(next, Ordering::SeqCst);
+            outcome.paused = true;
+            return Ok(());
+        };
+        if reached < read.to {
+            state.retry_upper.store(reached, Ordering::SeqCst);
             logs.retain(|log| {
-                hex_to_i64(&log.block_number).is_some_and(|n| n < row_block(unresolved))
+                hex_to_i64(&log.block_number).is_some_and(|n| n <= row_block(reached))
             });
         }
-        range
-            .check_prefix(reached)
-            .map_err(|e| IndexError::Rpc(e.to_string()))?;
         let events = decode_logs(&logs)?;
         let documents = decode_estate_data_logs(&logs, &state.settings.estate_registry);
         // The cursor block's hash, recorded with the advance: the next pass
@@ -2553,6 +2585,46 @@ pub const ESTATE_KINDS: [&str; 2] = [KIND_ADD_LAND, KIND_REMOVE_LAND];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamp_window_checks_the_provider_prefix_and_each_log() {
+        let request = ScanRange { from: 100, to: 200 };
+        for end in [99, 201] {
+            assert!(timestamp_window(request, end, &mut vec![]).is_err());
+        }
+        let log: RpcLog = serde_json::from_value(json!({
+            "address": "", "topics": [], "data": "", "blockNumber": "0xb4", "logIndex": "0x0"
+        }))
+        .unwrap();
+        assert!(timestamp_window(request, 150, &mut vec![log.clone()]).is_err());
+        assert!(
+            timestamp_window(request, 180, &mut vec![log.clone()])
+                .unwrap()
+                .1
+        );
+
+        let mut logs: Vec<_> = (0..=HEADER_BATCH)
+            .map(|i| RpcLog {
+                block_number: format!("0x{i:x}"),
+                ..log.clone()
+            })
+            .collect();
+        let end = u64::try_from(HEADER_BATCH).unwrap();
+        let (read, _) = timestamp_window(ScanRange { from: 0, to: end }, end, &mut logs).unwrap();
+        assert_eq!(logs.len(), HEADER_BATCH);
+        assert_eq!(read.to, end - 1);
+        assert_eq!(hydrated_end(read, Some(0)).unwrap(), None);
+    }
+
+    #[test]
+    fn hydration_can_only_shorten_the_actual_log_read() {
+        let request = ScanRange { from: 100, to: 200 };
+        let (read, _) = timestamp_window(request, 150, &mut vec![]).unwrap();
+        assert!(hydrated_end(read, Some(180)).is_err());
+        assert_eq!(hydrated_end(read, None).unwrap(), Some(150));
+        assert_eq!(hydrated_end(read, Some(120)).unwrap(), Some(119));
+        assert_eq!(hydrated_end(read, Some(100)).unwrap(), None);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_live_pass_has_a_deadline_but_bootstrap_can_take_longer() {

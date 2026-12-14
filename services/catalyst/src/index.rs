@@ -10,6 +10,10 @@ pub async fn run(mut config: Config) -> anyhow::Result<()> {
     config.node.init_tracing();
     tracing::info!("{}", catalyst_config::posture::startup_line(&config));
     config.resolve_secret_files()?;
+    crate::chain_index::rpc::observe_log_reads(
+        &config.marketplace.chain_rpc_observe_scope,
+        &config.marketplace.chain_rpc_observe_replica,
+    )?;
     let metrics_bind =
         dcl_metrics::loopback_bind("INDEX_METRICS_BIND", &config.node.index_metrics_bind)?;
     registry()?.listen(dcl_metrics::PrometheusBuilder::new(), metrics_bind)?;

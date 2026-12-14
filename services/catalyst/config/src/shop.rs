@@ -344,6 +344,15 @@ pub struct MarketplaceConfig {
     #[arg(long, env = "CHAIN_LOGS_SOURCE", default_value = "rpc", value_parser = ["rpc", "shadow", "portal"])]
     pub chain_logs_source: String,
 
+    /// Opaque deployment and source policy label for temporary RPC measurements.
+    /// Leave both observation labels empty to disable collection.
+    #[arg(long, env = "CHAIN_RPC_OBSERVE_SCOPE", default_value = "")]
+    pub chain_rpc_observe_scope: String,
+
+    /// Unique opaque label for this index process during a measurement.
+    #[arg(long, env = "CHAIN_RPC_OBSERVE_REPLICA", default_value = "")]
+    pub chain_rpc_observe_replica: String,
+
     /// In portal mode, how long one window's coverage read and portal pages
     /// (limiter waits included) may take before it is read from the RPC
     /// (1 to 600).

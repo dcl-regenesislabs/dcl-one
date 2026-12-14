@@ -357,6 +357,7 @@ impl<S: LogSource> LogSource for Shadowed<'_, S> {
     }
 
     fn accepted(&self, read: &AcceptedView<'_>) {
+        self.inner.accepted(read);
         if let Some(shadow) = self.shadow {
             shadow.offer(read);
         }

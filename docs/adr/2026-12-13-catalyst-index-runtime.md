@@ -416,6 +416,10 @@ data for delayed readers. Eager reads could increase traffic for a writer
 that currently batches several blocks. Revisit this option if measured
 cross-replica duplication justifies storage, delivery and replay costs.
 Request counts alone cannot establish which reads were interchangeable.
+The optional [RPC observer](../../services/catalyst/docs/index-rpc-duplicates.md)
+compares attributed log attempts and accepted windows across replicas.
+It sends bounded metadata to a local queue and drops observations under
+pressure. Publication and cursor advancement never depend on this data.
 
 ### Reusing the runtime in another domain
 

@@ -170,6 +170,10 @@ impl<'a> RpcSource<'a> {
 
 #[async_trait::async_trait]
 impl LogSource for RpcSource<'_> {
+    fn accepted(&self, read: &crate::portal::compare::AcceptedView<'_>) {
+        crate::observe::accepted(&self.rpc, read);
+    }
+
     async fn chain_id(&self) -> Result<Read<u64>, RpcError> {
         let v = self.rpc.call("eth_chainId", json!([])).await?;
         v.get("result")

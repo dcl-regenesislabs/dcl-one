@@ -121,6 +121,7 @@ The partial receipt index occupied 872 KiB for 10,000 receipts. A separate singl
 
 The index and serve processes expose two counters for `catalyst-chain-index` RPC reads.
 
+- `catalyst_index_rpc_observation_drops_total{reason}` counts discarded [RPC observations](services/catalyst/docs/index-rpc-duplicates.md) when the queue cannot accept a record (`queue`) or the input exceeds the observation bound (`oversized`). Treat intervals with drops as incomplete.
 - `catalyst_chain_rpc_sends_total{method}` counts each HTTP attempt when handed to the guarded client, including local refusals, retries, errors and cancellations. Methods are `eth_chainId`, `eth_blockNumber`, `eth_getBlockByNumber`, `eth_getLogs`, `eth_getTransactionReceipt`, `eth_call`, `batch` (one attempt for the whole batch) and `other`. The same request can appear in the portal attribution metrics. Use this counter alone for the total. Provider billing units and individual operations inside a batch are outside its scope.
 - `catalyst_chain_rpc_refusals_total{reason}` counts classified transport and single-call failures (`credentials`, `rate_limit`, `unavailable`, `log_transport`) and rejected log filters (`range`, `address`, `unknown`). Individual responses in a batch, malformed payloads and dropped futures can end without a classified refusal. The counters carry no endpoint or upstream message.
 

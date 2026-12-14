@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::time::Instant;
 
+pub use crate::observe::observe_log_reads;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -44,12 +45,14 @@ pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
     REFUSALS.descriptor,
     INDEX_SENDS.descriptor,
     INDEX_REFUSALS.descriptor,
+    crate::observe::DROPS.descriptor,
 ];
 
 /// Resolve the phase's handles once, outside the send and retry loops.
 /// A shared source gets one pair for the whole group, regardless of how
 /// many projections consume a response or charge their own budgets for it.
 pub struct RpcCost {
+    labels: [&'static str; 3],
     sends: dcl_metrics::Counter,
     refusals: dcl_metrics::Counter,
 }
@@ -59,6 +62,7 @@ impl RpcCost {
     pub fn new(indexer: &'static str, network: &'static str, phase: &'static str) -> Self {
         let labels = [indexer, network, phase];
         Self {
+            labels,
             sends: INDEX_SENDS.handle(labels),
             refusals: INDEX_REFUSALS.handle(labels),
         }
@@ -309,6 +313,10 @@ impl<'a> Rpc<'a> {
         if let Some(holds) = self.cooldowns {
             holds.hold(self.url, Duration::from_secs(seconds));
         }
+    }
+
+    pub(crate) fn observation_labels(&self) -> Option<[&'static str; 3]> {
+        self.cost.map(|cost| cost.labels)
     }
 
     /// The endpoint's address.
@@ -633,6 +641,7 @@ impl<'a> Rpc<'a> {
         budget: usize,
     ) -> Result<(Vec<RpcLog>, u64, usize), RpcError> {
         let deadline = Instant::now() + LOG_READ_TIMEOUT;
+        let observation = crate::observe::begin(self, address, topics);
         let mut upper = to;
         let mut opaque = 0;
         let mut resume = None;
@@ -653,6 +662,9 @@ impl<'a> Rpc<'a> {
                 "topics": topics,
             }]);
             use crate::http::jsonrpc::RpcError as HttpError;
+            let mut attempt = observation
+                .as_ref()
+                .map(|o| o.attempt(from, upper, requests));
             let Ok(mut answer) =
                 tokio::time::timeout_at(deadline, self.call("eth_getLogs", params)).await
             else {
@@ -669,6 +681,9 @@ impl<'a> Rpc<'a> {
             {
                 let logs: Vec<RpcLog> = serde_json::from_value(result)
                     .map_err(|e| RpcError::Rpc(format!("cannot read logs: {e}")))?;
+                if let Some(attempt) = &mut attempt {
+                    attempt.success(logs.len());
+                }
                 if let Some(next) = resume.take().filter(|_| requests < budget) {
                     // The endpoint serves one block. Resume narrowing so an
                     // opaque size limit does not turn a backfill into one

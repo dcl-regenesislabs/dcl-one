@@ -57,7 +57,7 @@ impl WebAudio {
                         continue;
                     };
                     if asset.sound.frames.is_empty() {
-                        // A change notification can also follow a successful release.
+                        // Preserve the outcome if this clip already released its samples.
                         self.buffers.entry(id).or_insert_with(|| {
                             warn!("audio {id:?}: empty clip");
                             UploadOutcome::Failed

@@ -15,8 +15,8 @@ pub(crate) enum UploadOutcome {
     Failed,
 }
 
-/// Only the page plays these sounds. Release the engine's stereo samples after
-/// the page has its own buffer, unless the asset was replaced in the meantime.
+/// Keep the stereo samples until the page accepts or rejects this upload.
+/// A replacement asset owns its own samples.
 pub(crate) struct PendingUpload {
     frames: Weak<[Frame]>,
     uploaded: oneshot::Receiver<()>,
@@ -58,9 +58,10 @@ impl PendingUpload {
         if !self.frames.ptr_eq(&Arc::downgrade(&asset.sound.frames)) {
             return false;
         }
+        // Both outcomes are terminal for this clip. Playback uses the page's
+        // buffer on success, and a retry requires a new load with new samples.
+        asset.sound.frames = Default::default();
         if uploaded {
-            // Emitting Modified would enqueue another upload of the same sound.
-            asset.sound.frames = Default::default();
             outcomes.insert(id, UploadOutcome::Ready(self.duration));
         } else {
             outcomes.insert(id, UploadOutcome::Failed);
@@ -129,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_or_stale_uploads_leave_the_current_samples_intact() {
+    fn rejected_upload_releases_samples_and_a_replacement_can_play() {
         let mut assets = Assets::default();
         let handle = assets.add(clip());
         let id = handle.id();
@@ -137,12 +138,28 @@ mod tests {
         let (mut failed, tx) = PendingUpload::new(assets.get(id).unwrap());
         drop(tx);
         assert!(!failed.waiting(id, &mut assets, &mut outcomes));
-        assert_eq!(assets.get(id).unwrap().sound.frames.len(), 48);
-        assert_eq!(outcomes.remove(&id), Some(UploadOutcome::Failed));
+        assert!(assets.get(id).unwrap().sound.frames.is_empty());
+        assert!(failed.frames.upgrade().is_none());
+        assert_eq!(outcomes[&id], UploadOutcome::Failed);
+
+        assets.insert(id, clip());
+        let (mut replacement, tx) = PendingUpload::new(assets.get(id).unwrap());
+        tx.send(()).unwrap();
+        assert!(!replacement.waiting(id, &mut assets, &mut outcomes));
+        assert_eq!(outcomes[&id], UploadOutcome::Ready(0.001));
+    }
+
+    #[test]
+    fn stale_uploads_leave_the_current_samples_intact() {
+        let mut assets = Assets::default();
+        let handle = assets.add(clip());
+        let id = handle.id();
+        let mut outcomes = Default::default();
         let (mut cancelled, tx) = PendingUpload::new(assets.get(id).unwrap());
         assets.insert(id, clip());
         drop(tx);
         assert!(!cancelled.waiting(id, &mut assets, &mut outcomes));
+        assert_eq!(assets.get(id).unwrap().sound.frames.len(), 48);
         assert!(outcomes.is_empty());
         let (mut stale, tx) = PendingUpload::new(assets.get(id).unwrap());
         assets.insert(id, clip());

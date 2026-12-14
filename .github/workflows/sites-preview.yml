@@ -56,15 +56,26 @@ jobs:
           key: sites-preview-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/sites/pnpm-lock.yaml') }}
           restore-keys: |
             sites-preview-pnpm-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build the website and its preview function
+      - name: Install the website's dependencies
         working-directory: apps/sites
         env:
           pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
-          NODE_OPTIONS: --max-old-space-size=4096
-          SITES_PREVIEW_BACKEND: ${{ vars.SITES_PREVIEW_BACKEND }}
         run: |
           pnpm install --frozen-lockfile
           ln -s "$PWD/node_modules" ../node_modules
+      # The workflow runs only on pull requests, so each one keeps its own store for its later pushes.
+      - name: Save the pnpm store
+        if: steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
+      - name: Build the website and its preview function
+        working-directory: apps/sites
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          SITES_PREVIEW_BACKEND: ${{ vars.SITES_PREVIEW_BACKEND }}
+        run: |
           pnpm run build
           pnpm exec vite build --config scripts/preview/vite.config.mts
           node scripts/preview/assemble.mts "$RUNNER_TEMP/preview/output"
@@ -92,7 +103,7 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      # The job runs no code from the pull request: it uploads the files the build job wrote.
+      # The job runs none of the pull request's build scripts or dependencies: it uploads the files the build job wrote.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sites-preview

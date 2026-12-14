@@ -10,7 +10,7 @@ The preview carries the website only. Its server and every request the browser s
 
 ## How it is built
 
-The build job runs the pull request's code without any secret: it builds the website, bundles its server into one file (`apps/sites/scripts/preview/vite.config.mts`) and writes Vercel's prebuilt layout (`apps/sites/scripts/preview/assemble.mts`): the client files, one function holding the server and the docs text, and the routes. The deploy job holds the Vercel token, runs no code from the pull request and uploads that layout. A GitHub deployment in the `website-preview` environment links the preview on the pull request. Closing the pull request removes its previews from Vercel.
+The build job runs the pull request's code without any secret: it builds the website, bundles its server into one file (`apps/sites/scripts/preview/vite.config.mts`) and writes Vercel's prebuilt layout (`apps/sites/scripts/preview/assemble.mts`): the client files, one function holding the server and the docs text, and the routes. The deploy job holds the Vercel token, runs none of the pull request's build scripts or dependencies and uploads that layout. A GitHub deployment in the `website-preview` environment links the preview on the pull request. Closing the pull request removes its previews from Vercel.
 
 ## Limits
 

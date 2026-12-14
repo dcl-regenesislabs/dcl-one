@@ -1608,6 +1608,26 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
     expect(h.relay.posts).toHaveLength(0);
   });
 
+  it("an allowance no read answers at the sale buys nothing, and says it couldn't be checked, not that it is short", async () => {
+    const h = await harness({ method: "mana" });
+    amoyDeployment();
+    let down = false;
+    const reader = {
+      ...h.chain,
+      call: (...a: Parameters<typeof h.chain.call>) => (down && a[2].startsWith("0xdd62ed3e") ? Promise.reject(new Error("the RPC is down")) : h.chain.call(...a)),
+    };
+    const requestApproval = vi.fn(async ({ auth, requiredWei }: ApprovalRequest) => {
+      h.chain.allowances.set(`${auth.chainId}:${BOOK.buyer}:${auth.spenderAddress}`, requiredWei);
+      down = true;
+      return true;
+    });
+    const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+    expect(result).toMatchObject({ status: "failed", failure: { kind: "refused", message: "We couldn't check your MANA allowance, so the purchase wasn't submitted." } });
+    expect(requestApproval).toHaveBeenCalledOnce();
+    expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
+    expect(h.relay.posts).toHaveLength(0);
+  });
+
   it("a web3 wallet's Credits group sends its useCredits from the wallet, never relayed", async () => {
     const h = await harness();
     amoyDeployment();

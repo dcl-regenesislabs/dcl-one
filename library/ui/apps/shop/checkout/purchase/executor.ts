@@ -29,7 +29,7 @@ import { isGaslessUnavailable, isSignatureDeclined } from "../chain/metatx";
 import { assertSender, isNoSender, offRelayChain, relayRuns } from "../chain/sender";
 import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, RefusedBeforeWallet } from "../chain/wallet";
 import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, readAllowance, type ShopAuthorization } from "../lib/authorizations";
-import { AllowanceShortError, AllowanceUnreadError } from "../lib/directGrant";
+import { AllowanceShortError, AllowanceUnreadError, SaleAllowanceUnreadError } from "../lib/directGrant";
 import { manaAllowance } from "@shop/checkout/lib/allowance";
 import { ASSET_TYPE } from "@shop/checkout/lib/trade";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
@@ -216,8 +216,8 @@ function failureFor(e: unknown, kind?: GroupFailure["kind"]): GroupFailure {
   if (e instanceof ReviewEndedError) return { kind: "refused", message: e.message };
   // No one here may send it on its chain (chain/sender): refused before anything was signed or sent.
   if (isNoSender(e)) return { kind: "refused", message: e.message };
-  // Off the relay's chain, an allowance unread before the step, or short right before the sale: nothing was sent for it.
-  if (e instanceof AllowanceUnreadError || e instanceof AllowanceShortError) return { kind: "refused", message: e.message };
+  // Off the relay's chain, an allowance unread before the step, or short or unread right before the sale: nothing was sent for it.
+  if (e instanceof AllowanceUnreadError || e instanceof AllowanceShortError || e instanceof SaleAllowanceUnreadError) return { kind: "refused", message: e.message };
   if (isRejection(e) || isSignatureDeclined(e)) return { kind: "rejected", message: friendlyError(e, FALLBACK) };
   if (isShopApiError(e)) return { kind: "refused", message: friendlyError(e, FALLBACK, { sale: true }) };
   return { kind: "error", message: friendlyError(e, FALLBACK, { sale: true }) };

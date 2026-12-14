@@ -47,6 +47,17 @@ export class AllowanceShortError extends Error {
 }
 
 /**
+ * Off the relay's chain, a sale whose allowance no read answered right before it: nothing was sent for it. An approval may
+ * already be on its way, so it is never told as short.
+ */
+export class SaleAllowanceUnreadError extends Error {
+  constructor() {
+    super("We couldn't check your MANA allowance, so the purchase wasn't submitted.");
+    this.name = "SaleAllowanceUnreadError";
+  }
+}
+
+/**
  * Which approval of a direct grant something is about. Ethereum's MANA (zeppelin-solidity 1.2.0's `StandardToken`) refuses
  * to change one non-zero allowance into another, so a short one is first cleared (`reset`, an approve of zero), and only
  * then is exactly the cap approved (`cap`).
@@ -278,10 +289,11 @@ type Release = { state: "held" } | { state: "unread" } | { state: "released"; al
  * Whether `held`'s transaction can no longer land, and what it, or what replaced it, left: both as of one block H, the
  * node's newest. Its receipt (mined or reverted) proves it once H is at or past the receipt's block. Without one, this
  * account's mined count as of H past the nonce it was sent at proves it (a wallet's cancel or speed-up used it), and a
- * count as of H not past it leaves it `held`. The allowance is then read as of H too. A node behind the approval answers
- * what it replaced, and a read at "latest" or at another block proves no order with what released it, so none is taken
- * however many agree. Up to `FRESH_READS` tries, `FRESH_GAP_MS` apart: `unread` then. A receipt or count that can't be
- * read, a transaction the chain doesn't show, a nonce it never showed, or a reader that can't read as of a block prove
+ * count as of H not past it leaves it `held` at once. The allowance is then read as of H too. A node behind the approval
+ * answers what it replaced, and a read at "latest" or at another block proves no order with what released it, so none is
+ * taken however many agree. A head, count or allowance that can't be read is tried again with a new H, up to
+ * `FRESH_READS` tries with `FRESH_GAP_MS` between them, each read bounded on its own: `unread` then. A receipt that can't
+ * be read, a transaction the chain doesn't show, a nonce it never showed, or a reader that can't read as of a block prove
  * nothing: `held` (`unread` once a receipt proved it).
  */
 async function releasedAllowance(
@@ -302,7 +314,8 @@ async function releasedAllowance(
     if (head === null || (receipt && head < receipt.blockNumber)) continue;
     if (nonce !== null) {
       const mined = await bounded((s) => reader.minedTransactionCount!(auth.chainId, account, head, s), lookup.readMs);
-      if (mined === null || mined <= nonce) return { state: "held" };
+      if (mined === null) continue;
+      if (mined <= nonce) return { state: "held" };
     }
     const allowance = await bounded((s) => readAllowanceAt(auth, account, reader, head, s), lookup.readMs);
     if (allowance !== null) return { state: "released", allowance };

@@ -244,16 +244,21 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
             {String(USD_PEGGED_ALLOWANCE_BUFFER_PCT)}% more in case MANA&apos;s rate moves before then.
           </p>
         ) : null}
-        <p className={styles.note}>You can revoke it any time from the Shop settings.</p>
-        {busy && progress ? (
-          <p className={styles.note} data-testid="authorize-step-progress" aria-live="polite">
-            {progress === 1 ? (
-              "Step 1 of 2: clear the earlier approval in your wallet."
-            ) : (
-              <>Step 2 of 2: approve up to {formatMana((requiredWei ?? 0n) as ManaWei, { group: true })} MANA in your wallet.</>
-            )}
-          </p>
-        ) : null}
+        {/* One grid item: the live region is there, empty, before the first prompt, so each line put in it is announced. */}
+        <div>
+          <p className={styles.note}>You can revoke it any time from the Shop settings.</p>
+          <div aria-live="polite" data-testid="authorize-step-live">
+            {busy && progress ? (
+              <p className={`${styles.note} ${styles.progress}`} data-testid="authorize-step-progress">
+                {progress === 1 ? (
+                  "Step 1 of 2: clear the earlier approval in your wallet."
+                ) : (
+                  <>Step 2 of 2: approve up to {formatMana((requiredWei ?? 0n) as ManaWei, { group: true })} MANA in your wallet.</>
+                )}
+              </p>
+            ) : null}
+          </div>
+        </div>
         {error ? (
           <p className={styles.error} role="alert">
             {error}

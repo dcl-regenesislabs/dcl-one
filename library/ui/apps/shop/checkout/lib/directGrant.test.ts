@@ -604,15 +604,22 @@ describe("a sent one replaced in the wallet", () => {
     expect(s.wallet.sent).toHaveLength(1);
   });
 
-  it("holds when the mined nonce can't be read", async () => {
+  it("sends nothing, and keeps the record, while the mined nonce can't be read: five tries, each at a new head", async () => {
     let down = false;
     const s = setup({ mines: false, countUnreadable: () => down });
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     s.forget();
     s.state.mined = 1n;
     down = true;
-    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    let head = 20n;
+    s.state.head = () => head++;
+    const before = s.now();
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
+    expect(s.reads.counted).toEqual([20n, 21n, 22n, 23n, 24n]);
+    expect(s.reads.pinned).toEqual([]);
+    expect(s.now() - before).toBe(4_000);
     expect(s.wallet.sent).toHaveLength(1);
+    expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1), nonce: "0" });
     down = false;
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     expect(s.wallet.sent).toHaveLength(2);
@@ -669,7 +676,7 @@ describe("what the RPC answers", () => {
     ["empty", ""],
     ["negative", "-0x8"],
     ["a number", 8],
-  ])("takes a count the node answers %s for no count: the approval stays held", async (_name, count) => {
+  ])("takes a count the node answers %s for no count: nothing is sent and the record stays", async (_name, count) => {
     let bad = false;
     const s = setup({ mines: false, rpc: (method) => (bad && method === "eth_getTransactionCount" ? count : undefined) });
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
@@ -677,8 +684,9 @@ describe("what the RPC answers", () => {
     s.forget();
     s.state.mined = 1n;
     bad = true;
-    await expect(s.grant()).rejects.toMatchObject({ state: "sent" });
+    await expect(s.grant()).rejects.toBeInstanceOf(AllowanceUnreadError);
     expect(s.wallet.sent).toHaveLength(1);
+    expect(JSON.parse(record()!)).toMatchObject({ nonce: "0" });
     bad = false;
     await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
     expect(s.wallet.sent).toHaveLength(2);
@@ -1187,6 +1195,39 @@ describe("the allowance read once a held approval is released", () => {
     expect(s.wallet.sent).toHaveLength(1);
     expect(s.reads.pinned).toEqual([]);
     expect(JSON.parse(record()!)).toMatchObject({ hash: HASH(1) });
+  });
+
+  it("tries a count it couldn't read again at a new head, and reads the allowance as of that one", async () => {
+    let fails = 1;
+    const s = setup({ mines: false, countUnreadable: () => fails-- > 0 });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    // A speed-up mined at its nonce and set the allowance; nodes forgot the original.
+    s.forget();
+    s.chain.allowances.set(ALLOWANCE, CAP);
+    s.state.mined = 1n;
+    s.state.stale = 0n;
+    const heads = [30n, 31n];
+    s.state.head = () => heads.shift() ?? 31n;
+    fails = 1;
+    await s.grant();
+    expect(s.reads.counted).toEqual([30n, 31n]);
+    expect(s.reads.pinned).toEqual([31n]);
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(record()).toBe(null);
+  });
+
+  it("holds at once, with no second try, on a count equal to a nonce of zero", async () => {
+    const s = setup({ mines: false });
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantUnsettledError);
+    expect(JSON.parse(record()!)).toMatchObject({ nonce: "0" });
+    s.forget();
+    s.state.mined = 0n;
+    const before = s.now();
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent" });
+    expect(s.reads.counted).toHaveLength(1);
+    expect(s.reads.pinned).toEqual([]);
+    expect(s.now()).toBe(before);
+    expect(s.wallet.sent).toHaveLength(1);
   });
 
   it("asks the count and the allowance as of the block the node named, in hex", async () => {

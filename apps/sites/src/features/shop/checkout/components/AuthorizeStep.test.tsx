@@ -184,6 +184,38 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     expect(authorized).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps one live region for the progress alone: there and empty before the first prompt, the same through both steps and a retry", async () => {
+    const { grant, next, fail } = walkedGrant();
+    const { container } = render(
+      <AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />,
+    );
+    const live = screen.getByTestId("authorize-step-live");
+    const same = () => {
+      expect(screen.getByTestId("authorize-step-live")).toBe(live);
+      expect(container.querySelectorAll("[aria-live]")).toHaveLength(1);
+    };
+    expect(live.getAttribute("aria-live")).toBe("polite");
+    expect(live.textContent).toBe("");
+    expect(live.parentElement!.textContent).toContain("You can revoke it any time from the Shop settings.");
+    await click();
+    same();
+    expect(live.textContent).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
+    expect(screen.getByTestId("authorize-step-progress").hasAttribute("aria-live")).toBe(false);
+    await next();
+    same();
+    expect(live.textContent).toBe("Step 2 of 2: approve up to 2.04 MANA in your wallet.");
+    await fail(declined());
+    same();
+    expect(live.textContent).toBe("");
+    // A retry: the two prompts again, in the same region.
+    await click();
+    same();
+    expect(live.textContent).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
+    await next();
+    same();
+    expect(live.textContent).toBe("Step 2 of 2: approve up to 2.04 MANA in your wallet.");
+  });
+
   it("counts nothing for a single prompt", async () => {
     const grant = vi.fn((onLeg?: (leg: DirectGrantLeg) => void) => {
       onLeg?.("cap");

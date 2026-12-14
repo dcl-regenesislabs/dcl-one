@@ -232,7 +232,23 @@ describe('WearablePreview', () => {
     act(() => vi.advanceTimersByTime(DOWNLOAD_TIMEOUT_MS + START_TIMEOUT_MS))
 
     expect(onRendererFailed).toHaveBeenCalledTimes(1)
+    expect(onRendererFailed).toHaveBeenCalledWith(new Error('panicked at bevy_render: device lost'))
     expect(onError).toHaveBeenCalledWith(new Error('panicked at bevy_render: device lost'))
+  })
+
+  it('stops the start clock when a fatal error fails the start before `started`', () => {
+    vi.useFakeTimers()
+    const onRendererFailed = vi.fn()
+    render(<WearablePreview id="preview" renderer="bevy" onRendererFailed={onRendererFailed} />)
+
+    fromFrame(PreviewMessageType.READY)
+    fromFrame('module_loaded')
+    // the start clock and the debounced option push
+    const before = vi.getTimerCount()
+    fromFrame(PreviewMessageType.ERROR, { message: 'panicked', fatal: true })
+
+    expect(onRendererFailed).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(before - 1)
   })
 
   it('reports the failed start before the error itself, so a host can tell the error is the renderer’s', () => {
@@ -274,11 +290,11 @@ describe('WearablePreview', () => {
     expect(onRendererFailed).not.toHaveBeenCalled()
     unmount()
 
-    // Unity's first error already fails its start; one after its first load does not, fatal or not.
+    // Unity's first error fails its start by the Unity rule, which passes no fatal error on, `fatal` or not.
     render(<WearablePreview id="preview" renderer="unity" onRendererFailed={onRendererFailed} />)
-    fromFrame(PreviewMessageType.LOAD, {}, frame().contentWindow, UNITY_ORIGIN)
     fromFrame(PreviewMessageType.ERROR, { message: 'boom', fatal: true }, frame().contentWindow, UNITY_ORIGIN)
-    expect(onRendererFailed).not.toHaveBeenCalled()
+    expect(onRendererFailed).toHaveBeenCalledTimes(1)
+    expect(onRendererFailed).toHaveBeenCalledWith(undefined)
   })
 
   it('reports a Bevy renderer that has not started 45 seconds of visible time after its module came in, once', () => {

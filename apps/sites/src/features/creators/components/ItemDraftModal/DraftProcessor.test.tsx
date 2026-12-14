@@ -13,7 +13,7 @@ type PreviewProps = {
   onLoad?: () => void
   onUpdate?: () => void
   onError?: (error: Error) => void
-  onRendererFailed?: () => void
+  onRendererFailed?: (fatal?: Error) => void
   onModuleLoaded?: () => void
 }
 const previewProps: PreviewProps[] = []
@@ -515,6 +515,51 @@ describe('DraftProcessor', () => {
     await iframeLoads()
     expect(onResult).toHaveBeenCalledWith('draft-1', expect.anything())
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  /** WearablePreview's answer to a `fatal` error before the frame's first LOAD: a failed start, then the error. */
+  async function bevyPanicsBeforeLoad(message = 'Uncaught RuntimeError: unreachable') {
+    await act(async () => {
+      const props = previewProps[previewProps.length - 1]
+      props.onRendererFailed?.(new Error(message))
+      props.onError?.(new Error(message))
+    })
+  }
+
+  it('fails the draft as an error, keeping Bevy, when the frame remounted for it dies on the same model', async () => {
+    getMetrics.mockResolvedValue(REAL_METRICS)
+    const onResult = vi.fn()
+    const onError = vi.fn()
+    const { rerender } = render(<DraftProcessor draft={wearableDraft('draft-1')} flow="add_items" onResult={onResult} onError={onError} />)
+    // A frame kept from earlier drafts has drawn: its panic fails only this mount, and the draft runs again on a fresh one.
+    await iframeLoads()
+    await act(async () => {
+      onResult.mockClear()
+    })
+    rerender(<DraftProcessor draft={wearableDraft('draft-2')} flow="add_items" onResult={onResult} onError={onError} />)
+    await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
+    await act(async () => previewProps[previewProps.length - 1].onError?.(new Error('Uncaught RuntimeError: unreachable')))
+    expect(mounts).toEqual(['bevy', 'bevy'])
+    expect(onError).not.toHaveBeenCalled()
+
+    // The fresh frame dies on the same model before its first LOAD: the model, not the renderer.
+    await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
+    await bevyPanicsBeforeLoad()
+    expect(reportBevyFailed).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledWith('draft-2', 'error')
+    // The dead frame is replaced, so the next draft is not held up by it, and stays on Bevy.
+    expect(mounts).toEqual(['bevy', 'bevy', 'bevy'])
+  })
+
+  it('still reports a failed start for a fatal error on the first frame of a draft', async () => {
+    const onError = vi.fn()
+    render(<DraftProcessor draft={wearableDraft('draft-1')} flow="add_items" onResult={vi.fn()} onError={onError} />)
+    await act(async () => previewProps[previewProps.length - 1].onUpdate?.())
+    await bevyPanicsBeforeLoad()
+    expect(reportBevyFailed).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+    expect(mounts).toEqual(['bevy', 'unity'])
   })
 
   it('fails the draft at once, without a frame, when no renderer can draw', async () => {

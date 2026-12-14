@@ -103,12 +103,12 @@ export function WearablePreview({
   // it has drawn (its first `load`), and whether its start was reported as failed. An `error` before it came up is a
   // start failure; after, an error of this mount, except a Bevy one marked `fatal` before the first `load`.
   const start = useRef({ answered: false, loaded: false, failed: false })
-  const failRenderer = useRef(() => undefined as void)
-  failRenderer.current = () => {
+  const failRenderer = useRef((_fatal?: Error) => undefined as void)
+  failRenderer.current = (fatal?: Error) => {
     if (start.current.failed) return
     start.current.failed = true
     stopClock.current()
-    callbacks.current.onRendererFailed?.()
+    callbacks.current.onRendererFailed?.(fatal)
   }
   const failStart = useRef(() => undefined as void)
   failStart.current = () => {
@@ -152,7 +152,8 @@ export function WearablePreview({
         // Before the renderer came up, it could not start; after, the error is about this mount's content. The Bevy
         // page marks the errors of its fatal path (a panic, a script error) `fatal`: one before the first `load` is a
         // failed start even after `started`, since the renderer is gone; after a `load` it fails this mount only.
-        if (renderer === 'bevy' && payload?.fatal === true && !start.current.loaded) failRenderer.current()
+        if (renderer === 'bevy' && payload?.fatal === true && !start.current.loaded)
+          failRenderer.current(new Error(payload.message))
         else failStart.current()
         if (renderer === 'unity') start.current.answered = true
         callbacks.current.onError?.(new Error(payload?.message))

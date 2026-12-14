@@ -342,7 +342,16 @@ export function DraftProcessor({ draft, flow, batchSize = 1, onResult, onError }
           }}
           onRendererFailed={
             renderer === 'bevy'
-              ? () => {
+              ? fatal => {
+                  const run = runRef.current
+                  // A frame mounted again for this same draft that dies on it before drawing points at the
+                  // draft's model, not at the renderer: the draft fails, the page stays on Bevy, and a fresh
+                  // frame takes the next draft. The error that follows finds the run done.
+                  if (fatal && run.mounts > 1 && !run.done) {
+                    fail(run, 'error')
+                    setMountCount(count => count + 1)
+                    return
+                  }
                   // The error that comes with it is the renderer's, not the draft's: the draft runs again elsewhere.
                   startFailedRef.current = true
                   reportBevyFailed()

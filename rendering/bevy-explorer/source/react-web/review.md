@@ -753,11 +753,12 @@ where that dialog won't open. Expectations:
   holding the item (alone, or as one of a cart's lines) and still settling opens nothing new: the shell shows its
   dialog again over the passport, and the passport follows the operation the shell answered with, so its Go to
   backpack goes where BUY's would, while the Shop's page, if mounted, still lets go of what the cart bought. A
-  checkout of several parts says Go to backpack on its last part only: the passport hears it when the item is in that
-  part, and otherwise the Shop's page takes it if mounted (with only the passport, the dialog just closes). The host refusing the purchase opens the Shop on the item, as VIEW does,
+  checkout of several parts says Go to backpack once, on its last part, naming all its parts: the passport takes it
+  whichever part holds the item, with the Shop open or not. The host refusing the purchase opens the Shop on the item, as VIEW does,
   unless the passport closed or another popup opened over it while the shell answered. A purchase started again from
   the dialog (TRY AGAIN, a changed price) is followed on to its Go to backpack; one cancelled or failed, or a passport
-  closed, is no longer followed, and its Go to backpack, if any, is the Shop's.
+  closed, is no longer followed, and its Go to backpack, if any, is the Shop's. A TRY AGAIN the browser can't start
+  (its locks refuse the fresh purchase) says it can't run here, with only CLOSE, and the next BUY opens as usual.
 - **Only Polygon collection items** (`inWorldShopItem`: a collections-v2 urn with a 20-byte contract) open in the
   in-world Shop; any other listed item's BUY or VIEW is its web link.
 - **The Shop takes it while rendering**, on its catalogue (Wearables, or Emotes for an emote), reads the urn's own
@@ -854,9 +855,17 @@ Expectations:
   page ends the grid with a RETRY row, and paging waits for it instead of asking on every scroll.
 - **The grid** (`ReelGrid`) mounts only the rows near the viewport; it reports what is on screen only
   once it has measured it. Gallery: 6 x 306x230 with month headers; passport: 4 columns at 272:201,
-  no headers. A thumbnail is disabled until its image has loaded.
+  no headers. A thumbnail is disabled until its image has loaded. Each is the shared `Photo` with
+  `appearance="hud"`: the photo fills its cell, so photos are 4px apart, and hover, keyboard focus or
+  an open menu draw a 4px orange outline over the cell's edge and show the 16x41 options button; keyboard
+  focus adds a white ring inside the outline. In
+  selection mode a picked tile keeps that outline. The Gallery, full page and compact, fades the
+  scroller's top and bottom 50px and draws the shared `ScrollThumb` 8px from the right edge in place
+  of the browser's scrollbar (`edgeFade`, `scrollThumb` of the grid's layout); the passport does
+  neither.
 - **The options menu** (`design/AnchoredMenu` around `ContextMenu`): Set as Public, Share on X, Copy
-  Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`). The passport offers
+  Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`), 186 wide with 20px
+  icons. The passport offers
   it only on your own passport, and making a photo private there drops it at once (back in place if
   the write fails). It is portaled with `--ui-scale`, opens below-right of the ⋮ and flips or clamps
   at the screen edges: check it visually near the edges. From the keyboard (Enter or Space on the ⋮,

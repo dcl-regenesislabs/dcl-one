@@ -57,6 +57,13 @@ describe('AnchoredMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Share' })).toHaveFocus()
   })
 
+  it('fits its rows unless given a width, which its surface takes in px', () => {
+    const view = render(<AnchoredMenu anchor={{ x: 10, y: 40 }} items={items} onClose={() => {}} aria-label="Photo options" />)
+    expect(screen.getByRole('menu').style.getPropertyValue('--menu-width')).toBe('')
+    view.rerender(<AnchoredMenu anchor={{ x: 10, y: 40 }} items={items} onClose={() => {}} width={186} aria-label="Photo options" />)
+    expect(screen.getByRole('menu').style.getPropertyValue('--menu-width')).toBe('186px')
+  })
+
   it('opened with the pointer, takes no focus and gives none back as it closes, for a later key press to ring', () => {
     render(<button type="button">opener</button>)
     const opener = screen.getByRole('button', { name: 'opener' })

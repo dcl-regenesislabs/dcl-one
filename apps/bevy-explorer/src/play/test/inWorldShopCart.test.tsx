@@ -498,6 +498,36 @@ describe('the in-world Shop’s cart', () => {
     expect(cartButton()).toHaveAccessibleName('Cart, 2 items')
   })
 
+  it("leaves a checkout's Go to backpack, said on its last part, to the passport following the part holding its item", async () => {
+    serveCatalogue()
+    answerShell()
+    const props = renderShop()
+    await addFromPanel(3)
+    await waitFor(() => expect(cartButton()).toHaveAccessibleName('Cart, 3 items'))
+    // The passport's BUY on the item: the shell answers with the checkout's first part, which holds it, still settling.
+    const passport = new Set<(message: Record<string, unknown>) => void>()
+    const own: SceneShell = {
+      request: (async () => ({ v: 1, operation: OP(6), buyer: BUYER, state: 'pending', items: [{ contract: CONTRACT, itemId: '1', quantity: 1 }], cart: true })) as unknown as SceneShell['request'],
+      listen: (_type, handler) => {
+        passport.add(handler)
+        return () => passport.delete(handler)
+      }
+    }
+    const onBackpack = vi.fn()
+    expect(await openItemPurchase({ contract: CONTRACT, itemId: '1' }, 'pointer', onBackpack, undefined, own)).toBe('busy')
+    const post = (event: Record<string, unknown>): void => {
+      emit(event)
+      act(() => passport.forEach((heard) => heard({ type: SHOP_EVENT, v: 1, buyer: BUYER, items: [{ contract: CONTRACT, itemId: '1', quantity: 1 }], ...event })))
+    }
+    const last = { operation: OP(7), state: 'succeeded', txHash: '0xabc', cart: true, items: [{ contract: CONTRACT, itemId: '2', quantity: 1 }] }
+    post({ operation: OP(6), state: 'succeeded', txHash: '0xabc', cart: true })
+    post(last)
+    post({ ...last, next: 'backpack', parts: [OP(6), OP(7)] })
+    post({ ...last, next: 'backpack', parts: [OP(6), OP(7)] })
+    expect(onBackpack).toHaveBeenCalledTimes(1)
+    expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
+  })
+
   it('leaves another account’s purchase to that account’s cart', async () => {
     serveCatalogue()
     answerShell()

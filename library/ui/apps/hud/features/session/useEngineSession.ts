@@ -731,7 +731,7 @@ export type ShopItemKind = 'wearable' | 'emote'
 /** How opening a purchase over the HUD went: open (`opened`), another purchase holds the dialog or an earlier one holding
  *  the item is still settling, shown again (`busy`), or the host would not open it (`unavailable`). `onBackpack` runs on
  *  the Go to backpack of the operation opened, or of the earlier one shown again: for a checkout of several parts, the
- *  part holding the item, so only when that part is the last, which the checkout's Go to backpack is said on. */
+ *  part holding the item, whose Go to backpack is the checkout's, said on its last part and naming every part. */
 export type ItemPurchaseOpening = 'opened' | 'busy' | 'unavailable'
 /** Opens the host's purchase confirmation for one collection item over the HUD; `onBackpack` runs on its Go to backpack
  *  until the purchase ends without one or `signal` aborts. */

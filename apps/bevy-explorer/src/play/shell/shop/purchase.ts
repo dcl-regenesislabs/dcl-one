@@ -894,6 +894,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       ...(op.cart && !op.cartSplit ? { cart: true as const } : {}),
       ...(receipt ? { cartReceipt: receipt } : {}),
       ...(op.next ? { next: op.next } : {}),
+      // A checkout of several says Go to backpack once, on its last part, for all of them: it names them, so whoever follows
+      // another part (the passport's BUY, answered with the part holding its item) takes the step as its own.
+      ...(op.next && op.checkout && op.checkout.ops.length > 1 && op.checkout.ops[op.checkout.ops.length - 1] === op ? { parts: op.checkout.ops.map((part) => part.id) } : {}),
       ...(op.txHash !== undefined ? { txHash: op.txHash } : {}),
       ...(op.restartedAs ? { restartedAs: op.restartedAs } : {})
     }
@@ -1850,20 +1853,35 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
     // Its end names the operation that carries it on, so whoever follows the purchase (the passport's BUY) keeps following it.
-    // The id is reserved here, before the claim (which runs on its own), so the ending event can name it. If the claim
-    // rejects, no operation takes that id: a follower waiting on it ends with its surface, or gives way to the next
-    // purchase the surface follows.
+    // The id is reserved here, before the claim (which runs on its own), so the ending event can name it.
+    // The browser's locks refusing the fresh purchase (none in this browser, the lock taken, a request that fails) give
+    // the claim no release (webLock answers null): the fresh operation still takes the id, and its review ends it on
+    // NO_TAB_LOCK, with nothing to press again, since its TRY AGAIN belonged to the attempt that ended and a BUY starts
+    // anew. A claim that rejects, which the lock never does (a guard, so it is never unhandled), says the same. Either that
+    // or the dialog closed meanwhile (CANCEL won) leaves the id unused: a follower waiting on it ends with its surface, or
+    // gives way to the next purchase the surface follows.
     const id = svc.newId()
     op.restartedAs = id
     move(op, ended)
     starting = true
     void claimOperation(req, signedIn()?.buyer ?? null, req.items, id)
-      .then((fresh) => {
-        fresh.input = op.input
-        registerOperation(fresh, req, op)
-        slot.hand(fresh)
-        void review(fresh, req)
-      })
+      .then(
+        (fresh) => {
+          // Closed while its lock was asked for (CANCEL won): the purchase was let go, and nothing carries it on.
+          if (!slot.holds(op)) {
+            fresh.release?.()
+            return
+          }
+          fresh.input = op.input
+          registerOperation(fresh, req, op)
+          slot.hand(fresh)
+          void review(fresh, req)
+        },
+        (e: unknown) => {
+          console.warn('[shop] the purchase could not start again', e)
+          if (slot.holds(op)) show(op, { step: 'failed', message: NO_TAB_LOCK, retry: false }, { onClose: () => hide(op) })
+        }
+      )
       .finally(() => {
         starting = false
       })

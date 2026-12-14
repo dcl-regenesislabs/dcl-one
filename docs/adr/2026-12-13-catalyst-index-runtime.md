@@ -121,8 +121,8 @@ decide *what to read and how to process it*.
   seconds after completion. A failed attempt increases that projection's
   retry delay. An endpoint cooldown can defer several users of that endpoint.
 - Even at the tip, a pass can check freshness or perform time-dependent
-  work. Only Committee opts into slower polling when idle backoff is
-  enabled. See the [cadence and reset rules](2026-12-12-catalyst-chain-indexers.md#scheduling-and-publication).
+  work. Only independent Committee passes can slow their polling when
+  idle backoff is enabled. See the [cadence and reset rules](2026-12-12-catalyst-chain-indexers.md#scheduling-and-publication).
 - A lagging projection resumes from its own durable progress. A pass can
   exhaust its budget before catching up. A later pass continues the scan.
 
@@ -132,6 +132,25 @@ of the same blocks independently. No process distributes a global stream
 of logs to the other replicas. If A stops, an eligible successor can
 acquire either lease, load that writer's cursor and verify its hash.
 The new lease clears local scheduling state and preserves committed history.
+
+The arrows show two replicas polling the same provider and committing
+to the same database. The writer names show the leases held in this
+example. Another allocation is possible after a restart.
+
+```mermaid
+flowchart TB
+    subgraph A["Replica A"]
+        NFT["NFT"] --> Group["Local group walker"]
+        Sales["Sales"] --> Group
+    end
+    subgraph B["Replica B"]
+        Collections["Collections"] --> Solo["Solo walker"]
+    end
+    Group --> RPC["Polygon RPC"]
+    Solo --> RPC
+    Group --> DB[("PostgreSQL")]
+    Solo --> DB
+```
 
 ### How one read serves two processors
 
@@ -258,7 +277,8 @@ and undo dependent state before extending the history. Follow the domain's
 rebuild or quarantine policy if no trusted prefix remains.
 
 The [post-fold coordinator](../../services/catalyst/shop/src/market/chain_walk/post_fold.rs)
-shares a head observation only among closes ready before dispatch. A late
+shares a head observation only for an idle group. Each participating
+writer must finish recording its fold before dispatch. A late
 fold needs a fresh read. Each projection applies its own lag and publication
 checks. Sharing a response therefore creates neither a group transaction
 nor a simultaneous publication guarantee.
@@ -287,7 +307,7 @@ flowchart BT
 | Collections and NFT | `ChainIndex` | Discovery and coverage can depend on earlier work |
 | Sales, including Ethereum sales | `ChainIndex` | Venue-specific processing and derived sales |
 | Rentals | `ChainIndex` | Time can change the result between events |
-| [Trade events](../../services/catalyst/shop/src/market/trade_events.rs) | `ChainIndex` | Dedicated capture and recovery logic |
+| [Trade events](../../services/catalyst/shop/src/market/trade_events.rs) | `ChainIndex` | Captures trade logs and folds derived state |
 | LAND authorization | Independent runner with shared scan policies | Registry and rights evidence have their own lifecycle |
 
 Follow the [implementation checklist](2026-12-12-catalyst-chain-indexers.md#adding-a-projection)

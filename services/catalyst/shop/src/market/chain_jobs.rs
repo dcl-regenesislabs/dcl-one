@@ -1318,7 +1318,10 @@ async fn attempt(
             // Bound admission only. A stuck gate must leave its slot free
             // to retry, including when a shared walk falls back to solo.
             let Ok(verdict) = tokio::time::timeout(supervisor.member_deadline, gate()).await else {
-                let error = anyhow::anyhow!("solo gate overran the member deadline");
+                let error = anyhow::anyhow!(
+                    "solo gate overran the member deadline of {:?}",
+                    supervisor.member_deadline
+                );
                 return (Attempt::Ran(Err(error)), None, false);
             };
             match verdict {

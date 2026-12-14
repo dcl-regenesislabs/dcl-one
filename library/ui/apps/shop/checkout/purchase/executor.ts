@@ -29,7 +29,7 @@ import { isGaslessUnavailable, isSignatureDeclined } from "../chain/metatx";
 import { assertSender, isNoSender, offRelayChain, relayRuns } from "../chain/sender";
 import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, RefusedBeforeWallet } from "../chain/wallet";
 import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, type ShopAuthorization } from "../lib/authorizations";
-import { AllowanceShortError, AllowanceUnreadError, directAllowance, directGrantHold, DirectSaleHeldError, SaleAllowanceUnreadError } from "../lib/directGrant";
+import { AllowanceShortError, AllowanceUnreadError, directAllowance, directGrantHold, DirectSaleHeldError, raiseDirectFloorLocked, SaleAllowanceUnreadError } from "../lib/directGrant";
 import { manaAllowance } from "@shop/checkout/lib/allowance";
 import { ASSET_TYPE } from "@shop/checkout/lib/trade";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
@@ -674,7 +674,7 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
         // A clearing this browser holds would mine before the sale: its step reconciles it first, even when the allowance
         // covers the sale. A record that can't be read may hold one: nothing is read or asked for.
         const hold = directGrantHold(auth, ctx.buyer);
-        if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
+        if (hold.state === "unreadable") throw new DirectSaleHeldError(hold.reason);
         // Off the relay's chain an allowance that can't be read, as of a block no older than the floor this browser keeps
         // for it (`directAllowance`), is not taken for enough: nothing is asked for or sent.
         const allowance = await directAllowance(auth, ctx.buyer, ctx.reader, hold.floor, ctx.wait?.sleep);
@@ -811,15 +811,22 @@ export async function runGroups(
  * Follow a group that may have been broadcast. With a hash: its receipt (a late receipt confirms it).
  * Without one (the relay gave no usable answer): the credit's own record, since the server reconciles
  * the chain's CreditUsed events; a MANA group without a hash stays pending, honestly unknown.
+ * A MANA sale off the relay's chain seen confirmed here raises its approval's floor to its receipt's block, as its own
+ * wait would have (`raiseDirectFloorLocked`), for the buyer and scope it was sent with: a node behind it would answer the
+ * allowance it spent. That bookkeeping never touches the outcome: the sale is confirmed whatever it meets.
  */
 export async function watchGroup(deps: CheckoutDeps, progress: GroupProgress): Promise<GroupResult> {
   const { ctx, store } = deps;
   if (progress.status !== "submitted" && progress.status !== "pending") return { status: "skipped", reason: progress.status };
   if (progress.txHash) {
+    const { method, chainId, contract } = progress.key;
+    const direct =
+      method === "mana" && offRelayChain(chainId)
+        ? { auth: { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: contract, chainId } as ShopAuthorization, buyer: ctx.buyer, locks: ctx.locks }
+        : null;
+    let block: bigint;
     try {
-      await waitForSettlement(ctx.reader, progress.key.chainId, progress.txHash, ctx.wait);
-      dispatchSafe(store, progress.keyId, { type: "confirmed", txHash: progress.txHash });
-      return { status: "confirmed", txHash: progress.txHash };
+      block = (await waitForSettlement(ctx.reader, chainId, progress.txHash, ctx.wait)).blockNumber;
     } catch (e) {
       if (isRevertedTxError(e)) {
         const failure: GroupFailure = { kind: "reverted", message: "The transaction failed on-chain. Nothing was bought." };
@@ -829,6 +836,9 @@ export async function watchGroup(deps: CheckoutDeps, progress: GroupProgress): P
       }
       return { status: "pending", txHash: progress.txHash };
     }
+    if (direct) await raiseDirectFloorLocked(direct.auth, direct.buyer, block, direct.locks);
+    dispatchSafe(store, progress.keyId, { type: "confirmed", txHash: progress.txHash });
+    return { status: "confirmed", txHash: progress.txHash };
   }
   if (progress.key.method !== "credits" || progress.creditIds.length === 0) return { status: "pending", txHash: null };
   try {

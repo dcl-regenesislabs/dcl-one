@@ -306,27 +306,41 @@ export function splitSaleTransaction(sale: SplitSale, over: { user?: string; sig
 
 /**
  * The Web Locks of one browser, shared by every dialog (tab) given the same one: a lock asked `ifAvailable` while another
- * holds it is refused. Waiting for one is not modeled. With `freesAfterMs`, a released lock stays taken that long, as a
- * real browser frees one a turn after its release: a page asking again at once for a lock it just let go is refused.
+ * holds it is refused; one asked without it waits, in the order asked, and is handed the lock once it is let go (never
+ * taken from its holder: `steal` is not modeled). With `freesAfterMs`, a released lock stays taken that long, as a real
+ * browser frees one a turn after its release: a page asking again at once for a lock it just let go is refused.
  */
-export function createFakeLocks(config: { freesAfterMs?: number } = {}): LockManager & { held: Set<string> } {
+export function createFakeLocks(config: { freesAfterMs?: number } = {}): LockManager & { held: Set<string>; waiting: (name: string) => number } {
   const held = new Set<string>();
+  const queues = new Map<string, (() => void)[]>();
+  const free = (name: string) => {
+    const next = queues.get(name)?.shift();
+    if (next) next();
+    else held.delete(name);
+  };
   const request = async (name: string, options: LockOptions | LockGrantedCallback<unknown>, callback?: LockGrantedCallback<unknown>) => {
     const opts = typeof options === "function" ? {} : options;
     const granted = (typeof options === "function" ? options : callback)!;
+    if (opts.steal) throw new Error("fake locks: stealing a lock is not modeled");
     if (held.has(name)) {
       if (opts.ifAvailable) return granted(null);
-      throw new Error("fake locks: waiting for a held lock is not modeled");
-    }
-    held.add(name);
+      // Handed over by its holder's release: the lock stays held throughout.
+      await new Promise<void>((handed) => queues.set(name, [...(queues.get(name) ?? []), handed]));
+    } else held.add(name);
     try {
       return await granted({ name, mode: "exclusive" } as Lock);
     } finally {
-      if (config.freesAfterMs == null) held.delete(name);
-      else setTimeout(() => held.delete(name), config.freesAfterMs);
+      if (config.freesAfterMs == null) free(name);
+      else setTimeout(() => free(name), config.freesAfterMs);
     }
   };
-  return { held, request, query: async () => ({ held: [...held].map((name) => ({ name, mode: "exclusive" })), pending: [] }) } as unknown as LockManager & { held: Set<string> };
+  const waiting = (name: string) => queues.get(name)?.length ?? 0;
+  return {
+    held,
+    waiting,
+    request,
+    query: async () => ({ held: [...held].map((name) => ({ name, mode: "exclusive" })), pending: [...queues].flatMap(([name, q]) => q.map(() => ({ name, mode: "exclusive" }))) }),
+  } as unknown as LockManager & { held: Set<string>; waiting: (name: string) => number };
 }
 
 /** The MANA approve a relayed NativeMetaTransaction carries, if any: (owner, spender, amount). */

@@ -312,22 +312,30 @@ describe("its record", () => {
     expect(s.sends()).toHaveLength(0);
   });
 
-  it("sends nothing, and writes nothing over it, when the record can't be read", async () => {
+  it.each([
+    ["a read of it throws", "read"],
+    ["the page can't reach it", "page"],
+  ] as const)("sends nothing, and writes nothing over it, when storage holding a clearing can no longer be read: %s", async (_name, how) => {
     const s = setup();
-    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ at: 1, attempt: "held", leg: "cap", hash: HASH(9) }));
-    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("SecurityError");
-    });
+    localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ at: 1, attempt: "held", leg: "reset", hash: HASH(9) }));
+    const read =
+      how === "read"
+        ? vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+          })
+        : vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+          });
     const write = vi.spyOn(Storage.prototype, "setItem");
     try {
-      await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantRecordError);
+      await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantRecordError", reason: "storage", message: "This browser couldn't read this site's storage, where it keeps track of your earlier MANA approvals, so no new approval was sent. Check that your browser lets this site store data, then try again." });
       expect(write).not.toHaveBeenCalled();
     } finally {
       read.mockRestore();
       write.mockRestore();
     }
     expect(s.wallet.requests).toHaveLength(0);
-    expect(JSON.parse(record()!)).toMatchObject({ attempt: "held", hash: HASH(9) });
+    expect(JSON.parse(record()!)).toMatchObject({ attempt: "held", leg: "reset", hash: HASH(9) });
   });
 
   it.each([
@@ -341,7 +349,7 @@ describe("its record", () => {
   ])("sends nothing, and leaves it, when the record is %s", async (_name, stored) => {
     const s = setup();
     localStorage.setItem(directGrantKey(AUTH, BUYER), stored);
-    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantRecordError);
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantRecordError", reason: "malformed", message: "This browser's record of an earlier MANA approval couldn't be read, so no new approval was sent." });
     expect(s.wallet.requests).toHaveLength(0);
     expect(record()).toBe(stored);
   });

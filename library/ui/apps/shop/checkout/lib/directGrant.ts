@@ -4,9 +4,9 @@
 
 import type { Hex } from "viem";
 
-import { directGrantKey } from "@shop/checkout/persistenceKeys";
+import { directGrantKey, exactGrantLock } from "@shop/checkout/persistenceKeys";
 import { pageLocalStorage } from "../../../../../web-core/pageStorage";
-import { newAttemptId } from "../../../../../web-core/web-lock";
+import { newAttemptId, pageLocks, webLock } from "../../../../../web-core/web-lock";
 import { defaultSleep, type ChainReader, type TxReceipt } from "../chain/rpc";
 import { assertSender } from "../chain/sender";
 import { isWalletRefusal, RefusedBeforeWallet, sendAndConfirm, TxRevertedError, type SendOptions } from "../chain/wallet";
@@ -58,19 +58,31 @@ export class SaleAllowanceUnreadError extends Error {
 }
 
 /**
+ * Why this browser's record of a direct approval can't be read: `storage`, the site's storage itself can't be read (none to
+ * read, or a read that throws), whatever the reason; `malformed`, what it holds isn't a record this code wrote. Either may
+ * hide a held clearing: storage that can no longer be read may still hold one recorded before.
+ */
+export type DirectGrantUnreadable = "storage" | "malformed";
+
+const STORAGE_UNREAD = "This browser couldn't read this site's storage, where it keeps track of your earlier MANA approvals";
+const RECORD_UNREAD = "This browser's record of an earlier MANA approval couldn't be read";
+
+/**
  * Off the relay's chain, a sale stopped before its wallet was asked, with nothing sent for it or marked submitted. `reset`:
  * this browser handed the wallet a clearing of the same approval whose outcome isn't known; sent from the same account, it
- * would mine first and leave the sale nothing to spend. `unreadable`: this browser's record of one can't be read, so one
- * may be held. `busy`: another window is approving or buying with the same approval. `unlocked`: this browser has no Web
- * Locks to keep another window from changing that approval during the sale.
+ * would mine first and leave the sale nothing to spend. `storage` and `malformed`: this browser's record of one can't be
+ * read (`DirectGrantUnreadable`), so one may be held. `busy`: another window is approving or buying with the same approval.
+ * `unlocked`: this browser has no Web Locks to keep another window from changing that approval during the sale.
  */
 export class DirectSaleHeldError extends Error {
-  constructor(readonly reason: "reset" | "unreadable" | "busy" | "unlocked") {
+  constructor(readonly reason: "reset" | DirectGrantUnreadable | "busy" | "unlocked") {
     super(
       reason === "reset"
         ? "Your earlier request to clear your MANA approval may still go through, and this purchase would fail after it, so it wasn't submitted. Try again: the approval step checks how that request ended first."
-        : reason === "unreadable"
-          ? "We couldn't read this browser's record of an earlier MANA approval, so the purchase wasn't submitted. Reload the page and try again."
+        : reason === "storage"
+          ? `${STORAGE_UNREAD}, so the purchase wasn't submitted. Check that your browser lets this site store data, then try again.`
+          : reason === "malformed"
+          ? `${RECORD_UNREAD}, so the purchase wasn't submitted.`
           : reason === "busy"
             ? "Another window is approving or buying with your MANA right now, so this purchase wasn't submitted. Try again once it's done."
             : "This browser can't keep other windows from changing your MANA approval during the purchase, so it wasn't submitted. Try again in an up-to-date browser.",
@@ -144,12 +156,12 @@ export class DirectGrantUnsettledError extends AuthorizationPendingError {
 }
 
 /**
- * This browser's record of an earlier direct approval can't be read, or isn't one it wrote: it may hold an approval that
- * can still land, so nothing is sent and the record is left as it is.
+ * This browser's record of an earlier direct approval can't be read, or isn't one it wrote (`DirectGrantUnreadable`): it
+ * may hold an approval that can still land, so nothing is sent and the record is left as it is.
  */
 export class DirectGrantRecordError extends Error {
-  constructor() {
-    super("We couldn't read this browser's record of an earlier MANA approval, so nothing was sent.");
+  constructor(readonly reason: DirectGrantUnreadable) {
+    super(reason === "storage" ? `${STORAGE_UNREAD}, so no new approval was sent. Check that your browser lets this site store data, then try again.` : `${RECORD_UNREAD}, so no new approval was sent.`);
     this.name = "DirectGrantRecordError";
   }
 }
@@ -196,7 +208,9 @@ type DirectGrant = { at: number; attempt: string; leg: DirectGrantLeg; hash?: st
  * sale spending it, was confirmed at (0n with none), kept once nothing is held (a settled record: `{ floor }` alone), so
  * no later decision reads the allowance as of a block before it.
  */
-type DirectGrantRead = { state: "none"; floor: bigint } | { state: "held"; grant: DirectGrant; floor: bigint } | { state: "unreadable" };
+type DirectGrantRead = { state: "none"; floor: bigint } | { state: "held"; grant: DirectGrant; floor: bigint } | { state: "unreadable"; reason: DirectGrantUnreadable };
+
+const MALFORMED = { state: "unreadable", reason: "malformed" } as const;
 
 const TX_HASH = /^0x[0-9a-f]{64}$/i;
 /** A nonce or a block number, as a record keeps it. */
@@ -218,29 +232,29 @@ function readDirectGrant(key: string): DirectGrantRead {
   let raw: string | null;
   try {
     const storage = pageLocalStorage();
-    if (!storage) return { state: "unreadable" };
+    if (!storage) return { state: "unreadable", reason: "storage" };
     raw = storage.getItem(key);
   } catch {
-    return { state: "unreadable" };
+    return { state: "unreadable", reason: "storage" };
   }
   if (raw === null) return { state: "none", floor: 0n };
   try {
     const g = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!g || typeof g !== "object") return { state: "unreadable" };
-    if (g.floor !== undefined && (typeof g.floor !== "string" || !DECIMAL.test(g.floor))) return { state: "unreadable" };
+    if (!g || typeof g !== "object") return MALFORMED;
+    if (g.floor !== undefined && (typeof g.floor !== "string" || !DECIMAL.test(g.floor))) return MALFORMED;
     const floor = g.floor === undefined ? 0n : BigInt(g.floor);
     // Settled: nothing handed over is held, and the floor alone is kept.
     if (g.at === undefined && g.attempt === undefined && g.leg === undefined && g.hash === undefined && g.nonce === undefined) {
-      return g.floor === undefined ? { state: "unreadable" } : { state: "none", floor };
+      return g.floor === undefined ? MALFORMED : { state: "none", floor };
     }
-    if (typeof g.at !== "number" || typeof g.attempt !== "string") return { state: "unreadable" };
-    if (g.leg !== "reset" && g.leg !== "cap") return { state: "unreadable" };
-    if (g.hash !== undefined && !isTxHash(g.hash)) return { state: "unreadable" };
-    if (g.nonce !== undefined && (typeof g.nonce !== "string" || !DECIMAL.test(g.nonce) || g.hash === undefined)) return { state: "unreadable" };
+    if (typeof g.at !== "number" || typeof g.attempt !== "string") return MALFORMED;
+    if (g.leg !== "reset" && g.leg !== "cap") return MALFORMED;
+    if (g.hash !== undefined && !isTxHash(g.hash)) return MALFORMED;
+    if (g.nonce !== undefined && (typeof g.nonce !== "string" || !DECIMAL.test(g.nonce) || g.hash === undefined)) return MALFORMED;
     const grant: DirectGrant = { at: g.at, attempt: g.attempt, leg: g.leg, ...(g.hash ? { hash: g.hash as string } : {}), ...(g.nonce ? { nonce: g.nonce as string } : {}) };
     return { state: "held", grant, floor };
   } catch {
-    return { state: "unreadable" };
+    return MALFORMED;
   }
 }
 
@@ -249,7 +263,7 @@ function readDirectGrant(key: string): DirectGrantRead {
  * outcome isn't known (and which, `leg`), or a record that can't be read, which may hold either. `floor`: the newest block
  * this browser saw one of them, or a sale spending it, confirmed at (`directAllowance` reads no older one).
  */
-export type DirectGrantHold = { state: "none"; floor: bigint } | { state: "held"; leg: DirectGrantLeg; floor: bigint } | { state: "unreadable" };
+export type DirectGrantHold = { state: "none"; floor: bigint } | { state: "held"; leg: DirectGrantLeg; floor: bigint } | { state: "unreadable"; reason: DirectGrantUnreadable };
 
 export function directGrantHold(auth: ShopAuthorization, account: string): DirectGrantHold {
   const read = readDirectGrant(directGrantKey(auth, account));
@@ -262,7 +276,7 @@ export function directGrantHold(auth: ShopAuthorization, account: string): Direc
  */
 export function assertDirectSaleClear(auth: ShopAuthorization, account: string): void {
   const hold = directGrantHold(auth, account);
-  if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
+  if (hold.state === "unreadable") throw new DirectSaleHeldError(hold.reason);
   if (hold.state === "held" && hold.leg === "reset") throw new DirectSaleHeldError("reset");
 }
 
@@ -326,6 +340,30 @@ export function raiseDirectFloor(auth: ShopAuthorization, account: string, block
   const read = readDirectGrant(key);
   if (read.state === "unreadable" || read.floor >= block) return;
   writeRecord(key, read.state === "held" ? withFloor(read.grant, block) : { floor: block.toString() });
+}
+
+/**
+ * A sale of this scope seen confirmed at `block` once its own wait had ended (`watchGroup`): the floor is raised as
+ * `raiseDirectFloor` does, under the approval's Web Lock (`exactGrantLock`) and never without it, since a window holding it
+ * may be replacing the record. Free, at once. Held (another window's approval or sale), it is queued behind that window,
+ * never taken from it, and runs once it lets the lock go, reading the record again then: nothing here waits on another
+ * window's wallet prompt. Without Web Locks, or should the queued request fail or the page close first, the floor stays
+ * where it was. It never rejects.
+ */
+export async function raiseDirectFloorLocked(auth: ShopAuthorization, account: string, block: bigint, locks?: LockManager | null): Promise<void> {
+  const manager = locks === undefined ? pageLocks() : locks;
+  if (!manager) return;
+  const name = exactGrantLock(auth, account);
+  const release = await webLock(manager, name);
+  if (release) {
+    try {
+      raiseDirectFloor(auth, account, block);
+    } finally {
+      release();
+    }
+    return;
+  }
+  void manager.request(name, () => raiseDirectFloor(auth, account, block)).catch(() => {});
 }
 
 /**
@@ -542,7 +580,7 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
   const sleep = opts.wait?.sleep ?? ((ms: number) => defaultSleep(ms));
   const read = readDirectGrant(key);
   // A record that can't be read may hold a clearing, which no allowance proves absent or settled.
-  if (read.state === "unreadable") throw new DirectGrantRecordError();
+  if (read.state === "unreadable") throw new DirectGrantRecordError(read.reason);
   let current = await freshAllowance(auth, account, reader, read.floor, lookup.readMs, sleep);
   if (current === null) throw new AllowanceUnreadError();
   /** The newest block this attempt proved an approval confirmed or released at. */

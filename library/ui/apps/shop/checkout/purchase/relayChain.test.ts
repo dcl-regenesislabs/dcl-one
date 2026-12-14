@@ -251,7 +251,11 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
     it("a record that can't be read once it read its allowance stops it too, before the wallet is asked", async () => {
       const r = covered((n) => n === 1 && localStorage.setItem(directGrantKey(AUTH, BUYER), "{held"));
       const onSigned = vi.fn();
-      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "unreadable" });
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toMatchObject({
+        name: "DirectSaleHeldError",
+        reason: "malformed",
+        message: "This browser's record of an earlier MANA approval couldn't be read, so the purchase wasn't submitted.",
+      });
       expect(r.sends()).toHaveLength(0);
       expect(onSigned).not.toHaveBeenCalled();
     });
@@ -273,9 +277,52 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       localStorage.setItem(directGrantKey(AUTH, BUYER), "{held");
       const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
       await expect(sale).rejects.toBeInstanceOf(DirectSaleHeldError);
-      await expect(sale).rejects.toMatchObject({ reason: "unreadable" });
+      await expect(sale).rejects.toMatchObject({ reason: "malformed", message: "This browser's record of an earlier MANA approval couldn't be read, so the purchase wasn't submitted." });
       expect(r.reads()).toBe(0);
       expect(r.sends()).toHaveLength(0);
+    });
+
+    /** Makes this browser's storage unreadable from now on: a read of the record throws, or the page can't reach it at all. */
+    function blockStorage(how: "read" | "page") {
+      if (how === "page") {
+        return vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+          throw new DOMException("The operation is insecure.", "SecurityError");
+        });
+      }
+      const getItem = Storage.prototype.getItem;
+      return vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+        if (key === directGrantKey(AUTH, BUYER)) throw new DOMException("The operation is insecure.", "SecurityError");
+        return getItem.call(this, key);
+      });
+    }
+
+    it.each([
+      ["a read of it throws, before any allowance read", "read", 0],
+      ["the page can't reach it, before any allowance read", "page", 0],
+      ["a read of it throws once it read its allowance", "read", 1],
+    ] as const)("storage it can no longer read after a clearing was recorded there stops it, and says so: %s", async (_name, how, readsFirst) => {
+      const r = covered((n) => n === readsFirst && spies.push(blockStorage(how)));
+      const spies: { mockRestore: () => void }[] = [];
+      hold("reset");
+      const kept = localStorage.getItem(directGrantKey(AUTH, BUYER));
+      const write = vi.spyOn(Storage.prototype, "setItem");
+      const onSigned = vi.fn();
+      if (readsFirst === 0) spies.push(blockStorage(how));
+      try {
+        await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toMatchObject({
+          name: "DirectSaleHeldError",
+          reason: "storage",
+          message: "This browser couldn't read this site's storage, where it keeps track of your earlier MANA approvals, so the purchase wasn't submitted. Check that your browser lets this site store data, then try again.",
+        });
+        expect(write).not.toHaveBeenCalled();
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+        write.mockRestore();
+      }
+      expect(r.reads()).toBe(readsFirst);
+      expect(r.sends()).toHaveLength(0);
+      expect(onSigned).not.toHaveBeenCalled();
+      expect(localStorage.getItem(directGrantKey(AUTH, BUYER))).toBe(kept);
     });
 
     it("a held cap doesn't: it can only set the cap, and the accept leaves from the wallet", async () => {

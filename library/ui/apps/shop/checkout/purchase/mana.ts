@@ -94,7 +94,7 @@ const DIRECT_ALLOWANCE_GAP_MS = 1_000;
 async function directAllowanceReady(ctx: RailContext, auth: ShopAuthorization, requiredWei: bigint | undefined): Promise<void> {
   if (requiredWei === undefined) throw new AllowanceShortError();
   const hold = directGrantHold(auth, ctx.buyer);
-  if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
+  if (hold.state === "unreadable") throw new DirectSaleHeldError(hold.reason);
   const sleep = ctx.wait?.sleep ?? ((ms: number) => defaultSleep(ms));
   let answered = false;
   for (let read = 0; read < DIRECT_ALLOWANCE_READS; read++) {

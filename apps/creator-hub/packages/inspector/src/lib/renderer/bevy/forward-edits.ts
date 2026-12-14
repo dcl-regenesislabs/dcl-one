@@ -747,6 +747,9 @@ export function createForwardEditBridge(options: ForwardEditBridgeOptions): Forw
     return btoa(binary);
   };
 
+  // The engine answers `new_entity --ids` with `Collision` when it refuses the id:
+  // the id is live at that generation, or has aged past it. The reply does not say
+  // which, so it does not prove the engine holds the entity.
   const isIdCollision = (error: unknown): boolean =>
     /\bCollision\b/.test(error instanceof Error ? error.message : String(error));
 
@@ -760,9 +763,10 @@ export function createForwardEditBridge(options: ForwardEditBridgeOptions): Forw
 
   /** Instantiate a new entity in the engine scene at its exact id, anchored by its
    * Name (a custom component — `/new_entity` requires one; engine components flow
-   * one-way and can't create an entity). No-op if already instantiated. An id the
-   * engine already holds counts as instantiated; a failure is reported once until
-   * the entity is instantiated. */
+   * one-way and can't create an entity). No-op if already instantiated. A
+   * `Collision` reply (the id is live or aged in the engine) counts as instantiated
+   * and is not reported; any other failure is reported once until the entity is
+   * instantiated. */
   const ensureInstantiated = async (entity: Entity): Promise<Instantiation> => {
     if (instantiated.has(entity)) return 'known';
     const name = context.Name.getOrNull(entity);
@@ -1180,7 +1184,7 @@ export function createForwardEditBridge(options: ForwardEditBridgeOptions): Forw
     instantiated.delete(entity);
     if (context.Name.getOrNull(entity) == null) {
       deletedInEngine.set(entity, ++engineDeleteSerial);
-      void send('delete_entity', [String(entity)]).catch(() => {});
+      fire(`delete_entity ${entity}`, 'delete_entity', [String(entity)]);
       return;
     }
     forwardNewEntity(entity, result => {

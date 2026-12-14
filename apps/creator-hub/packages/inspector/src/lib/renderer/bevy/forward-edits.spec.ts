@@ -181,8 +181,9 @@ describe('createForwardEditBridge', () => {
     let GltfContainer: ReturnType<typeof components.GltfContainer>;
     let requestReload: ReturnType<typeof vi.fn>;
     let onError: ReturnType<typeof vi.fn>;
-    // What the engine answers `new_entity` with; null for success.
+    // What the engine answers `new_entity` and `delete_entity` with; null for success.
     let newEntityError: Error | null;
+    let deleteEntityError: Error | null;
 
     const drain = async () => {
       await new Promise(r => setTimeout(r, 0));
@@ -218,6 +219,7 @@ describe('createForwardEditBridge', () => {
       requestReload = vi.fn();
       onError = vi.fn();
       newEntityError = null;
+      deleteEntityError = null;
       bridge.disconnect();
       bridge = createForwardEditBridge({
         context: ctx,
@@ -228,6 +230,7 @@ describe('createForwardEditBridge', () => {
         send: async (cmd, args) => {
           sent.push({ cmd, args });
           if (cmd === 'new_entity' && newEntityError) throw newEntityError;
+          if (cmd === 'delete_entity' && deleteEntityError) throw deleteEntityError;
           return '';
         },
       });
@@ -318,19 +321,29 @@ describe('createForwardEditBridge', () => {
     });
 
     describe('and it is deleted again before the scene reloads', () => {
-      it('should delete it from the reloaded scene and not instantiate it', async () => {
+      beforeEach(async () => {
         createLamp();
         await ctx.engine.update(1);
         removeLamp();
         await ctx.engine.update(1);
         await drain();
         sent.length = 0;
+      });
 
+      it('should delete it from the reloaded scene and not instantiate it', async () => {
         bridge.reconcileAfterReload();
         await drain();
 
         expect(sent).toContainEqual({ cmd: 'delete_entity', args: [String(entity)] });
         expect(sent.some(s => s.cmd === 'new_entity')).toBe(false);
+      });
+
+      it('should report a delete the reloaded scene refuses', async () => {
+        deleteEntityError = new Error('no scene pinned');
+        bridge.reconcileAfterReload();
+        await drain();
+
+        expect(onError).toHaveBeenCalledWith(`delete_entity ${entity}`, deleteEntityError);
       });
     });
 

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use anyhow::Context;
 
-use super::ScanRange;
+use super::scan::ScanRange;
 use crate::logs::{LogGroup, LogSource, Read, Window};
 use crate::rpc::{BlockHeader, RpcLog, hex_to_i64};
 
@@ -118,4 +118,136 @@ pub async fn read_window(
         requests,
         diverged,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::RpcError;
+    use std::{collections::VecDeque, sync::Mutex};
+
+    fn header(number: u64, hash: &str) -> BlockHeader {
+        BlockHeader {
+            number,
+            hash: hash.into(),
+            timestamp: 42,
+        }
+    }
+
+    #[derive(Default)]
+    struct Source {
+        reached: u64,
+        headers: Mutex<VecDeque<BlockHeader>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LogSource for Source {
+        async fn chain_id(&self) -> Result<Read<u64>, RpcError> {
+            panic!("unexpected chain id")
+        }
+        async fn head(&self) -> Result<Read<u64>, RpcError> {
+            panic!("unexpected head")
+        }
+        async fn finalized(&self) -> Result<Read<BlockHeader>, RpcError> {
+            panic!("unexpected finalized read")
+        }
+        async fn header(&self, number: u64) -> Result<Read<BlockHeader>, RpcError> {
+            let value = self
+                .headers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("extra header read");
+            assert_eq!(number, value.number);
+            Ok(Read { value, requests: 1 })
+        }
+        async fn window(
+            &self,
+            from: u64,
+            to: u64,
+            _groups: &[LogGroup],
+            _chunk: &mut usize,
+        ) -> Result<Window, RpcError> {
+            assert_eq!((from, to), (2, 9));
+            Ok(Window {
+                reached: self.reached,
+                requests: 3,
+                ..Default::default()
+            })
+        }
+        async fn block_times(&self, logs: &[RpcLog]) -> Result<Read<HashMap<i64, i64>>, RpcError> {
+            assert!(logs.is_empty());
+            Ok(Read {
+                value: HashMap::new(),
+                requests: 0,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn inverted_range_is_rejected_before_any_read() {
+        let result = read_window(&Source::default(), 9, 2, &[], &mut 1, &mut None, None).await;
+        assert_eq!(result.err().unwrap().to_string(), "inverted scan range");
+    }
+
+    #[tokio::test]
+    async fn matching_finalized_header_opens_once_but_still_requires_a_closing_read() {
+        let source = Source {
+            reached: 9,
+            headers: Mutex::new([header(9, "tip")].into()),
+        };
+        let mut finalized = Some(header(9, "tip"));
+        let read = read_window(&source, 2, 9, &[], &mut 1, &mut finalized, None)
+            .await
+            .unwrap();
+        assert!(finalized.is_none());
+        assert_eq!(read.requests, 4);
+        assert_eq!(read.header, header(9, "tip"));
+        assert!(!read.diverged);
+    }
+
+    #[tokio::test]
+    async fn shorter_prefix_uses_its_own_header_and_reports_a_changed_checkpoint() {
+        let source = Source {
+            reached: 6,
+            headers: Mutex::new(
+                [
+                    header(9, "tip"),
+                    header(6, "prefix"),
+                    header(1, "replacement"),
+                    header(9, "tip"),
+                ]
+                .into(),
+            ),
+        };
+        let mut finalized = Some(header(10, "later"));
+        let read = read_window(
+            &source,
+            2,
+            9,
+            &[],
+            &mut 1,
+            &mut finalized,
+            Some((1, "previous")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(read.header, header(6, "prefix"));
+        assert_eq!(read.requests, 7);
+        assert!(read.diverged);
+        assert_eq!(finalized, Some(header(10, "later")));
+    }
+
+    #[tokio::test]
+    async fn changed_closing_header_rejects_the_entire_window() {
+        let source = Source {
+            reached: 9,
+            headers: Mutex::new([header(9, "old"), header(9, "new")].into()),
+        };
+        let result = read_window(&source, 2, 9, &[], &mut 1, &mut None, None).await;
+        assert_eq!(
+            result.err().unwrap().to_string(),
+            "chain changed while fetching window"
+        );
+    }
 }

@@ -76,7 +76,7 @@ describe('sidebar clicks', () => {
   it('the "..." panel closes on an outside click', async () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     await userEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    await userEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     expect(screen.getByRole('dialog', { name: 'Sidebar settings' })).toBeInTheDocument()
     await userEvent.click(document.body)
     expect(screen.queryByRole('dialog', { name: 'Sidebar settings' })).toBeNull()

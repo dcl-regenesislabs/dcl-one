@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RailDots, useScrollPages } from './Rail'
+import { Upcoming } from './Upcoming'
 
 const nativeScrollTo = HTMLElement.prototype.scrollTo
 
@@ -77,5 +78,12 @@ describe('when a grid fits in one viewport', () => {
     layout(300, 300)
     render(<Paged count={1} />)
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('when Upcoming has no events', () => {
+  it('should render no grid and no dots for the keyboard to reach', () => {
+    const { container } = render(<Upcoming cards={[]} />)
+    expect(container).toBeEmptyDOMElement()
   })
 })

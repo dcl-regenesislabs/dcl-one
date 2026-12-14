@@ -23,7 +23,7 @@ These routes answer the old events service (`decentraland/events@b60d5bbd`) for 
 - `PATCH /api/profiles/me/settings` takes `email` (RFC-style format), `email_verified`, `use_local_time`, `notify_by_email`, `notify_by_browser` and nothing else. `email_verified: true` is ignored; a changed email is stored unverified with `notify_by_email` off and `email_updated_at` set; `email_verified: false` on the same email un-verifies it the same way.
 - `PATCH /api/profiles/{id}/settings` takes `permissions` only, any of the five, so a grantee may grant or withdraw `edit_any_profile`, its own included (`updateProfileSettings.ts:19-50`); a changed set queues the Slack moderation notice through the same outbox and switch as the event notices (`OPS_WRITES_ENABLED` and `SLACK_WEBHOOK`). The `ProfileSettingsUpdate` envelope, which may also set the target's own fields, stays a moderator's.
 - `GET`/`POST`/`DELETE /api/profiles/subscriptions` keep the deprecated web-push rows (`explore.event_profile_subscriptions`, body `{endpoint,p256dh,auth}`) and the owner's `notify_by_browser` flag in step; both mutations answer `true`. Nothing sends pushes.
-- `GET /api/profile/{user}/face.png` and `/body.png` answer 302 with `Cache-Control: max-age=86400` to the avatar snapshot of the profile this node holds or reads through (a stored URL as is, a content hash as this node's `profile-images/entities/<id>/{face,body}.png`), else to `https://decentraland.org/images/male.png`.
+- `GET /api/profile/{user}/face.png` and `/body.png` answer 302 with `Cache-Control: max-age=86400` to the avatar snapshot of the profile this node holds or reads through under the node's `/profile-images/entities/<id>/{face,body}.png`, including avatars without a snapshot. A stored snapshot on the same origin keeps its URL. If the node has no image, origin or renderer, the image request returns 404. With rendering enabled, a worker must finish within the request budget or the reader can return 503. A missing profile or avatar redirects to `https://decentraland.org/images/male.png`.
 
 ## Events: lists, reads, create, edit, delete and RSVPs
 
@@ -230,7 +230,8 @@ a crash repeats neither. Delivery, retries and retention are the outbox's
 Keep event jobs stopped on every target process until imported notification
 identity has been checked and repaired. Keep target `catalyst serve` processes
 stopped, or configure every target process with `FLEET_JOBS_ENABLED=false` during
-the cutover; this stands down all fleet jobs, not only event notifications.
+the cutover; this stands down all fleet jobs, not only event notifications, provided
+`FLEET_JOBS_STANDBY` is unset too.
 Disabling Social writes alone does not establish this prerequisite.
 
 The deployment owner must confirm whether the database previously imported

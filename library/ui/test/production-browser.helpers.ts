@@ -13,7 +13,16 @@ type FixtureHooks = {
   beforeAll: (setup: () => Promise<void>, timeout: number) => void
   afterAll: (cleanup: () => Promise<void>, timeout: number) => void
 }
-export function productionBrowser(entry: string, hooks: FixtureHooks = { beforeAll, afterAll }) {
+type FixtureAsset = { contentType: string; body: string }
+
+export function productionBrowser(
+  entry: string,
+  {
+    beforeAll: registerSetup = beforeAll,
+    afterAll: registerCleanup = afterAll,
+    assets
+  }: Partial<FixtureHooks> & { assets?: ReadonlyMap<string, FixtureAsset> } = {}
+) {
   let scratch: string
   let server: Server
   let origin: string
@@ -32,7 +41,7 @@ export function productionBrowser(entry: string, hooks: FixtureHooks = { beforeA
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails))
     return result.result.value
   }
-  hooks.beforeAll(() => {
+  registerSetup(() => {
     preparation ??= prepareHarness()
     return preparation
   }, HARNESS_START_TIMEOUT)
@@ -52,6 +61,11 @@ export function productionBrowser(entry: string, hooks: FixtureHooks = { beforeA
             .end(
               '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>'
             )
+          return
+        }
+        const asset = assets?.get(pathname)
+        if (asset) {
+          response.writeHead(200, { 'content-type': asset.contentType }).end(asset.body)
           return
         }
         const type =
@@ -116,7 +130,7 @@ export function productionBrowser(entry: string, hooks: FixtureHooks = { beforeA
       mobile: false
     })
   }
-  hooks.afterAll(() => {
+  registerCleanup(() => {
     releasing ??= (async () => {
       controller.abort(new Error('Production browser fixture disposed'))
       await preparation?.catch(() => undefined)

@@ -568,7 +568,16 @@ pub(super) async fn comms_states(
     gatekeeper
         .presence
         .attach_topology(archipelago.feed.topology.clone());
-    if primary {
+    if primary && config.node.connector_role_leased {
+        // No term is open until this process takes the role's lease.
+        archipelago.restart.close_term();
+        gatekeeper.start_island_feed_leased(
+            jobs,
+            archipelago.clone(),
+            archipelago::CONNECTOR_ROLE_JOB,
+            archipelago.clone(),
+        );
+    } else if primary {
         gatekeeper.start_island_feed(jobs, archipelago.clone());
     }
     archipelago::spawn_jobs(&archipelago, jobs);
@@ -659,11 +668,6 @@ pub(super) fn social_states(
         .validate_provider_bootstrap()
         .map_err(anyhow::Error::msg)?;
     let non_empty = Config::non_empty;
-    let public_url = config
-        .node
-        .public_url
-        .clone()
-        .unwrap_or_else(|| format!("http://{}", config.node.bind_addr()));
     let content_public_url = content.settings.content_public_url.clone();
     let profile_images_settings = profile_images::Settings::parse(
         crate::settings::profile_images_raw(config, content_public_url.clone()),
@@ -722,13 +726,7 @@ pub(super) fn social_states(
             restricted_names: communities::Settings::restricted_names_from(
                 &config.social.restricted_names,
             ),
-            cdn_url: config
-                .social
-                .communities_cdn_url
-                .clone()
-                .unwrap_or(public_url.clone())
-                .trim_end_matches('/')
-                .to_string(),
+            cdn_url: config.community_thumbnail_base_url(),
             faces: faces.clone(),
             places_ownership_check: config.social.communities_places_ownership_check,
             mirror_interval: Duration::from_secs(

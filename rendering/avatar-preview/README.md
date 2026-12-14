@@ -126,13 +126,18 @@ The page speaks the `@dcl/schemas` preview protocol: options from the URL (`cont
 `disableDefaultWearables`, `showSceneBoundaries`, `showAnimationReference`) and from
 `update` messages; `ready` at boot, `module_loaded` once the engine's module is downloaded and
 compiled (a host may time the engine's start from there rather than through the download),
-`started` once per page when the engine is up (its render
-device exists and its frames run), `load {renderer: "bevy"}`, `error`, `emote_event`
-(`animation_play`, `animation_end`). A host sees `ready`, then `started`, then the first `load`;
-the content is resolved while the engine starts, and its errors wait for `started`. An `error`
-before `started` is a start failure: the module did not load, `start()` threw, or the render device
-could not be created, and `started` never follows. An `error` after `started` is a content or
-runtime error (a model that fails, a failed profile lookup). When the previewed item's own model
+`started` once per page when the engine is up (its render device exists and its frames run),
+`load {renderer: "bevy"}`, `error {message, fatal?}`, `emote_event` (`animation_play`,
+`animation_end`). A host sees `ready`, then `started`, then the first `load`; the content is
+resolved while the engine starts, and its errors wait for `started`. An `error` before `started`
+is a start failure: the module did not load, `start()` threw, or the render device could not be
+created, and `started` never follows. An `error` after `started` is a content error (a model that
+fails, a failed profile or item lookup, a definition the engine refuses) unless it carries
+`fatal: true`. `fatal: true` marks an error from the page's fatal path (a panic in the engine, a
+script error nothing caught, a failed start), before or after `started`: the renderer has stopped
+and draws nothing more. It is posted once; a content error never carries the field. A host treats
+a fatal error before the first `load` as a failed start (falling back to another renderer if it
+has one), also after `started`. When the previewed item's own model
 (a wearable shown on its own; the draft sent as `blob`; without `blob`, every item the host
 sends as a definition (`blobs`, `url`, `base64`); the one item of a page that names exactly one item
 and no definitions; or an emote that is one of these) fails to load, `error` ("the requested

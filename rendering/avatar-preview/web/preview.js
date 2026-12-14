@@ -1108,19 +1108,21 @@ function baseDomainFor(o) {
 }
 
 // a page-level failure (a panic unwinding out of the module, a script error) reaches the host as
-// `error`, once, so an embedding page can show its error state instead of waiting for `load`.
-// Before `started` it is a start failure (the module did not load, `start()` threw, the render
-// device could not be created): the content errors held until then are dropped with it
+// `error` with `fatal: true`, once, so an embedding page can show its error state instead of
+// waiting for `load`. Before `started` it is a start failure (the module did not load, `start()`
+// threw, the render device could not be created): the content errors held until then are dropped
+// with it. After `started` the renderer is gone all the same: `fatal` tells it from a content error
 let reportedFatal = false;
 function reportFatal(message) {
   if (reportedFatal) return;
   reportedFatal = true;
   state.heldErrors.length = 0;
-  send('error', { message });
+  send('error', { message, fatal: true });
 }
 
 // a content error (a model that fails, a failed profile lookup, a failed apply) reaches the host
-// after `started`: until then it waits, so an `error` before `started` is always a start failure
+// after `started`, without `fatal`: until then it waits, so an `error` before `started` is always
+// a start failure
 function contentError(message) {
   if (state.started) send('error', { message });
   else if (!reportedFatal) state.heldErrors.push(message);

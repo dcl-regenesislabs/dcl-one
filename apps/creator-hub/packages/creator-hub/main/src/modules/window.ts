@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
+import log from 'electron-log/main';
 
 const activeWindows = new Map<string, BrowserWindow>();
 
@@ -23,6 +24,14 @@ export function createWindow(path: string, options?: BrowserWindowConstructorOpt
   // Setup active windows map. We don't want to use window.id because we want to identify the window by the path WE give it
   activeWindows.set(path, window);
   window.on('closed', () => activeWindows.delete(path));
+
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log.error(
+      `[Window] renderer of ${path} gone: reason=${details.reason} exitCode=${details.exitCode}`,
+    );
+  });
+  window.on('unresponsive', () => log.warn(`[Window] ${path} stopped responding`));
+  window.on('responsive', () => log.info(`[Window] ${path} responds again`));
 
   return window;
 }

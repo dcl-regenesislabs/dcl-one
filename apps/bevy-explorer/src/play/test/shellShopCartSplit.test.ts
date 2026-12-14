@@ -807,7 +807,8 @@ describe('a cart paid with Credits and MANA together', () => {
       const m = await p.until('method')
       w.price.wei = (BigInt(PRICE) - 1n).toString()
       m.handlers.onPay?.('split')
-      expect((await p.until('failed')).view).toMatchObject({ message: expect.stringContaining('The price changed') })
+      // Settlement stops it first: the mint is held to the MANA quote, paid either way.
+      expect((await p.until('failed')).view).toMatchObject({ message: expect.stringContaining('price changed') })
       expect(authorizations(w)).toHaveLength(0)
       expect(w.relay.posts).toHaveLength(0)
     })

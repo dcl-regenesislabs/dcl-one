@@ -2,6 +2,9 @@
   /* shop-filters: the sections stack with no gap. The library's Inter for the caller's sections too, whatever the
      host's own font. */
   .panel {
+    /* The sliders' handles and ends on the contents' space/12 line too, as the price fields over them. */
+    --price-range-slider-outset: var(--dcl-space-4);
+
     display: flex;
     flex-direction: column;
     gap: 0;
@@ -23,9 +26,9 @@
     justify-content: space-between;
     gap: var(--dcl-space-8);
     width: 100%;
-    /* The title starts at the content's edge in every section (filter-price's, the Shop's on decentraland.org); the
-       chevron keeps its space/12. */
-    padding: var(--dcl-space-8) var(--dcl-space-12) var(--dcl-space-8) 0;
+    /* filter-section's Header: the title space/12 in, on the line of the category rows' icons, and the chevron
+       space/12 from the right. */
+    padding: var(--dcl-space-8) var(--dcl-space-12);
     border: 0;
     border-radius: var(--dcl-radius-sm);
     background: transparent;
@@ -37,6 +40,13 @@
   .head:hover {
     background: var(--dcl-bg-hover);
   }
+  /* A header that is only a title (My Items): nothing to press. */
+  .head[data-fixed] {
+    cursor: default;
+  }
+  .head[data-fixed]:hover {
+    background: transparent;
+  }
   .head:focus-visible {
     outline: 2px solid var(--dcl-brand-purple);
     outline-offset: 2px;
@@ -45,6 +55,14 @@
     composes: text626f64792f736d2d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
 
     color: var(--dcl-text-primary);
+  }
+  /* body/xs-caps in text/secondary: the panel's own name over its sections, as My Items is titled. */
+  .label {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+
+    color: var(--dcl-text-secondary);
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
   }
   /* general/down-chevron closed and general/up-chevron open: the down chevron turned over. */
   .chevron {
@@ -62,7 +80,7 @@
     composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
 
     margin: 0;
-    padding: 0 var(--dcl-space-12) 0 0;
+    padding: 0 var(--dcl-space-12);
     color: var(--shop-filters-summary-color, var(--dcl-text-secondary));
     line-height: normal;
     text-transform: capitalize;

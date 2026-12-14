@@ -114,7 +114,9 @@ async function preview(backend, missingCache = false, files = null, initialise =
   });
   // a panic unwinding out of the module reaches the page as a window error
   const fatal = (message) => listeners.error({ message, filename: 'dcl_avatar_preview.js', lineno: 1 });
-  return { boot: () => module.namespace.boot({ canvas: '#preview' }), messages, commands, update, request, response, engine: send, fatal, click, switcher, stored, imports, trims, fetches, started: () => started };
+  // a promise rejected with nothing to catch it
+  const rejection = (reason) => listeners.unhandledrejection({ reason });
+  return { boot: () => module.namespace.boot({ canvas: '#preview' }), messages, commands, update, request, response, engine: send, fatal, rejection, click, switcher, stored, imports, trims, fetches, started: () => started };
 }
 
 for (const backend of ['webgpu', 'webgl2']) {
@@ -1246,6 +1248,76 @@ test('a model that fails is posted after started', async () => {
   const page = await hatPage('&type=wearable');
   page.engine({ type: 'error', message: 'model failed to load' });
   assert.deepEqual(lifecycle(page), ['ready', 'started', 'error']);
+});
+
+// --- `fatal`: an error from the page's fatal path says so; a content error does not ---
+
+// the payloads of the page's `error` messages, as plain objects
+const errorPayloads = (page) => page.messages.filter((message) => message.type === 'error').map((message) => JSON.parse(JSON.stringify(message.payload)));
+
+test('every start failure is posted with fatal: true', async () => {
+  const failedModule = await preview('webgpu', false, null, async () => { throw new TypeError('WebAssembly compilation aborted'); });
+  await assert.rejects(failedModule.boot());
+  const throwingStart = await preview('webgl2', false, null, async () => {}, '&disableDefaultEmotes=true', null, {}, { throws: new Error('canvas not found') });
+  await assert.rejects(throwingStart.boot());
+  const missingCache = await preview('webgpu', true);
+  await assert.rejects(missingCache.boot());
+  const noDevice = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true', null, {}, { starts: false });
+  await noDevice.boot();
+  noDevice.fatal('panicked at bevy_render: Unable to find a GPU!');
+  for (const [page, message] of [
+    [failedModule, 'renderer failed to start: WebAssembly compilation aborted'],
+    [throwingStart, 'renderer failed to start: canvas not found'],
+    [missingCache, 'renderer failed to start: cache helper unavailable'],
+    [noDevice, 'panicked at bevy_render: Unable to find a GPU! (dcl_avatar_preview.js:1)'],
+  ]) {
+    assert.deepEqual(errorPayloads(page), [{ message, fatal: true }]);
+    assert.equal(page.messages.some((posted) => posted.type === 'started'), false);
+  }
+});
+
+test('a panic after started is posted with fatal: true, before the first load and after it', async () => {
+  const beforeLoad = await hatPage('&type=wearable');
+  beforeLoad.fatal('panicked at bevy_render: device lost');
+  assert.deepEqual(lifecycle(beforeLoad), ['ready', 'started', 'error']);
+  assert.deepEqual(errorPayloads(beforeLoad), [{ message: 'panicked at bevy_render: device lost (dcl_avatar_preview.js:1)', fatal: true }]);
+  const afterLoad = await hatPage('&type=wearable');
+  afterLoad.engine({ type: 'load' });
+  afterLoad.fatal('panicked at bevy_render: device lost');
+  assert.deepEqual(lifecycle(afterLoad), ['ready', 'started', 'load', 'error']);
+  assert.deepEqual(errorPayloads(afterLoad), [{ message: 'panicked at bevy_render: device lost (dcl_avatar_preview.js:1)', fatal: true }]);
+});
+
+test('an unhandled script error after started is posted with fatal: true, once', async () => {
+  const page = await hatPage('&type=wearable');
+  page.rejection(new Error('engine callback failed'));
+  page.fatal('a second failure');
+  assert.deepEqual(errorPayloads(page), [{ message: 'engine callback failed', fatal: true }]);
+});
+
+test('a content error carries no fatal field: a failed model, a failed profile lookup, an apply error', async () => {
+  const model = await hatPage('&type=wearable');
+  model.engine({ type: 'error', message: 'model failed to load' });
+  assert.deepEqual(errorPayloads(model), [{ message: 'model failed to load' }]);
+  // a profile lookup that fails after the engine is up, and one held until it is
+  const early = await preview('webgpu', false, null, async () => {}, `&disableDefaultEmotes=true&profile=${MISSING_ADDRESS}`, profileFetch(() => ({ ok: false, status: 500 })));
+  await early.boot();
+  const late = await preview('webgpu', false, null, async () => {}, `&disableDefaultEmotes=true&profile=${MISSING_ADDRESS}`, profileFetch(() => ({ ok: false, status: 500 })), {}, { starts: false });
+  await late.boot();
+  late.engine({ type: 'started' });
+  // an item the marketplace does not know: the apply throws
+  const apply = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true&contract=0x0000000000000000000000000000000000000002&item=0&profile=default1',
+    async (url) => (String(url).includes('/v1/items?') ? { ok: true, json: async () => ({ data: [] }) } : null));
+  await apply.boot();
+  for (const page of [early, late, apply]) {
+    const payloads = errorPayloads(page);
+    assert.equal(payloads.length, 1);
+    assert.deepEqual(Object.keys(payloads[0]), ['message']);
+  }
+  assert.match(errorPayloads(apply)[0].message, /not found/);
+  // a fatal error after them still says so
+  model.fatal('panicked');
+  assert.deepEqual(errorPayloads(model).map((payload) => payload.fatal), [undefined, true]);
 });
 
 // --- panCamera after a sized capture, in the item view ---

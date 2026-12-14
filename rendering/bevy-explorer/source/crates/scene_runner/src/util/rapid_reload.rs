@@ -212,6 +212,7 @@ fn command(
 
 fn tick(
     mut state: ResMut<RapidReload>,
+    mut commands: Commands,
     mut live: ResMut<LiveScenes>,
     targets: ParcelReloadTarget,
     realm: Res<CurrentRealm>,
@@ -241,7 +242,7 @@ fn tick(
     };
     match step {
         Step::Reload => {
-            if reload_hash(&mut live, &target.hash).is_some() {
+            if reload_hash(&mut live, &targets, &mut commands, &target.hash).is_some() {
                 state.cycles += 1;
                 state.status = "Waiting for scene to restart";
             } else {

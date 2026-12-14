@@ -40,10 +40,13 @@
     padding: 0 2px;
     color: var(--dcl-neutrals-gray);
   }
+  /* A caller may set --price-range-slider-outset to let the slider reach past the fields on both sides: 4px puts
+     the handles' visible 16px (in their 24px hit area) and the two ends on the fields' edges. */
   .slider {
     display: flex;
     flex-direction: column;
     gap: var(--dcl-space-4);
+    margin-inline: calc(-1 * var(--price-range-slider-outset, 0px));
     padding: var(--dcl-space-12) 0;
   }
   /* With no fields over it, the slider starts at its own top. */

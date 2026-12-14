@@ -257,6 +257,188 @@
   line-height: 1.25;
 }
 
+/* The Preview layout's panel (the Shop file's Buy Item with the avatar): 504 tall on Transparencies/Black 20, 24px in,
+   the avatar's 283px window and the item's 302px card 16px apart; the card alone, centred, without the avatar. A name on
+   two lines fits beside the avatar where the card has no price (payment options under it say what each way pays);
+   with the price, it makes the card, and the window beside it, that much taller. */
+.preview {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  gap: 16px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 504px;
+  padding: 24px;
+  border-radius: var(--r-lg);
+  background: var(--dcl-transparencies-black-20);
+}
+.previewAvatar {
+  position: relative;
+  flex: none;
+  width: 283px;
+  border-radius: var(--r-md);
+}
+/* The card: its rarity at 20%, under the rarity's glow and the light behind the picture (the design's blurred ellipses). */
+.previewCard {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 302px;
+  padding-block: 202px 16px;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--rarity) 20%, transparent);
+}
+.previewGlow,
+.previewLight {
+  position: absolute;
+  left: 50%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.previewGlow {
+  top: 28.9px;
+  width: 476px;
+  height: 251.6px;
+  background: var(--rarity);
+  filter: blur(77.27px);
+}
+.previewLight {
+  top: 73.1px;
+  width: 120px;
+  height: 62.65px;
+  background: var(--text);
+  opacity: 0.8;
+  filter: blur(50px);
+  mix-blend-mode: plus-lighter;
+}
+.previewImage {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  width: 167px;
+  height: 167px;
+  transform: translateX(-50%);
+}
+.previewImage > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* What it is, who made it and its price, 202px down (the card's padding), 24px in, 10px apart. */
+.previewInfo {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-inline: 24px;
+}
+.previewName {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  font-size: var(--type-20);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+}
+.previewIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+}
+/* The host's category icon is drawn for a card's 16px corner: grown to the design's 28. */
+.previewIcon > * {
+  zoom: 1.75;
+}
+/* A long name takes a second line, then ends in an ellipsis. */
+.previewNameText {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  padding-top: 2px;
+}
+/* The rarity in its colour on 20% of it. */
+.previewRarity {
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--rarity) 20%, transparent);
+  color: var(--rarity);
+  font-size: var(--type-12);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+  text-transform: uppercase;
+}
+.previewSection {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 100%;
+}
+/* The creator's section stands 20px clear above and below. */
+.previewRarity + .previewSection {
+  padding-block: 20px;
+}
+.previewLabel {
+  color: var(--lobby-white-70);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+  text-transform: uppercase;
+}
+.previewCreator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: var(--type-16);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+}
+/* The creator's profile-pic at 32px, ringed in White 50 on White 10. */
+.previewFace {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border: 2px solid var(--white-50);
+  border-radius: 50%;
+  background: var(--white-10);
+}
+.previewFace > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.previewCreatorName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.previewPrice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+  font-size: var(--type-20);
+  font-weight: var(--fw-semibold);
+  line-height: normal;
+}
+
 /* Where the items would be: the spinner, while the price is read or the purchase confirms. */
 .working {
   display: flex;
@@ -302,6 +484,10 @@
 
 /* The design system's payment-option, desktop: 66px, 12px padding and gaps, 12px corners, Transparencies/White 10
    (White 20 picked or hovered), a picked one ringed by a 2px Gradients/Button Primary that doesn't move its content. */
+/* Under the Preview's panel, the payment options sit 16px below it (as Unity's do), not the dialog's 24. */
+.preview + .options {
+  margin-top: -8px;
+}
 .options {
   display: flex;
   flex-direction: column;
@@ -321,6 +507,11 @@
   background: var(--shop-option);
   cursor: pointer;
   transition: background-color var(--dur-fast) ease;
+}
+/* The compact Preview dialog's options: 54px, 6px above and below. */
+[data-size='preview'] .option {
+  height: 54px;
+  padding-block: 6px;
 }
 .option[data-checked],
 .option:hover:not([data-disabled]) {

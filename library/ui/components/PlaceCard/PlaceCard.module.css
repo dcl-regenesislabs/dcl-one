@@ -532,6 +532,10 @@
   }
 
   @media (hover: none) {
+    .card:not(.explorer) .live {
+      pointer-events: none;
+    }
+
     .swap {
       display: grid;
       gap: var(--dcl-space-8);
@@ -731,6 +735,7 @@
     .liveCard:focus-within .liveBy:has(+ .liveJump) {
       position: static;
       opacity: 1;
+      pointer-events: auto;
     }
 
     .liveJump {

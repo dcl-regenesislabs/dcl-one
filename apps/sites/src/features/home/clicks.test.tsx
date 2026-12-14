@@ -98,7 +98,7 @@ it("sends place Landing Catch The Vibe, with no other attribute, for Hang out no
     <CatchTheVibe
       title="Clips"
       items={[]}
-      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute" }}
+      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute", seek: "Seek video", loading: "Loading video" }}
       carouselLabels={LABELS}
       hangOut={{ label: "Hang out now", href: "/play/", onClick: clicks().hangOut }}
     />,

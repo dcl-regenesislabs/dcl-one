@@ -56,6 +56,14 @@ describe('BlogSearchForm', () => {
         input = await renderSearch(5)
       })
 
+      it('reopens suggestions when the reader returns to the populated field', async () => {
+        await user.click(document.body)
+        expect(screen.queryByRole('listbox')).toBeNull()
+        await user.click(input)
+        expect(screen.getByRole('listbox')).toBeVisible()
+        expect(onQueryChange).toHaveBeenLastCalledWith('dece')
+      })
+
       describe('and the highlighted article is activated', () => {
         let article: HTMLElement
         let clicked: Mock<(event: Event) => void>

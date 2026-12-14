@@ -236,7 +236,7 @@ pub(crate) fn update_camera_position(
         (
             &Transform,
             &AvatarDynamicState,
-            Has<OutOfWorld>,
+            Option<&OutOfWorld>,
             &mut HeadSync,
             Option<(&ActiveEmote, &MaskedEmote)>,
         ),
@@ -253,7 +253,7 @@ pub(crate) fn update_camera_position(
     collision: Res<CameraCollision>,
 ) {
     let (
-        Ok((player_transform, dynamic_state, is_oow, mut head_sync, emotes)),
+        Ok((player_transform, dynamic_state, out_of_world, mut head_sync, emotes)),
         Ok((
             camera_ent,
             camera_transform,
@@ -267,6 +267,7 @@ pub(crate) fn update_camera_position(
     else {
         return;
     };
+    let is_oow = out_of_world.is_some_and(OutOfWorld::shows_loading_screen);
 
     // Capture head-sync angles only when the real camera drives rotation (not OOW, not
     // a scene-driven cinematic). We additionally gate on the avatar being idle and not

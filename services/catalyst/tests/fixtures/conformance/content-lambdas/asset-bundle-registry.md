@@ -316,7 +316,7 @@ Regression coverage includes `registry_profile_routes_bound_actual_read_through_
 | `hasClaimedName` | stored value; key dropped if absent | the processed avatar's value; absent stays absent | MATCH |
 | `name` | stored value; key dropped if absent | the processed avatar's value; absent stays absent | MATCH |
 | `nameColor` | present when the key exists, `null` kept | present when the key exists, `null` kept | MATCH |
-| `thumbnailUrl` | `${PROFILE_IMAGES_URL}/entities/<id>/face.png` | the processed `avatar.snapshots.face256`, which `rewrite_snapshot_urls` always sets to `<PROFILE_CDN_BASE_URL>/entities/<id>/face.png` (`profiles.rs`; a mirror defaults the base to `https://profile-images.decentraland.org`, island and journey to `<PUBLIC_URL>/profile-images`: the `PROFILE_CDN_BASE_URL` row in `services/catalyst/config/src/posture.rs`); an avatar without an `avatar` object gives `""` | MATCH except an avatar without `avatar` |
+| `thumbnailUrl` | `${PROFILE_IMAGES_URL}/entities/<id>/face.png` | the processed `avatar.snapshots.face256`, which `rewrite_snapshot_urls` always sets to `<PROFILE_CDN_BASE_URL>/entities/<id>/face.png` (`profiles.rs`; all postures default to `<PUBLIC_URL>/profile-images`: the `PROFILE_CDN_BASE_URL` row in `services/catalyst/config/src/posture.rs`); an avatar without an `avatar` object gives `""` | MATCH except an avatar without `avatar` |
 | key order | `pointer, hasClaimedName, name, nameColor, thumbnailUrl` | the same (struct field order) | MATCH |
 | order | see the table above | request order | compatible |
 | dedup | case-insensitive | case-insensitive | MATCH |

@@ -21,11 +21,15 @@ type Tip = {
   anchorMiddle: number
 } | null
 
-const tip = () =>
-  browser.evaluate<Tip>(`(async()=>{
+const tip = async () => {
+  const t = await browser.evaluate<Tip | 'unplaced'>(`(async()=>{
     await new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r)))
-    const t=document.querySelector('[role="tooltip"]')
+    // A tip is drawn hidden until it is placed (Tooltip.tsx).
+    const find=()=>document.querySelector('[role="tooltip"]'), end=performance.now()+3000
+    while(find()&&getComputedStyle(find()).visibility==='hidden'&&performance.now()<end) await new Promise((r)=>requestAnimationFrame(r))
+    const t=find()
     if(!t) return null
+    if(getComputedStyle(t).visibility==='hidden') return 'unplaced'
     const anchor=document.querySelector('[aria-describedby~="'+t.id+'"] button')
     const r=t.getBoundingClientRect(), a=anchor.getBoundingClientRect(), s=getComputedStyle(t), b=getComputedStyle(t,'::before')
     // The pointer's offsets are in the tip's own pixels: a scaled tip scales them too.
@@ -34,6 +38,9 @@ const tip = () =>
       arrowWidth,arrowRadius:b.borderRadius,arrowCenter:r.left+(parseFloat(b.left)+arrowWidth/2)*k,arrowMiddle:r.top+(parseFloat(b.top)+arrowHeight/2)*k,
       anchorCenter:a.left+a.width/2,anchorMiddle:a.top+a.height/2}
   })()`)
+  if (t === 'unplaced') throw new Error('the tip was never placed')
+  return t
+}
 
 const pointer = async (id: string) => {
   const point = await browser.evaluate<{ x: number; y: number }>(

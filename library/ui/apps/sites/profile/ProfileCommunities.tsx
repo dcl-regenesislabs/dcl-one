@@ -130,6 +130,7 @@ export function ProfileCommunities({
           iconWash
           icon={<NavbarCommunities size={48} />}
           title={OWNER_EMPTY_TITLE}
+          titleAnnouncedSeparately
           subtitle="Jump into Decentraland and join the community that better aligns with you. You can also create your own!"
           actions={<JumpInCTA href={exploreHref} size="lg" label="Explore communities" />}
         />

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { GeneralMana } from '../../foundations/icons/general'
 import { ShopCredits } from '../../foundations/icons/shop'
 import creditsCoin from '../../assets/credits-coin.svg'
+import { CurrencyTip } from '../CurrencyTip/CurrencyTip'
 import { RadioControl } from '../Radio/Radio'
 import styles from './PaymentOption.module.css'
 
@@ -35,11 +36,18 @@ export type PaymentOptionProps = {
 
 const UNIT: Record<PaymentOptionCurrency, string> = { credits: 'Credits', mana: 'MANA' }
 
+// Each mark names its currency on hover under CurrencyTips; this option's MANA is Ethereum's mark.
 function Mark({ currency, size }: { currency: PaymentOptionCurrency; size: number }) {
-  return currency === 'credits' ? (
-    <ShopCredits size={size} aria-hidden="true" />
-  ) : (
-    <GeneralMana size={size} aria-hidden="true" />
+  return (
+    <CurrencyTip currency={currency === 'credits' ? 'credits' : { network: 'ethereum' }}>
+      {(ref) =>
+        currency === 'credits' ? (
+          <ShopCredits ref={ref} size={size} aria-hidden="true" />
+        ) : (
+          <GeneralMana ref={ref} size={size} aria-hidden="true" />
+        )
+      }
+    </CurrencyTip>
   )
 }
 
@@ -82,11 +90,15 @@ export function PaymentOption({
         aria-labelledby={`${id}-label`}
         aria-describedby={describedBy}
       />
-      {currency === 'credits' ? (
-        <img className={styles.currency} src={creditsCoin} alt="" aria-hidden="true" width={32} height={32} />
-      ) : (
-        <GeneralMana className={styles.currency} size={32} aria-hidden="true" />
-      )}
+      <CurrencyTip currency={currency === 'credits' ? 'credits' : { network: 'ethereum' }}>
+        {(ref) =>
+          currency === 'credits' ? (
+            <img ref={ref} className={styles.currency} src={creditsCoin} alt="" aria-hidden="true" width={32} height={32} />
+          ) : (
+            <GeneralMana ref={ref} className={styles.currency} size={32} aria-hidden="true" />
+          )
+        }
+      </CurrencyTip>
       <span className={styles.info}>
         <span id={`${id}-label`} className={styles.label}>
           {label}

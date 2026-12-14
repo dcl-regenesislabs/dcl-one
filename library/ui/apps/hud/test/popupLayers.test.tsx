@@ -3,7 +3,7 @@ import { useContext, useLayoutEffect } from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { PopupHost, openPopup, closeTopPopup, hasOpenPopup, showConfirm, showDialog, resetPopups } from '../design'
 import { PopupIdContext } from '../design/popups'
-import { setEngineWindow } from '../lib/engineWindow'
+import { OVER_EVERY_POPUP, setEngineWindow } from '../lib/engineWindow'
 
 // The popup layer keeps the stack, the focus and the close rules, and draws each layer with the shared
 // ModalBackdrop. These tests pin what the layer owns across that seam: the order stacked dialogs close in,
@@ -392,5 +392,21 @@ describe('when a popup shows the engine through the page', () => {
     })
     cancel()
     expect(backdrops()[0].style.clipPath).toBe('')
+  })
+
+  // The web shell's purchase dialog, drawn over the whole app, owns no popup: its window cuts every one of them.
+  it('should cut a window over every popup out of each of them, whole', () => {
+    render(<PopupHost />)
+    act(() => {
+      openPopup(() => <div>under</div>)
+      openPopup(() => <div>top</div>)
+    })
+    act(() => setEngineWindow({ popup: OVER_EVERY_POPUP, rect: { x: 100, y: 50, width: 200, height: 400 }, round: { topLeft: 10 } }))
+    for (const layer of backdrops()) {
+      expect(layer.style.clipPath).toContain('300px 50px')
+      expect(layer.style.getPropertyValue('--popup-hole')).toBe('')
+    }
+    act(() => setEngineWindow(null))
+    for (const layer of backdrops()) expect(layer.style.clipPath).toBe('')
   })
 })

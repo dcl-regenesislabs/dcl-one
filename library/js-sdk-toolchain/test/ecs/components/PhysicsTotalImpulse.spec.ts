@@ -8,6 +8,7 @@ describe('Generated PhysicsCombinedImpulse ProtoBuf', () => {
 
     testComponentSerialization(PhysicsCombinedImpulse, {
       vector: { x: 1.5, y: 10.0, z: -3.2 },
+      physicsVector: { x: 0, y: 6.5, z: 2.0 },
       eventId: 42
     })
   })

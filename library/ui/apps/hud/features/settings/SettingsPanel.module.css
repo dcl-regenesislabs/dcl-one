@@ -32,7 +32,6 @@
   flex: none;
   gap: 6px;
   padding: 0 14px 0 12px;
-  border-radius: 8px;
   white-space: nowrap;
 }
 .tabs [role='tab']:not([aria-selected='true']) {
@@ -47,7 +46,8 @@
   margin-left: auto;
   padding: 0 14px;
   border: none;
-  border-radius: 8px;
+  /* the shared section tabs' corners, as on the Places page */
+  border-radius: var(--dcl-radius-md);
   background: rgba(255, 255, 255, 0.15);
   color: var(--text);
   font-family: inherit;

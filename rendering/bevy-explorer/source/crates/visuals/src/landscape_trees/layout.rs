@@ -239,13 +239,11 @@ impl TreeInstance {
     /// z; mirroring that axis reverses the sense of a yaw, so the rotation is about +y by the
     /// negated yaw. Scales are symmetric in x and z and need no change.
     pub fn transform(&self, parcel: IVec2, height: impl Fn(f32, f32) -> f32) -> Transform {
-        let fraction = |byte: u8| byte as f32 * (1.0 / 255.0);
         let x = (parcel.x as f32 + fraction(self.pos[0])) * PARCEL_SIZE;
         let z = -((parcel.y as f32 + fraction(self.pos[1])) * PARCEL_SIZE);
         let yaw = (self.rot_y as f32 * (360.0 / 255.0)).to_radians();
         let prototype = &PROTOTYPES[usize::from(self.prototype)];
-        let lerp = |(min, max): (f32, f32), byte: u8| min + fraction(byte) * (max - min);
-        let scale_xz = lerp(prototype.scale_xz, self.scale);
+        let scale_xz = self.scale_xz();
         let scale_y = lerp(prototype.scale_y, self.scale);
         Transform {
             translation: Vec3::new(x, height(x, z), z),
@@ -253,38 +251,51 @@ impl TreeInstance {
             scale: Vec3::new(scale_xz, scale_y, scale_xz),
         }
     }
+
+    /// Where the instance stands in its parcel, in metres from the parcel's south-west corner:
+    /// x east, y north.
+    pub fn local(&self) -> Vec2 {
+        Vec2::new(fraction(self.pos[0]), fraction(self.pos[1])) * PARCEL_SIZE
+    }
+
+    /// The instance's horizontal scale.
+    pub fn scale_xz(&self) -> f32 {
+        lerp(PROTOTYPES[usize::from(self.prototype)].scale_xz, self.scale)
+    }
 }
 
-/// Whether an instance at bevy world `world_xz` (x and bevy z) is hidden: its own parcel is
-/// occupied, or `radius` (the prototype's radius times the instance's horizontal scale) reaches
-/// past an edge or, on both axes at once, a corner of its parcel into an occupied parcel.
-/// `occupied` takes Decentraland parcel coordinates (y north). The caller counts parcels outside
-/// the terrain bounds as occupied, as it does parcels whose occupancy is not yet known.
-pub(crate) fn hidden_by_occupancy(
-    world_xz: Vec2,
+/// An instance byte as a share of its range.
+fn fraction(byte: u8) -> f32 {
+    byte as f32 * (1.0 / 255.0)
+}
+
+fn lerp((min, max): (f32, f32), byte: u8) -> f32 {
+    min + fraction(byte) * (max - min)
+}
+
+/// Whether an instance reaches into an occupied parcel beside its own: `local` is where it stands
+/// in its parcel ([`TreeInstance::local`]), and `radius` (the prototype's radius times the
+/// instance's horizontal scale) reaches past an edge or, on both axes at once, a corner of the
+/// parcel into a parcel `occupied` names by its offset from the instance's (x east, y north).
+/// The caller counts parcels outside the terrain bounds as occupied, as it does parcels whose
+/// occupancy is not yet known, and has checked the instance's own parcel.
+pub(crate) fn reaches_occupied(
+    local: Vec2,
     radius: f32,
-    occupied: impl Fn(IVec2) -> bool,
+    occupied: impl Fn(i32, i32) -> bool,
 ) -> bool {
-    // parcel coordinates grow north, which is bevy -z
-    let position = Vec2::new(world_xz.x, -world_xz.y);
-    let parcel = (position * (1.0 / PARCEL_SIZE)).floor().as_ivec2();
-    if occupied(parcel) {
-        return true;
-    }
-    let local = position - parcel.as_vec2() * PARCEL_SIZE;
     let west = local.x < radius;
     let east = PARCEL_SIZE - local.x < radius;
     let south = local.y < radius;
     let north = PARCEL_SIZE - local.y < radius;
-    let neighbour = |x: i32, y: i32| occupied(parcel + IVec2::new(x, y));
-    (west && neighbour(-1, 0))
-        || (east && neighbour(1, 0))
-        || (south && neighbour(0, -1))
-        || (north && neighbour(0, 1))
-        || (west && south && neighbour(-1, -1))
-        || (east && north && neighbour(1, 1))
-        || (east && south && neighbour(1, -1))
-        || (west && north && neighbour(-1, 1))
+    (west && occupied(-1, 0))
+        || (east && occupied(1, 0))
+        || (south && occupied(0, -1))
+        || (north && occupied(0, 1))
+        || (west && south && occupied(-1, -1))
+        || (east && north && occupied(1, 1))
+        || (east && south && occupied(1, -1))
+        || (west && north && occupied(-1, 1))
 }
 
 /// Loads a `.trees` file as `TreeLayouts`, with Genesis City's and the Worlds' `TreeLayout` as

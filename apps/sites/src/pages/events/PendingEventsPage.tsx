@@ -40,7 +40,7 @@ export default function PendingEventsPage() {
   const access = useEventAdmin();
   const footerCopy = useEventsFooterCopy();
   return (
-    <SitesLayout active="whatson" headerSurface="overlay" overlayNav footerCopy={footerCopy}>
+    <SitesLayout active="whatson" shadeOnScroll headerSurface="overlay" overlayNav footerCopy={footerCopy}>
       <AdminPage bar={<EventAdminTabs active="pending" />}>
         <AdminAccessGate access={access} allowed={access.canSeePending}>
           <PendingQueue key={access.identity?.signer.toLowerCase()} access={access} />

@@ -27,6 +27,7 @@ import { primeRemoteFlags } from '@dcl/one-ui/apps/shop/remote-flags'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { pending } from '@explorer-core/lib/analytics'
 import { LEGACY_SHOP_BUSY_MESSAGE, SHOP_EVENT, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
+import { openItemPurchase, type SceneShell } from '@dcl/one-ui/apps/shop/scenePurchase'
 import type { Wearable } from '@explorer-core/engine/protocol'
 import { fakeProfileState } from '@hud/test/harness'
 import { PopupHost, resetPopups, ToastHost } from '@hud/design'
@@ -105,7 +106,7 @@ function answerShell(capabilities: Record<string, unknown> = { v: 1, buyer: BUYE
 
 const LOOK = [{ urn: 'urn:decentraland:off-chain:base-avatars:BaseMale', category: 'body_shape' }] as Wearable[]
 
-function renderShop(): void {
+function renderShop(): InWorldShopProps {
   const props: InWorldShopProps = {
     shop: { open: true, toggle: vi.fn() },
     profile: fakeProfileState(),
@@ -127,6 +128,7 @@ function renderShop(): void {
       <ToastHost />
     </QueryClientProvider>
   )
+  return props
 }
 
 /** Opens the item's panel and presses ADD TO CART `times` times. */
@@ -462,6 +464,37 @@ describe('the in-world Shop’s cart', () => {
     await waitFor(() => expect(cartButton()).toHaveAccessibleName('Cart, 2 items'))
     // Heard again (GO TO BACKPACK publishes it again): nothing more leaves.
     emit({ operation: OP(2), state: 'succeeded', txHash: '0xabc', cart: true, next: 'backpack' })
+    expect(cartButton()).toHaveAccessibleName('Cart, 2 items')
+  })
+
+  it("leaves the Go to backpack of a cart purchase the passport's BUY showed again, still settling, to the passport, and still lets go of what it bought", async () => {
+    serveCatalogue()
+    answerShell()
+    const props = renderShop()
+    await addFromPanel(3)
+    await waitFor(() => expect(cartButton()).toHaveAccessibleName('Cart, 3 items'))
+    // The passport's BUY on the item: the shell answers with the cart's purchase holding it, still settling, shown again.
+    const passport = new Set<(message: Record<string, unknown>) => void>()
+    const own: SceneShell = {
+      request: (async () => ({ v: 1, operation: OP(5), buyer: BUYER, state: 'pending', items: [{ contract: CONTRACT, itemId: '1', quantity: 1 }], cart: true })) as unknown as SceneShell['request'],
+      listen: (_type, handler) => {
+        passport.add(handler)
+        return () => passport.delete(handler)
+      }
+    }
+    const onBackpack = vi.fn()
+    expect(await openItemPurchase({ contract: CONTRACT, itemId: '1' }, 'pointer', onBackpack, undefined, own)).toBe('busy')
+    // Each event reaches the Shop's page and the passport, as the shell's posts reach every listener.
+    const post = (event: Record<string, unknown>): void => {
+      emit(event)
+      act(() => passport.forEach((heard) => heard({ type: SHOP_EVENT, v: 1, buyer: BUYER, items: [{ contract: CONTRACT, itemId: '1', quantity: 1 }], ...event })))
+    }
+    post({ operation: OP(5), state: 'succeeded', txHash: '0xabc', cart: true })
+    await waitFor(() => expect(cartButton()).toHaveAccessibleName('Cart, 2 items'))
+    post({ operation: OP(5), state: 'succeeded', txHash: '0xabc', cart: true, next: 'backpack' })
+    post({ operation: OP(5), state: 'succeeded', txHash: '0xabc', cart: true, next: 'backpack' })
+    expect(onBackpack).toHaveBeenCalledTimes(1)
+    expect(props.onNavigate).not.toHaveBeenCalledWith('backpack')
     expect(cartButton()).toHaveAccessibleName('Cart, 2 items')
   })
 

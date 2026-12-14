@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 
@@ -77,8 +77,19 @@ import {
   visibleDays,
   type Target,
 } from "./view";
-import { calendarBound, dayBounds, readDateRange, withDateRange } from "./date-range";
-import { EventsDateRange } from "./EventsDateRange";
+import {
+  addDays,
+  calendarBound,
+  DATE_PARAM,
+  dayBounds,
+  daysBetween,
+  MAX_DAY_COLUMNS,
+  readDateRange,
+  readStartDate,
+  withPagedDate,
+  withStartDate,
+} from "./date-range";
+import { EventsDatePicker } from "./EventsDatePicker";
 
 const STORY: StoryId = "admin/whats-on";
 const LEARN_MORE_PATH = "/blog/about-decentraland/how-to-make-and-run-an-event-in-decentraland";
@@ -99,7 +110,7 @@ export type EventsViewProps = {
 
 /** As many day columns as the calendar's measured width fits; the pager steps by the same count. */
 export function columnsFor(viewport: number, available = viewport): number {
-  const maximum = viewport >= 1536 ? 5 : viewport >= 768 ? 4 : 1;
+  const maximum = viewport >= 1536 ? MAX_DAY_COLUMNS : viewport >= 768 ? 4 : 1;
   // Narrow EventCards shrink their side padding to 8px. Three 48px controls, two 12px gaps,
   // 16px of card padding and a 20px column inset need 204px. Keep 4px of extra room.
   const columnWidth = 208;
@@ -112,8 +123,9 @@ function useViewer(initialNow: number, platform: DetectedPlatform) {
   const calendarRef = useRef<HTMLElement>(null);
   const [zone, setZone] = useState<Zone>("UTC");
   const [now, setNow] = useState(initialNow);
-  const [columns, setColumns] = useState(platform.kind === "mobile" ? 1 : 4);
-  useEffect(() => {
+  const [measuredColumns, setColumns] = useState<number | null>(null);
+  const columns = measuredColumns ?? (platform.kind === "mobile" ? 1 : 4);
+  useLayoutEffect(() => {
     setZone(undefined);
     setNow(Date.now());
     const section = calendarRef.current;
@@ -129,7 +141,8 @@ function useViewer(initialNow: number, platform: DetectedPlatform) {
       clearInterval(tick);
     };
   }, []);
-  return { zone, now, columns, calendarRef };
+  const layout = columns === 1 ? "list" : measuredColumns === null ? "responsive" : "columns";
+  return { zone, now, columns, layout, calendarRef } as const;
 }
 
 export function EventsView({ sid, platform, origin, pageOrigin, initial }: EventsViewProps) {
@@ -139,16 +152,18 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
   const location = useLocation();
   const search = params.toString();
   const { identity } = useAuth();
-  const { zone, now, columns, calendarRef } = useViewer(initial?.now ?? Date.now(), platform);
+  const { zone, now, columns, layout, calendarRef } = useViewer(initial?.now ?? Date.now(), platform);
 
   const live = useQuery({ ...liveNowQuery(), refetchInterval: LIVE_NOW_REFRESH_MS });
   const upcoming = useQuery(upcomingQuery());
   // A `?from=&to=` range shows the viewer's days (UTC's on the server render, the zone's after hydration), and
   // its read is keyed the same in every zone.
   const today = dayKey(now, zone);
-  const range = readDateRange(params, today);
+  const start = readStartDate(params, today);
+  const range = start ? null : readDateRange(params, today);
   // A range already over in the viewer's zone reads the undated calendar, though another zone's would bound it.
-  const calendar = useQuery(calendarQuery(range ? calendarBound(params, now) : undefined));
+  // Pager steps inside one read block keep the same key, so they show the cached days without a new read.
+  const calendar = useQuery(calendarQuery(start || range ? calendarBound(params, now) : undefined));
 
   const eventId = readEventId(params);
   const placeTargetParam = eventId ? null : readPlaceTarget(params);
@@ -192,7 +207,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
 
   // All Events: the visible days and their occurrences, inside the range when the URL names one.
   const bounds = dayBounds(range, today);
-  const offset = Math.min(bounds.max, Math.max(bounds.min, readDayOffset(params)));
+  const offset = start ? daysBetween(today, start) : Math.min(bounds.max, Math.max(bounds.min, readDayOffset(params)));
   // Without a range the pager is the page's own: a full row of days, up to an offset of a year.
   const dayCount = range ? Math.min(columns, bounds.max - offset + 1) : columns;
   const days = useMemo(() => visibleDays(now, zone, offset, dayCount), [now, zone, offset, dayCount]);
@@ -279,6 +294,12 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
     };
   });
 
+  // The calendar read carries no occupancy, so a live day card takes its count from the live read.
+  const liveUsers = useMemo(
+    () => new Map((live.data?.events ?? []).map((event) => [event.id, eventUsers(event)])),
+    [live.data],
+  );
+
   const allDays: AllEventsDay[] = days.map((day, i) => ({
     key: day.key,
     label: dayLabel(day.date, offset + i, locale),
@@ -287,7 +308,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
     cards: (buckets[i] ?? []).map((occurrence): ExperienceCardProps => {
       const { event } = occurrence;
       const href = eventHref(event.id, search);
-      const users = occurrence.live ? eventUsers(event) : undefined;
+      const users = occurrence.live ? (eventUsers(event) ?? liveUsers.get(event.id)) : undefined;
       return {
         id: `${event.id}@${occurrence.start}`,
         title: event.name ?? text("Untitled event"),
@@ -316,7 +337,10 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
   const setDayOffset = (next: number) =>
     setParams(
       (prev) => {
+        if (start) return withPagedDate(prev, addDays(today, next), today);
         const out = new URLSearchParams(prev);
+        // A date already past for this viewer is not their date mode: drop it with the step.
+        out.delete(DATE_PARAM);
         if (next > 0) out.set(DAY_PARAM, String(next));
         else out.delete(DAY_PARAM);
         return out;
@@ -354,6 +378,7 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
               jumpIn={jumpIn}
               reminder={detail.data.live ? undefined : reminders.get(detail.data.id)}
               profiles={profiles}
+              desktopDetailClose="cover"
               onClose={close}
             />
           ) : null}
@@ -370,13 +395,13 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
         </>
       }
     >
-      <LiveNow cards={liveCards} fallback={fallbackCard} />
+      <LiveNow cards={liveCards} fallback={fallbackCard} loading={live.isPending} />
       <Upcoming cards={upcomingCards} />
       <AllEvents
         sectionRef={calendarRef}
         id={ALL_EVENTS_ID}
         days={allDays}
-        layout={columns === 1 ? "list" : "columns"}
+        layout={layout}
         canGoBack={offset > bounds.min}
         canGoForward={range ? offset + dayCount - 1 < bounds.max : offset < bounds.max}
         onPrevious={() => setDayOffset(Math.max(bounds.min, offset - columns))}
@@ -405,18 +430,13 @@ export function EventsView({ sid, platform, origin, pageOrigin, initial }: Event
         }}
         status={calendarStatus}
         onRetry={() => void calendar.refetch()}
-        // The range filters All Events only: My Events lists all of the member's events.
-        controls={
-          mine.active ? undefined : (
-          <EventsDateRange
+        controls={mine.active ? undefined : (
+          <EventsDatePicker
             today={today}
-            range={range}
-            onChange={(next) =>
-              setParams((prev) => withDateRange(prev, next, today), { preventScrollReset: true })
-            }
+            value={days[0]?.key ?? today}
+            onSelect={(date) => setParams((prev) => withStartDate(prev, date, today), { preventScrollReset: true })}
           />
-          )
-        }
+        )}
       />
       <HostBanner createHref={CREATE_HREF} learnMoreHref={siteUrl(LEARN_MORE_PATH)} />
     </EventsPage>
@@ -452,6 +472,7 @@ function PlaceDetail({
       users={place.user_count ?? undefined}
       jumpIn={jumpIn(target)}
       shareUrl={placeShareUrl(origin, target)}
+      desktopDetailClose="cover"
       onClose={onClose}
     />
   );

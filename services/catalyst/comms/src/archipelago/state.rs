@@ -20,7 +20,7 @@ crate::shared::send_sync_once! {
         pub pending_handshakes_per_ip: Arc<IpSlots>,
         pub sockets_per_ip: Arc<IpSlots>,
         pub handlers: Arc<tokio::sync::Semaphore>,
-        pub restart: tokio_util::sync::CancellationToken,
+        pub restart: Restart,
         pub enforcement: Arc<Enforcement>,
         pub statistics: Arc<crate::stats::Reader>,
         pub(crate) _statistics_subscription: crate::gatekeeper::bus::NatsSubscription,
@@ -50,7 +50,70 @@ pub type AppState = Arc<AppStateInner>;
 impl AppStateInner {
     /// The serve listener has started and has not begun draining.
     pub fn listener_ready(&self) -> bool {
-        self.started.load(std::sync::atomic::Ordering::Acquire) && !self.restart.is_cancelled()
+        self.started.load(std::sync::atomic::Ordering::Acquire) && !self.restart.shutting_down()
+    }
+}
+
+/// Whether the connector admits sockets, and the signal that closes the ones it holds.
+///
+/// A term is a span in which this process is the connector primary. It is cancelled when the
+/// term ends: upgrades are refused with 503 and every socket closes with 1012. Without a leased
+/// role there is one term, from startup to shutdown. With one, a term opens each time the
+/// process takes the role's lease and closes when it loses it. A new term opens only after the
+/// previous term's sockets are gone ([`super::begin_term`]), so a socket never outlives its term
+/// by reading the next one's signal.
+pub struct Restart {
+    shutdown: tokio_util::sync::CancellationToken,
+    term: parking_lot::Mutex<tokio_util::sync::CancellationToken>,
+}
+
+impl Default for Restart {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Restart {
+    /// One open term.
+    pub fn new() -> Self {
+        Self {
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            term: parking_lot::Mutex::new(tokio_util::sync::CancellationToken::new()),
+        }
+    }
+
+    /// No term is open, or the process is shutting down.
+    pub fn is_cancelled(&self) -> bool {
+        self.term.lock().is_cancelled()
+    }
+
+    /// Resolves when the term that is current at the call ends.
+    pub fn cancelled(&self) -> tokio_util::sync::WaitForCancellationFutureOwned {
+        self.term.lock().clone().cancelled_owned()
+    }
+
+    /// Process shutdown: ends the term for good.
+    pub fn cancel(&self) {
+        let term = self.term.lock();
+        self.shutdown.cancel();
+        term.cancel();
+    }
+
+    pub fn shutting_down(&self) -> bool {
+        self.shutdown.is_cancelled()
+    }
+
+    /// Ends the current term. A later [`Self::open_term`] starts another.
+    pub fn close_term(&self) {
+        self.term.lock().cancel();
+    }
+
+    /// Starts a term unless one is open or the process is shutting down.
+    pub fn open_term(&self) {
+        let mut term = self.term.lock();
+        if term.is_cancelled() && !self.shutdown.is_cancelled() {
+            *term = tokio_util::sync::CancellationToken::new();
+        }
     }
 }
 

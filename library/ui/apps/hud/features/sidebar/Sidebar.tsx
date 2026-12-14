@@ -6,9 +6,9 @@
 // at a time; Map shows and hides the minimap (whose footer holds the skybox time), and Backpack,
 // Shop and Create open their pages.
 
-import { MaskIcon, MenuList, MenuPanel, MenuRow, Panel, Switch } from '@dcl/one-ui'
+import { GeneralCollapseExpandHorizontally, GeneralDebug, MaskIcon, MenuList, MenuPanel, MenuRow } from '@dcl/one-ui'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { ControlButton, IconButton } from '../../design'
+import { ContextMenu, ControlButton, IconButton } from '../../design'
 import { openSettingsTab } from '../settings/SettingsPanel'
 import { toggleDebugPanel, useDebugPanelState } from '../debug/useDebugPanel'
 import { debugPanelLauncherEnabled } from '@explorer-core/lib/debugPanelLauncher'
@@ -534,17 +534,31 @@ export function Sidebar({
       )}
       {configOpen && <div className={styles.configBackdrop} aria-hidden="true" />}
       {configOpen && (
-        <Panel className={styles.config} role="dialog" aria-label="Sidebar settings">
-          <div className={styles.configRow}>
-            <span>Hide Sidebar Automatically</span>
-            <Switch appearance="hud" size="sm" checked={autoHide.enabled} onCheckedChange={autoHide.setEnabled} label="Hide Sidebar Automatically" labelHidden />
-          </div>
-          {/* `/debug` in the chat opens the same panel. */}
-          <button type="button" className={styles.configExtra} onClick={() => {
-            setConfigOpen(false)
-            toggleDebugPanel()
-          }}>Debug panel</button>
-        </Panel>
+        <div className={styles.config} role="dialog" aria-label="Sidebar settings">
+          <ContextMenu
+            aria-label="Sidebar settings"
+            width={320}
+            items={[
+              {
+                kind: 'toggle',
+                label: 'Hide Sidebar Automatically',
+                icon: <GeneralCollapseExpandHorizontally size={20} />,
+                checked: autoHide.enabled,
+                onChange: autoHide.setEnabled
+              },
+              { kind: 'separator' },
+              {
+                // `/debug` in the chat opens the same panel.
+                label: 'Open Debug Panel',
+                icon: <GeneralDebug size={20} />,
+                onClick: () => {
+                  setConfigOpen(false)
+                  toggleDebugPanel()
+                }
+              }
+            ]}
+          />
+        </div>
       )}
     </>
   )

@@ -686,6 +686,8 @@ pub struct TextureOptimizationStatus {
     pub replay: bool,
 }
 
+/// A remote player the HUD must treat differently. `moderated` is set while moderation hides the
+/// player (blocked either way, or banned from the scene room); such a player is left out of Nearby.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 #[derive(ts_rs::TS)]
@@ -695,6 +697,7 @@ pub struct AvatarModifierState {
     pub hide_avatar: bool,
     pub hide_profile: bool,
     pub pulse_absent: bool,
+    pub moderated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -38,6 +38,38 @@ const top = (): number => claims[claims.length - 1] ?? 0
 
 let live: { id: number; send: (msg: PassportPreviewMessage) => void } | null = null
 
+/**
+ * The stage for an avatar that is not a passport's (the shell's purchase dialog): it takes it over every passport's, which
+ * show their pictures meanwhile, and gives it back on `leave`. `onTop` hears whether it is still the live one (a passport
+ * opened since takes the stage). Returns its id, the one its passportPreview messages carry. `leave` says whether it was
+ * still the live one: only then is the stage, and the window through the page, its own to close.
+ */
+export function takePassportStage(onTop: (top: boolean) => void): { id: number; leave: () => boolean } {
+  const id = nextId++
+  claims = [...claims, id]
+  const listener = (): void => onTop(top() === id)
+  listeners.add(listener)
+  changed()
+  return {
+    id,
+    leave: () => {
+      const wasTop = top() === id
+      listeners.delete(listener)
+      claims = claims.filter((claim) => claim !== id)
+      changed()
+      return wasTop
+    }
+  }
+}
+
+/**
+ * A new id for an avatar on the stage, apart from every other. The engine draws anew what it is asked under a new id,
+ * and no answer it gave for an earlier one counts for it.
+ */
+export function newPassportPreviewId(): number {
+  return nextId++
+}
+
 /** Play an emote on the passport avatar on show, if one is. */
 export function playPassportEmote(urn: string): void {
   live?.send({ kind: 'passportPreviewEmote', id: live.id, urn })
@@ -83,8 +115,15 @@ export function PassportAvatar({
 }): React.JSX.Element {
   const { passportPreview } = useSession()
   const popup = useContext(PopupIdContext)
-  const [id] = useState(() => nextId++)
-  const active = useSyncExternalStore(subscribe, () => top() === id, () => false)
+  // Its claim on the stage, for as long as it is mounted: the order of the avatars asking for it.
+  const [claim] = useState(() => nextId++)
+  const active = useSyncExternalStore(subscribe, () => top() === claim, () => false)
+  // What it asks the scene under (the avatar it opens, the answers it reads, its drag): a new id each time it takes the
+  // stage back from another avatar, so an answer the session still holds for an earlier ask (its own ready, from
+  // before) does not count for the avatar drawn anew.
+  const [ask, setAsk] = useState({ id: claim, active: false, before: false })
+  if (ask.active !== active) setAsk({ id: active && ask.before ? newPassportPreviewId() : ask.id, active, before: ask.before || active })
+  const id = ask.id
   const [timedOut, setTimedOut] = useState(false)
   const state = passportPreview.state?.id === id ? passportPreview.state.state : null
   const failed = state === 'failed' || timedOut
@@ -97,16 +136,18 @@ export function PassportAvatar({
   onLiveRef.current = onLive
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
+  // It waves on its first ask only: drawn anew when it takes the stage back (a dialog or another passport over it, gone),
+  // it is the same passport still on show.
   const waveRef = useRef(wave)
 
   useLayoutEffect(() => {
-    claims = [...claims, id]
+    claims = [...claims, claim]
     changed()
     return () => {
-      claims = claims.filter((claim) => claim !== id)
+      claims = claims.filter((other) => other !== claim)
       changed()
     }
-  }, [id])
+  }, [claim])
 
   useEffect(() => {
     if (!on || shown) return
@@ -139,7 +180,7 @@ export function PassportAvatar({
       // the column's outer corners are the panel's own rounded ones, at the HUD's scale
       const radius = panel != null ? (parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0) * (box.width / (el.offsetWidth || box.width)) : 0
       reported = true
-      send.current({ kind: 'passportPreview', open: { id, look: lookRef.current, rect, dpr: window.devicePixelRatio || 1, background: backgroundRef.current, wave: waveRef.current } })
+      send.current({ kind: 'passportPreview', open: { id, look: lookRef.current, rect, dpr: window.devicePixelRatio || 1, background: backgroundRef.current, wave: waveRef.current && id === claim } })
       // The layers under the panel open a little further right than the column, under the panel's own
       // background: an opening that ended at the column's edge would shade that edge's pixels with their own.
       setEngineWindow({ popup, rect: { ...rect, width: rect.width + WINDOW_BLEED }, round: { topLeft: radius, bottomLeft: radius } })
@@ -165,11 +206,11 @@ export function PassportAvatar({
       if (live?.id === id) live = null
       onLiveRef.current(false)
       // A newer passport's avatar has taken the stage already: closing here would close that one.
-      if (claims.some((claim) => claim > id)) return
+      if (claims.some((other) => other > claim)) return
       if (reported) send.current({ kind: 'passportPreview', open: null })
       setEngineWindow(null)
     }
-  }, [on, id, popup])
+  }, [on, id, claim, popup])
   const lookKey = JSON.stringify(look)
   useLayoutEffect(() => {
     push.current?.()

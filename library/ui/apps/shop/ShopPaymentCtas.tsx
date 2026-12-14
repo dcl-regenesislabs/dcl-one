@@ -30,7 +30,7 @@ function ManaAmountMark({ wei, chainId }: { wei: ManaWei; chainId: number }) {
   return (
     <span className={styles.amount}>
       <span className={styles.manaMark}>
-        <ShopManaMark size={24} network={isEthereum(chainId) ? 'ethereum' : 'polygon'} />
+        <ShopManaMark size={24} network={isEthereum(chainId) ? 'ethereum' : 'polygon'} chainId={chainId} />
       </span>
       <span>{formatMana(wei)}</span>
     </span>

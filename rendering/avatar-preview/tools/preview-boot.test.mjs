@@ -116,7 +116,9 @@ async function preview(backend, missingCache = false, files = null, initialise =
   const fatal = (message) => listeners.error({ message, filename: 'dcl_avatar_preview.js', lineno: 1 });
   // a promise rejected with nothing to catch it
   const rejection = (reason) => listeners.unhandledrejection({ reason });
-  return { boot: () => module.namespace.boot({ canvas: '#preview' }), messages, commands, update, request, response, engine: send, fatal, rejection, click, switcher, stored, imports, trims, fetches, started: () => started };
+  // any other window error, as the browser reports it
+  const windowError = (event) => listeners.error(event);
+  return { boot: () => module.namespace.boot({ canvas: '#preview' }), messages, commands, update, request, response, engine: send, fatal, rejection, windowError, click, switcher, stored, imports, trims, fetches, started: () => started };
 }
 
 for (const backend of ['webgpu', 'webgl2']) {
@@ -1288,11 +1290,35 @@ test('a panic after started is posted with fatal: true, before the first load an
   assert.deepEqual(errorPayloads(afterLoad), [{ message: 'panicked at bevy_render: device lost (dcl_avatar_preview.js:1)', fatal: true }]);
 });
 
-test('an unhandled script error after started is posted with fatal: true, once', async () => {
+test("an engine trap that reaches the page as a rejection or another script's error is posted with fatal: true, once", async () => {
+  const rejected = await hatPage('&type=wearable');
+  rejected.rejection(new WebAssembly.RuntimeError('unreachable'));
+  rejected.fatal('a second failure');
+  assert.deepEqual(errorPayloads(rejected), [{ message: 'unreachable', fatal: true }]);
+  // a trap thrown from a callback another script set up still names the engine's error type
+  const thrown = await hatPage('&type=wearable');
+  thrown.windowError({ message: 'Uncaught RuntimeError: unreachable', filename: 'https://preview.invalid/other.js', lineno: 3, error: new WebAssembly.RuntimeError('unreachable') });
+  assert.deepEqual(errorPayloads(thrown), [{ message: 'Uncaught RuntimeError: unreachable (https://preview.invalid/other.js:3)', fatal: true }]);
+});
+
+test("a script error that is not the engine's is neither posted nor a start failure", async () => {
+  const page = await preview('webgpu', false, null, async () => {}, '&disableDefaultEmotes=true', null, {}, { starts: false });
+  await page.boot();
+  // Chrome's notice about the canvas's resize observer, another script's error, a rejection of the page's own
+  page.windowError({ message: 'ResizeObserver loop completed with undelivered notifications.', filename: '', lineno: 0, error: null });
+  page.windowError({ message: 'Script error.', filename: '', lineno: 0, error: null });
+  page.windowError({ message: 'Uncaught TypeError: x is undefined', filename: 'https://preview.invalid/extension.js', lineno: 1, error: new TypeError('x is undefined') });
+  page.rejection(new Error('a lookup nothing awaited'));
+  page.engine({ type: 'started' });
+  page.engine({ type: 'load' });
+  assert.deepEqual(lifecycle(page), ['ready', 'started', 'load']);
+});
+
+test('nothing more is posted as an error once a fatal error was', async () => {
   const page = await hatPage('&type=wearable');
-  page.rejection(new Error('engine callback failed'));
-  page.fatal('a second failure');
-  assert.deepEqual(errorPayloads(page), [{ message: 'engine callback failed', fatal: true }]);
+  page.fatal('panicked at bevy_render: device lost');
+  page.engine({ type: 'error', message: 'model failed to load' });
+  assert.deepEqual(errorPayloads(page), [{ message: 'panicked at bevy_render: device lost (dcl_avatar_preview.js:1)', fatal: true }]);
 });
 
 test('a content error carries no fatal field: a failed model, a failed profile lookup, an apply error', async () => {

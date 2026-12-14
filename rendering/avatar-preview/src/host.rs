@@ -1628,7 +1628,7 @@ fn fit_to_bounds(
         }
     }
     // a worn item registered again whose retry built nothing: the avatar code found the outfit
-    // as it is built and sends no report, so the avatar shows it now
+    // as it is built and reports only `Unchanged` (no build state), so the avatar shows it now
     let retry_removed = retries_ended.read().any(|entity| entity == root);
     if retry_ended_without_build(&mut built, &gate, retries.contains(root), retry_removed) {
         gate.rebuild_expected = false;
@@ -1645,11 +1645,7 @@ fn fit_to_bounds(
         .as_ref()
         .is_some_and(|e| e.is_changed() && !e.urn.is_empty())
     {
-        state.emote_changed(
-            now,
-            control.as_deref_mut().map(|control| &mut control.paused),
-            &mut sound.held,
-        );
+        state.emote_changed(now);
     }
     for event in emote_events.read() {
         if matches!(event.event, EmoteLifecycle::Started { .. }) {
@@ -2332,13 +2328,14 @@ impl FitState {
     }
 
     /// The host asked for an emote: the fit waits for it to start, and a measuring under way
-    /// starts over on it, its hold given back, so the bounds come from that clip alone. The
-    /// outfit stays as loaded as it was.
-    fn emote_changed(&mut self, now: f32, paused: Option<&mut bool>, held: &mut bool) {
+    /// starts over on it, so the bounds come from that clip alone. The emote command has already
+    /// set the clip playing and its sound free, replacing what measuring saved: nothing is given
+    /// back over it. The outfit stays as loaded as it was.
+    fn emote_changed(&mut self, now: f32) {
         self.emote_wanted = true;
         self.emote_started = false;
         if self.samples.is_some() {
-            self.give_back(paused, held);
+            self.restore = None;
             self.samples = None;
             self.wait = 0;
             self.seen = None;
@@ -2400,7 +2397,8 @@ fn outfit_already_built(built: &AvatarBuilt, gate: &LoadGate, shape: &PbAvatarSh
 /// `RetryRenderAvatar` now; `removed`: it was taken off since the last call, which the avatar code
 /// can do before this runs in the same frame, so the retry is never seen on the avatar). True once
 /// that retry is over with no build started: the avatar code found the definition equal to the
-/// one built (an item registered again with only its name changed, say) and reports nothing. A
+/// one built (an item registered again with only its name changed, say) and reports only
+/// `Unchanged`, which carries no build state. A
 /// retry that starts a build is followed by that build's report.
 fn retry_ended_without_build(
     built: &mut AvatarBuilt,
@@ -2731,9 +2729,8 @@ mod tests {
 
     #[test]
     fn an_emote_asked_for_while_measuring_starts_the_measuring_over_on_it() {
-        let (mut state, mut paused, mut held) = measuring();
-        state.emote_changed(2.0, Some(&mut paused), &mut held);
-        assert_eq!((paused, held), (false, false));
+        let (mut state, _, _) = measuring();
+        state.emote_changed(2.0);
         assert!(state.emote_wanted && !state.emote_started);
         assert!(state.restore.is_none() && state.samples.is_none() && state.seen.is_none());
         assert_eq!(state.reach, 0.0);
@@ -2741,10 +2738,9 @@ mod tests {
         assert_eq!((state.loaded, state.changed_at), (Some(1.0), 2.0));
         // before measuring, it only waits for the emote
         let mut waiting = FitState::default();
-        let (mut paused, mut held) = (true, false);
-        waiting.emote_changed(2.0, Some(&mut paused), &mut held);
+        waiting.emote_changed(2.0);
         assert!(waiting.emote_wanted && waiting.samples.is_none());
-        assert_eq!((paused, held, waiting.changed_at), (true, false, 0.0));
+        assert_eq!(waiting.changed_at, 0.0);
     }
 
     #[test]

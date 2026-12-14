@@ -7,7 +7,7 @@ import type {
 import { CrdtMessageType } from '@dcl/ecs';
 import type { FileSystemInterface } from '../types';
 import upsertAsset from './upsert-asset';
-import { findPrevValue } from './utils/component';
+import { findPrevValue, isEqual } from './utils/component';
 import { DEFAULT_UNDO_MAX_SIZE, UndoRedoArray } from './utils/undo-redo-array';
 import { isFileInAssetDir, withAssetDir } from './fs-utils';
 import {
@@ -464,8 +464,22 @@ export class UndoRedoProvider implements StateProvider {
     operations.push(crdtOperation);
   }
 
+  private changesAnyValue(operations: CrdtOperation[]): boolean {
+    return operations.some(operation => {
+      const component = this.engine.getComponentOrNull(operation.componentName);
+      if (!component) return true;
+      try {
+        return !isEqual(component, operation.prevValue, operation.newValue);
+      } catch {
+        return true;
+      }
+    });
+  }
+
   async onTransactionComplete(transaction: Transaction): Promise<void> {
-    const operations = this.pendingCrdtOperations.get(transaction.id);
+    const captured = this.pendingCrdtOperations.get(transaction.id);
+    const operations =
+      captured && (!transaction.rollback || this.changesAnyValue(captured)) ? captured : undefined;
     if (operations && operations.length > 0) {
       // Check if we're in deferred mode and should create a composite entry
       if (this.deferredFileOperations) {

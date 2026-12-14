@@ -5,9 +5,11 @@ import { consumeAllMessagesInto } from '../../logic/consume-stream';
 import type { DataLayerContext } from '../types';
 import { serializeEngine } from './utils/engine';
 
+/** `captureRollback` runs the engine update that applies a message flagged as a rollback. */
 export function createStream(
-  stream: AsyncIterable<{ data: Uint8Array }>,
+  stream: AsyncIterable<{ data: Uint8Array; rollback?: boolean }>,
   ctx: Omit<DataLayerContext, 'fs'>,
+  captureRollback: (update: () => void) => void,
 ): AsyncGenerator<{ data: Uint8Array }> {
   const queue = new AsyncQueue<{ data: Uint8Array }>(_ => {});
   const engineSerialized = serializeEngine(ctx.engine);
@@ -26,9 +28,10 @@ export function createStream(
   Object.assign(transport, { name: 'DataLayerHost' });
   ctx.engine.addTransport(transport);
 
-  function processMessage(message: Uint8Array) {
+  function processMessage(message: Uint8Array, rollback: boolean) {
     transport.onmessage!(message);
-    void ctx.engine.update(1);
+    if (rollback) captureRollback(() => void ctx.engine.update(1));
+    else void ctx.engine.update(1);
   }
 
   consumeAllMessagesInto(stream, processMessage).catch(err => {

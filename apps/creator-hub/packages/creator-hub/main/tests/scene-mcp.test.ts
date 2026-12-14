@@ -58,6 +58,7 @@ import {
   type SceneMcpInfo,
 } from '../src/modules/scene-mcp';
 import { clearAllRealmDown, markRealmDown } from '../src/modules/realm-status';
+import { ENTITY_NAME_RULE, MAX_ENTITY_NAME_LENGTH } from '/shared/types/scene-entities';
 
 const composite = {
   version: 1,
@@ -116,6 +117,7 @@ describe('scene-mcp server', () => {
         'ask_user',
         'attach_script',
         'create_entity',
+        'create_entities',
         'editor_screenshot',
         'entity_detail',
         'explorer_call',
@@ -380,6 +382,158 @@ describe('scene-mcp data-layer gate', () => {
 
     it('should count the mutation for the turn', () => {
       expect(getTurnMutations()).toBe(1);
+    });
+  });
+
+  describe('when a batch of entities is created', () => {
+    let sent: { op: string; params: Record<string, unknown> }[];
+    let result: ToolResult;
+    const entities = [
+      { name: 'Level', components: { GltfContainer: { src: 'assets/Models/level.glb' } } },
+      { name: 'Tree', parent: { entry: 0 } },
+      { name: 'Lamp', parent: 512, components: { Transform: { position: { x: 1, y: 0, z: 1 } } } },
+    ];
+
+    beforeEach(async () => {
+      sent = [];
+      windowMock.getWindow.mockReturnValue({
+        isDestroyed: () => false,
+        webContents: {
+          send: (
+            _channel: string,
+            req: { id: string; op: string; params: Record<string, unknown> },
+          ) => {
+            sent.push({ op: req.op, params: req.params });
+            resolveSceneOp(req.id, true, {
+              entities: [
+                { entity: 600, name: 'Level' },
+                { entity: 601, name: 'Tree' },
+                { entity: 602, name: 'Lamp' },
+              ],
+            });
+          },
+        },
+      });
+      result = (await client.callTool({
+        name: 'create_entities',
+        arguments: { entities },
+      })) as ToolResult;
+    });
+
+    it('should send the whole batch to the editor as one op', () => {
+      expect(sent).toEqual([{ op: 'create_entities', params: { entities } }]);
+    });
+
+    it('should return the new entities in input order', () => {
+      expect(
+        JSON.parse(result.content[0].text).entities.map((e: { entity: number }) => e.entity),
+      ).toEqual([600, 601, 602]);
+    });
+
+    it('should count the batch as one undo step for the turn', () => {
+      expect(getTurnMutations()).toBe(1);
+    });
+  });
+
+  describe('when a batch is larger than the limit', () => {
+    let result: ToolResult;
+    let send: ReturnType<typeof vi.fn>;
+
+    beforeEach(async () => {
+      send = vi.fn();
+      windowMock.getWindow.mockReturnValue({ isDestroyed: () => false, webContents: { send } });
+      result = (await client.callTool({
+        name: 'create_entities',
+        arguments: { entities: Array.from({ length: 201 }, () => ({ name: 'Rock' })) },
+      })) as ToolResult;
+    });
+
+    it('should refuse it without reaching the editor', () => {
+      expect(result.isError).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a batch entry carries a field the tool does not take', () => {
+    let result: ToolResult;
+    let send: ReturnType<typeof vi.fn>;
+
+    beforeEach(async () => {
+      send = vi.fn();
+      windowMock.getWindow.mockReturnValue({ isDestroyed: () => false, webContents: { send } });
+      result = (await client.callTool({
+        name: 'create_entities',
+        arguments: { entities: [{ name: 'Rock', position: { x: 1, y: 0, z: 1 } }] },
+      })) as ToolResult;
+    });
+
+    it('should refuse it instead of dropping the field', () => {
+      expect(result.isError).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a tool is given an entity name that could break entity-names.ts', () => {
+    let send: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      send = vi.fn();
+      windowMock.getWindow.mockReturnValue({ isDestroyed: () => false, webContents: { send } });
+    });
+
+    describe('and the name is in a create_entities entry', () => {
+      it.each([
+        ['a double quote', 'x"; evil(); "'],
+        ['a backslash', 'back\\slash'],
+        ['a NUL', 'a\u0000b'],
+        ['a line feed', 'a\nb'],
+        ['U+001F', 'a\u001fb'],
+        ['DEL (U+007F)', 'a\u007fb'],
+        ['a line separator (U+2028)', 'a\u2028b'],
+        ['a paragraph separator (U+2029)', 'a\u2029b'],
+        ['more characters than the limit', 'x'.repeat(MAX_ENTITY_NAME_LENGTH + 1)],
+      ])(
+        'should refuse a name with %s, naming the entry, without reaching the editor',
+        async (_case, name) => {
+          const result = (await client.callTool({
+            name: 'create_entities',
+            arguments: { entities: [{ name: 'Fine' }, { name }] },
+          })) as ToolResult;
+
+          expect(result.isError).toBe(true);
+          expect(result.content[0].text).toContain(`${ENTITY_NAME_RULE} at entities[1].name`);
+          expect(send).not.toHaveBeenCalled();
+        },
+      );
+    });
+
+    describe.each(['create_entity', 'place_smart_item'])('and the name is given to %s', tool => {
+      it('should refuse it without reaching the editor', async () => {
+        const result = (await client.callTool({
+          name: tool,
+          arguments: { assetId: 'door', name: 'Sign "Welcome"' },
+        })) as ToolResult;
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(ENTITY_NAME_RULE);
+        expect(send).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('and the name is ordinary text of the longest length allowed', () => {
+      it('should send it to the editor', async () => {
+        const name = 'x'.repeat(MAX_ENTITY_NAME_LENGTH);
+        send.mockImplementation((_channel: string, req: { id: string }) =>
+          resolveSceneOp(req.id, true, { entity: 600 }),
+        );
+
+        await client.callTool({ name: 'create_entity', arguments: { name } });
+
+        expect(send).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ op: 'create_entity', params: { name } }),
+        );
+      });
     });
   });
 });

@@ -70,6 +70,9 @@ async function ensureManaAllowance(ctx: RailContext, chainId: ChainId, spender: 
     fetchImpl: ctx.fetchImpl,
     locks: ctx.locks,
     grantLockHeld: ctx.grantLockHeld,
+    // The rail's relay policy, the sale's own: a relay-only rail's allowance never goes from the wallet either.
+    gasless: ctx.gasless,
+    relayOnly: ctx.relayOnly,
     review: ctx.review,
     requiredWei,
     exact,

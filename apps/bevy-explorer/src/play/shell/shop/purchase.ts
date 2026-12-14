@@ -49,7 +49,7 @@ import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 import { primeRemoteFlags, readRemoteFlags, remoteFlag } from '@dcl/one-ui/apps/shop/remote-flags'
 import { parseEvmAddress } from '@shop/model/address'
 import { CHAIN, chainLabel, type ChainId } from '@shop/model/chain'
-import { friendlyError, isRejection } from '@shop/checkout/lib/errors'
+import { isRejection } from '@shop/checkout/lib/errors'
 import { readManaBalanceWei } from '@dcl/one-ui/apps/shop/checkout/lib/mana'
 import { REMOTE_FLAG } from '@shop/discovery/lib/rolloutFlags'
 import { requestChainSwitch } from '@shop/checkout/chain/wallet-network'
@@ -94,7 +94,7 @@ import { withUtm } from '@explorer-core/lib/utm'
 import { trustedCreditsManager, type TrustedManager } from './config'
 import { cartOwed, createLedger, partOver, planOver, STORAGE_REFUSED, type CartSplitPart, type CartSplitPartView, type CartSplitReceipt, type CartSplitRecord, type OperationRecord } from './ledger'
 import { readShellBalance, signedInBuyer } from './balance'
-import { createManaFlow, MANA_AFTER_PENDING_PART, MANA_BALANCE_TIMEOUT_MS, MANA_REST_CANCELLED_PART, MANA_REST_UNHELD_PART, noManaSpent, type ManaQuoted, type ManaSale } from './manaFlow'
+import { authorizeFailure, createManaFlow, MANA_AFTER_PENDING_PART, MANA_BALANCE_TIMEOUT_MS, MANA_REST_CANCELLED_PART, MANA_REST_UNHELD_PART, noManaSpent, type ManaQuoted, type ManaSale } from './manaFlow'
 import { mayHoldMana, seesCartSplit, seesMana, seesSplit } from './manaGate'
 import { splitEnvelope, splitExecution, type SplitSale } from '@dcl/one-ui/apps/shop/checkout/purchase/splitEvidence'
 import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
@@ -3302,6 +3302,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
             reader: svc.reader(),
             locks: svc.locks(),
             grantLockHeld: true,
+            // The relay's setting this purchase reads (its rail's): with the relay off, no exact approve goes or goes again.
+            gasless: rail.gasless,
             // Read after the wallet signs and before anything is recorded or sent (or sent again), under the approval's
             // lock: a CANCEL meanwhile leaves no grant, and neither does a split of this item held by another purchase or
             // another item's split that may still spend the allowance (an exact approve would take its MANA from under it).
@@ -3320,8 +3322,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
           if (answered) return
           state = 'failed'
           // What held it back under the lock first, then the approval's own outcome (a cancel reads like a refusal to
-          // isRejection), then the wallet's refusal, else the generic failure.
-          message = heldBack ?? (saysItself(e) ? e.message : isRejection(e) ? 'You declined the authorization in your wallet.' : friendlyError(e, "The authorization didn't go through. Try again."))
+          // isRejection), then what Authorize MANA says of the rest: the relay's own refusal or limit read as the relay's,
+          // whatever its words, the wallet's decline, else the generic failure.
+          message = heldBack ?? (saysItself(e) ? e.message : authorizeFailure(e))
           draw()
           return
         } finally {

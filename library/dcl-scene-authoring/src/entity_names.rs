@@ -42,8 +42,14 @@ fn enum_key(name: &str) -> Option<String> {
     Some(key)
 }
 
-fn escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+/// The value as a string literal, quoted, as the Hub writes it: JSON escaping
+/// (quotes, backslashes, control characters) plus U+2028 and U+2029, so a name
+/// can neither end the literal nor break the line it sits on.
+fn string_literal(value: &str) -> String {
+    serde_json::to_string(value)
+        .expect("a string always serializes")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
 }
 
 /// Render the file for an already-collected key -> name map. Upstream emits
@@ -51,7 +57,7 @@ fn escape(value: &str) -> String {
 pub fn render(names: &BTreeMap<String, String>) -> String {
     let mut out = String::from(HEADER);
     for (key, value) in names {
-        out.push_str(&format!("  {key} = \"{}\",\n", escape(value)));
+        out.push_str(&format!("  {key} = {},\n", string_literal(value)));
     }
     out.push_str("} \n");
     out
@@ -156,6 +162,16 @@ mod tests {
         let mut names = BTreeMap::new();
         names.insert("The__Coil_".to_string(), "The \"Coil\"".to_string());
         assert!(render(&names).contains(r#"The__Coil_ = "The \"Coil\"","#));
+    }
+
+    #[test]
+    fn escapes_backslashes_line_breaks_and_separators_as_the_hub_does() {
+        let mut names = BTreeMap::new();
+        names.insert(
+            "a".to_string(),
+            "back\\slash\nline\u{2028}para\u{2029}\u{1}".to_string(),
+        );
+        assert!(render(&names).contains(r#"  a = "back\\slash\nline\u2028para\u2029\u0001","#));
     }
 
     #[test]

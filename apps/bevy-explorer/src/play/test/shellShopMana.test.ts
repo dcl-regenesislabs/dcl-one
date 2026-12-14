@@ -7,7 +7,9 @@ import { batchAuthorization, createFakeChain, createFakeLocks, createFakeRelay, 
 import { CREDITS_MANAGER_ABI, OFFCHAIN_META_TX_ABI } from '@shop/checkout/chain/abi'
 import { claimSplitHold, readSplitHold, readSplitHoldRecord, settleSplitHold, splitHoldKey, splitHoldLine, writeSplitHold } from '@dcl/one-ui/apps/shop/checkout/purchase/splitHold'
 import { ASSET_TYPE, buildStoreUseCreditsArgs, encodeStoreBuy, encodeUseCredits, type UseCreditsArgs } from '@dcl/one-ui/apps/shop/checkout/purchase/encoding'
-import { encodeExecuteMetaTransaction } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
+import { encodeExecuteMetaTransaction, GaslessUnavailableError, SignatureDeclinedError } from '@dcl/one-ui/apps/shop/checkout/chain/metatx'
+import { TxPendingError } from '@dcl/one-ui/apps/shop/checkout/chain/wallet'
+import { authorizeFailure } from '../shell/shop/manaFlow'
 import { manaFingerprint } from '../shell/shop/manaPurchase'
 import { createLedger } from '../shell/shop/ledger'
 import { sharedClaims } from './tabLocks'
@@ -1332,6 +1334,24 @@ describe('the in-world purchase with MANA', () => {
       expect(w.relay.posts).toHaveLength(0)
     })
 
+    it.each([
+      ['a refusal it marked as not sent', { message: 'Transaction rejected by the relay' }, "The authorization didn't go through. Try again."],
+      ['a limit it reached', { error: 'quota_reached', quota: 30, message: 'Transaction rejected by the relay: quota reached' }, /^You've used all 30 fee-free transactions this account gets in 24 hours\./]
+    ] as const)('reads %s on a split’s exact approve as the relay’s, though its words say “rejected”', async (_what, refuseBody, says) => {
+      on()
+      const w = world()
+      splitShop(w)
+      Object.assign(w.relay.state, { mode: 'refuse', refuseStatus: 429, refuseBody })
+      const p = page(w, { split: splitOn, creditsCents: 50, services: managed })
+      await p.open()
+      ;(await p.until('method')).handlers.onPay?.('split')
+      ;(await p.until('authorize')).handlers.onAuthorize?.()
+      await vi.waitFor(() => expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed' }))
+      expect((p.shown.at(-1)!.view as { message: string }).message).toMatch(says)
+      expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
+      expect(relayedTo(w)).toEqual([MANA])
+    })
+
     it('hands off no sale when another item\'s split started after the approval, checked again under the approval\'s lock', async () => {
       on()
       const w = world()
@@ -2454,6 +2474,161 @@ describe('the in-world purchase with MANA', () => {
       expect(approveSigned).toBe(false)
       expect(w.wallet.sent).toHaveLength(0)
       expect(w.relay.posts).toHaveLength(0)
+    })
+
+    it('never sends the approve from the wallet when the relay refuses it: it says so, and AUTHORIZE tries again', async () => {
+      const w = world()
+      const p = page(w)
+      await p.payMana()
+      w.relay.state.mode = 'refuse'
+      ;(await p.until('authorize')).handlers.onAuthorize?.()
+      await vi.waitFor(() => expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed', message: "The authorization didn't go through. Try again." }))
+      expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
+      expect(relayedTo(w)).toEqual([MANA])
+      w.relay.state.mode = 'ok'
+      p.shown.at(-1)!.handlers.onAuthorize?.()
+      await p.until('success')
+      expect(relayedTo(w)).toEqual([MANA, MANA, STORE])
+      expect(w.wallet.sent).toHaveLength(0)
+    })
+
+    it('says an approve whose answer was lost couldn’t be confirmed; once it has landed, TRY AGAIN asks for no new signature', async () => {
+      const w = world()
+      const p = page(w)
+      await p.payMana()
+      // The relay sends the approve (it lands) and its answer is lost.
+      w.relay.state.mode = 'fail-after-send'
+      ;(await p.until('authorize')).handlers.onAuthorize?.()
+      await vi.waitFor(() =>
+        expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed', message: "We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again." })
+      )
+      expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
+      expect(signatures(w)).toHaveLength(1)
+      w.relay.state.mode = 'ok'
+      p.shown.at(-1)!.handlers.onAuthorize?.()
+      await p.until('success')
+      // The approve once, then the sale: no second approve signed or relayed.
+      expect(signatures(w)).toHaveLength(2)
+      expect(relayedTo(w)).toEqual([MANA, STORE])
+      expect(w.wallet.sent).toHaveLength(0)
+    })
+
+    // A relay's words are never the buyer's: a lost answer that says "cancelled" still may have landed, and a refusal
+    // that says "rejected" is the relay's, with its limit when it gives one.
+    it.each([
+      [
+        'the relay’s answer',
+        (w: World): void => {
+          Object.assign(w.relay.state, { mode: 'fail-after-send', failStatus: 504, failBody: { ok: false, error: 'unknown', message: 'Request cancelled' } })
+        }
+      ],
+      [
+        'the transport',
+        (w: World): void => {
+          const relay = w.relay.fetchImpl
+          let lost = true
+          w.relay.fetchImpl = (async (...args: Parameters<typeof relay>) => {
+            const res = await relay(...args)
+            if (!lost) return res
+            lost = false
+            throw new Error('The request was cancelled')
+          }) as typeof relay
+        }
+      ]
+    ] as const)('says an approve whose answer was lost couldn’t be confirmed when %s says “cancelled”, sends no sale, and TRY AGAIN finds it landed', async (_what, lose) => {
+      const w = world()
+      const p = page(w)
+      await p.payMana()
+      lose(w)
+      ;(await p.until('authorize')).handlers.onAuthorize?.()
+      await vi.waitFor(() =>
+        expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed', message: "We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again." })
+      )
+      expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
+      expect(relayedTo(w)).toEqual([MANA])
+      expect(signatures(w)).toHaveLength(1)
+      w.relay.state.mode = 'ok'
+      p.shown.at(-1)!.handlers.onAuthorize?.()
+      await p.until('success')
+      expect(signatures(w)).toHaveLength(2)
+      expect(relayedTo(w)).toEqual([MANA, STORE])
+      expect(w.wallet.sent).toHaveLength(0)
+    })
+
+    it.each([
+      ['a refusal it marked as not sent', { message: 'Transaction rejected by the relay' }, "The authorization didn't go through. Try again."],
+      ['a limit it reached', { error: 'quota_reached', quota: 30, message: 'Transaction rejected by the relay: quota reached' }, /^You've used all 30 fee-free transactions this account gets in 24 hours\./]
+    ] as const)('reads %s on an approve as the relay’s, though its words say “rejected”, and sends nothing from the wallet', async (_what, refuseBody, says) => {
+      const w = world()
+      const p = page(w)
+      await p.payMana()
+      Object.assign(w.relay.state, { mode: 'refuse', refuseStatus: 429, refuseBody })
+      ;(await p.until('authorize')).handlers.onAuthorize?.()
+      await vi.waitFor(() => expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed' }))
+      expect((p.shown.at(-1)!.view as { message: string }).message).toMatch(says)
+      expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
+      expect(relayedTo(w)).toEqual([MANA])
+    })
+
+    it('asks for nothing when the relay is off by the time AUTHORIZE is pressed: no signature, post or send', async () => {
+      const w = world()
+      // The rail names no setting of its own: the deployment's decides, on while the purchase is quoted.
+      const p = page(w, { services: { rail: () => ({ relayerUrl: 'https://node.test/transactions-api/v1', fetchImpl: w.relay.fetchImpl }) } })
+      await p.payMana()
+      const auth = await p.until('authorize')
+      ;(window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false }
+      try {
+        auth.handlers.onAuthorize?.()
+        await vi.waitFor(() => expect(p.shown.at(-1)?.view).toMatchObject({ step: 'authorize', state: 'failed', message: "The authorization didn't go through. Try again." }))
+      } finally {
+        delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__
+      }
+      expect(signatures(w)).toHaveLength(0)
+      expect(w.wallet.requests.filter((q) => q.method === 'eth_sendTransaction')).toEqual([])
+      expect(w.relay.posts).toHaveLength(0)
+    })
+
+    it('goes through the relay its rail names on, the deployment’s off', async () => {
+      const w = world()
+      const p = page(w)
+      await p.payMana()
+      const auth = await p.until('authorize')
+      ;(window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false }
+      try {
+        auth.handlers.onAuthorize?.()
+        await p.until('success')
+      } finally {
+        delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__
+      }
+      expect(relayedTo(w)).toEqual([MANA, STORE])
+      expect(w.wallet.sent).toHaveLength(0)
+    })
+
+    it('asks for no approve when one landed after the purchase asked for it: the sale goes', async () => {
+      const w = world()
+      const p = page(w)
+      await p.payMana()
+      const auth = await p.until('authorize')
+      // Another window's approve, in place before this AUTHORIZE.
+      w.chain.allowances.set(`137:${BUYER}:${STORE}`, maxUint256)
+      auth.handlers.onAuthorize?.()
+      await p.until('success')
+      expect(signatures(w)).toHaveLength(1)
+      expect(relayedTo(w)).toEqual([STORE])
+    })
+
+    it('says what an approve that isn’t in place leaves: declined, a relay limit, still confirming, unconfirmed, or not sent', () => {
+      expect(authorizeFailure(Object.assign(new Error('User rejected the request.'), { code: 4001 }))).toBe('You declined the authorization in your wallet.')
+      expect(authorizeFailure(new GaslessUnavailableError('quota', 'relayer-rejected', { error: 'quota_reached', quota: 30 }))).toMatch(/^You've used all 30 fee-free transactions/)
+      expect(authorizeFailure(new TxPendingError('0x01', 'The authorization'))).toBe("Your authorization is still confirming, and your purchase hasn't been submitted. Try again in a moment.")
+      expect(authorizeFailure(new GaslessUnavailableError('lost', 'relayer-unreachable'))).toBe("We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again.")
+      expect(authorizeFailure(new GaslessUnavailableError('refused', 'relayer-rejected'))).toBe("The authorization didn't go through. Try again.")
+      expect(authorizeFailure(new GaslessUnavailableError('off', 'disabled'))).toBe("The authorization didn't go through. Try again.")
+      // The relay's words are never read as the buyer's decline.
+      expect(authorizeFailure(new GaslessUnavailableError('Request cancelled', 'relayer-unreachable'))).toBe("We couldn't confirm the authorization, and your purchase hasn't been submitted. Try again.")
+      expect(authorizeFailure(new GaslessUnavailableError('Rejected by relay', 'relayer-rejected'))).toBe("The authorization didn't go through. Try again.")
+      expect(authorizeFailure(new GaslessUnavailableError('Rejected by relay', 'relayer-rejected', { error: 'quota_reached', quota: 30 }))).toMatch(/^You've used all 30 fee-free transactions/)
+      expect(authorizeFailure(new SignatureDeclinedError('Signature declined'))).toBe('You declined the authorization in your wallet.')
     })
 
     it('says a declined approval, and AUTHORIZE tries again', async () => {

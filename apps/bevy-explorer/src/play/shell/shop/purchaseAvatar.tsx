@@ -48,6 +48,62 @@ let nextId = 1
 type Measured = ShopPreviewRect & { scale: number }
 const sameRect = (a: Measured | null, b: Measured): boolean =>
   a != null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.scale === b.scale
+const sameView = (a: ShopPreviewRect | null, b: ShopPreviewRect | null): boolean =>
+  a === b || (a != null && b != null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
+
+/** The boxes holding `el` up to the dialog that clip what overflows them: the dialog's scroll area, the card. */
+function clippingBoxes(el: HTMLElement): { box: HTMLElement; x: boolean; y: boolean }[] {
+  const boxes: { box: HTMLElement; x: boolean; y: boolean }[] = []
+  for (let box = el.parentElement; box != null && !box.hasAttribute('data-shell-dialog'); box = box.parentElement) {
+    const style = getComputedStyle(box)
+    const x = style.overflowX !== 'visible'
+    const y = style.overflowY !== 'visible'
+    if (x || y) boxes.push({ box, x, y })
+  }
+  return boxes
+}
+
+/** The part of `rect` those boxes leave in view, each cutting it to its padding box; null when none of it shows. */
+function inView(rect: ShopPreviewRect, boxes: ReturnType<typeof clippingBoxes>): ShopPreviewRect | null {
+  let left = rect.x
+  let top = rect.y
+  let right = rect.x + rect.width
+  let bottom = rect.y + rect.height
+  for (const { box, x, y } of boxes) {
+    const at = box.getBoundingClientRect()
+    const scale = box.offsetWidth > 0 ? at.width / box.offsetWidth : 1
+    const inner = { x: at.left + box.clientLeft * scale, y: at.top + box.clientTop * scale }
+    if (x) {
+      left = Math.max(left, inner.x)
+      right = Math.min(right, inner.x + box.clientWidth * scale)
+    }
+    if (y) {
+      top = Math.max(top, inner.y)
+      bottom = Math.min(bottom, inner.y + box.clientHeight * scale)
+    }
+  }
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null
+}
+
+/** Which of the window's edges `view` cuts off (by more than half a pixel). */
+function cutEdges(rect: ShopPreviewRect, view: ShopPreviewRect): { top: boolean; right: boolean; bottom: boolean; left: boolean } {
+  return {
+    top: view.y - rect.y > 0.5,
+    right: rect.x + rect.width - (view.x + view.width) > 0.5,
+    bottom: rect.y + rect.height - (view.y + view.height) > 0.5,
+    left: view.x - rect.x > 0.5
+  }
+}
+
+/** `view` as a clip-path of a box over `rect` at its scale (so in the design's pixels, from its top left). */
+function insetTo(rect: Measured, view: ShopPreviewRect): string {
+  const px = (v: number): string => `${Math.max(0, v / rect.scale)}px`
+  const top = view.y - rect.y
+  const right = rect.x + rect.width - (view.x + view.width)
+  const bottom = rect.y + rect.height - (view.y + view.height)
+  const left = view.x - rect.x
+  return `inset(${px(top)} ${px(right)} ${px(bottom)} ${px(left)})`
+}
 
 export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink; urn: string; category?: string }): React.JSX.Element {
   const emote = category === 'emote'
@@ -55,6 +111,9 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [playing, setPlaying] = useState(true)
   const [rect, setRect] = useState<Measured | null>(null)
+  // The part of the window in view: a dialog taller than the screen scrolls, and its scroll area cuts the window as it
+  // cuts the rest of the card. Only that part is opened and painted; the app still frames the avatar in the whole window.
+  const [view, setView] = useState<ShopPreviewRect | null>(null)
   const self = useRef<HTMLDivElement>(null)
   // STOP / PLAY itself: in the dialog, where Tab and a screen reader reach it, but in the cut, so never drawn. Its paint
   // is drawn above the cut (`paint`), and a press there is taken from the overlay and given to it.
@@ -76,17 +135,20 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
     return () => clearTimeout(timer)
   }, [state])
 
-  // Where the window is on screen. It moves when the page is resized, the HUD's scale changes (a transform, which no
-  // ResizeObserver sees), the dialog scrolls, or what is above it in the dialog changes height (so does every box
-  // holding it: they are watched up to the dialog).
+  // Where the window is on screen, and how much of it is in view. It moves when the page is resized, the HUD's scale
+  // changes (a transform, which no ResizeObserver sees), the dialog scrolls, or what is above it in the dialog changes
+  // height (so does every box holding it: they are watched up to the dialog).
   useLayoutEffect(() => {
     const el = self.current
     if (el == null) return
+    const clipping = clippingBoxes(el)
     const measure = (): void => {
       const box = el.getBoundingClientRect()
       if (!(box.width > 0 && box.height > 0)) return
       const next = { x: box.left, y: box.top, width: box.width, height: box.height, scale: el.offsetWidth > 0 ? box.width / el.offsetWidth : 1 }
       setRect((prev) => (sameRect(prev, next) ? prev : next))
+      const shows = inView(next, clipping)
+      setView((prev) => (sameView(prev, shows) ? prev : shows))
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -114,7 +176,8 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
   useEffect(() => () => link.post({ type: SHOP_PREVIEW_EVENT, v: SHOP_PREVIEW_PROTOCOL, open: null }), [link])
 
   // The buyer's hand on the drawn avatar. A press in the window lands on the dialog's overlay itself: its layers are cut
-  // there, and the paint above the cut takes none. From there a press on STOP's paint is STOP's, a drag anywhere else
+  // there (only where the window is in view: the rest of it, past the scroll area's edge, keeps the scrim, which takes
+  // the press), and the paint above the cut takes none. From there a press on STOP's paint is STOP's, a drag anywhere else
   // (the hint's included) turns the avatar, and the wheel zooms it.
   const zoom = useRef(1)
   // An avatar drawn again (a passport took the stage meanwhile) starts at the whole body: so does the wheel's count.
@@ -125,15 +188,22 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
   // card re-centring) neither drops a drag under way nor the wheel waiting for its frame.
   const where = useRef(rect)
   where.current = rect
+  // And its part in view, the only part a hand reaches: the avatar is still placed, and zoomed toward the pointer, in the
+  // whole window.
+  const seen = useRef(view)
+  seen.current = view
   const measured = rect != null
   useEffect(() => {
     const root = self.current?.closest<HTMLElement>('[data-shell-dialog]')
     if (state !== 'ready' || !measured || root == null) return
+    // On the overlay itself, in the window's part in view. A pointer the overlay holds (a drag) lands on it wherever it
+    // is, past the scroll area's edge too, so where it is is read, not only what it landed on; none of it in view, nowhere.
     const inside = (e: MouseEvent): boolean => {
-      const at = where.current
+      const at = seen.current
       return at != null && e.target === root && e.clientX >= at.x && e.clientX < at.x + at.width && e.clientY >= at.y && e.clientY < at.y + at.height
     }
-    // On STOP's paint, which stands in the window, where only the overlay is there to take a press.
+    // On STOP's paint, which stands in the window, where only the overlay is there to take a press. Its box is the whole
+    // pill's: the part past the cut is read by `inside`.
     const onStop = (e: MouseEvent): boolean => {
       const box = paint.current?.getBoundingClientRect()
       return box != null && e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom
@@ -158,7 +228,7 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
       if (pending.frame === 0) pending.frame = requestAnimationFrame(flush)
     }
     const grab = (e: PointerEvent): void => {
-      const stop = drag == null && onStop(e)
+      const stop = drag == null && inside(e) && onStop(e)
       setHover(stop)
       root.style.cursor = drag != null ? 'grabbing' : stop ? 'pointer' : inside(e) ? 'grab' : ''
     }
@@ -188,7 +258,7 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
     const up = (e: PointerEvent): void => {
       if (pressing === e.pointerId) {
         pressing = null
-        if (onStop(e)) button.current?.click()
+        if (inside(e) && onStop(e)) button.current?.click()
         return
       }
       if (drag?.pointer !== e.pointerId) return
@@ -236,14 +306,19 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
   // Open once the avatar is drawn, never before: until then the app's page, not the avatar, is under the window.
   useLayoutEffect(() => {
     const layers = self.current?.closest<HTMLElement>('[data-shell-dialog-layers]')
-    if (state !== 'ready' || rect == null || layers == null) return
-    // The window, rounded, and nothing kept in it: the scrim and the card are both open over the whole of it.
+    if (state !== 'ready' || rect == null || view == null || layers == null) return
+    // The window's part in view, and nothing kept in it: the scrim and the card are both open over the whole of it. Its
+    // own corners are rounded; an edge the scroll area cuts is straight, as the card's content is cut there.
     const radius = RADIUS * rect.scale
-    layers.style.clipPath = holeClip(rect, { topLeft: radius, topRight: radius, bottomRight: radius, bottomLeft: radius }).clipPath ?? ''
+    const cut = cutEdges(rect, view)
+    const round = (a: boolean, b: boolean): number => (a || b ? 0 : radius)
+    layers.style.clipPath =
+      holeClip(view, { topLeft: round(cut.top, cut.left), topRight: round(cut.top, cut.right), bottomRight: round(cut.bottom, cut.right), bottomLeft: round(cut.bottom, cut.left) })
+        .clipPath ?? ''
     return () => {
       layers.style.clipPath = ''
     }
-  }, [state, rect])
+  }, [state, rect, view])
 
   // STOP holds the focus (and whether it is rung), from its focus to its blur. A button taken out of the page fires no
   // blur, so this is what still says it had the focus once it is gone.
@@ -289,15 +364,23 @@ export function PurchaseAvatar({ link, urn, category }: { link: ShopPreviewLink;
       )}
       {state === 'ready' &&
         rect != null &&
+        view != null &&
         overlay != null &&
         (emote || !handled) &&
         createPortal(
           // Over the window, in the design's pixels at the HUD's scale, as the window itself is: the pills alone, taking
-          // no press (the overlay under them does).
+          // no press (the overlay under them does), cut to the window's part in view.
           <div
             className={styles.paint}
             aria-hidden="true"
-            style={{ left: rect.x, top: rect.y, width: rect.width / rect.scale, height: rect.height / rect.scale, transform: `scale(${rect.scale})` }}
+            style={{
+              left: rect.x,
+              top: rect.y,
+              width: rect.width / rect.scale,
+              height: rect.height / rect.scale,
+              transform: `scale(${rect.scale})`,
+              clipPath: insetTo(rect, view)
+            }}
           >
             {emote && (
               <span ref={paint} className={styles.play} data-hover={hover || undefined} data-ring={ring || undefined}>

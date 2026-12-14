@@ -40,7 +40,7 @@ Four moving parts, one per process boundary:
 ### The tools the agent gets
 
 Read: `get_project_info`, `scene_state`, `entity_detail`, `get_selection`, `get_scene_metrics`, `editor_screenshot`.
-Mutate (all live + undoable): `create_entity`, `remove_entity`, `set_parent`, `set_component`, `remove_component`, `search_catalog`, `place_smart_item`, `attach_script`.
+Mutate (all live + undoable): `create_entity`, `create_entities` (a batch of up to 200 entities with their components, validated whole and applied as one undo step and one save), `remove_entity`, `set_parent`, `set_component`, `remove_component`, `search_catalog`, `place_smart_item`, `attach_script`.
 Preview: `launch_preview`, `preview_status`, `stop_preview`, `explorer_call` + the dynamic `explorer_*` set.
 
 Each turn's mutations are counted, so a one-click **"Undo AI changes"** reverts a whole turn. Conversations persist per project (transcript in the renderer, `--resume` ids in main) and survive a restart.

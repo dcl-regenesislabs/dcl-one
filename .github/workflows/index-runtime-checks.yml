@@ -28,6 +28,7 @@ jobs:
         run: |
           [[ "$BASELINE" =~ ^[0-9a-f]{40}$ && "$BASELINE" != "$GITHUB_SHA" ]]
           git merge-base --is-ancestor "$BASELINE" HEAD
+          python3 tooling/index-runtime-perf.py --check-baseline-ref "$BASELINE"
           python3 -m unittest discover -s tooling/tests -p 'test_index*.py'
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/index-target" >> "$GITHUB_ENV"
           echo "PAIR=$RUNNER_TEMP/index-pair" >> "$GITHUB_ENV"
@@ -36,7 +37,8 @@ jobs:
       - name: Prepare isolated PostgreSQL with statement counters
         run: |
           docker run -d --rm --name "$PG_CONTAINER" -p 127.0.0.1:5432:5432 \
-            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18 -c shared_preload_libraries=pg_stat_statements
+            -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18 -c shared_preload_libraries=pg_stat_statements \
+            -c pg_stat_statements.max=50000
           for i in {1..60}; do
             if docker exec "$PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres; then exit 0; fi
             sleep 1
@@ -48,11 +50,17 @@ jobs:
         shell: bash
         run: |
           "$PAIR/candidate" market::index_tests::conformance:: --nocapture --test-threads=1 |& tee recovery.log
-          grep -F 'test result: ok. 4 passed; 0 failed; 0 ignored;' recovery.log
-          test "$(grep -cE ' chain [0-9]+ seed [0-9]+' recovery.log)" = 12
+          # index_tests/conformance.rs runs three seeds per registered fixture.
+          count=$("$PAIR/candidate" market::index_tests::conformance:: --list | grep -c ': test$')
+          test "$count" -gt 0
+          grep -F "test result: ok. $count passed; 0 failed; 0 ignored;" recovery.log
+          test "$(grep -cE ' chain [0-9]+ seed [0-9]+' recovery.log)" = "$((count * 3))"
           if grep -Fq 'skipping:' recovery.log; then exit 1; fi
       - name: Compare matched workloads
         run: |
+          docker exec "$PG_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements' \
+            -c 'SELECT pg_stat_statements_reset()'
           python3 tooling/index-runtime-perf.py --baseline "$PAIR/baseline" \
             --candidate "$PAIR/candidate" --rounds 3 > comparison.json
       - name: Stop PostgreSQL

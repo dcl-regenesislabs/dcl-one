@@ -8341,7 +8341,10 @@ the table (`catalyst schema migrate`), and no step is needed.
 `third_party_registry`, `collections`) on one network (`ethereum`, `matic`). A window commit,
 publication and rewind each write the cursor once. A fold writes its
 progress only when the covered height changes. At the same height the
-worker checks ownership without a row lock and can renew publication.
+worker checks ownership without a row lock. This check does not wait
+for an uncommitted takeover and can still see the previous owner.
+Publication checks the generation again under the cursor lock, so an
+owner replaced in the meantime cannot renew the publication.
 The table stays at a dozen rows.
 `shop.chain_checkpoint` holds each projection's recovery points (see
 "Reorgs").

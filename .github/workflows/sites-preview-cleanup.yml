@@ -1,0 +1,65 @@
+name: Website preview cleanup
+
+# Closing a pull request removes its website previews, whichever paths it touched last.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+# Shared with the preview workflow, so the cleanup waits for an upload under way.
+concurrency:
+  group: sites-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEPLOYMENT_ENVIRONMENT: website-preview
+  COMMENT_MARKER: '<!-- sites-preview -->'
+
+jobs:
+  cleanup:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.SITES_PREVIEW_ENABLED == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      deployments: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID || secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.SITES_PREVIEW_VERCEL_PROJECT_ID || secrets.SITES_PREVIEW_VERCEL_PROJECT_ID }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      # Vercel finds the previews by the metadata the upload set, including one a cancelled run left.
+      - name: Remove the pull request's previews from Vercel
+        run: |
+          vercel() { curl -fsS --retry 2 -H "Authorization: Bearer $VERCEL_TOKEN" "$@"; }
+          uids=$(vercel "https://api.vercel.com/v7/deployments?projectId=$VERCEL_PROJECT_ID&teamId=$VERCEL_ORG_ID&meta-githubPr=$PR&limit=100" \
+            | jq -r '.deployments[].uid')
+          for uid in $uids; do
+            vercel -X DELETE "https://api.vercel.com/v13/deployments/$uid?teamId=$VERCEL_ORG_ID" > /dev/null
+          done
+      # Only after every preview is gone, so a failed removal stays visible on the pull request.
+      - name: Retire the pull request's GitHub deployments
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOYMENT_ENVIRONMENT&per_page=100" \
+            --jq ".[] | select(.payload.pr == $PR) | .id" |
+          while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=inactive > /dev/null
+          done
+      - name: Mark the pull request's comment as removed
+        run: |
+          body=$(printf '%s\n### 🌐 Website preview\n\nRemoved when the pull request closed.\n' "$COMMENT_MARKER")
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$COMMENT_MARKER\"))) | .id" |
+          while read -r id; do
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          done

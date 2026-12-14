@@ -24,7 +24,7 @@ describe("previewRoutes", () => {
   const node = (p: string) => expect(target(routes, p), p).toBe(`${BACKEND}${p}`);
 
   it("serves the site's pages, data requests and docs text", () => {
-    for (const p of ["/", "/shop", "/shop/item.data", "/events", "/create", "/docs/", "/docs/index.md", "/credits-terms"]) site(p);
+    for (const p of ["/", "/shop", "/shop/item.data", "/events", "/create", "/docs/", "/docs/index.md", "/docs/creator/page.data", "/credits-terms"]) site(p);
   });
 
   it("serves the site's own /api routes and sends the rest of /api to the node", () => {

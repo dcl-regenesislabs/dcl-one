@@ -4,7 +4,7 @@ name: Website preview
 # connected to dcl.dev; a change to the Explorer alone gets only the Explorer preview.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, closed]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'apps/sites/**'
       - 'library/**'
@@ -19,7 +19,11 @@ permissions:
 
 concurrency:
   group: sites-preview-${{ github.event.pull_request.number }}
-  cancel-in-progress: ${{ github.event.action != 'closed' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 env:
   VERCEL_CLI: vercel@68.0.0
@@ -32,7 +36,7 @@ jobs:
   build:
     # Fork branches have no Vercel token; a draft waits until it is ready for review.
     if: >-
-      github.event.action != 'closed' && !github.event.pull_request.draft &&
+      !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       vars.SITES_PREVIEW_ENABLED == 'true'
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
@@ -122,7 +126,7 @@ jobs:
       - name: Upload to Vercel
         id: vercel
         run: |
-          url=$(corepack pnpm@12.21.0 dlx "$VERCEL_CLI" deploy --prebuilt --yes --token "$VERCEL_TOKEN" --cwd "$RUNNER_TEMP/deploy" \
+          url=$(corepack pnpm@12.21.0 dlx "$VERCEL_CLI" deploy --prebuilt --yes --cwd "$RUNNER_TEMP/deploy" \
             --meta "githubPr=$PR" --meta "githubCommitSha=$SHA")
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Website preview: $url" >> "$GITHUB_STEP_SUMMARY"
@@ -137,6 +141,24 @@ jobs:
           jq -n --arg state "$STATE" --arg url "$URL" --arg log "$LOG" \
             '{state: $state, log_url: $log, auto_inactive: false} + (if $url == "" then {} else {environment_url: $url} end)' \
             | gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" --input - > /dev/null
+      # Vercel finds the pull request's previews by the metadata the upload set, including one a cancelled run left.
+      - name: Retire the pull request's earlier previews
+        if: steps.vercel.outcome == 'success'
+        env:
+          ID: ${{ steps.open.outputs.id }}
+          URL: ${{ steps.vercel.outputs.url }}
+        run: |
+          vercel() { curl -fsS --retry 2 -H "Authorization: Bearer $VERCEL_TOKEN" "$@"; }
+          vercel "https://api.vercel.com/v7/deployments?projectId=$VERCEL_PROJECT_ID&teamId=$VERCEL_ORG_ID&meta-githubPr=$PR&limit=100" \
+            | jq -r --arg url "${URL#https://}" '.deployments[] | select(.url != $url) | .uid' |
+          while read -r uid; do
+            vercel -X DELETE "https://api.vercel.com/v13/deployments/$uid?teamId=$VERCEL_ORG_ID" > /dev/null
+          done
+          gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOYMENT_ENVIRONMENT&per_page=100" \
+            --jq ".[] | select(.payload.pr == $PR and .id != $ID) | .id" |
+          while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=inactive > /dev/null
+          done
       - name: Show the preview in the pull request's comment
         if: always() && steps.open.outputs.id != ''
         env:
@@ -144,7 +166,7 @@ jobs:
           LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -n "$URL" ]; then
-            line="**$URL**, connected to dcl.dev, built from \`${SHA:0:7}\`."
+            line="**$URL**, built from \`${SHA:0:7}\`. The website is this pull request's; the services and the Explorer are dcl.dev's."
           else
             line="The preview of \`${SHA:0:7}\` failed: [log]($LOG)."
           fi
@@ -157,42 +179,3 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
           fi
 
-  cleanup:
-    if: >-
-      github.event.action == 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.SITES_PREVIEW_ENABLED == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      deployments: write
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID || secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ vars.SITES_PREVIEW_VERCEL_PROJECT_ID || secrets.SITES_PREVIEW_VERCEL_PROJECT_ID }}
-      PR: ${{ github.event.pull_request.number }}
-    steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      - name: Remove the pull request's previews from Vercel
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOYMENT_ENVIRONMENT&per_page=100" \
-            --jq ".[] | select(.payload.pr == $PR) | .id" |
-          while read -r id; do
-            url=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses?per_page=1" --jq '.[0].environment_url // ""')
-            if [ -n "$url" ]; then
-              corepack pnpm@12.21.0 dlx "$VERCEL_CLI" remove "$url" --yes --token "$VERCEL_TOKEN" || echo "::warning::Could not remove $url"
-            fi
-            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=inactive > /dev/null
-          done
-      - name: Mark the pull request's comment as removed
-        run: |
-          body=$(printf '%s\n### 🌐 Website preview\n\nRemoved when the pull request closed.\n' "$COMMENT_MARKER")
-          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$COMMENT_MARKER\"))) | .id" |
-          while read -r id; do
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
-          done

@@ -35,7 +35,7 @@ export function previewRoutes(backend = DEFAULT_BACKEND, apiRoutes = sitesApiRou
     toBackend(`/play/(?:${playWeb})(?:/|$)`, backend),
     toBackend("/(?:avatar-preview|ui-gallery)(?:/|$)", backend),
     toBackend("/assets/avatar-preview/", backend),
-    toBackend("/docs/.+\\.(?!md$|json$)[A-Za-z0-9]+$", backend),
+    toBackend("/docs/.+\\.(?!md$|json$|data$)[A-Za-z0-9]+$", backend),
     ...apiRoutes.map((route): Route => ({ src: `^${escape(route)}.*$`, dest: FUNCTION })),
     ...NODE_PREFIXES.map((key) => toBackend(key.startsWith("^") ? key.slice(1) : escape(key), backend)),
     { src: "^/.*$", dest: FUNCTION },

@@ -4,9 +4,13 @@ A pull request that changes the website or the services gets a link to its own c
 
 Sign in only with a throwaway wallet. The preview runs the pull request's code, and dcl.dev's data and payments are real.
 
+Only the website is the pull request's: the services and the Explorer are dcl.dev's. A new upload removes the pull request's earlier previews, and closing it removes the rest (`sites-preview-cleanup.yml`).
+
+The workflow runs on `pull_request`, so anyone who can push a branch can change it and read `VERCEL_TOKEN`. A Vercel token reaches its whole team: keep the previews in a team that holds nothing else.
+
 ## Enable it
 
-1. Create a Vercel project with no build settings and preview deployments without Vercel authentication, so reviewers open the link without a Vercel account.
+1. Create a Vercel project with no Git connection, no root directory and preview deployments without Vercel authentication, so reviewers open the link without a Vercel account.
 2. Set the repository secret `VERCEL_TOKEN`, and `VERCEL_ORG_ID` and `SITES_PREVIEW_VERCEL_PROJECT_ID`, as variables or secrets.
 3. Set the repository variable `SITES_PREVIEW_ENABLED` to `true`.
 

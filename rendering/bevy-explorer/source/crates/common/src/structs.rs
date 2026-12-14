@@ -2928,6 +2928,145 @@ pub enum ReturnedToWorld {
 #[derive(Resource)]
 pub struct WorldHold;
 
+/// The parcels the player is kept on (`--bounds` / `?bounds=`). Invisible walls stand outside the
+/// set's outline, each one's inner face the avatar's radius out of its edge (visuals::bounds), so a
+/// body whose centre is on a parcel of the set never touches one, and every check is a parcel
+/// lookup (restricted_actions): a landing outside the set moves to its first parcel, a scene's
+/// spawn point off the set is not used, and a teleport, a scene's move or a scene's walk to a
+/// parcel off the set is refused. While the set stands, no realm change goes through (ipfs).
+/// Absent = no walls.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct PlayerBounds {
+    parcels: Vec<IVec2>,
+    set: HashSet<IVec2>,
+    walls: Vec<(Vec3, Vec3)>,
+}
+
+impl PlayerBounds {
+    /// From under the ground, so no slope runs beneath a wall, to far above anything a scene can
+    /// build: a scene's height limit is 20 × log2(parcels + 1) m, 240 m over 4096 parcels, and
+    /// the bounded parcels may sit in a larger scene than the LAND, so the top leaves room for any.
+    pub const WALL_BOTTOM: f32 = -20.0;
+    pub const WALL_TOP: f32 = 10_000.0;
+    pub const WALL_HALF_THICKNESS: f32 = 0.25;
+    /// The highest a move may put the player, so a move never sets the body down above the walls.
+    /// Anything that lifts it over them afterwards (a jump, a scene's push) is caught by the
+    /// restricted actions' per-frame backstop, which puts a player off the set back on it.
+    pub const MOVE_CEILING: f32 = Self::WALL_TOP - crate::dynamics::PLAYER_COLLIDER_HEIGHT;
+    /// How far out of the set's edge each wall's inner face stands: the avatar's radius, so a body
+    /// whose centre is on a parcel of the set never reaches a wall.
+    pub const WALL_OFFSET: f32 = crate::dynamics::PLAYER_COLLIDER_RADIUS;
+    /// The answer to a request that would take the player off the set, or out of its realm.
+    pub const HELD: &'static str = "the player is held to its parcels";
+
+    pub fn new(parcels: Vec<IVec2>) -> Self {
+        let set: HashSet<IVec2> = parcels.iter().copied().collect();
+        let walls = Self::walls_of(&parcels, &set);
+        Self {
+            parcels,
+            set,
+            walls,
+        }
+    }
+
+    /// The parcels, in the order given.
+    pub fn parcels(&self) -> &[IVec2] {
+        &self.parcels
+    }
+
+    /// Whether the parcel is one of the set.
+    pub fn holds(&self, parcel: IVec2) -> bool {
+        self.set.contains(&parcel)
+    }
+
+    /// Whether the world point is over a parcel of the set.
+    pub fn holds_point(&self, point: Vec3) -> bool {
+        // a position that is not a number reads as parcel 0,0: never held
+        point.is_finite() && self.holds(crate::partition::vec3_to_parcel(point))
+    }
+
+    /// The centre and half extents (bevy: x east, y up, z south) of one wall per parcel edge that
+    /// no other parcel of the set shares, each standing `WALL_OFFSET` out of its edge. Parcel
+    /// (x, y) spans x from 16x to 16(x + 1) and z from -16(y + 1) to -16y.
+    pub fn walls(&self) -> &[(Vec3, Vec3)] {
+        &self.walls
+    }
+
+    /// Each wall runs along its edge, out by `WALL_OFFSET` plus its half thickness. At an outer
+    /// corner (the edge's next parcel along it is off the set) it runs on by `WALL_OFFSET` plus its
+    /// thickness, so it meets the pushed-out wall of the other edge there. Along a straight run (the
+    /// next parcel is on the set, the one beyond it off) it stops where the next parcel's wall
+    /// starts. Where the parcel beyond is on the set (an inner corner, or two parcels of the set
+    /// meeting only at that corner) it stops `WALL_OFFSET` short, out of reach of a body on the
+    /// parcel beyond, and still crosses that parcel's wall, which stops as short: a centre may reach
+    /// a few centimetres past the corner, never further.
+    fn walls_of(parcels: &[IVec2], set: &HashSet<IVec2>) -> Vec<(Vec3, Vec3)> {
+        let has = |p: IVec2| set.contains(&p);
+        let mid_y = (Self::WALL_BOTTOM + Self::WALL_TOP) / 2.0;
+        let half_y = (Self::WALL_TOP - Self::WALL_BOTTOM) / 2.0;
+        let size = crate::partition::PARCEL_SIZE;
+        let thick = Self::WALL_HALF_THICKNESS;
+        let out_by = Self::WALL_OFFSET + thick;
+        let run_on = Self::WALL_OFFSET + 2.0 * thick;
+        // a wall along x from `from` to `to` at z, or along z from `from` to `to` at x
+        let along_x = |from: f32, to: f32, z: f32| {
+            (
+                Vec3::new((from + to) / 2.0, mid_y, z),
+                Vec3::new((to - from) / 2.0, half_y, thick),
+            )
+        };
+        let along_z = |from: f32, to: f32, x: f32| {
+            (
+                Vec3::new(x, mid_y, (from + to) / 2.0),
+                Vec3::new(thick, half_y, (to - from) / 2.0),
+            )
+        };
+        // how far a wall runs past its edge's end: `next`, the parcel on along the edge, and
+        // `outward`, the side the wall stands on, tell an outer corner, a straight run, or a parcel
+        // of the set beyond the corner
+        let end = |next: IVec2, outward: IVec2| match (has(next), has(next + outward)) {
+            (false, false) => run_on,
+            (true, false) => 0.0,
+            (_, true) => -Self::WALL_OFFSET,
+        };
+        let (x, y) = (IVec2::X, IVec2::Y);
+        let mut out = Vec::new();
+        for &p in parcels {
+            let (west, east) = (p.x as f32 * size, (p.x + 1) as f32 * size);
+            let (north, south) = (-(p.y + 1) as f32 * size, -p.y as f32 * size);
+            if !has(p + y) {
+                out.push(along_x(
+                    west - end(p - x, y),
+                    east + end(p + x, y),
+                    north - out_by,
+                ));
+            }
+            if !has(p - y) {
+                out.push(along_x(
+                    west - end(p - x, -y),
+                    east + end(p + x, -y),
+                    south + out_by,
+                ));
+            }
+            if !has(p - x) {
+                out.push(along_z(
+                    north - end(p + y, -x),
+                    south + end(p - y, -x),
+                    west - out_by,
+                ));
+            }
+            if !has(p + x) {
+                out.push(along_z(
+                    north - end(p + y, x),
+                    south + end(p - y, x),
+                    east + out_by,
+                ));
+            }
+        }
+        out
+    }
+}
+
 pub struct StartupScene {
     pub source: String,
     pub super_user: bool,

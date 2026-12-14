@@ -84,6 +84,24 @@
   border-radius: var(--dcl-radius-sm);
   background: var(--dcl-neutrals-shadow);
 }
+/* Figma land-preview's view switch (SegmentedSwitchIcon), 24px in from the top left, less the 2px border. */
+.shop-landpdp__views {
+  position: absolute;
+  z-index: 1;
+  top: 22px;
+  left: 22px;
+}
+/* The map or the Explorer, whichever the switch shows. */
+.shop-landpdp__view {
+  position: absolute;
+  inset: 0;
+}
+/* The web Explorer, framed: its canvas fills the preview. */
+.shop-landpdp__scene {
+  display: block;
+  border: 0;
+  background: var(--dcl-neutrals-shadow);
+}
 .shop-landpdp__controls {
   position: absolute;
   top: 22px;

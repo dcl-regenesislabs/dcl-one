@@ -940,6 +940,14 @@
           "kind": "regular"
         },
         {
+          "name": "googleTagEmbed.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "googleTagPlacesFrame.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "googleTagSignInReturn.test.ts",
           "kind": "regular"
         },
@@ -7999,6 +8007,10 @@
           "kind": "regular"
         },
         {
+          "name": "HolidaySnowflake.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "Snowfall.module.css",
           "kind": "regular"
         },
@@ -12554,6 +12566,10 @@
           "kind": "regular"
         },
         {
+          "name": "isComposingKey.ts",
+          "kind": "regular"
+        },
+        {
           "name": "useSearchOptions.ts",
           "kind": "regular"
         }
@@ -13842,7 +13858,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/engineLaunch.ts",
-      "sha256": "cbe91da627c7526dc97672e1c043677cc0afa78f261ea0d27c488ac908878e6d"
+      "sha256": "f0bbdcfdcbcb360edba09adc0ff20961f22536697011b97c31e61d3ca7b56b5f"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/entryParams.ts",
@@ -13910,7 +13926,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/benchmarkSwitches.test.tsx",
-      "sha256": "132250dcc7deaa1137d5b63a6e004ee866e4bcbd7b1115d008e624c716e40ca2"
+      "sha256": "d42a183402039720a01027f97a78b174a48be6d9783a80263082d93e4b44b088"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bootExitFullscreen.test.ts",
@@ -14992,7 +15008,7 @@
     },
     {
       "path": "library/explorer-core/shell/googleTag.ts",
-      "sha256": "4140451e05e4bd199030898f4f790ef0d82511a205d747906672ecbc88bf4db0"
+      "sha256": "9244812629d52c27d800ddef81550ea0781bbf4f6c4053e97f869cdce6c9612f"
     },
     {
       "path": "library/explorer-core/shell/guestLogin.ts",
@@ -15081,6 +15097,14 @@
     {
       "path": "library/explorer-core/test/googleTag.test.ts",
       "sha256": "ce251bd79c22cf7ea9344030678460e6c86b61c3c03b81acd5122208dce38bde"
+    },
+    {
+      "path": "library/explorer-core/test/googleTagEmbed.test.ts",
+      "sha256": "e35cfaaa89746ab4cbec414877a70ccc69cb2390a3c9ca60de769b339f39d7bf"
+    },
+    {
+      "path": "library/explorer-core/test/googleTagPlacesFrame.test.ts",
+      "sha256": "47f0ac20d9b4710cd9171e01ffdd7c0e14b6de521db1814d69aa7f7013804073"
     },
     {
       "path": "library/explorer-core/test/googleTagSignInReturn.test.ts",
@@ -15224,7 +15248,7 @@
     },
     {
       "path": "library/shop/discovery/intl.ts",
-      "sha256": "8f361199e8a221c8be311450cacb0f1ed943eb3b8da66cf4455db67f12bcba71"
+      "sha256": "d97cb18a81000d75ff503fc92276580ac7d94391cfc2b2e6f0fc05a4477a54f6"
     },
     {
       "path": "library/shop/discovery/lib/categories.ts",
@@ -17856,7 +17880,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/map/MapPage.tsx",
-      "sha256": "6c4cee89f5d950ea4b2dac718059d0216a4fe24471ea6c477775a84910e7e937"
+      "sha256": "abbb53796c12111ac7dac55ebc1bd0e0737b464e877efe60b4e9d7a8328e2f2b"
     },
     {
       "path": "library/ui/apps/hud/features/map/MapToolbar.tsx",
@@ -17880,15 +17904,15 @@
     },
     {
       "path": "library/ui/apps/hud/features/map/panel/EventInfo.tsx",
-      "sha256": "e6448d884e112df4c838c4d747a484dc7977d8736bd1b4b3df5258cb82a3b208"
+      "sha256": "0f4ebb5ec6e4965d46d70f0f97fa9e7a7ee9fee8620cd8957a3fa7373182ffe0"
     },
     {
       "path": "library/ui/apps/hud/features/map/panel/MapPanel.module.css",
-      "sha256": "5d2a2cbd61bfddb586307b85535cbeb3f7d6975e7674fc59fe8ca8006e160de9"
+      "sha256": "66cfedc6b817c98a9023b6a6e0e54e25604d3301123b7dd47392c1b40c50cad0"
     },
     {
       "path": "library/ui/apps/hud/features/map/panel/PlaceInfo.tsx",
-      "sha256": "8fba11cd6a5da5abe274dec9057913180f1b53b15334dd4624c42668eee6f5fd"
+      "sha256": "15b9eb01f5f471235051d3190891c7e969b2d220faba205880ff63c979d7772d"
     },
     {
       "path": "library/ui/apps/hud/features/map/panel/RightPanel.tsx",
@@ -18064,7 +18088,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/places/PlacesBrowser.tsx",
-      "sha256": "988a436ba578aefe8741848b57b7436f1afda1016f8e63d94053a43ff9064225"
+      "sha256": "efad373d73c01574207f58afe8ac8337524f5cd1a364f8b6131714ba1d43c433"
     },
     {
       "path": "library/ui/apps/hud/features/places/PlacesPage.module.css",
@@ -18512,7 +18536,7 @@
     },
     {
       "path": "library/ui/apps/hud/lib/bindingLabels.ts",
-      "sha256": "10f9df14e41d9a774fc7306e0eacdf9b83246659b0f6f83af1f2c225085b75d7"
+      "sha256": "19707e1f9993ec5273659764b45268d5a70629ea83cbf57ac0d5695d0016eeba"
     },
     {
       "path": "library/ui/apps/hud/lib/engineWindow.ts",
@@ -18544,7 +18568,7 @@
     },
     {
       "path": "library/ui/apps/hud/styles/tokens.css",
-      "sha256": "425f560987369a9c01af0cd2f15028417c4447417a915f335969be6ac8b48392"
+      "sha256": "6551c7ff09504a504e0c0cc875b43e5ea536c600ced03fc47fbeb66e5e213cde"
     },
     {
       "path": "library/ui/apps/hud/test/armedButton.test.tsx",
@@ -19080,7 +19104,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/map.page.test.tsx",
-      "sha256": "c1a0145d78c35b368424be8a8996196a42aa8b25797f562cca2cbb80e2ab52b0"
+      "sha256": "99c6b30dc38d5644bb723a6d3701eee60f04b764b4e0d2d5c27cb027ebced3d6"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/mapPanel.test.tsx",
@@ -19352,7 +19376,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/placesBrowser.test.tsx",
-      "sha256": "d7c5994f021980f6c3e7624c6f47bfc4e302c3be6374a5c8685204a03f14e66d"
+      "sha256": "b20d1df1181273d7c157a6dee4c0d9ad93e1f9a19a174742dd39e7b92c08fef2"
     },
     {
       "path": "library/ui/apps/hud/test/popupLayers.test.tsx",
@@ -20043,6 +20067,10 @@
       "sha256": "777cb4f8edcf28c1de6d16badcb1762112b1f2c5f2b26117173c2324945231b6"
     },
     {
+      "path": "library/ui/apps/shop/holiday/HolidaySnowflake.tsx",
+      "sha256": "6cc720863398665a294554ae14bc22496005cbdba052168d901f193fabe0702d"
+    },
+    {
       "path": "library/ui/apps/shop/holiday/Snowfall.module.css",
       "sha256": "d8026666c4efa31362be0222503513ed8ca55ff8030978ac7e5952342e4576cf"
     },
@@ -20052,7 +20080,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "bcaf6d3caa3f0178bf6fc0d61936458a82491414ceb8596ee2d037f445d8a4bb"
+      "sha256": "8c297e07d17e1328918262d42e591b2f157f0fd93900d6b45695c5eef89fbb10"
     },
     {
       "path": "library/ui/apps/shop/names/ShopNameCardArt.module.css",
@@ -21820,7 +21848,7 @@
     },
     {
       "path": "library/ui/components/Button/Button.module.css",
-      "sha256": "60b4d61f4a9acfa0eb22aaad4c07c6d95a6c32f6920cd6b14a54a4de256e94d7"
+      "sha256": "1aa172fa2a55ba40cdf34c16edcb84d375e6a20a58fc4cbec3fe26b2e8da0c0a"
     },
     {
       "path": "library/ui/components/Button/Button.module.css.d.ts",
@@ -22544,15 +22572,19 @@
     },
     {
       "path": "library/ui/components/SearchBar/SearchBar.module.css",
-      "sha256": "78f6c8ba7ffdfc6d29108aaffe862852e7321f6efa04535f260f2ba7f4101155"
+      "sha256": "aa274e06f1e70007ee19fa410b229310ed4d6d5ba69d54fbba4b82b3c509de43"
     },
     {
       "path": "library/ui/components/SearchBar/SearchBar.tsx",
-      "sha256": "0fee168d7dd68dad6369d0ed9e479fbd6a989ad80cf03adc54b4598dfde8c16e"
+      "sha256": "cfcdd9b26b7fd7a6c98658a9e4800fc145f188219e37c2e4afa8a73ee274195a"
+    },
+    {
+      "path": "library/ui/components/SearchBar/isComposingKey.ts",
+      "sha256": "af062807187fc83b5237584c179d9837209ac6e9c977881f125c746efa556ad6"
     },
     {
       "path": "library/ui/components/SearchBar/useSearchOptions.ts",
-      "sha256": "481426fedb5b45ef6f14754f8a73b17229d83efca3d8e71708fdbab60d36b29c"
+      "sha256": "9c9fca72c17e347f67751db9257aa027754e412d4f030a7680b981aedaacd670"
     },
     {
       "path": "library/ui/components/SegmentedSwitch/SegmentedSwitch.module.css",
@@ -22908,7 +22940,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "2f54975a9f51d699617afdd6042be09052d55eeb1510ebf77deea0b273d50ffd"
+      "sha256": "9c20becc2e04b39345e29aa1df1a600ed23bd593ba10163369e065fa2f0f6c5d"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -25428,6 +25460,36 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/explorer-core/test/googleTagEmbed.test.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/googleTagEmbed.test.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/googleTagEmbed.test.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/googleTagPlacesFrame.test.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/googleTagPlacesFrame.test.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/googleTagPlacesFrame.test.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/explorer-core/test/googleTagSignInReturn.test.ts",
       "to": "library/explorer-core/shell/googleTag.ts",
       "kind": "native:runtime"
@@ -42109,6 +42171,21 @@
     },
     {
       "from": "library/ui/apps/hud/features/map/MapPage.tsx",
+      "to": "library/explorer-core/features/events/eventsApi.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/map/MapPage.tsx",
+      "to": "library/explorer-core/features/events/eventsApi.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/map/MapPage.tsx",
+      "to": "library/explorer-core/features/events/eventsApi.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/map/MapPage.tsx",
       "to": "library/explorer-core/features/map/atlas.ts",
       "kind": "native:runtime"
     },
@@ -54569,6 +54646,21 @@
     },
     {
       "from": "library/ui/apps/hud/features/worldAccess/WorldPasswordDialog.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/lib/bindingLabels.ts",
+      "to": "library/ui/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/lib/bindingLabels.ts",
+      "to": "library/ui/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/lib/bindingLabels.ts",
       "to": "library/ui/index.ts",
       "kind": "test:runtime"
     },
@@ -71704,6 +71796,21 @@
     },
     {
       "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/holiday/HolidaySnowflake.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/holiday/HolidaySnowflake.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/holiday/HolidaySnowflake.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/holiday/Snowfall.tsx",
       "kind": "native:runtime"
     },
@@ -86854,6 +86961,21 @@
     },
     {
       "from": "library/ui/components/SearchBar/SearchBar.tsx",
+      "to": "library/ui/components/ContextMenu/pressedWith.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/SearchBar.tsx",
+      "to": "library/ui/components/ContextMenu/pressedWith.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/SearchBar.tsx",
+      "to": "library/ui/components/ContextMenu/pressedWith.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/SearchBar.tsx",
       "to": "library/ui/components/SearchBar/SearchBar.module.css",
       "kind": "native:runtime"
     },
@@ -86868,6 +86990,36 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/components/SearchBar/SearchBar.tsx",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/SearchBar.tsx",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/SearchBar.tsx",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/useSearchOptions.ts",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/useSearchOptions.ts",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/SearchBar/useSearchOptions.ts",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/components/SegmentedSwitch/SegmentedSwitch.tsx",
       "to": "library/ui/components/SegmentedSwitch/SegmentedSwitch.module.css",
       "kind": "native:runtime"
@@ -89730,6 +89882,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/SearchBar/SearchBar.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
       "kind": "test:runtime"
     },
     {
@@ -92070,6 +92237,16 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/explorer-core/test/googleTag.test.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/explorer-core/test/googleTagEmbed.test.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/explorer-core/test/googleTagPlacesFrame.test.ts",
       "kind": "type"
     },
     {
@@ -95234,6 +95411,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/holiday/HolidaySnowflake.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/holiday/Snowfall.tsx",
       "kind": "type"
     },
@@ -96490,6 +96672,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/SearchBar/SearchBar.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/SearchBar/isComposingKey.ts",
       "kind": "type"
     },
     {

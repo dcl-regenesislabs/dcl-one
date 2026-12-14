@@ -466,17 +466,16 @@
   --map-player-ring: rgba(255, 255, 255, 0.16);
   --map-live: #ff0000;
   --map-online: #28ac00;
-  --map-nav-tint: #ffd1da; /* start navigation */
-  --map-nav-hover: #ffd7d7;
-  --map-nav-press: #fab6b6;
-  --map-jump-press: #dd2749;
+  --map-jump-hover: #ff4a6c; /* JUMP IN */
+  --map-jump-press: #d80029;
   --map-field-btn: rgba(0, 0, 0, 0.1); /* black 10% */
   --map-field-btn-hover: rgba(0, 0, 0, 0.15); /* black 15% */
   --map-field-btn-press: rgba(0, 0, 0, 0.21); /* black 21% */
   --map-sort-idle: rgba(0, 0, 0, 0.05); /* black 10% */
   --map-card: rgba(255, 255, 255, 0.5);
   --map-action: rgba(255, 255, 255, 0.7);
-  --map-action-press: rgba(0, 0, 0, 0.03);
+  --map-action-press: var(--dcl-neutrals-gray);
+  --map-remind-on-ring: #ffdee4; /* REMIND ME's outline once set */
   --map-skeleton: rgba(38, 35, 57, 0.15);
   --map-selection: rgba(168, 206, 255, 0.75);
   --map-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);

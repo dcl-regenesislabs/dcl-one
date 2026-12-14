@@ -8,7 +8,7 @@
 //
 // | explorer-automation test      | Here                                                                  | Class   |
 // | TestSwitchPlacesTabs          | Explore, Favorites, My Places: the cards change instead of a "(N)" counter | Partial |
-// | TestSearchPlaces              | the query is a word of the first card read, not "Genesis Plaza"; the field is emptied by typing, not by its clear button | Partial |
+// | TestSearchPlaces              | the query is a word of the first card read, not "Genesis Plaza". Added: Clear search and the cancel key (Escape) empty the field; a second cancel blurs it | Partial |
 // | TestOpenPlaceDetail           | not written yet: a card opens the place's detail                      | Gap     |
 // | TestFilterPlacesByCategory    | the art chip, not chip 3; the card list differs, not the first card. Added: the featured chip lists Featured cards only and turns Filter & Sort off | Partial |
 // | TestOpenPlacesFilterDropdown  | the Filter & Sort list (Most active, Most liked, Newest, Name), not Trending, Most Active and Compatible Only | Partial |
@@ -23,6 +23,8 @@ const TEXT_TIMEOUT_MS = 10_000
 const GRID_TIMEOUT_MS = 40_000
 
 const SEARCH = { name: 'Search places', role: 'searchbox' } as const
+/** Shown only while the field has text. */
+const CLEAR = { name: 'Clear search', role: 'button' } as const
 /** The results panel, loading (`aria-busy`) from the moment the query changes (a tab, the
  *  category, the search box's debounce) until its answer is shown. */
 const RESULTS = { name: 'Places results', role: 'region' } as const
@@ -84,25 +86,58 @@ scenario('the Explore, Favorites and My Places tabs switch the results', async (
   await closePage(explorer, 'places')
 })
 
+/** Type `query` and wait for the cards it finds, which must differ from `before`. */
+async function search(explorer: Explorer, query: string, before: string[]): Promise<string[]> {
+  const typed = await explorer.hud.fill(SEARCH, query)
+  assert.equal(typed.value, query, 'the search field should hold the typed query')
+  const found = await loadedCards(explorer)
+  assert.ok(found.length > 0 && !sameList(found, before), `Search for "${query}" should list other places than Explore`)
+  return found
+}
+
+/** The cards once a search was dropped: some, and not the search's. */
+async function restoredFrom(explorer: Explorer, found: string[], how: string): Promise<void> {
+  const restored = await loadedCards(explorer)
+  assert.ok(restored.length > 0 && !sameList(restored, found), `${how} should bring the places back`)
+  assert.equal(await explorer.hud.value(SEARCH), '', `the search field should be empty after ${how}`)
+}
+
 scenario('searching places filters the cards and emptying the field restores them', async ({ explorer }) => {
   await openWithKey(explorer, 'places')
   const before = await waitForCards(explorer, 'the Explore places to load')
   const query = searchWordOf(before[0]!)
   assert.ok(query.length > 0, `no search word in the first card "${before[0]}"`)
 
-  const typed = await explorer.hud.fill(SEARCH, query)
-  assert.equal(typed.value, query, 'the search field should hold the typed query')
-  const found = await loadedCards(explorer)
-  assert.ok(found.length > 0 && !sameList(found, before), `Search for "${query}" should list other places than Explore`)
+  const found = await search(explorer, query, before)
   assert.ok(
     found.some((name) => name.toLowerCase().includes(query.toLowerCase())),
     `Search should return a place named "${query}", got: ${found.slice(0, 3).join(' | ')}`
   )
 
   await explorer.hud.fill(SEARCH, '')
-  const restored = await loadedCards(explorer)
-  assert.ok(restored.length > 0 && !sameList(restored, found), 'Emptying the search should bring the places back')
-  assert.equal(await explorer.hud.value(SEARCH), '', 'the search field should be empty')
+  await restoredFrom(explorer, found, 'Emptying the search')
+  await closePage(explorer, 'places')
+})
+
+scenario('Clear search and the cancel key empty the search field, and a second cancel leaves it', async ({ explorer }) => {
+  await openWithKey(explorer, 'places')
+  const before = await waitForCards(explorer, 'the Explore places to load')
+  const query = searchWordOf(before[0]!)
+  assert.equal(await explorer.hud.isVisible(CLEAR), false, 'Clear search should not show while the field is empty')
+
+  let found = await search(explorer, query, before)
+  await explorer.hud.click(CLEAR)
+  await restoredFrom(explorer, found, 'Clear search')
+  await explorer.hud.waitHidden(CLEAR)
+
+  found = await search(explorer, query, before)
+  // the field keeps the keyboard: the first cancel empties it and goes no further
+  await explorer.escape()
+  await restoredFrom(explorer, found, 'the cancel key')
+  await explorer.keyboardTaken()
+  // on the empty field the cancel is the session's, which takes the focus out of it
+  await explorer.escape()
+  await explorer.keyboardReleased()
   await closePage(explorer, 'places')
 })
 

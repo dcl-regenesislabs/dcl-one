@@ -58,6 +58,7 @@ import { intercomAppId } from "@/data/lib/help/config.server";
 import { serverShopApiMode } from "@/data/lib/shop/mode";
 import { homeMeta, notFoundMeta } from "./lib/social-meta";
 import type { Route } from "./+types/root";
+import { HolidayDecorationsServerContext, holidayDecorationsOffIn } from "./shop/frames/holidayDecorations";
 
 /** Reads or mints the session id once per request, before every loader, and sets its cookie once. */
 export const middleware = [sessionMiddleware];
@@ -114,6 +115,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     shopApiMode,
     wallet,
     locale: shared ? undefined : sitesLanguage(parseCookies(request.headers.get("cookie")).lang).code,
+    /** The Shop's holiday decorations, which a visitor may turn off; on for a response a shared cache may store. */
+    holidayDecorationsOff: shared ? false : holidayDecorationsOffIn(request.headers.get("cookie")),
     /** The curation committee seat; read only for a Creator Hub path, false on every other path. */
     committee,
     /**
@@ -215,7 +218,7 @@ export function RouteHeadScripts() {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const data = useRouteLoaderData("root") as
-    | { thirdwebClientId?: string; walletConnectProjectId?: string; magicApiKey?: string; segmentWriteKey?: string; segmentApiHost?: string; shopSegmentWriteKey?: string; authSegmentWriteKey?: string; docsBase?: string; commitHash?: string; pulseServer?: string; nodeNetworkId?: number; nodeLambdasUrl?: string; catalystBase?: string; publicPageBase?: string; shopApiMode?: string; locale?: SitesLocale }
+    | { thirdwebClientId?: string; walletConnectProjectId?: string; magicApiKey?: string; segmentWriteKey?: string; segmentApiHost?: string; shopSegmentWriteKey?: string; authSegmentWriteKey?: string; docsBase?: string; commitHash?: string; pulseServer?: string; nodeNetworkId?: number; nodeLambdasUrl?: string; catalystBase?: string; publicPageBase?: string; shopApiMode?: string; locale?: SitesLocale; holidayDecorationsOff?: boolean }
     | undefined;
   const [selectedLocale, setLocale] = useState<SitesLocale>();
   const homeData = useRouteLoaderData("routes/_index") as { locale?: SitesLocale } | undefined;
@@ -272,7 +275,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <body>
         <SitesLocaleContext.Provider value={{ locale, onSelect: setLocale }}>
           <ThumbnailPublicBase.Provider value={data?.publicPageBase ?? ""}>
-            {children}
+            <HolidayDecorationsServerContext.Provider value={!data?.holidayDecorationsOff}>{children}</HolidayDecorationsServerContext.Provider>
           </ThumbnailPublicBase.Provider>
         </SitesLocaleContext.Provider>
         <ScrollRestoration />

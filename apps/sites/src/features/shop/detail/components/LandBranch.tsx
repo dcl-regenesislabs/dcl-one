@@ -84,6 +84,69 @@ export function jumpInHref(x: number, y: number): string {
   return `/play/?position=${x},${y}`;
 }
 
+/** The most parcels the Explorer walls in (its `BOUNDS_MAX_PARCELS`), and the furthest coordinate it takes. */
+const BOUNDS_MAX_PARCELS = 4096;
+const BOUNDS_MAX_COORD = 32_766;
+/** The longest Scene View link offered: well under what servers and CDNs take in a request line. */
+const SCENE_HREF_MAX = 4000;
+
+/**
+ * A set of parcels as the Explorer's `bounds`: `;`-separated rectangles `x1,y1,x2,y2` (a lone parcel as `x,y`), each
+ * row's runs merged with the same run in the rows above it, so an estate of any size that is a rectangle is one entry.
+ */
+export function boundsParam(parcels: readonly { x: number; y: number }[]): string {
+  const rows = new Map<number, Set<number>>();
+  for (const { x, y } of parcels) rows.set(y, (rows.get(y) ?? new Set()).add(x));
+  type Rect = { x1: number; x2: number; y1: number; y2: number };
+  const done: Rect[] = [];
+  let open = new Map<string, Rect>();
+  for (const y of [...rows.keys()].sort((a, b) => a - b)) {
+    const xs = [...rows.get(y)!].sort((a, b) => a - b);
+    const next = new Map<string, Rect>();
+    for (let i = 0; i < xs.length; ) {
+      let j = i;
+      while (j + 1 < xs.length && xs[j + 1] === xs[j]! + 1) j++;
+      const [x1, x2] = [xs[i]!, xs[j]!];
+      const above = open.get(`${x1},${x2}`);
+      if (above && above.y2 === y - 1) {
+        above.y2 = y;
+        next.set(`${x1},${x2}`, above);
+        open.delete(`${x1},${x2}`);
+      } else next.set(`${x1},${x2}`, { x1, x2, y1: y, y2: y });
+      i = j + 1;
+    }
+    done.push(...open.values());
+    open = next;
+  }
+  done.push(...open.values());
+  return done.map((r) => (r.x1 === r.x2 && r.y1 === r.y2 ? `${r.x1},${r.y1}` : `${r.x1},${r.y1},${r.x2},${r.y2}`)).join(";");
+}
+
+/** The LAND's north-west parcel, the one its coordinates name: the northernmost row's westernmost parcel. */
+export function northWestOf<T extends { x: number; y: number }>(parcels: readonly T[]): T | null {
+  return [...parcels].sort((a, b) => b.y - a.y || a.x - b.x)[0] ?? null;
+}
+
+/**
+ * The web Explorer page Scene View frames: the engine alone (`hud=0`) on the LAND's north-west parcel, the one its
+ * coordinates and Jump In name, walled in to its parcels (`bounds`). Always as a guest (`guest=1`), signed in or not: the
+ * visitor's own account would join the scene's rooms as them, ending a session they have open elsewhere (a second
+ * connection under the same identity), and a page with no HUD has no sign-in screen to fall back on. None for a
+ * LAND the Explorer would not wall in (too many parcels, or out of its range) or whose link would be too long: the
+ * page then keeps its map rather than offer a view without walls.
+ */
+export function sceneViewHref(parcels: readonly { x: number; y: number }[]): string | null {
+  const first = northWestOf(parcels);
+  if (!first) return null;
+  const distinct = new Set(parcels.map((p) => `${p.x},${p.y}`));
+  if (distinct.size > BOUNDS_MAX_PARCELS) return null;
+  if (parcels.some((p) => !Number.isInteger(p.x) || !Number.isInteger(p.y) || Math.abs(p.x) > BOUNDS_MAX_COORD || Math.abs(p.y) > BOUNDS_MAX_COORD)) return null;
+  // Written as is, not through URLSearchParams: every value is digits, `-`, `,` and `;`, which a query may hold
+  // unencoded, and encoding `,` and `;` (`%2C`, `%3B`) would spend about 40% of the budget on them.
+  const href = `/play/?hud=0&position=${first.x},${first.y}&bounds=${boundsParam(parcels)}&guest=1`;
+  return href.length > SCENE_HREF_MAX ? null : href;
+}
+
 const DESCRIPTION_MAX = 148;
 const PARCELS_ONE_ROW = 11;
 
@@ -184,11 +247,9 @@ function LandTokenView({ result, tiles, account, backTo, onSignIn, onChanged }: 
   const isEstate = land.kind === "estate";
   const dissolved = land.kind === "estate" && land.size === 0;
   const description = land.kind === "parcel" || land.kind === "estate" ? land.description : null;
-  // A parcel's own coordinates; an estate's first parcel, north-west first.
-  const coordinates = useMemo(() => {
-    if (land.kind === "parcel") return { x: land.x, y: land.y };
-    return [...parcels].sort((a, b) => b.y - a.y || a.x - b.x)[0] ?? null;
-  }, [land, parcels]);
+  // A parcel's own coordinates; an estate's north-west parcel.
+  const coordinates = useMemo(() => (land.kind === "parcel" ? { x: land.x, y: land.y } : northWestOf(parcels)), [land, parcels]);
+  const sceneHref = useMemo(() => (dissolved ? null : sceneViewHref(parcels)), [dissolved, parcels]);
   const ownEstateId = land.kind === "estate" ? nft.tokenId : land.kind === "parcel" ? (land.estate?.tokenId ?? null) : null;
   const estateId = isEstate ? nft.tokenId : null;
   // The estate as the map draws it, so the Near and Road access rows and the nearby cards describe what it highlights.
@@ -216,6 +277,7 @@ function LandTokenView({ result, tiles, account, backTo, onSignIn, onChanged }: 
           name={nft.name}
           coordinates={dissolved ? null : coordinates}
           jumpInHref={coordinates && !dissolved ? jumpInHref(coordinates.x, coordinates.y) : null}
+          sceneHref={sceneHref}
           dissolved={dissolved}
         />
         <div className="shop-landpdp__info">

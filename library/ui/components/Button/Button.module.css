@@ -781,9 +781,15 @@
     background: #fab6b6;
   }
   :where(.hud)[data-variant='navigateExit'] {
-    border: 2px solid #ff0000;
-    background: var(--dcl-neutrals-white);
-    color: #ff0000;
+    border: 2px solid #e00000;
+    background: var(--dcl-neutrals-snow);
+    color: #e00000;
+  }
+  :where(.hud)[data-variant='navigateExit']:hover:not(:disabled) {
+    background: #ffd7d7;
+  }
+  :where(.hud)[data-variant='navigateExit']:active:not(:disabled) {
+    background: #fab6b6;
   }
 
   /* bare: sized by the caller's class. Not dimmed when disabled: the caller shows that state. */

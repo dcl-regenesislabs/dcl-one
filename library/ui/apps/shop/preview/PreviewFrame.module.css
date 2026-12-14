@@ -22,3 +22,7 @@
     transition: none;
   }
 }
+
+.slot {
+  display: contents;
+}

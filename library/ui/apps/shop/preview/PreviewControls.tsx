@@ -95,7 +95,7 @@ export function PreviewSurface({
   show,
   loadKey = ''
 }: ControlsProps) {
-  // The 3D preview loading under its thumbnail: the picture a size smaller with a spinner under it, and the preview
+  // The 3D preview loading under its thumbnail: the picture with a delayed spinner under it, and the preview
   // itself hidden (ItemPreview.module.css) until it has drawn, so its own loader and stand-in avatar never show through.
   // It shows at once when drawn, as the thumbnail goes. Hidden, it is inert too: the keyboard and the pointer pass it by.
   const waiting = overlay && status === 'loading'
@@ -132,7 +132,7 @@ export function PreviewSurface({
       )}
       {pending && (
         <div className={styles.pending} role="status" data-testid="preview-pending">
-          <Spinner variant="light" size={30} aria-hidden="true" />
+          <Spinner variant="light" size={20} aria-hidden="true" />
           <span>{t('itemDetail.preview3dLoading')}</span>
         </div>
       )}

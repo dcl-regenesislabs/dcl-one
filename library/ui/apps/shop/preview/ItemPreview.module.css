@@ -38,21 +38,21 @@
   /* a picture over the preview: the pointer reaches the preview under it (once shown) */
   pointer-events: none;
 }
-/* While the 3D preview loads: the thumbnail a size smaller and raised, the spinner and its line under it. */
-.thumb[data-pending] {
-  top: 16%;
-  left: 25%;
-  width: 50%;
-  height: 50%;
+/* Keep the thumbnail at its original size while the iframe boots. Leave short loads
+   uninterrupted and keep the status available to screen readers from the start. */
+@keyframes showPending {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .pending {
+  animation: showPending 150ms ease-out 800ms backwards;
   position: absolute;
-  top: 70%;
+  bottom: 4%;
   left: 0;
   right: 0;
   z-index: 2;
   display: flex;
-  flex-direction: column;
+  justify-content: center;
   align-items: center;
   gap: var(--dcl-space-8);
   /* Over the preview's own background (the Shop's blue, brightest at its centre), so text/primary with a soft shadow:

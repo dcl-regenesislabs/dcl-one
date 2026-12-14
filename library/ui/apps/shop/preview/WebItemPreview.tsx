@@ -149,6 +149,7 @@ export function WebItemPreview({
       {mounted && drawWith ? (
         <PreviewFrame
           key={frame}
+          detailAccount={account}
           options={options}
           replay={replay}
           loadTimeoutMs={drawWith === 'babylon' ? undefined : UNITY_LOAD_TIMEOUT_MS}

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { invalidateShopQueries, primeShopQuery } from "@shop/discovery/queryCache";
+import { ItemPreviewSession } from "@dcl/one-ui/apps/shop/preview";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import { resetMeasuredLinkForTests } from "../lib/previewDevice";
 import ItemPreview from "./ItemPreview";
@@ -613,6 +614,95 @@ describe("talking to the iframe", () => {
 describe("the Bevy avatar preview", () => {
   const bevy = (unity: boolean) => primeRemoteFlags({ "dapps-unity-wearable-preview": unity, "dapps-shop-bevy-avatar-preview": true });
   const fromBevy = (data: unknown) => fromPreview(data, frame()!.contentWindow, window.location.origin);
+
+  describe("between product pages", () => {
+    const product = (urn: string) => (
+      <ItemPreviewSession>
+        <ItemPreview key={urn} item={item({ urn })} renderer="full" />
+      </ItemPreviewSession>
+    );
+    const second = URN.replace(/:0$/, ":1");
+    const loaded = () => {
+      fromBevy({ type: "ready" });
+      fromBevy({ type: "load", payload: { renderer: "bevy" } });
+    };
+
+    beforeEach(() => {
+      bevy(true);
+      // jsdom can check node identity and the loading gate. It recreates the window on insertion.
+      const original = Object.getOwnPropertyDescriptor(Element.prototype, "moveBefore");
+      Object.defineProperty(Element.prototype, "moveBefore", { configurable: true, value: Node.prototype.insertBefore });
+      return () => {
+        if (original) Object.defineProperty(Element.prototype, "moveBefore", original);
+        else Reflect.deleteProperty(Element.prototype, "moveBefore");
+      };
+    });
+
+    test("keeps a finished frame covered until the new product draws and drops it on route exit", () => {
+      const view = render(product(URN));
+      const first = frame()!;
+      loaded();
+      view.rerender(product(second));
+      expect(frame()).toBe(first);
+      expect(thumb()).not.toBeNull();
+      fromBevy({ type: "load", payload: { renderer: "bevy" } });
+      expect(thumb()).toBeNull();
+      view.unmount();
+      expect(first.isConnected).toBe(false);
+    });
+
+    test("a third product opened before the second draws cannot receive the second's answer", () => {
+      const view = render(product(URN));
+      loaded();
+      view.rerender(product(second));
+      const pending = frame()!;
+      const source = pending.contentWindow;
+      view.rerender(product(URN));
+      expect(frame()).not.toBe(pending);
+      fromPreview({ type: "load", payload: { renderer: "bevy" } }, source, window.location.origin);
+      expect(thumb()).not.toBeNull();
+      loaded();
+      expect(thumb()).toBeNull();
+    });
+
+    test("a signed-in shopper starts a fresh frame after an anonymous preview", async () => {
+      const view = render(product(URN));
+      const first = frame();
+      loaded();
+      env.account = ACCOUNT;
+      view.rerender(product(second));
+      await act(async () => {
+        await vi.waitFor(() => expect(env.profile).not.toBeNull());
+        env.profile!({ avatar: { bodyShape: MALE, wearables: [] } });
+      });
+      expect(frame()).not.toBe(first);
+      expect(params().get("profile")).toBe(ACCOUNT);
+    });
+
+    test("discards the engine when the next product has no 3D preview", () => {
+      vi.useFakeTimers();
+      try {
+        const view = render(product(URN));
+        const first = frame()!;
+        loaded();
+        view.rerender(<ItemPreviewSession>{null}</ItemPreviewSession>);
+        expect(first.isConnected).toBe(true);
+        act(() => vi.advanceTimersByTime(500));
+        expect(first.isConnected).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("changing networks requires a new frame", () => {
+      const view = render(product(URN));
+      const first = frame();
+      loaded();
+      view.rerender(product(second.replace(":matic:", ":amoy:")));
+      expect(frame()).not.toBe(first);
+      expect(params().get("env")).toBe("dev");
+    });
+  });
 
   test("with its flag on, the item page draws with Bevy in marketplace mode, which draws Figma's view toggle itself: its controls stay and the page draws none over them", () => {
     bevy(true);

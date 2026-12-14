@@ -1529,7 +1529,11 @@ mod tests {
     }
     const JUMP_SPEED: f32 = 8.9;
     /// The edge modes that draw curves; [`EdgeMode::Straight`] draws none.
-    const MODES: [EdgeMode; 2] = [EdgeMode::SharedTangent, EdgeMode::OneSidedHermite];
+    const MODES: [EdgeMode; 3] = [
+        EdgeMode::TwoPiece,
+        EdgeMode::SharedTangent,
+        EdgeMode::OneSidedHermite,
+    ];
 
     /// Position and velocity `t` seconds into a free flight from `p0` at `v0`.
     fn ballistic(t: f64, p0: Vec3, v0: Vec3) -> (Vec3, Vec3) {
@@ -1875,11 +1879,13 @@ mod tests {
                 "{edge:?}: {one_sided} vs {apex}"
             );
         }
-        let straight = peak(EdgeMode::Straight);
-        assert!(
-            apex - straight >= 0.01,
-            "straight peaks at {straight}, apex {apex}"
-        );
+        // The two-piece mode draws this pair straight too: the rise slows to the apex and the
+        // second jump's impulse comes at the pair's end, which no step between the two sent
+        // velocities gives.
+        for edge in [EdgeMode::TwoPiece, EdgeMode::Straight] {
+            let cut = apex - peak(edge);
+            assert!((0.01..0.02).contains(&cut), "{edge:?} cuts {cut} m");
+        }
     }
 
     #[test]
@@ -2608,7 +2614,7 @@ mod tests {
         };
         let (kept, ended) = (walk([2, 2]), walk([2, 0]));
         for t in millis(0.0, 0.099) {
-            for edge in [EdgeMode::SharedTangent, EdgeMode::OneSidedHermite] {
+            for edge in MODES {
                 assert_eq!(pose_at(&ended, t, edge), pose_at(&kept, t, edge), "{t}");
             }
         }

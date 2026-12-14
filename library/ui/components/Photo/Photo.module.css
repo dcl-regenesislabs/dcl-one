@@ -130,6 +130,63 @@
     outline-offset: -2px;
   }
 
+  /* Not in Figma: the Explorer HUD's tile. The photo fills its frame and the outline is drawn over its edge. */
+  .root[data-appearance='hud'] {
+    padding: 0;
+  }
+
+  .root[data-appearance='hud']::after {
+    border: var(--dcl-space-4) solid var(--dcl-brand-orange);
+    border-image: none;
+    transition: none;
+  }
+
+  .root[data-appearance='hud'] button.open::after {
+    inset: 0;
+  }
+
+  .root[data-appearance='hud'] .media .skeleton {
+    background: rgba(229, 184, 255, 0.05); /* the HUD's loading plate; no token */
+    --skeleton-band: rgba(255, 255, 255, 0.05);
+  }
+
+  .root[data-appearance='hud'] .menu {
+    top: 12.5px;
+    right: var(--dcl-space-12);
+    inline-size: var(--dcl-space-16);
+    block-size: 41px;
+    border-radius: 3px;
+    background: var(--dcl-transparencies-black-60);
+    color: var(--dcl-neutrals-pearl);
+    transition: background-color 100ms linear;
+  }
+
+  /* Beside the lock badge, not on it. */
+  .root[data-appearance='hud'] .privateBadge + .menu {
+    right: calc(var(--dcl-space-8) + 28px + var(--dcl-space-4));
+  }
+
+  /* The frame is the hover's too: the keyboard's focus adds a ring inside it, drawn over the photo. */
+  .root[data-appearance='hud'] button.open:focus-visible::after {
+    outline: 2px solid var(--dcl-neutrals-snow);
+    outline-offset: -6px;
+  }
+
+  .root[data-appearance='hud'] .menu:hover {
+    background: rgba(0, 0, 0, 0.8); /* no token */
+  }
+
+  .root[data-appearance='hud'] .menu:active {
+    background: rgba(0, 0, 0, 0.7); /* no token */
+  }
+
+  .dots {
+    flex-shrink: 0;
+    width: 6.5px;
+    height: 24px;
+    fill: currentColor;
+  }
+
   @media (hover: hover) and (pointer: fine) {
     .menu {
       opacity: 0;
@@ -158,7 +215,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .root::after,
-    .menu {
+    .menu,
+    .root[data-appearance='hud'] .menu {
       transition: none;
     }
   }

@@ -1094,6 +1094,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   unity-explorer disables. Jump In treats a photo as taken in a World when the HUD's `worldOfRealm`
   accepts its realm, so hyphenated ENS names and Worlds-server realm URLs count, where
   unity-explorer's test is `^[a-zA-Z0-9.]+\.eth$` and sends those photos to a Genesis City parcel.
+- **The Gallery's photo grid.** A thumbnail fills its cell, shows a 4px orange outline and a 16x41
+  options button on hover, and the Gallery's scroller fades its top and bottom 50px beside a 14px
+  white handle, as unity-explorer's do. Three differences are kept. Keyboard focus draws the same
+  outline and shows the options button, since every HUD control is reachable from the keyboard;
+  unity-explorer's thumbnails answer the pointer only. The options menu's icons are 20px, the icon
+  slot of the shared menu, where unity-explorer's are 22px. Selecting several photos to download or
+  delete, and RETRY for a page that failed to load, exist only here.
 - **The third-person and drone cameras collide with scene geometry.** Each is pulled in front of
   the scene colliders on both `CL_PHYSICS` and `CL_POINTER` and of the terrain, with unity-explorer's
   camera radius, distances and easing times. The layer rule is unity-explorer's, kept so a scene

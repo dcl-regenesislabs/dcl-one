@@ -854,9 +854,17 @@ Expectations:
   page ends the grid with a RETRY row, and paging waits for it instead of asking on every scroll.
 - **The grid** (`ReelGrid`) mounts only the rows near the viewport; it reports what is on screen only
   once it has measured it. Gallery: 6 x 306x230 with month headers; passport: 4 columns at 272:201,
-  no headers. A thumbnail is disabled until its image has loaded.
+  no headers. A thumbnail is disabled until its image has loaded. Each is the shared `Photo` with
+  `appearance="hud"`: the photo fills its cell, so photos are 4px apart, and hover, keyboard focus or
+  an open menu draw a 4px orange outline over the cell's edge and show the 16x41 options button; keyboard
+  focus adds a white ring inside the outline. In
+  selection mode a picked tile keeps that outline. The Gallery, full page and compact, fades the
+  scroller's top and bottom 50px and draws the shared `ScrollThumb` 8px from the right edge in place
+  of the browser's scrollbar (`edgeFade`, `scrollThumb` of the grid's layout); the passport does
+  neither.
 - **The options menu** (`design/AnchoredMenu` around `ContextMenu`): Set as Public, Share on X, Copy
-  Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`). The passport offers
+  Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`), 186 wide with 20px
+  icons. The passport offers
   it only on your own passport, and making a photo private there drops it at once (back in place if
   the write fails). It is portaled with `--ui-scale`, opens below-right of the ⋮ and flips or clamps
   at the screen edges: check it visually near the edges. From the keyboard (Enter or Space on the ⋮,

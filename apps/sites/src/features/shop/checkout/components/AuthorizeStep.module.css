@@ -22,7 +22,7 @@
 
 /* The progress line shares the revoke note's grid item, so it takes the grid's spacing itself, and only when shown. */
 .root .progress {
-  margin-top: 12px;
+  margin-top: var(--dcl-space-12);
 }
 
 .error {

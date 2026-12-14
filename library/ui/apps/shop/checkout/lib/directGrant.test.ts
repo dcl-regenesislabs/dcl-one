@@ -874,6 +874,88 @@ describe("an allowance short of the cap but not zero (Ethereum's MANA changes no
   });
 });
 
+describe("a clearing held beside an allowance that covers a smaller purchase", () => {
+  // The clearing was the earlier purchase's: its cap is CAP, and the allowance it would clear (SHORT) covers a smaller one.
+  const SHORT = 5n * MANA;
+  const SMALL = SHORT;
+  const amounts = (s: ReturnType<typeof setup>) => s.approvals().map((a) => a.amount);
+
+  /** An earlier purchase's clearing of SHORT handed over and still pending (`lost`: its wallet answer lost, so no hash). */
+  async function heldClearing(opts: { lost?: boolean } = {}) {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, SHORT);
+    if (opts.lost) s.wallet.next = "lost";
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", leg: "reset" });
+    expect(JSON.parse(record()!)).toMatchObject({ leg: "reset" });
+    return s;
+  }
+
+  it("is never taken for enough while a clearing with a hash may still mine: held, with nothing sent", async () => {
+    const s = await heldClearing();
+    const kept = record();
+    await expect(s.grant(reviewAttempt(), SMALL)).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "sent", leg: "reset" });
+    expect(amounts(s)).toEqual([0n]);
+    expect(record()).toBe(kept);
+  });
+
+  it("is never taken for enough beside a clearing with no hash, before or after the longest a wallet keeps its prompt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const s = await heldClearing({ lost: true });
+    await expect(s.grant(reviewAttempt(), SMALL)).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "prompt", leg: "reset" });
+    vi.setSystemTime(Date.now() + DIRECT_GRANT_HOLD_MS);
+    await expect(s.grant(reviewAttempt(), SMALL)).rejects.toMatchObject({ name: "DirectGrantInFlightError", state: "unknown", leg: "reset" });
+    expect(amounts(s)).toEqual([0n]);
+  });
+
+  it("decides by the allowance the mined clearing left, as of the block that proved it, not by a covering one read behind it", async () => {
+    await heldClearing();
+    // A reload: the clearing mined, and a node behind it still answers SHORT at "latest".
+    const after = setup();
+    after.chain.receipts.set(HASH(1), "success");
+    after.chain.allowances.set(ALLOWANCE, 0n);
+    after.state.stale = SHORT;
+    await after.grant(reviewAttempt(), SMALL);
+    expect(amounts(after)).toEqual([SMALL]);
+    expect(after.legs).toEqual(["cap"]);
+    expect(record()).toBe(null);
+  });
+
+  it("asks for nothing once a cancel in the wallet released the clearing and left the allowance covering the purchase", async () => {
+    const s = await heldClearing();
+    expect(JSON.parse(record()!)).toMatchObject({ nonce: "0" });
+    s.forget();
+    const after = setup();
+    after.chain.allowances.set(ALLOWANCE, SHORT);
+    after.state.mined = 1n;
+    await after.grant(reviewAttempt(), SMALL);
+    expect(after.wallet.requests).toHaveLength(0);
+    expect(after.reads.counted.length).toBeGreaterThan(0);
+    expect(record()).toBe(null);
+  });
+
+  it("uses a covering allowance as it is beside a held cap: nothing read of it, and its record left as it is", async () => {
+    const s = setup({ mines: false });
+    s.chain.allowances.set(ALLOWANCE, 0n);
+    await expect(s.grant()).rejects.toMatchObject({ name: "DirectGrantUnsettledError", leg: "cap" });
+    const kept = record();
+    const receipts = s.reads.receipts.length;
+    s.chain.allowances.set(ALLOWANCE, SMALL);
+    await s.grant(reviewAttempt(), SMALL);
+    expect(s.wallet.sent).toHaveLength(1);
+    expect(s.reads.receipts).toHaveLength(receipts);
+    expect(record()).toBe(kept);
+  });
+
+  it("is never taken for enough beside a record that can't be read, which may hold a clearing", async () => {
+    const s = setup();
+    s.chain.allowances.set(ALLOWANCE, CAP);
+    localStorage.setItem(directGrantKey(AUTH, BUYER), "{held");
+    await expect(s.grant()).rejects.toBeInstanceOf(DirectGrantRecordError);
+    expect(s.wallet.requests).toHaveLength(0);
+    expect(record()).toBe("{held");
+  });
+});
+
 describe("a sent approval's nonce, looked for from the moment it is sent", () => {
   const SHORT = 5n * MANA;
 

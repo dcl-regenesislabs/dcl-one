@@ -58,6 +58,28 @@ export class SaleAllowanceUnreadError extends Error {
 }
 
 /**
+ * Off the relay's chain, a sale stopped before its wallet was asked, with nothing sent for it or marked submitted. `reset`:
+ * this browser handed the wallet a clearing of the same approval whose outcome isn't known; sent from the same account, it
+ * would mine first and leave the sale nothing to spend. `unreadable`: this browser's record of one can't be read, so one
+ * may be held. `busy`: another window is approving or buying with the same approval. `unlocked`: this browser has no Web
+ * Locks to keep another window from changing that approval during the sale.
+ */
+export class DirectSaleHeldError extends Error {
+  constructor(readonly reason: "reset" | "unreadable" | "busy" | "unlocked") {
+    super(
+      reason === "reset"
+        ? "Your earlier request to clear your MANA approval may still go through, and this purchase would fail after it, so it wasn't submitted. Try again: the approval step checks how that request ended first."
+        : reason === "unreadable"
+          ? "We couldn't read this browser's record of an earlier MANA approval, so the purchase wasn't submitted. Reload the page and try again."
+          : reason === "busy"
+            ? "Another window is approving or buying with your MANA right now, so this purchase wasn't submitted. Try again once it's done."
+            : "This browser can't keep other windows from changing your MANA approval during the purchase, so it wasn't submitted. Try again in an up-to-date browser.",
+    );
+    this.name = "DirectSaleHeldError";
+  }
+}
+
+/**
  * Which approval of a direct grant something is about. Ethereum's MANA (zeppelin-solidity 1.2.0's `StandardToken`) refuses
  * to change one non-zero allowance into another, so a short one is first cleared (`reset`, an approve of zero), and only
  * then is exactly the cap approved (`cap`).
@@ -71,7 +93,9 @@ const CLEARING = "your request to clear your earlier MANA approval";
  * hasn't answered, it answered with an error that doesn't prove nothing was sent, or it sent one that hasn't mined. It may
  * still land, so no other one goes out beside it. `sent`: it has a hash. `prompt`: none, and the wallet may still hold its
  * prompt. `unknown`: none, past the longest a wallet keeps a prompt (`DIRECT_GRANT_HOLD_MS`). Without a hash nothing here
- * can ever tell how it ended; an allowance that covers a purchase is still used as it is.
+ * can ever tell how it ended. Beside a held cap an allowance that covers a purchase is still used as it is; beside a held
+ * clearing (`reset`) it isn't, since the clearing would mine before the sale, so that one holds even a purchase the
+ * allowance covers.
  */
 export class DirectGrantInFlightError extends AuthorizationPendingError {
   constructor(
@@ -197,6 +221,27 @@ function readDirectGrant(key: string): DirectGrantRead {
   } catch {
     return { state: "unreadable" };
   }
+}
+
+/**
+ * What this browser holds of a direct approval of `auth`'s token, chain and spender from `account`: nothing, one whose
+ * outcome isn't known (and which, `leg`), or a record that can't be read, which may hold either.
+ */
+export type DirectGrantHold = { state: "none" } | { state: "held"; leg: DirectGrantLeg } | { state: "unreadable" };
+
+export function directGrantHold(auth: ShopAuthorization, account: string): DirectGrantHold {
+  const read = readDirectGrant(directGrantKey(auth, account));
+  return read.state === "held" ? { state: "held", leg: read.grant.leg } : read;
+}
+
+/**
+ * Right before a sale off the relay's chain is handed to the wallet: a clearing of its approval this browser holds, or a
+ * record of one it can't read, stops it (`DirectSaleHeldError`). A held cap doesn't: it can only set the cap.
+ */
+export function assertDirectSaleClear(auth: ShopAuthorization, account: string): void {
+  const hold = directGrantHold(auth, account);
+  if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
+  if (hold.state === "held" && hold.leg === "reset") throw new DirectSaleHeldError("reset");
 }
 
 /** Whether the record was kept (written and read back): the approval is handed over only once it is. */
@@ -338,7 +383,8 @@ export type DirectGrantOptions = AuthorizationContext & {
 /**
  * A sale's own approval off the relay's chain (an Ethereum sale's), from the buyer's wallet: exactly `cap`, the most the
  * sale can pull (`@shop/checkout/lib/allowance`), never in full and never relayed. An allowance that already covers `cap`
- * is used as it is, with nothing sent. A zero one gets one approval of the cap. A short one other than zero is cleared
+ * is used as it is, with nothing sent, unless a clearing this browser holds may still mine before the sale: that one is
+ * reconciled first, as any held approval, and the allowance it left decides. A zero one gets one approval of the cap. A short one other than zero is cleared
  * first, an approve of zero, since Ethereum's MANA refuses to change one non-zero allowance into another: the cap goes out
  * only once that clearing mined successfully, and a clearing turned down, reverted or of unknown outcome ends it there.
  * The wallet sends each (`sendAndConfirm` checks its chain and never switches it), the review read right before each is
@@ -372,9 +418,12 @@ async function grantDirectHeld(opts: DirectGrantOptions): Promise<void> {
       throw new AllowanceUnreadError();
     });
   let current = await allowance();
-  if (current >= cap) return;
   const read = readDirectGrant(key);
+  // A record that can't be read may hold a clearing, which no allowance proves absent or settled.
   if (read.state === "unreadable") throw new DirectGrantRecordError();
+  // Beside a held cap (its record left as it is) a covering allowance is used as it is. Beside a held clearing it isn't:
+  // sent from this account, the clearing would mine before the sale.
+  if (current >= cap && !(read.state === "held" && read.grant.leg === "reset")) return;
   if (read.state === "held") {
     const held = read.grant;
     if (!held.hash) throw new DirectGrantInFlightError(Date.now() - held.at < DIRECT_GRANT_HOLD_MS ? "prompt" : "unknown", held.leg);

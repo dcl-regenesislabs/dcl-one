@@ -599,9 +599,10 @@ mod tests {
 
     #[test]
     fn the_approval_amount_matches_the_clients_vectors() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/shop/mana-allowance-vectors.json"
-        ))
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/services/catalyst/tests/fixtures/shop/mana-allowance-vectors.json"
+        )))
         .unwrap();
         let vectors = fixture["vectors"].as_array().unwrap();
         assert!(!vectors.is_empty());

@@ -18,8 +18,17 @@ import { assertSender, offRelayChain, relayRuns } from "../chain/sender";
 import { requireContracts } from "../chain/contracts";
 import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, provedNotSent, relayMetaTransaction, type MetaTxTarget } from "../chain/metatx";
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
-import { AuthorizationKind, ensureAuthorization, getAuthorizationStatus, GrantCancelledError, type ShopAuthorization } from "../lib/authorizations";
-import { AllowanceShortError, SaleAllowanceUnreadError } from "../lib/directGrant";
+import {
+  AuthorizationKind,
+  ensureAuthorization,
+  ExactGrantUnavailableError,
+  getAuthorizationStatus,
+  GrantCancelledError,
+  GrantInProgressElsewhereError,
+  underGrantLock,
+  type ShopAuthorization,
+} from "../lib/authorizations";
+import { AllowanceShortError, assertDirectSaleClear, DirectSaleHeldError, SaleAllowanceUnreadError } from "../lib/directGrant";
 import { getMarketplaceForTrade } from "../lib/marketplace";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { buildGroupUseCreditsArgs, buyOneWithCredits, creditsManagerFor, groupPurchases, type AnyPurchase } from "./credits";
@@ -86,10 +95,48 @@ async function directAllowanceReady(ctx: RailContext, auth: ShopAuthorization, r
   throw answered ? new AllowanceShortError() : new SaleAllowanceUnreadError();
 }
 
+function manaAuthorization(chainId: ChainId, spender: string): ShopAuthorization {
+  return { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };
+}
+
+/**
+ * A MANA sale off the relay's chain, from the buyer's wallet (`send`, given what to run right before the wallet is asked).
+ * It runs under its approval's lock (`underGrantLock`, as `grantDirect`), from its allowance's reads (`directAllowanceReady`)
+ * through its receipt, so no window of this browser hands the wallet a clearing of that approval meanwhile: it would take
+ * an earlier nonce and leave the sale nothing to spend. Right before the wallet is asked, after the allowance, chain and
+ * review checks, a clearing this browser holds, or a record of one it can't read, stops it (`assertDirectSaleClear`), and
+ * so does a lock another window holds, or none to take (`DirectSaleHeldError`): nothing is sent or marked submitted
+ * (`onSigned`). Nothing is granted here.
+ */
+async function sendDirect(
+  ctx: RailContext,
+  chainId: ChainId,
+  spender: string,
+  requiredWei: bigint | undefined,
+  send: (onSigned: () => void) => Promise<Hex>,
+  onSigned?: () => void,
+): Promise<Hex> {
+  const auth = manaAuthorization(chainId, spender);
+  let locked = false;
+  try {
+    return await underGrantLock({ provider: ctx.provider, account: ctx.buyer, walletKind: ctx.walletKind, locks: ctx.locks, grantLockHeld: ctx.grantLockHeld, review: ctx.review, auth }, async () => {
+      locked = true;
+      await directAllowanceReady(ctx, auth, requiredWei);
+      return send(() => {
+        assertDirectSaleClear(auth, ctx.buyer);
+        onSigned?.();
+      });
+    });
+  } catch (e) {
+    if (!locked && e instanceof GrantInProgressElsewhereError) throw new DirectSaleHeldError("busy");
+    if (!locked && e instanceof ExactGrantUnavailableError) throw new DirectSaleHeldError("unlocked");
+    throw e;
+  }
+}
+
 /** `exact`: an allowance short of `requiredWei` is set to exactly `requiredWei` instead of in full. */
 async function ensureManaAllowance(ctx: RailContext, chainId: ChainId, spender: string, requiredWei: bigint | undefined, exact = false): Promise<void> {
-  const auth = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };
-  if (!exact && offRelayChain(chainId)) return directAllowanceReady(ctx, auth, requiredWei);
+  const auth = manaAuthorization(chainId, spender);
   await ensureAuthorization({
     auth,
     provider: ctx.provider,
@@ -177,15 +224,17 @@ export async function acceptPayingMana(
     throw new Error(`acceptWithCoupon needs one coupon per trade, got ${opts.coupons.length} for ${opts.trades.length} trades`);
   }
   assertSender({ chainId: market.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
+  const send = (onSigned?: () => void) =>
+    relayOrSend(ctx, {
+      target: { address: market.address, chainId: market.chainId, name: market.name, version: market.version, metaTx: "functionData" },
+      data: encodeMarketplaceCall(opts.trades, ctx.buyer, opts.coupons),
+      onSigned,
+      onBroadcast: opts.onBroadcast,
+      what: "The MANA purchase",
+    });
+  if (offRelayChain(first.chainId)) return sendDirect(ctx, first.chainId, market.address, opts.requiredManaWei, send, opts.onSigned);
   await ensureManaAllowance(ctx, first.chainId, market.address, opts.requiredManaWei);
-  const data = encodeMarketplaceCall(opts.trades, ctx.buyer, opts.coupons);
-  return relayOrSend(ctx, {
-    target: { address: market.address, chainId: market.chainId, name: market.name, version: market.version, metaTx: "functionData" },
-    data,
-    onSigned: opts.onSigned,
-    onBroadcast: opts.onBroadcast,
-    what: "The MANA purchase",
-  });
+  return send(opts.onSigned);
 }
 
 /** CollectionStore mints on one chain, paid in MANA. */
@@ -197,14 +246,17 @@ export async function mintPayingMana(
   if (!store) throw new Error(`No CollectionStore on chain ${opts.chainId}`);
   const required = opts.requiredManaWei ?? opts.mints.reduce((sum, m) => sum + BigInt(m.item.priceWei), 0n);
   assertSender({ chainId: store.chainId, walletKind: ctx.walletKind, relayOnly: ctx.relayOnly });
+  const send = (onSigned?: () => void) =>
+    relayOrSend(ctx, {
+      target: { address: store.address, chainId: store.chainId, name: store.name, version: store.version, metaTx: "functionSignature" },
+      data: encodeStoreBuy(opts.mints.map((m) => m.item), ctx.buyer),
+      onSigned,
+      onBroadcast: opts.onBroadcast,
+      what: "The MANA purchase",
+    });
+  if (offRelayChain(opts.chainId)) return sendDirect(ctx, opts.chainId, store.address, required, send, opts.onSigned);
   await ensureManaAllowance(ctx, opts.chainId, store.address, required);
-  return relayOrSend(ctx, {
-    target: { address: store.address, chainId: store.chainId, name: store.name, version: store.version, metaTx: "functionSignature" },
-    data: encodeStoreBuy(opts.mints.map((m) => m.item), ctx.buyer),
-    onSigned: opts.onSigned,
-    onBroadcast: opts.onBroadcast,
-    what: "The MANA purchase",
-  });
+  return send(opts.onSigned);
 }
 
 /** Listings and mints in MANA: one call per marketplace/discount group and one per mint chain. */

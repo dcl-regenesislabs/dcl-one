@@ -7,7 +7,7 @@
 
 import { reviewAttempt } from "@shop/model/review";
 import { decodeFunctionData, type Hex } from "viem";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CREDITS_MANAGER_ABI, ERC20_ABI, ERC721_ABI, MARKETPLACE_ABI, OFFCHAIN_META_TX_ABI } from "@shop/checkout/chain/abi";
 import { CHAIN } from "@shop/model/chain";
@@ -16,8 +16,10 @@ import type { WalletKind } from "../../session";
 import { requireContracts } from "../chain/contracts";
 import { isNoSender } from "../chain/sender";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeShop, createFakeWallet, resaleTrade } from "../fakes";
-import { AuthorizationKind, ExactGrantUnavailableError, setAuthorization } from "../lib/authorizations";
-import { AllowanceShortError, grantDirect, SaleAllowanceUnreadError } from "../lib/directGrant";
+import { AuthorizationKind, ExactGrantUnavailableError, GrantInProgressElsewhereError, setAuthorization } from "../lib/authorizations";
+import { AllowanceShortError, DirectSaleHeldError, grantDirect, SaleAllowanceUnreadError } from "../lib/directGrant";
+import { directGrantKey, exactGrantLock } from "@shop/checkout/persistenceKeys";
+import { webLock } from "../../../../../web-core/web-lock";
 import { ASSET_TYPE, type SignedTrade } from "./encoding";
 import { acceptPayingMana, buyWithCreditsAndMana, mintPayingMana, SaleCancelledError } from "./mana";
 import type { RailContext } from "./rail";
@@ -118,6 +120,7 @@ function deployedOn(settlementChainId: number) {
 
 afterEach(() => {
   delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__;
+  localStorage.clear();
 });
 
 describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
@@ -204,6 +207,106 @@ describe("an Ethereum sale, on a Polygon deployment with the relay on", () => {
       await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toBeInstanceOf(SaleCancelledError);
       expect(r.reads()).toBe(1);
       expect(r.sends()).toHaveLength(0);
+    });
+  });
+
+  describe("its approval's record and lock, right before the wallet is asked", () => {
+    const AUTH = { kind: AuthorizationKind.Allowance, contractAddress: ETH_MANA, spenderAddress: ETH_MARKET.address.toLowerCase(), chainId: CHAIN.ETHEREUM } as const;
+    const ALLOWANCE = `${CHAIN.ETHEREUM}:${BUYER}:${ETH_MARKET.address.toLowerCase()}`;
+    const hold = (leg: "reset" | "cap") => localStorage.setItem(directGrantKey(AUTH, BUYER), JSON.stringify({ at: Date.now(), attempt: "earlier", leg, hash: `0x${"9".repeat(64)}` }));
+    /** A rail whose allowance covers the sale, running `onRead` before each allowance read (given its count, from 1). */
+    function covered(onRead: (n: number) => void = () => {}) {
+      const r = rail({ chainId: CHAIN.ETHEREUM });
+      r.chain.allowances.set(ALLOWANCE, PRICE);
+      let reads = 0;
+      r.ctx.reader = {
+        ...r.chain,
+        call: (chainId, to, data, signal) => {
+          if (data.startsWith("0xdd62ed3e")) onRead(++reads);
+          return r.chain.call(chainId, to, data, signal);
+        },
+      };
+      return { ...r, reads: () => reads };
+    }
+
+    it("a clearing this browser holds stops it before the wallet is asked: nothing sent, nor marked submitted", async () => {
+      const r = covered();
+      hold("reset");
+      const onSigned = vi.fn();
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "reset" });
+      expect(r.reads()).toBe(1);
+      expect(r.sends()).toHaveLength(0);
+      expect(onSigned).not.toHaveBeenCalled();
+    });
+
+    it("a clearing recorded while it reads its allowance stops it too, after the allowance and chain checks", async () => {
+      const r = covered((n) => n === 1 && hold("reset"));
+      const onSigned = vi.fn();
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE, onSigned })).rejects.toMatchObject({ reason: "reset" });
+      expect(r.wallet.requests.map((q) => q.method)).toContain("eth_chainId");
+      expect(r.sends()).toHaveLength(0);
+      expect(onSigned).not.toHaveBeenCalled();
+    });
+
+    it("a mint off the relay's chain stops the same way: a Polygon mint on an Amoy deployment", async () => {
+      deployedOn(CHAIN.AMOY);
+      const store = requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase();
+      const mint = { chainId: CHAIN.POLYGON, item: { collection: BOOK.collection, itemId: "7", priceWei: PRICE.toString() } } as const;
+      const r = rail({ chainId: CHAIN.POLYGON });
+      r.chain.allowances.set(`${CHAIN.POLYGON}:${BUYER}:${store}`, PRICE);
+      const auth = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: store, chainId: CHAIN.POLYGON } as const;
+      localStorage.setItem(directGrantKey(auth, BUYER), JSON.stringify({ at: Date.now(), attempt: "earlier", leg: "reset" }));
+      await expect(mintPayingMana(r.ctx, { mints: [mint], chainId: CHAIN.POLYGON })).rejects.toMatchObject({ reason: "reset" });
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("a record it can't read, which may hold a clearing, stops it", async () => {
+      const r = covered();
+      localStorage.setItem(directGrantKey(AUTH, BUYER), "{held");
+      const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      await expect(sale).rejects.toBeInstanceOf(DirectSaleHeldError);
+      await expect(sale).rejects.toMatchObject({ reason: "unreadable" });
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("a held cap doesn't: it can only set the cap, and the accept leaves from the wallet", async () => {
+      const r = covered();
+      hold("cap");
+      await acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      expect(r.sends().map((t) => marketCall((t.params![0] as { data: Hex }).data))).toEqual(["accept"]);
+    });
+
+    it("another window holding its approval's lock stops it before anything is read or sent", async () => {
+      const r = covered();
+      const release = await webLock(r.ctx.locks, exactGrantLock(AUTH, BUYER));
+      try {
+        await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "busy" });
+      } finally {
+        release?.();
+      }
+      expect(r.reads()).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("a browser with no Web Locks sends nothing for it", async () => {
+      const r = covered();
+      r.ctx.locks = null;
+      await expect(acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE })).rejects.toMatchObject({ name: "DirectSaleHeldError", reason: "unlocked" });
+      expect(r.reads()).toBe(0);
+      expect(r.sends()).toHaveLength(0);
+    });
+
+    it("holds the lock until its receipt: no window's approval goes to the wallet while the sale's prompt is open", async () => {
+      const r = covered();
+      r.wallet.next = "hold";
+      const sale = acceptPayingMana(r.ctx, { trades: [ethereumTrade()], requiredManaWei: PRICE });
+      await vi.waitFor(() => expect(r.sends()).toHaveLength(1));
+      const other = grantDirect({ auth: AUTH, cap: 2n * PRICE, provider: r.wallet, account: BUYER, walletKind: "web3", reader: r.chain, review: reviewAttempt(), wait: r.ctx.wait, locks: r.ctx.locks });
+      await expect(other).rejects.toBeInstanceOf(GrantInProgressElsewhereError);
+      expect(r.sends()).toHaveLength(1);
+      r.wallet.release();
+      await sale;
+      expect(r.sends().map((t) => marketCall((t.params![0] as { data: Hex }).data))).toEqual(["accept"]);
     });
   });
 

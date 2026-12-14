@@ -381,6 +381,55 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     });
   });
 
+  describe("a clearing this browser holds, checked before the wallet is asked anything", () => {
+    const checking =
+      "Your earlier request to clear your MANA approval hasn't been confirmed yet, so this browser checks how it ended before your wallet asks you for anything.";
+    const unknown =
+      "This browser can't tell yet whether your earlier approval was cleared. If it wasn't, your wallet first asks to clear it, then to approve the new amount: two transactions, each with its own network fee.";
+
+    it("beside an allowance that covers the purchase, counts no prompts nor names one to clear, and stays so while it is still held", async () => {
+      const authorized = vi.fn();
+      const grant = vi.fn(async (_onLeg?: (leg: DirectGrantLeg) => void) => {
+        if (grant.mock.calls.length === 1) throw new DirectGrantInFlightError("sent", "reset");
+      });
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "covered" }} grant={grant} onAuthorized={authorized} onCancel={() => {}} />);
+      expect(note()).toBe(checking);
+      expect(copy()).toContain("the most this purchase can take.");
+      for (const absent of ["twice", "confirm it once", "two transactions", "It already lets"]) expect(copy()).not.toContain(absent);
+      await click();
+      expect(screen.getByRole("alert").textContent).toContain("Your request to clear your earlier MANA approval was sent, and this browser can't tell yet how it ended");
+      expect(note()).toBe(checking);
+      expect(copy()).not.toContain("twice");
+      // Released, and the allowance it left still covers the purchase: nothing is asked.
+      await click();
+      expect(authorized).toHaveBeenCalledOnce();
+    });
+
+    it("asks once when the clearing mined, and twice when a cancel left a short allowance to clear", async () => {
+      const once = walkedGrant([{ legs: ["cap"] }]);
+      const view = render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "covered" }} grant={once.grant} onAuthorized={() => {}} onCancel={() => {}} />);
+      await click();
+      expect(note()).toBe(null);
+      expect(copy()).toContain("Your wallet asks you to confirm it once.");
+      view.unmount();
+
+      const twice = walkedGrant([{ legs: ["reset", "cap"] }]);
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "covered" }} grant={twice.grant} onAuthorized={() => {}} onCancel={() => {}} />);
+      await click();
+      expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
+      expect(copy()).toContain("Your wallet asks you to confirm twice.");
+      await twice.fail(new DirectGrantUnsettledError(true, "reset"));
+      expect(note()).toBe(unknown);
+    });
+
+    it("beside a short allowance, says the clearing isn't known yet and that the wallet may ask twice, naming no amount", () => {
+      render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, heldClearing: "short" }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
+      expect(note()).toBe(unknown);
+      expect(copy()).toContain("Your wallet may ask you to confirm twice.");
+      expect(copy()).not.toContain("It already lets");
+    });
+  });
+
   it("tells a refusal by the page's own guard in its own words, not as the buyer's turn-down", async () => {
     const { grant, next, fail } = walkedGrant();
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);

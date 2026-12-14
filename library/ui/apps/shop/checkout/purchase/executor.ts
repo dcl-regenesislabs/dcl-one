@@ -29,7 +29,7 @@ import { isGaslessUnavailable, isSignatureDeclined } from "../chain/metatx";
 import { assertSender, isNoSender, offRelayChain, relayRuns } from "../chain/sender";
 import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, RefusedBeforeWallet } from "../chain/wallet";
 import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, readAllowance, type ShopAuthorization } from "../lib/authorizations";
-import { AllowanceShortError, AllowanceUnreadError, SaleAllowanceUnreadError } from "../lib/directGrant";
+import { AllowanceShortError, AllowanceUnreadError, directGrantHold, DirectSaleHeldError, SaleAllowanceUnreadError } from "../lib/directGrant";
 import { manaAllowance } from "@shop/checkout/lib/allowance";
 import { ASSET_TYPE } from "@shop/checkout/lib/trade";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
@@ -49,9 +49,12 @@ import { isMetaTxPending, isMetaTxReverted } from "./tx-confirm";
  * One approval a group needs before its sale. `direct`: off the relay's chain, where the buyer's wallet grants exactly
  * `requiredWei` (`grantDirect`), the most the sale can pull, and never in full; `usdPegged` when a USD-pegged price makes
  * that more than its quote; `replaces`, the short allowance other than zero read before the step, which the wallet first
- * clears (`grantDirect`'s `reset`), so it asks twice.
+ * clears (`grantDirect`'s `reset`), so it asks twice. `heldClearing`: this browser holds such a clearing whose outcome
+ * isn't known (`directGrantHold`), which the step's grant reconciles before the wallet is asked anything, so neither a
+ * count of prompts nor the allowance read before stands: `covered` when that allowance covers the sale (the clearing would
+ * still mine before it), `short` when it doesn't.
  */
-export type DirectApproval = { usdPegged: boolean; replaces?: bigint };
+export type DirectApproval = { usdPegged: boolean; replaces?: bigint; heldClearing?: "covered" | "short" };
 
 export type ApprovalRequest = { auth: ShopAuthorization; index: number; total: number; requiredWei: bigint; keyId: string; direct?: DirectApproval };
 
@@ -216,8 +219,11 @@ function failureFor(e: unknown, kind?: GroupFailure["kind"]): GroupFailure {
   if (e instanceof ReviewEndedError) return { kind: "refused", message: e.message };
   // No one here may send it on its chain (chain/sender): refused before anything was signed or sent.
   if (isNoSender(e)) return { kind: "refused", message: e.message };
-  // Off the relay's chain, an allowance unread before the step, or short or unread right before the sale: nothing was sent for it.
-  if (e instanceof AllowanceUnreadError || e instanceof AllowanceShortError || e instanceof SaleAllowanceUnreadError) return { kind: "refused", message: e.message };
+  // Off the relay's chain, an allowance unread before the step, or short or unread right before the sale, or a sale its
+  // approval's record or lock held back: nothing was sent for it.
+  if (e instanceof AllowanceUnreadError || e instanceof AllowanceShortError || e instanceof SaleAllowanceUnreadError || e instanceof DirectSaleHeldError) {
+    return { kind: "refused", message: e.message };
+  }
   if (isRejection(e) || isSignatureDeclined(e)) return { kind: "rejected", message: friendlyError(e, FALLBACK) };
   if (isShopApiError(e)) return { kind: "refused", message: friendlyError(e, FALLBACK, { sale: true }) };
   return { kind: "error", message: friendlyError(e, FALLBACK, { sale: true }) };
@@ -665,11 +671,16 @@ async function runManaGroup(deps: CheckoutDeps, group: CartGroup, lines: Resolve
     for (const { spender, chainId, requiredWei, usdPegged } of spenders) {
       const auth: ShopAuthorization = { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: spender, chainId };
       if (offRelayChain(chainId)) {
+        // A clearing this browser holds would mine before the sale: its step reconciles it first, even when the allowance
+        // covers the sale. A record that can't be read may hold one: nothing is read or asked for.
+        const hold = directGrantHold(auth, ctx.buyer);
+        if (hold.state === "unreadable") throw new DirectSaleHeldError("unreadable");
         // Off the relay's chain an allowance that can't be read is not taken for enough: nothing is asked for or sent.
         const allowance = await readAllowance(auth, ctx.buyer, ctx.reader).catch(() => {
           throw new AllowanceUnreadError();
         });
-        if (allowance < requiredWei) pending.push({ auth, requiredWei, direct: { usdPegged, ...(allowance > 0n ? { replaces: allowance } : {}) } });
+        if (hold.state === "held" && hold.leg === "reset") pending.push({ auth, requiredWei, direct: { usdPegged, heldClearing: allowance < requiredWei ? "short" : "covered" } });
+        else if (allowance < requiredWei) pending.push({ auth, requiredWei, direct: { usdPegged, ...(allowance > 0n ? { replaces: allowance } : {}) } });
         continue;
       }
       const authorized = await getAuthorizationStatus(auth, ctx.buyer, requiredWei, ctx.reader).catch(() => true);

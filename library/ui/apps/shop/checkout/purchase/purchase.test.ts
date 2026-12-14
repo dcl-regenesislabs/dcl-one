@@ -33,6 +33,7 @@ import {
 import {
   batchAuthorization,
   createFakeChain,
+  createFakeLocks,
   createFakeRelay,
   createFakeShop,
   createFakeWallet,
@@ -50,6 +51,8 @@ import { computePaymentOptions, distributeCreditsAcrossUnits, findOption, hasPay
 import type { RailContext } from "./rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { RefusedBeforeWallet } from "../chain/wallet";
+import { requireContracts } from "../chain/contracts";
+import { directGrantKey } from "@shop/checkout/persistenceKeys";
 import { confirmIntent, IntentRefusedError, intentProvider, registerBoundSigner } from "@shop/market/lib/intentProvider";
 import { purchaseIntent, type ReviewedSplit } from "./intent";
 
@@ -1510,9 +1513,15 @@ describe("running a MANA group", () => {
 });
 
 describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy deployment", () => {
-  const amoyDeployment = () => ((window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY });
+  // Its approval and its sale run under the browser's Web Locks, which jsdom has none of.
+  const amoyDeployment = () => {
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY };
+    Object.defineProperty(navigator, "locks", { value: createFakeLocks(), configurable: true });
+  };
   afterEach(() => {
     delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__;
+    Reflect.deleteProperty(navigator, "locks");
+    localStorage.clear();
   });
 
   it("an email account's MANA group is refused before any approval: nothing is signed, sent or posted", async () => {
@@ -1626,6 +1635,103 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
     expect(requestApproval).toHaveBeenCalledOnce();
     expect(h.wallet.requests.filter((r) => r.method === "eth_sendTransaction")).toHaveLength(0);
     expect(h.relay.posts).toHaveLength(0);
+  });
+
+  describe("beside a clearing this browser holds, which Ethereum's MANA would mine before the sale", () => {
+    const KEY = () => directGrantKey({ chainId: CHAIN.POLYGON, contractAddress: requireContracts(CHAIN.POLYGON).mana.address, spenderAddress: BOOK.marketplace.contract }, BOOK.buyer);
+    const hold = (leg: "reset" | "cap") => localStorage.setItem(KEY(), JSON.stringify({ at: Date.now(), attempt: "earlier", leg, hash: `0x${"9".repeat(64)}` }));
+    const ALLOWANCE = `137:${BOOK.buyer}:${BOOK.marketplace.contract}`;
+    const sales = (h: Harness) => h.wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+    /** The chain's reader, counting its allowance reads and running `onRead` before each (given its count, from 1). */
+    function counted(h: Harness, onRead: (n: number) => void = () => {}) {
+      let n = 0;
+      const reader = {
+        ...h.chain,
+        call: (...a: Parameters<typeof h.chain.call>) => {
+          if (a[2].startsWith("0xdd62ed3e")) onRead(++n);
+          return h.chain.call(...a);
+        },
+      };
+      return { reader, reads: () => n };
+    }
+
+    it("sends a purchase the allowance covers to its step first, naming no allowance to clear nor a count of prompts", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      hold("reset");
+      const requestApproval = vi.fn<(request: ApprovalRequest) => Promise<boolean>>(async () => false);
+      const result = await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+      expect(requestApproval).toHaveBeenCalledOnce();
+      expect(requestApproval.mock.calls[0]![0].direct).toEqual({ usdPegged: true, heldClearing: "covered" });
+      expect(result).toMatchObject({ status: "failed" });
+      expect(sales(h)).toHaveLength(0);
+    });
+
+    it("tells its step a short allowance beside a held clearing as that, not as one the wallet clears", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 7n);
+      hold("reset");
+      const requestApproval = vi.fn<(request: ApprovalRequest) => Promise<boolean>>(async () => false);
+      await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved);
+      expect(requestApproval.mock.calls[0]![0].direct).toEqual({ usdPegged: true, heldClearing: "short" });
+      expect(sales(h)).toHaveLength(0);
+    });
+
+    it("buys a purchase the allowance covers beside a held cap, which can only set the cap, and leaves its record", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      h.chain.receipts.set(`0x${"1".padStart(64, "0")}`, "success");
+      hold("cap");
+      const kept = localStorage.getItem(KEY());
+      const requestApproval = vi.fn(async () => true);
+      expect(await runGroup({ ...h.deps, requestApproval }, h.group, h.resolved)).toMatchObject({ status: "confirmed" });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(h.wallet.sent.map((tx) => decodeFunctionData({ abi: MARKETPLACE_ABI, data: tx.data }).functionName)).toEqual(["accept"]);
+      expect(localStorage.getItem(KEY())).toBe(kept);
+    });
+
+    it("refuses before any step when the record can't be read, which may hold a clearing: nothing read or sent", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      localStorage.setItem(KEY(), "{held");
+      const { reader, reads } = counted(h);
+      const requestApproval = vi.fn(async () => true);
+      const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      expect(result).toMatchObject({
+        status: "failed",
+        failure: { kind: "refused", message: "We couldn't read this browser's record of an earlier MANA approval, so the purchase wasn't submitted. Reload the page and try again." },
+      });
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(reads()).toBe(0);
+      expect(h.wallet.requests).toHaveLength(0);
+    });
+
+    it("stops the sale at its wallet hand-off when a clearing is recorded after it was planned: nothing sent or marked submitted", async () => {
+      const h = await harness({ method: "mana" });
+      amoyDeployment();
+      h.chain.allowances.set(ALLOWANCE, 10n ** 20n);
+      // Another window hands its wallet a clearing while this sale reads its allowance.
+      const { reader, reads } = counted(h, (n) => n === 2 && hold("reset"));
+      const dispatch = vi.spyOn(h.store, "dispatch");
+      const requestApproval = vi.fn(async () => true);
+      const result = await runGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader }, requestApproval }, h.group, h.resolved);
+      expect(result).toMatchObject({
+        status: "failed",
+        failure: {
+          kind: "refused",
+          message:
+            "Your earlier request to clear your MANA approval may still go through, and this purchase would fail after it, so it wasn't submitted. Try again: the approval step checks how that request ended first.",
+        },
+      });
+      expect(reads()).toBe(2);
+      expect(requestApproval).not.toHaveBeenCalled();
+      expect(sales(h)).toHaveLength(0);
+      expect(dispatch.mock.calls.map(([, event]) => event.type)).not.toContain("submit");
+    });
   });
 
   it("a web3 wallet's Credits group sends its useCredits from the wallet, never relayed", async () => {

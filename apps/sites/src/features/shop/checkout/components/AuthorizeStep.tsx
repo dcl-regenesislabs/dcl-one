@@ -40,7 +40,8 @@ export type AuthorizeStepProps = {
   /**
    * Off the relay's chain: the wallet grants exactly `requiredWei`, the most the sale can pull (`grantDirect`), shown as
    * that cap; `usdPegged` when a USD-pegged price makes it more than the price; `replaces`, a short allowance other than
-   * zero the wallet first clears, so it asks twice.
+   * zero the wallet first clears, so it asks twice; `heldClearing`, a clearing this browser holds whose outcome isn't known,
+   * checked before the wallet is asked anything.
    */
   direct?: DirectApproval;
   /**
@@ -57,12 +58,14 @@ export type AuthorizeStepProps = {
  * What the step knows of an earlier allowance the wallet clears before the cap (off the relay's chain): `needed` while it
  * stands, read before the step or found once the grant runs; `cleared` once its clearing mined; `unknown` while a clearing's
  * outcome isn't known; `held` while a cap's outcome isn't known, and nothing new goes out (`held-cleared` after a clearing
- * this step saw mine); `none` with nothing to clear. `stated` is the earlier allowance it can still name (0n once it no
- * longer can), and `for` the `direct` it was learned for: another one starts again from its own.
+ * this step saw mine); `checking` while a clearing this browser holds is checked beside an allowance that covered the sale
+ * (its outcome alone decides whether anything is asked); `none` with nothing to clear. `stated` is the earlier allowance it
+ * can still name (0n once it no longer can), and `for` the `direct` it was learned for: another one starts again from its own.
  */
-type Clearing = { for?: DirectApproval; state: "needed" | "cleared" | "unknown" | "held" | "held-cleared" | "none"; stated: bigint };
+type Clearing = { for?: DirectApproval; state: "needed" | "cleared" | "unknown" | "held" | "held-cleared" | "checking" | "none"; stated: bigint };
 
 function readClearing(direct?: DirectApproval): Clearing {
+  if (direct?.heldClearing) return { for: direct, state: direct.heldClearing === "covered" ? "checking" : "unknown", stated: 0n };
   const stated = direct?.replaces ?? 0n;
   return { for: direct, state: stated > 0n ? "needed" : "none", stated };
 }
@@ -125,8 +128,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
       if (!shown.current) return;
       if (e instanceof DirectGrantInFlightError || e instanceof DirectGrantUnsettledError) {
         // An approval whose outcome isn't known holds the next: no count of prompts, nor the allowance read before, stands.
+        // A clearing still being checked beside a covering allowance stays that: it may need no prompt at all.
         const cleared = known.current.state === "cleared" || known.current.state === "held-cleared";
-        learn({ state: e.leg === "reset" ? "unknown" : cleared ? "held-cleared" : "held", stated: 0n });
+        learn({ state: e.leg === "reset" ? (known.current.state === "checking" ? "checking" : "unknown") : cleared ? "held-cleared" : "held", stated: 0n });
       }
       setError(
         // The page's own guard refused it before the wallet got it: its words, not the buyer's turn-down.
@@ -188,7 +192,7 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
               ? " Your wallet asks you to confirm twice."
               : clearing.state === "unknown"
                 ? " Your wallet may ask you to confirm twice."
-                : clearing.state === "held" || clearing.state === "held-cleared"
+                : clearing.state === "held" || clearing.state === "held-cleared" || clearing.state === "checking"
                   ? null
                   : " Your wallet asks you to confirm it once."}
           </p>
@@ -231,6 +235,11 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
           <p className={styles.note} data-testid="authorize-step-reset">
             Your earlier approval is cleared, but this browser can&apos;t tell yet how the new approval ended, so it won&apos;t
             send another one until it knows.
+          </p>
+        ) : direct && clearing.state === "checking" ? (
+          <p className={styles.note} data-testid="authorize-step-reset">
+            Your earlier request to clear your MANA approval hasn&apos;t been confirmed yet, so this browser checks how it ended
+            before your wallet asks you for anything.
           </p>
         ) : direct && clearing.state === "unknown" ? (
           <p className={styles.note} data-testid="authorize-step-reset">

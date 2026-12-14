@@ -8,12 +8,16 @@
 // It is a stage of its own, apart from ./avatarPreview's: it draws over whichever of those is up (the
 // Backpack's, the Shop's, the lobby's), which stops drawing meanwhile. The page hears when the avatar is
 // loaded and drawn, or cannot be (passportPreviewState), and shows its picture of the avatar until then.
+//
+// The web shell's purchase dialog borrows the stage for the buyer's own avatar (the HUD's ShellPurchasePreview): its
+// window is drawn on the dialog's flat colour ('purchase'), and the emote being bought plays, stops and plays again. Its
+// wheel zooms the camera toward the pointer (passportPreviewZoom), as the Shop's TRY ON does.
 import ReactEcs, { UiEntity } from '@dcl/react-ecs'
 import { AssetLoadLoadingState, AvatarShape, CameraLayer, CameraLayers, PostProcessing, TextureCamera, Tonemapping, Transform, engine } from '@dcl/sdk/ecs'
 import { Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import type { Entity } from '@dcl/ecs'
 import type { Ctx } from '../bridge'
-import type { PassportBackground, PassportPreviewRequest } from '@explorer-core/engine/protocol'
+import { PREVIEW_MAX_ZOOM, PREVIEW_MIN_ZOOM, type PassportBackground, type PassportPreviewRequest } from '@explorer-core/engine/protocol'
 import { holdPreview, releasePreview } from './avatarPreview'
 import { FLAT_PREVIEW_AMBIENT } from './previewView'
 import { dragTurn, restingTurn, stepTurn } from '@explorer-core/engine/avatarTurn'
@@ -42,13 +46,42 @@ const CAMERA_DISTANCE = 6
 const TARGET_SCREEN_Y = 0.55
 const CAMERA_PITCH = Math.atan2(CAMERA_RISE, CAMERA_DISTANCE) - Math.atan((2 * TARGET_SCREEN_Y - 1) * Math.tan(FOV / 2))
 const FAR = 20
+// Zoomed, the camera stays where it is: its field of view narrows (its half tangent divided by the zoom) and it tilts.
+const HALF_TAN = Math.tan(FOV / 2)
+// The angle down from the camera to the avatar's feet: zoomed out, the view widens about them.
+const FEET_ANGLE = Math.atan2(TARGET_Y + CAMERA_RISE, CAMERA_DISTANCE)
+
+/** The camera's view: zoomed `zoom` times the whole body, and tilted `pitch` radians down. */
+type PassportView = { zoom: number; pitch: number }
+const WHOLE_BODY: PassportView = { zoom: 1, pitch: CAMERA_PITCH }
+
+/** Radians below the view's middle of the picture's height `p` (0 its top, 1 its bottom), at this zoom. */
+const belowMiddle = (p: number, zoom: number): number => Math.atan(((2 * p - 1) * HALF_TAN) / zoom)
+
+/**
+ * The view zoomed to `zoom` (kept between PREVIEW_MIN_ZOOM and PREVIEW_MAX_ZOOM). Zoomed in, the height at `anchor` of
+ * the rect (0 its top, 1 its bottom) stays where it is, and the view stays inside the whole body's; zoomed out, the feet
+ * stay where the whole body's view shows them. Back at 1 it is the whole body's view, whatever came before.
+ */
+function zoomedView(view: PassportView, zoom: number, anchor: number): PassportView {
+  const z = Math.min(PREVIEW_MAX_ZOOM, Math.max(PREVIEW_MIN_ZOOM, Number.isFinite(zoom) ? zoom : 1))
+  if (z <= 1) return { zoom: z, pitch: FEET_ANGLE - Math.atan(Math.tan(FEET_ANGLE - CAMERA_PITCH) / z) }
+  // the rect's height in the picture, which starts PICTURE_TOP down the column
+  const s = Number.isFinite(anchor) ? Math.min(1, Math.max(0, anchor)) : 0.5
+  const p = (s * COLUMN_HEIGHT - PICTURE_TOP) / PICTURE_HEIGHT
+  const pitch = view.pitch + belowMiddle(p, view.zoom) - belowMiddle(p, z)
+  const room = Math.atan(HALF_TAN) - Math.atan(HALF_TAN / z)
+  return { zoom: z, pitch: Math.min(CAMERA_PITCH + room, Math.max(CAMERA_PITCH - room, pitch)) }
+}
 
 const MAX_RES = 2048
-const BACKGROUNDS: Record<PassportBackground, string> = {
+const BACKGROUNDS: Record<Exclude<PassportBackground, 'purchase'>, string> = {
   overview: 'images/passport-overview.png',
   photos: 'images/passport-photos.png',
   creations: 'images/passport-creations.png'
 }
+// The in-world purchase dialog's preview panel: Brand/Purple Dark (#4c147c) under 20% black, flat.
+const PURCHASE_BACKGROUND = Color4.create(61 / 255, 16 / 255, 99 / 255, 1)
 const INTRO_EMOTE = 'wave'
 
 // decentraland.sdk.components.common.LoadingState (a const enum the SDK does not export at runtime)
@@ -66,6 +99,7 @@ let cameraEntity: Entity | null = null
 let lookKey = ''
 let yaw = YAW_FRONT
 let turn = restingTurn()
+let view = WHOLE_BODY
 let emoteTrigger = 0
 // The avatar's load: the newest report before the look was given, the seconds waited since, and, once the
 // engine says it loaded, the frames left for its parts to be drawn.
@@ -131,7 +165,15 @@ function build(o: Open): void {
   cameraEntity = camera
   yaw = YAW_FRONT
   turn = restingTurn()
+  view = WHOLE_BODY
   lookKey = ''
+}
+
+function frame(): void {
+  if (cameraEntity == null) return
+  const camera = TextureCamera.getMutableOrNull(cameraEntity)
+  if (camera?.mode?.$case === 'perspective') camera.mode.perspective.fieldOfView = 2 * Math.atan(HALF_TAN / view.zoom)
+  Transform.getMutable(cameraEntity).rotation = Quaternion.fromEulerDegrees((view.pitch * 180) / Math.PI, 0, 0)
 }
 
 function dispose(): void {
@@ -167,7 +209,7 @@ function fit(o: Open): void {
   }
 }
 
-// A new timestamp replays the same emote.
+// A new timestamp replays the same emote; '' stops the one playing.
 function playEmote(urn: string): void {
   const shape = avatarEntity != null ? AvatarShape.getMutableOrNull(avatarEntity) : null
   if (shape == null) return
@@ -226,8 +268,13 @@ export function registerPassportPreview(ctx: Ctx): void {
   ctx.on('passportPreviewDrag', (msg) => {
     if (open?.id === msg.id) turn = dragTurn(turn, msg.dx, msg.seconds)
   })
+  ctx.on('passportPreviewZoom', (msg) => {
+    if (open?.id !== msg.id) return
+    view = zoomedView(view, msg.zoom, msg.anchor)
+    frame()
+  })
   ctx.on('passportPreviewEmote', (msg) => {
-    if (open?.id === msg.id) playEmote(msg.urn)
+    if (open?.id === msg.id) playEmote(msg.urn ?? '')
   })
   ctx.push((dt) => {
     if (open == null) return
@@ -252,13 +299,19 @@ export function renderPassportPreview(): ReactEcs.JSX.Element | null {
     >
       {/* Every tab's background is drawn from the first frame, the tab's own on top: a tab's background
           loading for the first time would otherwise leave the column see-through, showing the world. */}
-      {(Object.keys(BACKGROUNDS) as PassportBackground[]).map((key) => (
+      {(Object.keys(BACKGROUNDS) as (keyof typeof BACKGROUNDS)[]).map((key) => (
         <UiEntity
           key={key}
           uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: rect.width, height: rect.height, zIndex: key === background ? 1 : 0 }}
           uiBackground={{ texture: { src: BACKGROUNDS[key] }, textureMode: 'stretch' }}
         />
       ))}
+      {background === 'purchase' && (
+        <UiEntity
+          uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: rect.width, height: rect.height, zIndex: 1 }}
+          uiBackground={{ color: PURCHASE_BACKGROUND }}
+        />
+      )}
       <UiEntity
         uiTransform={{ positionType: 'absolute', position: { left: 0, top: PICTURE_TOP * scale }, width: rect.width, height: PICTURE_HEIGHT * scale, zIndex: 2 }}
         uiBackground={{ videoTexture: { videoPlayerEntity: cameraEntity }, textureMode: 'stretch' }}

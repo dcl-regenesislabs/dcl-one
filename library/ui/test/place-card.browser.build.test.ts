@@ -105,6 +105,53 @@ async function followedHash() {
   return hash
 }
 
+describe('when a Sites grid PlaceCard shows a LIVE badge', () => {
+  const badgeSelector = '#web [title="Live event"]'
+
+  async function showBadge(touch: boolean) {
+    await browser.session.send('Emulation.setTouchEmulationEnabled', { enabled: touch })
+    await browser.session.send('Emulation.setDeviceMetricsOverride', {
+      width: touch ? 390 : 1100,
+      height: 850,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await browser.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+    await browser.session.navigate(browser.origin)
+    await browser.evaluate(`(async () => {
+      for (let attempt = 0; attempt < 100 && !document.querySelector('${badgeSelector}'); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      await document.fonts.ready
+    })()`)
+  }
+
+  describe('and the browser has touch input', () => {
+    beforeEach(() => showBadge(true))
+
+    it('should open the place on the first tap over the LIVE badge', async () => {
+      await tap(badgeSelector)
+
+      expect(await followedHash()).toBe('#details')
+    })
+  })
+
+  describe('and the browser has a mouse', () => {
+    beforeEach(() => showBadge(false))
+
+    it('should keep the event name available under the mouse', async () => {
+      expect(
+        await browser.evaluate(`(() => {
+          const badge = document.querySelector('${badgeSelector}')
+          badge.scrollIntoView({ block: 'center', inline: 'center' })
+          const { x, y, width, height } = badge.getBoundingClientRect()
+          return document.elementFromPoint(x + width / 2, y + height / 2).closest('[title]')?.title
+        })()`)
+      ).toBe('Live event')
+    })
+  })
+})
+
 describe('when PlaceCard renders the desktop below layout', () => {
   beforeEach(async () => {
     await browser.session.send('Emulation.setTouchEmulationEnabled', { enabled: false })

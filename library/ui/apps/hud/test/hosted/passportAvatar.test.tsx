@@ -6,7 +6,7 @@ import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import type { PassportPreviewMessage } from '@explorer-core/engine/protocol'
 import type { EngineSession } from '../../features/session/useEngineSession'
 import { SessionProvider } from '../../features/session/SessionContext'
-import { PassportAvatar, playPassportEmote } from '../../features/profile/PassportAvatar'
+import { PassportAvatar, playPassportEmote, takePassportStage } from '../../features/profile/PassportAvatar'
 import { useEngineWindow } from '../../lib/engineWindow'
 import { fakeSession } from '../harness'
 
@@ -207,6 +207,58 @@ describe('when another passport opens over it', () => {
     expect(opens(sent).at(-1)).not.toBeNull()
     over.unmount()
     await settle()
-    expect(lastOpen(sent)).toMatchObject({ id: first.id })
+    // its avatar drawn anew, under a new ask: no answer to its first one counts for it, and it does not wave again
+    expect(lastOpen(sent)).toMatchObject({ look: LOOK, background: 'overview', wave: false })
+    expect(lastOpen(sent)!.id).not.toBe(first.id)
+  })
+})
+
+describe('when the purchase dialog takes the stage and gives it back before the scene answered it', () => {
+  /** The passport drawn, then the dialog over it, closed at once: the session still holds the passport's own ready. */
+  async function quickCancel(): Promise<{ sent: Sent[]; show: (state?: EngineSession['passportPreview']['state']) => void; first: number; again: number }> {
+    vi.useFakeTimers()
+    const { sent, show } = setup()
+    await settle()
+    const first = lastOpen(sent)!.id
+    show({ id: first, state: 'ready' })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    let dialog: ReturnType<typeof takePassportStage> | null = null
+    act(() => void (dialog = takePassportStage(vi.fn())))
+    expect(screen.getByRole('img', { name: 'kurd' })).toBeInTheDocument()
+    act(() => void dialog!.leave())
+    await settle()
+    const again = lastOpen(sent)!.id
+    return { sent, show, first, again }
+  }
+
+  it('should ask for its avatar anew and keep the cover up through its earlier ready, until the new one', async () => {
+    const { sent, show, first, again } = await quickCancel()
+    expect(again).not.toBe(first)
+    expect(lastOpen(sent)).toMatchObject({ look: LOOK, background: 'overview' })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    // a late answer to the earlier ask
+    show({ id: first, state: 'ready' })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    show({ id: again, state: 'ready' })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('should not wave again: it is the same passport, still on show', async () => {
+    const { sent, first, again } = await quickCancel()
+    expect(opens(sent).find((open) => open?.id === first)).toMatchObject({ wave: true })
+    expect(lastOpen(sent)).toMatchObject({ id: again, wave: false })
+  })
+
+  it('should show the picture when the new ask is never answered', async () => {
+    const { show, first } = await quickCancel()
+    show({ id: first, state: 'ready' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14999)
+    })
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(screen.getByRole('img', { name: 'kurd' })).toBeInTheDocument()
   })
 })

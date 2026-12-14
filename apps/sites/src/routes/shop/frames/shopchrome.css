@@ -81,6 +81,9 @@ button.shop-subnav__icon {
   .shop-subnav__credits { order: 1; }
   .shop-subnav__icon { order: 4; }
   .shop-subnav__icon[data-kind="fav"] { order: 3; margin-left: auto; }
+  /* Before the favourites, so it leads the icons at their edge. */
+  .shop-subnav__icon[data-kind="holiday"] { order: 3; margin-left: auto; }
+  .shop-subnav__icon[data-kind="holiday"] + .shop-subnav__icon[data-kind="fav"] { margin-left: 0; }
 }
 @media (max-width: 768px) {
   .shop-subnav { padding: 12px 16px 0; }

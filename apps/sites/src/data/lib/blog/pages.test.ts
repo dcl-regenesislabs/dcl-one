@@ -380,7 +380,7 @@ describe("old /blog/<post-slug> links", () => {
 });
 
 describe("reserved category slugs", () => {
-  describe("when the CMS has a `search` or `author` category", () => {
+  describe("when the CMS has a category named after a reserved blog route", () => {
     let warn: MockInstance<typeof console.warn>;
     let fetchMock: ReturnType<typeof installFakeCms>;
     let data: BlogListData;
@@ -389,7 +389,7 @@ describe("reserved category slugs", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       fetchMock = installFakeCms(undefined, {
-        categories: () => [...CMS_CATEGORIES, category("cat-search", "search", "Search"), category("cat-author", "author", "Author")],
+        categories: () => [...CMS_CATEGORIES, category("cat-search", "search", "Search"), category("cat-author", "author", "Author"), category("cat-preview", "preview", "Preview")],
       });
       data = await list(loadBlogHome(req("/blog")));
     });
@@ -407,8 +407,11 @@ describe("reserved category slugs", () => {
       vi.setSystemTime(Date.now() + 10 * 60_000);
       await loadBlogHome(req("/blog"));
       expect(requestedUrls(fetchMock).filter((u) => u.includes("/blog/categories")).length).toBeGreaterThan(1);
-      expect(warn).toHaveBeenCalledTimes(2);
-      expect(warn.mock.calls.map(([m]) => String(m))).toEqual([expect.stringContaining('"search"'), expect.stringContaining('"author"')]);
+      expect(warn.mock.calls.map(([m]) => String(m))).toEqual([
+        expect.stringContaining('"search"'),
+        expect.stringContaining('"author"'),
+        expect.stringContaining('"preview"'),
+      ]);
     });
   });
 });

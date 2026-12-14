@@ -11,7 +11,7 @@
 use crate::metrics::declarations::*;
 use dcl_metrics::CounterFamily;
 
-const COUNTERS: [CounterFamily<0>; 23] = [
+const COUNTERS: [CounterFamily<0>; 24] = [
     EVENTS_RECEIVED,
     SELECTED_REFUSED,
     CONNECTS_RECEIVED,
@@ -35,6 +35,7 @@ const COUNTERS: [CounterFamily<0>; 23] = [
     FEED_INVALID_SUBJECT,
     WS_UNATTRIBUTED,
     WS_PENDING_EVICTED,
+    STATISTICS_MEMBER_RECORDS_DROPPED,
 ];
 
 /// Renders every cluster series at 0 so a dashboard and an alert both have a value to compare

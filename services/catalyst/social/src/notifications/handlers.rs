@@ -133,10 +133,16 @@ pub async fn get_notifications(
 ) -> Result<Json<NotificationsListResponse>, NotificationsError> {
     let signer = signer(&state, &headers, "get", &uri, &local).await?;
     let (limit, from, only_unread) = list_params(query.as_deref());
-    let items = state
+    let mut items = state
         .store
         .list_and_touch(&signer, limit, from, only_unread)
         .await?;
+    for item in &mut items {
+        super::assets::resolve_icon(
+            &mut item.metadata,
+            &state.settings.email.notifications_cdn_url,
+        );
+    }
     Ok(Json(NotificationsListResponse {
         notifications: items,
     }))

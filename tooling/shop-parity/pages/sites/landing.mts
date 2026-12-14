@@ -28,7 +28,7 @@ const keys: KeyElement[] = [
   { name: "whatson.all", selector: { reference: "xpath=//main//a[@href='/events']", "dcl-one": "xpath=//main//a[@href='/whats-on']" } },
   { name: "vibe.title", selector: heading("Catch the Vibe") },
   // The visible clip cards (the row on desktop, the carousel's slides on mobile): each poster's card.
-  { name: "vibe.card", selector: { reference: `${heading("Catch the Vibe")}/following-sibling::div//img[contains(@class,'catch-vibe-image')]/../..`, "dcl-one": `${heading("Catch the Vibe")}/following-sibling::*//img[contains(@class,'catch-vibe-image')]/../..` }, max: 4 },
+  { name: "vibe.card", selector: { reference: `${heading("Catch the Vibe")}/following-sibling::div//img[contains(@class,'catch-vibe-image')]/../..`, "dcl-one": `${heading("Catch the Vibe")}/following-sibling::*//img[@data-video-card-poster]/../..` }, max: 4 },
   // dcl-one's label is cased by CSS (JumpInCTA uppercase), so its words are compared case-blind.
   { name: "vibe.cta", selector: { reference: "xpath=//main//button[normalize-space()='HANG OUT NOW']", "dcl-one": "xpath=//main//a[translate(normalize-space(),'abcdefghijklmnopqrstuvwxyz','ABCDEFGHIJKLMNOPQRSTUVWXYZ')='HANG OUT NOW']" } },
   { name: "rituals.title", selector: heading("Your Weekly Rituals") },

@@ -13,6 +13,9 @@ import {
   type Hex
 } from 'viem'
 import { decodeCall, toTransaction } from './test/chain'
+import { sendMetaTransaction } from './chain/metaTransaction'
+import { boundKind } from '@shop/market/lib/signingIntent'
+import { PUBLICATION } from '@shop/market/lib/purchaseIntent'
 import { resetServerClock } from './auth/serverClock'
 import { BuilderServerError } from './builder'
 import type { Collection } from './collections'
@@ -321,6 +324,42 @@ describe('createCollection encoding', () => {
     expect(useCredits.maxUncreditedValue).toBe(0n)
     expect(useCredits.maxCreditedValue).toBe(BigInt(authorization.credit.amount))
     expect(useCredits.customExternalCallSignature).toBe(authorization.externalCallSignature)
+  })
+})
+
+describe('when a publication fee is paid with a credit', () => {
+  // The in-app wallet signs a CreditsManager useCredits only against a confirmed purchase, except this one shape: the
+  // publication's, which the signer recognizes by the CollectionManager and createCollection named in its library.
+  it.each([137, 80002])('names the CollectionManager and the createCollection selector the creators use (chain %i)', chainId => {
+    const manager = getContract(ContractName.CollectionManager, chainId)
+    expect(PUBLICATION.collectionManagers[chainId]).toBe(manager.address.toLowerCase())
+    const createCollection = manager.abi.find(item => item.type === 'function' && item.name === 'createCollection')
+    expect(PUBLICATION.createCollectionSelector).toBe(toFunctionSelector(createCollection as never))
+  })
+
+  it.each([137, 80002])('signs the real call as a publication, not a purchase (chain %i)', async chainId => {
+    const args = buildCreateCollectionArgs(collection, items, ADDRESS, chainId)
+    const call = buildUseCreditsCall(chainId, authorization, buildCollectionManagerExternalCall(chainId, args))
+    let typed = ''
+    const signed = new Error('signed')
+    await expect(
+      sendMetaTransaction(
+        {
+          code: async () => '0x',
+          signTypedData: async (_account, typedData) => {
+            typed = typedData
+            throw signed
+          }
+        },
+        ADDRESS,
+        async () => '0x' + '0'.repeat(63) + '3',
+        toTransaction(call).data,
+        call.contract,
+        'https://relay.test'
+      )
+    ).rejects.toBeDefined()
+    expect(JSON.parse(typed).domain.verifyingContract).toBe(getContract(ContractName.CreditsManager, chainId).address)
+    expect(boundKind(JSON.parse(typed))).toBeNull()
   })
 })
 

@@ -238,6 +238,7 @@ social = [
   "shop.chain_cursor",
   "shop.collections",
   "shop.items",
+  "shop.nft_contract",
   "shop.nft_event",
   "shop.sale_event",
   "shop.trade_event",

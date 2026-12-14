@@ -339,10 +339,18 @@ across workers:
   to `Changed<Aabb>` runs for it every frame: leave marked meshes out of one that does work
   (`update_bias` in `scene_runner` does). Generate the boxes while the mesh still has its
   vertices: `Mesh::attribute` panics on a mesh kept for the render world alone.
+- **Throwaway**: a `VisibilityRange` keeps its index in the GPU table of ranges for the life of
+  the app (upstream #24381). A mesh's instance data holds that index and is written again only
+  when the mesh changes, so stock 0.16, which numbers the ranges again whenever one is added or
+  removed, leaves the other meshes fading over another mesh's distances. The landscape's trees
+  and impostors carry a range per size, and come and go as the camera walks.
 - A web window with `fit_canvas_to_parent` takes its canvas's size when it is created
   (`bevy_winit` `create_windows`): winit's first resize arrives before the window is registered
   and is dropped, and an app-side resize would be written back as a fixed CSS size, so the canvas
   would stop following the page.
+- `check_dir_light_mesh_visibility` marks the shadow casters it deferred by entity. Stock bevy
+  makes a new `ViewVisibility` query in that command every frame, which matches the archetypes
+  that hold `ViewVisibility` again each time.
 - Fixes with no API surface: unicode asset paths, skin buffer growth, missing cascades panic,
   bad vertices for a frame on second mesh load, sparse index warning, `embedded_asset!` paths
   from a Windows build host (`file!()` backslashes on a non-Windows target such as wasm).

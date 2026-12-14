@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent
+} from 'react'
 import { GeneralLeftArrow, GeneralRightArrow } from '../../../foundations/icons'
 import { Button } from '../../../components/Button/Button'
 import { PaginationDots } from '../../../components/PaginationDots/PaginationDots'
@@ -126,6 +134,39 @@ function LiveNow({
   const titleId = useId()
   const { rail, edges, active } = useRailEdges(cards.length)
 
+  const drag = useRef<{ id: number; x: number; y: number; left: number } | null>(null)
+  const scrollable = skeletons === 0 && (edges.left || edges.right)
+  const startDrag = (event: PointerEvent<HTMLUListElement>) => {
+    if (!scrollable || event.pointerType !== 'mouse' || event.button !== 0) return
+    if (
+      event.target instanceof Element &&
+      event.target.closest('button, input, select, textarea, [role="button"]')
+    )
+      return
+    drag.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: event.currentTarget.scrollLeft
+    }
+  }
+  const endDrag = (event: PointerEvent<HTMLUListElement>) => {
+    if (drag.current?.id === event.pointerId) drag.current = null
+  }
+  const moveDrag = (event: PointerEvent<HTMLUListElement>) => {
+    const start = drag.current
+    if (!start || start.id !== event.pointerId) return
+    if (!scrollable || !(event.buttons & 1)) return endDrag(event)
+    const el = event.currentTarget
+    const dx = event.clientX - start.x
+    // Capture only after a horizontal drag so plain clicks still reach the card link.
+    if (!el.hasPointerCapture(start.id)) {
+      if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(event.clientY - start.y)) return
+      el.setPointerCapture(start.id)
+    }
+    el.scrollLeft = start.left - dx
+  }
+
   const nudge = (direction: -1 | 1) => {
     const el = rail.current
     if (!el || !el.children.length) return
@@ -161,7 +202,7 @@ function LiveNow({
         aria-labelledby={titleId}
         onKeyDown={onKeyDown}
       >
-        {/* Both stay mounted and go disabled at the ends, so the pressed one keeps the focus. */}
+        {/* Native disabled drops focus at the edge. Button guards activation while aria-disabled. */}
         {!loading && (edges.left || edges.right) ? (
           <>
             <div
@@ -172,7 +213,8 @@ function LiveNow({
                 size="lg"
                 variant="quaternary"
                 aria-label={labels.previous}
-                disabled={!edges.left}
+                aria-disabled={!edges.left}
+                tabIndex={edges.left ? undefined : -1}
                 onClick={() => nudge(-1)}
               >
                 <GeneralLeftArrow size={24} aria-hidden="true" />
@@ -186,7 +228,8 @@ function LiveNow({
                 size="lg"
                 variant="quaternary"
                 aria-label={labels.next}
-                disabled={!edges.right}
+                aria-disabled={!edges.right}
+                tabIndex={edges.right ? undefined : -1}
                 onClick={() => nudge(1)}
               >
                 <GeneralRightArrow size={24} aria-hidden="true" />
@@ -194,7 +237,23 @@ function LiveNow({
             </div>
           </>
         ) : null}
-        <ul ref={rail} className={styles.rail}>
+        <ul
+          ref={rail}
+          className={styles.rail}
+          data-fade-left={(scrollable && edges.left) || undefined}
+          data-fade-right={(scrollable && edges.right) || undefined}
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
+          onPointerLeave={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) endDrag(event)
+          }}
+          onDragStart={(event) => {
+            if (drag.current) event.preventDefault()
+          }}
+        >
           {Array.from({ length: skeletons }, (_, index) => (
             <PlaceCardSlot
               key={`skeleton-${index}`}

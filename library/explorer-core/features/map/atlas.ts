@@ -15,14 +15,14 @@ import type { SatelliteView } from '../../engine/generated/index'
 import { serviceUrl } from '@hud-host'
 import { GRID, ORIGIN_X, ORIGIN_Y, PARCELS_PER_TILE } from './satellitePyramid'
 
-// The satellite grid and its detail pyramid, which need no host (satellitePyramid.ts), keep their names here.
+// The satellite grid, its base chunks (TILE_BASE_URL, tileUrl) and its detail pyramid, which need no host
+// (satellitePyramid.ts), keep their names here.
 export * from './satellitePyramid'
 
 export const PARCEL_METERS = 16
 
 // ---- satellite atlas -------------------------------------------------------
 
-export const TILE_BASE_URL = 'https://media.githubusercontent.com/media/genesis-city/parcels/new-client-images/maps/lod-0/3/'
 // The satellite map Genesis City realms advertise (`configurations.map.satelliteView` in their
 // `/about`). The tiles above are that map, so a realm is only treated as Genesis City — DOM map
 // styles, place markers — when it advertises this map's url.
@@ -38,11 +38,6 @@ export function isGenesisSatelliteView(view: SatelliteView | null): boolean {
 }
 
 export const SIZE = 8 // px per parcel in the base (untransformed) atlas
-
-/** File {col}%2C{row}.jpg is the chunk at column `col` (left→right), row `row` (top→bottom). */
-export function tileUrl(col: number, row: number): string {
-  return `${TILE_BASE_URL}${col}%2C${row}.jpg`
-}
 
 /** Position of a world-metres point in atlas px, at `size` px per parcel. */
 export function atlasPx(worldX: number, worldZ: number, size: number): { x: number; y: number } {

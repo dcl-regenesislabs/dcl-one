@@ -52,7 +52,7 @@ function renderVibe() {
     <CatchTheVibe
       title="Clips"
       items={clips}
-      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute" }}
+      labels={{ play: "Play", pause: "Pause", mute: "Mute", unmute: "Unmute", seek: "Seek video", loading: "Loading video" }}
       carouselLabels={labels}
     />,
   );
@@ -359,8 +359,8 @@ describe("carousel pointer lifecycle", () => {
       ["Pause: A", "mouse"],
     ])(
       "should go back from the playing clip's %s control with %s",
-      (name, pointerType) => {
-        fireEvent.click(slideControl("Play: A"));
+      async (name, pointerType) => {
+        await act(async () => fireEvent.click(slideControl("Play: A")));
         swipe(slideControl(name), 90, pointerType);
         expect(screen.getByRole("group", { name: "3 of 3" })).toBeTruthy();
         expect(play).toHaveBeenCalledOnce();
@@ -535,10 +535,11 @@ describe("carousel pointer lifecycle", () => {
       expect(dots.parentElement?.parentElement?.contains(pillArrow("Next"))).toBe(true);
     });
 
-    it("should page Catch the Vibe's clips with the pill", () => {
+    it("should page Catch the Vibe's clips with the dots, without the pill's arrows", () => {
       clips = [...clips, { ...clips[0]!, id: "b", creator: { name: "B" } }];
       renderVibe();
-      fireEvent.click(pillArrow("Next"));
+      expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Slide 2" }));
       expect(screen.getByRole("group", { name: "2 of 2" })).toBeTruthy();
     });
 
@@ -625,27 +626,91 @@ describe("carousel autoplay", () => {
 });
 
 describe("clip playback intent", () => {
-  describe("when a pending hover play is aborted by leaving", () => {
-    let rejectPlay: (reason: unknown) => void;
+  it("keeps the poster paused on pointer hover and leave", () => {
+    const { container } = renderVibe();
+    const card = container.querySelector("ul > li")!;
+    fireEvent.mouseEnter(card);
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.mouseLeave(card);
+    expect(card.querySelector("[aria-pressed]")?.getAttribute("aria-pressed")).toBe("false");
+  });
 
-    beforeEach(() => {
-      rejectPlay = pendingPlay();
-    });
+  it("keeps the selected time on pause, seek and resume", async () => {
+    const { container } = renderVibe();
+    const card = container.querySelector("ul > li")!;
+    const media = card.querySelector("video")!;
+    Object.defineProperty(media, "duration", { value: 22, configurable: true });
+    fireEvent.loadedMetadata(media);
+    const toggle = card.querySelector("button")!;
+    await act(async () => fireEvent.click(toggle));
+    fireEvent.change(card.querySelector('input[type="range"]')!, { target: { value: "8" } });
+    expect(media.currentTime).toBe(8);
+    fireEvent.click(toggle);
+    expect(card.getAttribute("data-state")).toBe("paused");
+    expect(media.currentTime).toBe(8);
+    await act(async () => fireEvent.click(toggle));
+    expect(card.getAttribute("data-state")).toBe("playing");
+    expect(media.currentTime).toBe(8);
+  });
 
-    it("should not restart it", async () => {
-      const { container } = renderVibe();
-      const card = container.querySelector("ul > li")!;
-      fireEvent.mouseEnter(card);
-      fireEvent.mouseLeave(card);
-      await act(async () => {
-        rejectPlay(new DOMException("paused", "AbortError"));
-      });
-      expect(play).toHaveBeenCalledOnce();
-      expect(pause).toHaveBeenCalled();
-      expect(
-        card.querySelector("[aria-pressed]")?.getAttribute("aria-pressed"),
-      ).toBe("false");
-    });
+  it("keeps keyboard seeking in the current mobile slide", async () => {
+    wide = false;
+    clips = [...clips, { ...clips[0]!, id: "b", creator: { name: "B" } }];
+    renderVibe();
+    const slide = screen.getByRole("group", { name: "1 of 2" });
+    const media = slide.querySelector("video")!;
+    Object.defineProperty(media, "duration", { value: 10, configurable: true });
+    fireEvent.loadedMetadata(media);
+    await act(async () => fireEvent.click(slide.querySelector("button")!));
+    const seek = screen.getByRole("slider");
+    for (const key of ["ArrowRight", "ArrowLeft"]) {
+      expect(fireEvent.keyDown(seek, { key })).toBe(true);
+      expect(screen.getByRole("group", { name: "1 of 2" })).toBe(slide);
+    }
+  });
+
+  it("restores the poster when the viewer cancels before the first frame", async () => {
+    const reject = pendingPlay();
+    const { container } = renderVibe();
+    const card = container.querySelector("ul > li")!;
+    const toggle = card.querySelector("button")!;
+    fireEvent.click(toggle);
+    expect(card.getAttribute("data-state")).toBe("loading");
+    fireEvent.click(toggle);
+    await act(async () => reject(new DOMException("cancelled", "AbortError")));
+    expect(card.getAttribute("data-state")).toBe("default");
+    expect(card.querySelector('[type="range"]')).toBeNull();
+    expect(play).toHaveBeenCalledOnce();
+  });
+
+  it("keeps seeking unavailable until a finite duration arrives", async () => {
+    const { container } = renderVibe();
+    const card = container.querySelector("ul > li")!;
+    const media = card.querySelector("video")!;
+    Object.defineProperty(media, "duration", { value: Infinity, configurable: true });
+    fireEvent.durationChange(media);
+    await act(async () => fireEvent.click(card.querySelector("button")!));
+    const seek = card.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect(seek.disabled).toBe(true);
+    expect(seek.getAttribute("aria-valuetext")).toBe("0:00 / 0:00");
+    Object.defineProperty(media, "duration", { value: 22, configurable: true });
+    fireEvent.durationChange(media);
+    expect(seek.disabled).toBe(false);
+    expect(seek.max).toBe("22");
+  });
+
+  it("returns to the poster after a media error and can play again", async () => {
+    const { container } = renderVibe();
+    const card = container.querySelector("ul > li")!;
+    const media = card.querySelector("video")!;
+    const toggle = card.querySelector("button")!;
+    await act(async () => fireEvent.click(toggle));
+    fireEvent.error(media);
+    expect(card.getAttribute("data-state")).toBe("default");
+    expect(media.muted).toBe(true);
+    expect(card.querySelector('[type="range"]')).toBeNull();
+    await act(async () => fireEvent.click(toggle));
+    expect(card.getAttribute("data-state")).toBe("playing");
   });
 
   describe("when sound is denied", () => {
@@ -720,18 +785,26 @@ describe("clip playback intent", () => {
     });
   });
 
-  describe("when a muted clip is unsupported", () => {
-    beforeEach(() => {
-      play.mockRejectedValueOnce(new Error("unsupported"));
+  it("shows the loading state until the requested playback starts", async () => {
+    let finish!: () => void;
+    play.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { container } = renderVibe();
+    const card = container.querySelector("ul > li")!;
+    fireEvent.click(card.querySelector("button")!);
+    expect(card.getAttribute("data-state")).toBe("loading");
+    expect(card.querySelector('[role="progressbar"]')).toBeTruthy();
+    await act(async () => {
+      finish();
     });
-
-    it("should never retry it", async () => {
-      const { container } = renderVibe();
-      await act(async () =>
-        fireEvent.mouseEnter(container.querySelector("ul > li")!),
-      );
-      expect(play).toHaveBeenCalledOnce();
-    });
+    expect(card.getAttribute("data-state")).toBe("playing");
+    fireEvent.waiting(card.querySelector("video")!);
+    expect(card.getAttribute("data-state")).toBe("loading");
+    fireEvent.playing(card.querySelector("video")!);
+    expect(card.getAttribute("data-state")).toBe("playing");
   });
 
   describe("when the clips unmount with playback pending", () => {
@@ -757,12 +830,13 @@ describe("clip playback intent", () => {
   describe("when the layout changes from wide to narrow", () => {
     it("should load metadata only for the visible layout and active carousel slide", () => {
       const { container } = renderVibe();
-      expect(container.querySelectorAll("video[src]")).toHaveLength(1);
+      expect(container.querySelector("ul > li video[src]")).toBeTruthy();
       act(() => {
         wide = false;
-        mediaListeners.get("(min-width: 1024px)")?.();
+        mediaListeners.get("(min-width: 991px)")?.();
       });
-      expect(container.querySelectorAll("video[src]")).toHaveLength(1);
+      expect(container.querySelector("ul > li video[src]")).toBeNull();
+      expect(screen.getByRole("group", { name: "1 of 1" }).querySelector("video[src]")).toBeTruthy();
       for (const video of container.querySelectorAll("video:not([src])"))
         expect(video.getAttribute("preload")).toBe("none");
     });

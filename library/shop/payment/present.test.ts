@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ASSET_KINDS, SALE_KINDS, type AssetKind, type SaleKind } from "../model/asset";
 import { CHAIN } from "../model/chain";
-import { manaFromWhole, manaWei, usdCents } from "../model/money";
+import { manaFromWhole, manaWei, usdCents, type ManaWei } from "../model/money";
 import type { PurchaseOffer } from "../model/purchase";
 import { CREDIT_REASONS, type Session } from "../model/settlement";
 import { optionStateText, reasonText } from "./copy";
@@ -167,7 +167,8 @@ describe("presentPayment renders the server's answer (tests/shop/policy.rs)", ()
     const { view } = show(wearableResale(web3()), web3());
     expect(view.options.map((o) => o.method)).toEqual(["mana"]);
     expect(view.reasons).toEqual(["secondarySale"]);
-    expect(view.options[0]!.quote).toEqual({ method: "mana", amount: manaFromWhole(2) });
+    // $1 at RATE, and its $1: a USD-pegged trade's MANA quote carries its USD price.
+    expect(view.options[0]!.quote).toEqual({ method: "mana", amount: manaFromWhole(2), usdCents: 100 });
   });
 
   it("LAND, estates and rentals are MANA only, with network, gas and account guidance for web2", () => {
@@ -396,6 +397,15 @@ describe("balances decide an option's state, never its method", () => {
     expect(mixed(priced, balances)).toBeNull();
     // On, for an offer the node does not mark (an older node, or its rollout off): nothing.
     expect(mixed({ ...priced, splittable: false }, { ...balances, split: true })).toBeNull();
+  });
+
+  it("offers no credits+MANA split when the wallet's MANA cannot cover the rest", () => {
+    const offer = storeMint(web3());
+    const mixed = (manaBalance: ManaWei | null) => show(offer, web3(), { creditsBalance: usdCents(50), manaBalance }).view.options.find((v) => v.method === "mana")!.mixed;
+    // 5 Credits paid, 1.3 MANA left for the wallet.
+    expect(mixed(null)).toEqual(expect.objectContaining({ credits: 5, creditsCents: 50, manaWei: 13n * 10n ** 17n }));
+    expect(mixed(manaWei(13n * 10n ** 17n))).not.toBeNull();
+    expect(mixed(manaFromWhole(1))).toBeNull();
   });
 
   it("a USD-pegged listing offers no credits+MANA split: its MANA is only fixed at settlement", () => {

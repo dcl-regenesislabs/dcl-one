@@ -419,6 +419,7 @@ fn rising_ground_lifts_the_player_before_collisions_resolve() {
             (
                 PostUpdateSets::ColliderUpdate,
                 PostUpdateSets::PlayerUpdate,
+                PostUpdateSets::PlayerHold,
                 PostUpdateSets::CameraUpdate,
             )
                 .chain(),

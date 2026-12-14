@@ -533,35 +533,96 @@ fn a_mirror_reads_the_subgraphs_lamb2_defaults_to() {
     }
 }
 
-/// lamb2's defaults for a mirror's profile snapshots and /about parcel
-/// view; island and journey leave both to the node's own routes.
 #[test]
-fn a_mirror_names_lamb2_snapshot_and_parcel_view_hosts() {
-    let mirror = expanded(Posture::Mirror, &[]);
-    assert_eq!(
-        mirror["PROFILE_CDN_BASE_URL"],
-        "https://profile-images.decentraland.org"
-    );
-    assert_eq!(
-        mirror["MAP_PARCEL_VIEW_URL"],
-        "https://api.decentraland.org/v1/minimap.png"
-    );
-    for posture in [Posture::Island, Posture::Journey] {
-        let got = expanded(posture, &[]);
-        assert!(!got.contains_key("PROFILE_CDN_BASE_URL"), "{posture:?}");
-        assert!(!got.contains_key("MAP_PARCEL_VIEW_URL"), "{posture:?}");
+fn badge_catalog_keeps_a_working_base_before_art_is_mounted() {
+    for posture in Posture::ALL {
+        let c = parsed(&[
+            ("DATABASE_URL", "postgres:///catalyst"),
+            (ENV, posture.name()),
+            ("PUBLIC_URL", "https://node.example/"),
+        ]);
+        assert_eq!(
+            c.badges_asset_base_url(),
+            "https://assets-cdn.decentraland.org"
+        );
     }
-    let c = parsed(&[("DATABASE_URL", "postgres:///catalyst"), (ENV, "mirror")]);
+}
+
+#[test]
+fn every_posture_links_images_on_the_node() {
+    for posture in Posture::ALL {
+        let c = parsed(&[
+            ("BADGES_ASSETS_DIR", "/shared/badge-art"),
+            ("DATABASE_URL", "postgres:///catalyst"),
+            (ENV, posture.name()),
+            ("PUBLIC_URL", "https://node.example/"),
+        ]);
+        assert!(
+            c.market_upstreams.profile_cdn_base_url.is_none(),
+            "{posture:?}"
+        );
+        assert_eq!(
+            c.community_thumbnail_base_url(),
+            "https://node.example/social-api"
+        );
+        assert_eq!(
+            c.badges_asset_base_url(),
+            "https://node.example/badges/assets"
+        );
+        let urls = c.map_urls();
+        assert_eq!(urls.parcel_view, "https://node.example/api/v1/minimap.png");
+        assert_eq!(
+            urls.estate_view,
+            "https://node.example/api/v1/estatemap.png"
+        );
+        assert_eq!(urls.land_image_base, "https://node.example/api");
+        if posture == Posture::Mirror {
+            assert_eq!(
+                c.social.profile_images_origin_url,
+                "https://profile-images.decentraland.org"
+            );
+            assert_eq!(
+                urls.satellite_base.as_deref(),
+                Some("https://genesis.city/map/latest")
+            );
+        }
+    }
+}
+
+#[test]
+fn blank_community_cdn_keeps_the_public_node_prefix() {
+    let c = parsed(&[
+        ("DATABASE_URL", "postgres:///catalyst"),
+        (ENV, "mirror"),
+        ("PUBLIC_URL", "https://node.example/prefix/"),
+        ("COMMUNITIES_CDN_URL", " "),
+    ]);
+    assert_eq!(
+        c.community_thumbnail_base_url(),
+        "https://node.example/prefix/social-api"
+    );
+}
+
+#[test]
+fn a_mirror_respects_explicit_image_hosts() {
+    let c = parsed(&[
+        ("DATABASE_URL", "postgres:///catalyst"),
+        (ENV, "mirror"),
+        ("PROFILE_CDN_BASE_URL", "https://faces.example"),
+        ("COMMUNITIES_CDN_URL", "https://images.example/assets-cdn/"),
+        ("MAP_PARCEL_VIEW_URL", "https://maps.example/parcel.png"),
+        ("LAND_IMAGE_BASE_URL", "https://maps.example/land/"),
+    ]);
     assert_eq!(
         c.market_upstreams.profile_cdn_base_url.as_deref(),
-        Some("https://profile-images.decentraland.org")
+        Some("https://faces.example")
     );
     assert_eq!(
-        c.map_urls().parcel_view,
-        "https://api.decentraland.org/v1/minimap.png"
+        c.community_thumbnail_base_url(),
+        "https://images.example/assets-cdn"
     );
-    let island = parsed(&[("DATABASE_URL", "postgres:///catalyst"), (ENV, "island")]);
-    assert!(island.market_upstreams.profile_cdn_base_url.is_none());
+    assert_eq!(c.map_urls().parcel_view, "https://maps.example/parcel.png");
+    assert_eq!(c.map_urls().land_image_base, "https://maps.example/land");
 }
 
 /// A mirror may not blank the readers that filter its profiles; an island
@@ -1384,11 +1445,7 @@ fn mirror_follows_decentraland_and_derives_the_trade_rpcs() {
         c.map_urls().satellite_base.as_deref(),
         Some("https://genesis.city/map/latest")
     );
-    assert_eq!(
-        c.map_urls().land_image_base,
-        "https://api.decentraland.org",
-        "the base of the marketplace subgraph's LAND images"
-    );
+    assert_eq!(c.map_urls().land_image_base, "http://127.0.0.1:5210/api");
 
     // The site's own endpoints feed the trade list; a satellite mirror
     // still advertises genesis.city (its pyramid is another scheme).

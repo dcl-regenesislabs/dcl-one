@@ -97,7 +97,7 @@ export default function OutfitDetail() {
   if (serviceMissing || unavailable) {
     return (
       <div className="shop-page shop-outfit" data-testid="outfit-unavailable">
-        <IndexNotice freshness={unavailable ?? { kind: "unavailable", source: "outfits", message: t("outfit.unavailableService"), configure: null }} what={t("outfit.title")} onRetry={outfitQ.refetch} />
+        <IndexNotice freshness={unavailable ?? { kind: "unavailable", displayMessage: t("outfit.unavailableService") }} what={t("outfit.title")} onRetry={outfitQ.refetch} />
       </div>
     );
   }

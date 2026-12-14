@@ -3914,6 +3914,7 @@ export namespace PBParticleSystem_SpriteSheetAnimation {
 
 // @public (undocumented)
 export interface PBPhysicsCombinedForce {
+    physicsVector: PBVector3 | undefined;
     vector: PBVector3 | undefined;
 }
 
@@ -3928,6 +3929,7 @@ export namespace PBPhysicsCombinedForce {
 // @public (undocumented)
 export interface PBPhysicsCombinedImpulse {
     eventId: number;
+    physicsVector: PBVector3 | undefined;
     vector: PBVector3 | undefined;
 }
 
@@ -4870,15 +4872,15 @@ export const PhysicsCombinedImpulse: LastWriteWinElementSetComponentDefinition<P
 
 // @public (undocumented)
 export interface PhysicsSystem {
-    applyForceToPlayer(source: Entity, vector: Vector3Type): void;
+    applyForceToPlayer(source: Entity, vector: Vector3Type, options?: PushOptions): void;
     // (undocumented)
-    applyForceToPlayer(source: Entity, direction: Vector3Type, magnitude: number): void;
-    applyForceToPlayerForDuration(source: Entity, duration: number, vector: Vector3Type): void;
+    applyForceToPlayer(source: Entity, direction: Vector3Type, magnitude: number, options?: PushOptions): void;
+    applyForceToPlayerForDuration(source: Entity, duration: number, vector: Vector3Type, options?: PushOptions): void;
     // (undocumented)
-    applyForceToPlayerForDuration(source: Entity, duration: number, direction: Vector3Type, magnitude: number): void;
-    applyImpulseToPlayer(vector: Vector3Type): void;
+    applyForceToPlayerForDuration(source: Entity, duration: number, direction: Vector3Type, magnitude: number, options?: PushOptions): void;
+    applyImpulseToPlayer(vector: Vector3Type, options?: PushOptions): void;
     // (undocumented)
-    applyImpulseToPlayer(direction: Vector3Type, magnitude: number): void;
+    applyImpulseToPlayer(direction: Vector3Type, magnitude: number, options?: PushOptions): void;
     applyKnockbackToPlayer(fromPosition: Vector3Type, magnitude: number, radius?: number, falloff?: KnockbackFalloff): void;
     applyRepulsionForceToPlayer(source: Entity, fromPosition: Vector3Type, magnitude: number, radius?: number, falloff?: KnockbackFalloff): void;
     removeForceFromPlayer(source: Entity): void;
@@ -5092,6 +5094,11 @@ export enum ProcessMessageResultType {
     StateUpdatedTimestamp = 1
 }
 
+// @public
+export interface PushOptions {
+    legacy?: boolean;
+}
+
 // @public (undocumented)
 export type PutComponentMessage = CrdtMessageHeader & PutComponentMessageBody;
 
@@ -5282,6 +5289,8 @@ export type RaycastSystemOptions = {
     queryType: RaycastQueryType;
     continuous?: boolean | undefined;
     collisionMask?: number | undefined;
+    shape?: RaycastShape | undefined;
+    includeWorld?: boolean | undefined;
 };
 
 // @public (undocumented)

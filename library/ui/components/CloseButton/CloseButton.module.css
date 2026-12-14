@@ -1,7 +1,7 @@
 @layer dcl.reset, dcl.foundations, dcl.components;
 /* Figma `CloseCTA` (Property 1=Default|Hover): 46px, radius 12px, black, white at 10% on hover, a
- * 16.6px pearl cross. Figma `Close Button` (style=filled|plain, state=default|hover): filled is
- * 40px, radius 10px, black at 40% (20% on hover) with the 32px close icon; plain is 32px, radius
+ * 16.6px pearl cross. The 40px filled button has a 10px radius and a 32px close icon. The desktop
+ * cover uses the thick cross and Black 60 / Black 40 on hover. The plain button is 32px, radius
  * 8px, no background (white at 20% on hover) with the 24px thin close icon. */
 @layer dcl.components {
   .root {
@@ -32,7 +32,26 @@
     width: 40px;
     height: 40px;
     border-radius: 10px;
-    background: var(--dcl-transparencies-black-40);
+    background: var(--filled-close-background, var(--dcl-transparencies-black-40));
+  }
+
+  .coverIcon {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .root[data-appearance='desktop-cover'] {
+      --filled-close-background: var(--dcl-transparencies-black-60);
+      --filled-close-hover: var(--dcl-transparencies-black-40);
+    }
+
+    .root[data-appearance='desktop-cover'] > .icon:not(.coverIcon) {
+      display: none;
+    }
+
+    .coverIcon {
+      display: block;
+    }
   }
 
   .root[data-variant='plain'] {
@@ -68,7 +87,7 @@
     }
 
     .root[data-variant='filled']:hover:not(:disabled) {
-      background: var(--dcl-transparencies-black-20);
+      background: var(--filled-close-hover, var(--dcl-transparencies-black-20));
     }
 
     .root[data-variant='plain']:hover:not(:disabled),

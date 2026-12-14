@@ -49,10 +49,11 @@
     margin: var(--dcl-space-8) 0;
   }
 
+  /* The 16px icon space/12 before the label, so Wearables and Emotes start their labels where NAMEs and Lands do. */
   .collapsedTitle {
     display: inline-flex;
     align-items: center;
-    gap: var(--dcl-space-8);
+    gap: var(--dcl-space-12);
   }
 
   .content {
@@ -110,9 +111,11 @@
     outline-offset: -2px;
   }
 
+  /* Between the section's space/12 insets, under its title. */
   .price {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    padding: 0 var(--dcl-space-12);
   }
 }

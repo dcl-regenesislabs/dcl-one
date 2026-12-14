@@ -54,7 +54,6 @@ export function RarityTag({
       data-appearance={appearance}
       data-viewport={viewport}
       data-rarity={rarity}
-      data-count={validCount ? '' : undefined}
       style={palette}
     >
       <span>{label}</span>

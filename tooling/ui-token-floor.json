@@ -423,10 +423,6 @@
     "primitives": 0,
     "tokens": 7
   },
-  "apps/sites/src/features/shop/detail/components/legacyorderbuy.css": {
-    "primitives": 0,
-    "tokens": 3
-  },
   "apps/sites/src/features/shop/detail/itemdetail.css": {
     "primitives": 0,
     "tokens": 5

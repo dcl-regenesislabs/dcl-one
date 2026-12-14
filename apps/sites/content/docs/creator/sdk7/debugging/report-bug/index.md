@@ -39,25 +39,13 @@ Developers may ask follow-up questions on your ticket if they need clarification
 * Avoid lengthy explanations. Only include relevant command-line or console output or scene code when necessary.
 * Attach images or videos if possible. You can easily drag and drop them into the issue text area, and GitHub will handle the upload and linking.
 
-## Using the Decentraland Playground
+## Sharing a reproduction
 
 Providing code snippets that demonstrate the problem is extremely useful. Reproducibility is crucial. If a bug can't be reproduced, it's challenging to diagnose and fix.
 
-You can paste code snippets within your issue text, but the best way to provide code snippets is by using the [Decentraland Playground](https://playground.decentraland.org/). Follow these steps:
-
-1. Write your code snippet on the left, and view your scene on the right panel.
-2. Click the **Share** button and paste the link into your issue report.
-
-![](/docs/creator/images/playground/playground.webp)
-
-Using the playground simplifies issue reproduction and ensures that anyone opening the link can see the same output, regardless of their operating system, SDK version, Node version, etc. It also facilitates quick iteration to identify affected conditions and pinpoint the issue's cause.
+Paste the relevant code snippets within your issue text, or link to a public repository with a minimal scene that reproduces the problem.
 
 Keep your example as concise as possible, while still reproducing the issue. A simpler example helps eliminate ambiguity about the problem's source.
-
-
-> [!WARNING]
-> **📔 Note**: It's not possible to import assets to your scene on the Playground. So if reproducing the issue requires importing a 3D model or a sound file, it won't be possible to display there.
-
 
 ## Getting logs
 

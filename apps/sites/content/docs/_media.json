@@ -4438,15 +4438,6 @@
   "bytes": 5530,
   "sourceBytes": 10306
  },
- "/docs/creator/images/playground/playground.webp": {
-  "source": "creator/images/playground/playground.webp",
-  "encoder": "docs-media-v3-s1600q82l16384-g2w-q70r0.6-a1024:",
-  "key": "dd4799abd2e740a9c7214548",
-  "width": 1600,
-  "height": 862,
-  "bytes": 90776,
-  "sourceBytes": 600006
- },
  "/docs/creator/images/point-light-mask1.webp": {
   "source": "creator/images/point-light-mask1.webp",
   "encoder": "docs-media-v3-s1600q82l16384-g2w-q70r0.6-a1024:",

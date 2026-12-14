@@ -49,8 +49,10 @@ bundle-native: ts-bindings
     mkdir -p target && touch target/.bundle-native-stamp
 
 # build what scenes run in on native into assets/scene-runtime/: the interpreter guest
-# (js_guest.wasm), and what a deployed scene is rewritten onto its native core with (tables.txt,
-# library.js). The guest needs the wasm32-unknown-unknown target and a C compiler that targets
+# (js_guest.wasm), and what a deployed scene is rewritten onto its native core with: the rewrite
+# as a module of its own (scene_rewrite.wasm), its tables (tables.txt) and library (library.js).
+# The rewrite module is built from its own folder: built from here it would take the engine's
+# wasm flags (threads, a memory handed in). The guest needs the wasm32-unknown-unknown target and a C compiler that targets
 # wasm32 (see ../scene-runtime/build_js_guest.sh); the library needs node and the SDK's packages
 # installed in library/js-sdk-toolchain (see ../scene-runtime/rewrite-library/build.js).
 scene-runtime:
@@ -60,26 +62,26 @@ scene-runtime:
     cargo run --release --manifest-path ../scene-runtime/scene_rewrite/Cargo.toml -- pack ../scene-runtime/scene_rewrite/tables assets/scene-runtime/tables.txt
     node ../scene-runtime/rewrite-library/build.js
     cp ../scene-runtime/rewrite-library/out/library.js assets/scene-runtime/library.js
+    cd ../scene-runtime/scene_rewrite && cargo build --release --lib --target wasm32-unknown-unknown
+    cp ../scene-runtime/scene_rewrite/target/wasm32-unknown-unknown/release/scene_rewrite.wasm assets/scene-runtime/scene_rewrite.wasm
 
 # build the scene runtime only where it has not been built (just scene-runtime to rebuild)
 _scene-runtime-if-missing:
     #!/usr/bin/env sh
     set -eu
     if [ -f assets/scene-runtime/js_guest.wasm ] && [ -f assets/scene-runtime/tables.txt ] \
-       && [ -f assets/scene-runtime/library.js ]; then
+       && [ -f assets/scene-runtime/library.js ] && [ -f assets/scene-runtime/scene_rewrite.wasm ]; then
         exit 0
     fi
     just scene-runtime
 
 # put what scenes run in on web where the page fetches it: the interpreter guest (pkg-guest), and
-# the rewrite of a deployed scene onto its native core as a module of its own, with its tables
-# and its library (pkg-rewrite). The module is built from its own folder: built from here it
-# would take the engine's wasm flags (threads, a memory handed in).
+# the rewrite of a deployed scene onto its native core, with its tables and its library
+# (pkg-rewrite).
 _web-scene-runtime: _scene-runtime-if-missing
     mkdir -p deploy/web/engine/pkg-guest deploy/web/engine/pkg-rewrite
     cp assets/scene-runtime/js_guest.wasm deploy/web/engine/pkg-guest/js_guest.wasm
-    cd ../scene-runtime/scene_rewrite && cargo build --release --lib --target wasm32-unknown-unknown
-    cp ../scene-runtime/scene_rewrite/target/wasm32-unknown-unknown/release/scene_rewrite.wasm deploy/web/engine/pkg-rewrite/scene_rewrite.wasm
+    cp assets/scene-runtime/scene_rewrite.wasm deploy/web/engine/pkg-rewrite/scene_rewrite.wasm
     cp assets/scene-runtime/tables.txt deploy/web/engine/pkg-rewrite/tables.txt
     cp assets/scene-runtime/library.js deploy/web/engine/pkg-rewrite/library.js
 

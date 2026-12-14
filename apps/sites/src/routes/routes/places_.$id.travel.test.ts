@@ -28,6 +28,27 @@ describe("when retrying travel through a single-fetch data request", () => {
     expect((result as Response).headers.get("Location")).toBe("/places/66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb?tab=details");
   });
 
+  describe("and the detail requests a refresh without navigation", () => {
+    beforeEach(() => {
+      request = new Request("https://site.example/places/66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb.data?retry_travel=load");
+    });
+
+    it("should refresh the realm and return the resulting travel data", async () => {
+      result = await loader({ request, params: { id: "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb" } } as never);
+      expect(loadPlaceTravel).toHaveBeenCalledWith(expect.anything(), { signal: request.signal, refreshRealm: true });
+      expect(result).toMatchObject({ data: { travel: { jumpHref: "/play/?realm=node&position=1%2C2" } }, init: { status: 200 } });
+    });
+
+    it("should return a retryable error without redirecting when the realm is still unavailable", async () => {
+      vi.mocked(loadPlaceTravel).mockResolvedValueOnce(null);
+      result = await loader({ request, params: { id: "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb" } } as never);
+      expect(result).toMatchObject({
+        data: { place: { id: "66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb" }, travel: { launchError: "Travel is temporarily unavailable. Please retry." } },
+        init: { status: 200 },
+      });
+    });
+  });
+
   describe("and a normal read has no resolved realm", () => {
     beforeEach(() => {
       request = new Request("https://site.example/places/66ef7bd9-3060-4e1a-a6d7-edc8d251e0cb");

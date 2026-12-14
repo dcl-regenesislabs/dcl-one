@@ -361,3 +361,346 @@ async fn api_standby_finishes_a_persisted_place_removal_after_primary_loss() {
     db.drop().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Every general fleet job lease moves to a fleet-jobs standby when the
+/// primary's process ends, and the standby stays out of the connector role.
+#[tokio::test]
+async fn fleet_jobs_standby_takes_the_general_leases_after_primary_loss() {
+    let broker = std::env::var("PULSE_NATS_SERVER_BIN")
+        .ok()
+        .map(|binary| nats_broker::Broker::start(&binary, None));
+    let nats_url = broker
+        .as_ref()
+        .map(nats_broker::Broker::url)
+        .or_else(|| std::env::var("PULSE_NATS_TEST_URL").ok());
+    let Some(nats_url) = nats_url else {
+        assert_ne!(
+            std::env::var("GITHUB_ACTIONS").as_deref(),
+            Ok("true"),
+            "provide an isolated NATS broker"
+        );
+        return;
+    };
+    let Some(db) = OwnedDatabase::new("jobs_standby", Schema::Full, 4).await else {
+        assert_ne!(
+            std::env::var("GITHUB_ACTIONS").as_deref(),
+            Ok("true"),
+            "set CATALYST_TEST_DATABASE_URL"
+        );
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("jobs-standby-{}", uuid::Uuid::new_v4()));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let start = |role: &str| {
+        let primary = role == "primary";
+        let path = root.join(role);
+        std::fs::create_dir_all(&path).unwrap();
+        let (mut cmd, url) = serve_command(&db, &path);
+        cmd.env("FLEET_JOBS_ENABLED", primary.to_string())
+            .env("FLEET_JOBS_STANDBY", (!primary).to_string())
+            .env("JOBS_FIRST_PASS_NOW", "true")
+            .env("NATS_URL", &nats_url)
+            .env("ARCHIPELAGO_CONTROL_V4_AUDIENCE", "jobs-standby-fixture")
+            .env("LIVEKIT_HOST", "http://127.0.0.1:1")
+            .env("LIVEKIT_LIVE_PARTICIPANTS_API_URL", "http://127.0.0.1:1")
+            .env("LIVEKIT_API_KEY", "jobs-standby-fixture")
+            .env("LIVEKIT_API_SECRET", "jobs-standby-test-secret")
+            .env("JOB_LEASE_NAMESPACE", db.name())
+            .env("JOB_LEASE_KEEPALIVE_MS", "3000")
+            .env("JOB_LEASE_POLL_MS", "3000");
+        (cmd.spawn().unwrap(), url)
+    };
+    // SQL-only jobs that no cleanup standby list names and whose pass cannot
+    // fail in this fixture, so their lease stays where it was first taken.
+    let jobs = ["fleet-rate-limit-sweep", "storage-staging-sweep"];
+    // The backend holding both leases, and their generations in job name order.
+    let holder = || async {
+        sqlx::query_as::<_, (i32, Vec<i64>)>(
+            "SELECT l.pid, array_agg(f.generation ORDER BY f.name) FROM pg_locks l
+             JOIN ops.job_lease_fence f ON f.namespace=$1 AND hashtext(f.name)::oid=l.objid
+             WHERE l.locktype='advisory' AND l.granted AND l.objsubid=2
+               AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+               AND l.classid=hashtext($1)::oid AND f.name=ANY($2)
+             GROUP BY l.pid HAVING count(*)=cardinality($2::text[])",
+        )
+        .bind(db.name())
+        .bind(&jobs[..])
+        .fetch_optional(&db.pool)
+        .await
+        .unwrap()
+    };
+    let leases = |pid: i32| {
+        let pool = db.pool.clone();
+        let namespace = db.name().to_owned();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT objid::bigint FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND granted
+                 AND objsubid=2 AND classid=hashtext($2)::oid",
+            )
+            .bind(pid)
+            .bind(namespace)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let (mut primary, primary_url) = start("primary");
+    wait_for(
+        &mut primary,
+        &client,
+        &format!("{primary_url}/health"),
+        None,
+    )
+    .await;
+    let (original, generations) = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(held) = holder().await {
+                break held;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the primary holds the general leases");
+    let (mut standby, standby_url) = start("standby");
+    wait_for(
+        &mut standby,
+        &client,
+        &format!("{standby_url}/health"),
+        None,
+    )
+    .await;
+    let ws = |base: &str| client.get(format!("{base}/ws")).send();
+    let cast = |base: &str| {
+        client
+            .post(format!("{base}/cast-presenter-service/presentations"))
+            .send()
+    };
+    assert_ne!(
+        ws(&primary_url).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        ws(&standby_url).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        cast(&standby_url).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    // The standby polls for the leases the primary holds and takes none of these.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(holder().await, Some((original, generations.clone())));
+    // By lock key: every lease the primary holds once it has run for a while.
+    let on_primary = leases(original).await;
+    assert!(on_primary.len() > jobs.len());
+
+    let started = tokio::time::Instant::now();
+    primary.kill().await.unwrap();
+    // Work only the successor can do: a spent bucket that is full again.
+    sqlx::query(
+        "INSERT INTO ops.rate_limit_buckets (scope, key, full_at)
+         VALUES ('jobs-standby-test', 'k', timezone('UTC', clock_timestamp()) - interval '1 minute')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let successor = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            assert!(standby.try_wait().unwrap().is_none(), "standby exited");
+            let swept: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM ops.rate_limit_buckets WHERE scope='jobs-standby-test')",
+            )
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+            if swept
+                && let Some((pid, _)) = holder().await
+                && pid != original
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the standby took the general leases and swept the bucket");
+    eprintln!(
+        "the standby held the general leases and swept the bucket in {:?}",
+        started.elapsed()
+    );
+    // The advisory locks are visible before the fence updates commit.
+    let mut last = None;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            assert!(standby.try_wait().unwrap().is_none(), "standby exited");
+            last = holder().await;
+            if let Some((pid, ref claimed)) = last
+                && pid == successor
+                && claimed.iter().zip(&generations).all(|(new, old)| new > old)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "standby PID {successor} failed to advance both fences past {generations:?}, \
+             last (PID, generations) was {last:?}"
+        )
+    });
+    // Every lease the primary held, not only the cleanup leases, is taken here.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let held = leases(successor).await;
+            if on_primary.iter().all(|lease| held.contains(lease)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the standby holds every lease the primary held");
+    assert_eq!(
+        ws(&standby_url).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    standby.kill().await.unwrap();
+    db.drop().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// With a leased connector role the primary admits sockets only while it holds the lease:
+/// losing the lease session closes them with 1012, and it admits again once it has the lease
+/// back, under a later fence generation. `/health` stays ready throughout.
+#[tokio::test]
+async fn a_leased_connector_role_closes_its_sockets_when_the_lease_is_lost() {
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::{Error, Message, protocol::frame::coding::CloseCode};
+
+    let broker = std::env::var("PULSE_NATS_SERVER_BIN")
+        .ok()
+        .map(|binary| nats_broker::Broker::start(&binary, None));
+    let nats_url = broker
+        .as_ref()
+        .map(nats_broker::Broker::url)
+        .or_else(|| std::env::var("PULSE_NATS_TEST_URL").ok());
+    let Some(nats_url) = nats_url else {
+        assert_ne!(
+            std::env::var("GITHUB_ACTIONS").as_deref(),
+            Ok("true"),
+            "provide an isolated NATS broker"
+        );
+        return;
+    };
+    let Some(db) = OwnedDatabase::new("connector_role", Schema::Full, 4).await else {
+        assert_ne!(
+            std::env::var("GITHUB_ACTIONS").as_deref(),
+            Ok("true"),
+            "set CATALYST_TEST_DATABASE_URL"
+        );
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("connector-role-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let (mut cmd, url) = serve_command(&db, &root);
+    cmd.env("FLEET_JOBS_ENABLED", "true")
+        .env("CONNECTOR_ROLE_LEASED", "true")
+        .env("NATS_URL", &nats_url)
+        .env("ARCHIPELAGO_CONTROL_V4_AUDIENCE", "connector-role-fixture")
+        .env("JOB_LEASE_NAMESPACE", db.name())
+        .env("JOB_LEASE_KEEPALIVE_MS", "3000")
+        .env("JOB_LEASE_POLL_MS", "3000");
+    let mut serve = cmd.spawn().unwrap();
+    wait_for(&mut serve, &client, &format!("{url}/health"), None).await;
+
+    // The backend holding the role's lease, and the generation it claimed.
+    let holder = || async {
+        sqlx::query_as::<_, (i32, i64)>(
+            "SELECT l.pid, f.generation FROM pg_locks l
+             JOIN ops.job_lease_fence f ON f.namespace=$1 AND hashtext(f.name)::oid=l.objid
+             WHERE l.locktype='advisory' AND l.granted AND l.objsubid=2
+               AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+               AND l.classid=hashtext($1)::oid AND f.name='comms-connector-primary'",
+        )
+        .bind(db.name())
+        .fetch_optional(&db.pool)
+        .await
+        .unwrap()
+    };
+    let ws_url = format!("{}/ws", url.replacen("http", "ws", 1));
+    // A socket once the role admits one; an upgrade refused meanwhile is a 503.
+    let admitted = || async {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                match tokio_tungstenite::connect_async(&ws_url).await {
+                    Ok((socket, _)) => break socket,
+                    Err(Error::Http(response)) => {
+                        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                    }
+                    Err(error) => panic!("upgrade failed: {error}"),
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the role admits a socket")
+    };
+    let mut socket = admitted().await;
+    let (pid, generation) = holder().await.expect("the primary holds the role's lease");
+
+    let killed: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1)")
+        .bind(pid)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(killed);
+    let close = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Close(frame))) => break frame,
+                Some(Ok(_)) => {}
+                other => panic!("the socket ended without a close frame: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the socket is closed when the lease is lost");
+    assert_eq!(
+        close.map(|frame| frame.code),
+        Some(CloseCode::Restart),
+        "1012"
+    );
+    assert_eq!(
+        client
+            .get(format!("{url}/health"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK,
+        "the listener stays ready between terms"
+    );
+
+    let _socket = admitted().await;
+    let (next_pid, next_generation) = holder().await.expect("the primary holds the lease again");
+    assert_ne!(next_pid, pid);
+    assert!(next_generation > generation);
+    assert!(
+        serve.try_wait().unwrap().is_none(),
+        "serve is still running"
+    );
+
+    serve.kill().await.unwrap();
+    db.drop().await;
+    let _ = std::fs::remove_dir_all(root);
+}

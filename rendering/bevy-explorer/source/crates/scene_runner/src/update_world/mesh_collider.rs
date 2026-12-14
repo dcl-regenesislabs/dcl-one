@@ -1518,6 +1518,21 @@ impl SceneColliderData {
         results
     }
 
+    /// The colliders that the capsule [`slide_avatar`] sweeps overlaps where an avatar stands at
+    /// `translation`.
+    pub fn avatar_overlaps(&mut self, translation: DVec3) -> HashSet<ColliderId> {
+        let mut results = HashSet::new();
+        self.avatar_intersections(
+            translation,
+            PLAYER_COLLIDER_RADIUS - PLAYER_COLLIDER_OVERLAP,
+            |slf, h| {
+                results.insert(slf.get_id(h).unwrap().clone());
+            },
+        );
+
+        results
+    }
+
     /// How the collider `handle` meets the capsule of an avatar standing at `translation`; `None`
     /// when it is out of the push-out's reach.
     fn avatar_overlap(&self, translation: DVec3, handle: ColliderHandle) -> Option<AvatarOverlap> {
@@ -2417,6 +2432,46 @@ fn propagate_disabled<T: ColliderType>(
         }
         scene_data.disabled = disabled;
     }
+}
+
+/// Moves an avatar's capsule from `position` at `velocity` for `time` seconds through the
+/// colliders of every scene it touches, colliding and sliding. Each sweep stops at the nearest
+/// contact, steps [`PLAYER_COLLIDER_OVERLAP`] off it along its normal and goes on, for the time
+/// left, with its velocity less the part that runs into the surface. `left_out` names the
+/// colliders of a scene the sweeps ignore. Returns where the capsule ends, the velocity it ends
+/// with and the sweeps it took.
+pub fn slide_avatar<'a>(
+    scenes: &mut Query<(Entity, &mut SceneColliderData)>,
+    mut position: DVec3,
+    mut velocity: DVec3,
+    mut time: f64,
+    left_out: impl Fn(Entity) -> HashSet<&'a ColliderId>,
+) -> (DVec3, DVec3, u32) {
+    let mut sweeps = 0;
+    while sweeps < 60 && time > 1e-10 {
+        sweeps += 1;
+        let mut step_time = time;
+        let mut contact_normal = DVec3::ZERO;
+        for (scene, mut collider_data) in scenes.iter_mut() {
+            if let Some(hit) = collider_data.cast_avatar_nearest_in_scene(
+                position,
+                velocity,
+                step_time,
+                ColliderLayer::ClPhysics as u32 | GROUND_COLLISION_MASK,
+                false,
+                false,
+                left_out(scene),
+                -PLAYER_COLLIDER_OVERLAP,
+            ) {
+                step_time = hit.toi as f64;
+                contact_normal = hit.normal.as_dvec3();
+            }
+        }
+        position += velocity * step_time + contact_normal * PLAYER_COLLIDER_OVERLAP as f64;
+        velocity -= velocity.dot(contact_normal).min(0.0) * contact_normal;
+        time -= step_time;
+    }
+    (position, velocity, sweeps)
 }
 
 #[derive(Component)]

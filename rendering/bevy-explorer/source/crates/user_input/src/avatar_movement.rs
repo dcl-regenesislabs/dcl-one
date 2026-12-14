@@ -21,9 +21,8 @@ use dcl_component::{
     proto_components::{
         common::Vector3,
         sdk::components::{
-            AvatarAnimationState, ColliderLayer, MovementAnimation, PbAvatarLocomotionSettings,
-            PbAvatarMovement, PbAvatarMovementInfo, PbPhysicsCombinedForce,
-            PbPhysicsCombinedImpulse,
+            AvatarAnimationState, MovementAnimation, PbAvatarLocomotionSettings, PbAvatarMovement,
+            PbAvatarMovementInfo, PbPhysicsCombinedForce, PbPhysicsCombinedImpulse,
         },
     },
     DclReader, DclWriter, SceneComponentId, SceneEntityId,
@@ -40,9 +39,7 @@ use scene_runner::{
     renderer_context::RendererSceneContext,
     update_world::{
         avatar_modifier_area::InputModifier,
-        mesh_collider::{
-            ColliderId, PreviousColliderTransform, SceneColliderData, GROUND_COLLISION_MASK,
-        },
+        mesh_collider::{slide_avatar, ColliderId, PreviousColliderTransform, SceneColliderData},
         AddCrdtInterfaceExt,
     },
     ContainerEntity, ContainingScene, SceneEntity, SceneUpdates,
@@ -739,10 +736,9 @@ pub(crate) fn apply_movement(
         warn!("move disabling {} colliders", disabled.len());
     }
 
-    let mut position = transform.translation.as_dvec3();
-    let mut time = time_res.delta_secs_f64();
+    let position = transform.translation.as_dvec3();
+    let time = time_res.delta_secs_f64();
     let mut velocity = requested.as_dvec3();
-    let mut steps = 0;
 
     // deliberately penetrating (placed here by movePlayerTo, or a collider appeared around
     // us): don't move deeper into whatever we're inside, but otherwise let the scene walk us out
@@ -759,37 +755,18 @@ pub(crate) fn apply_movement(
         .map(|(e, collider_data)| (e, collider_data.avatar_inside().clone()))
         .collect();
 
-    while steps < 60 && time > 1e-10 {
-        steps += 1;
-        let mut step_time = time;
-        let mut contact_normal = DVec3::ZERO;
-        if movement_control.suppress_clipping.is_empty() {
-            for (e, mut collider_data) in scenes.iter_mut() {
-                if let Some(hit) = collider_data.cast_avatar_nearest_in_scene(
-                    position,
-                    velocity,
-                    step_time,
-                    ColliderLayer::ClPhysics as u32 | GROUND_COLLISION_MASK,
-                    false,
-                    false,
-                    disabled
-                        .get(&e)
-                        .into_iter()
-                        .chain(inside.get(&e))
-                        .flatten()
-                        .collect(),
-                    -PLAYER_COLLIDER_OVERLAP,
-                ) {
-                    step_time = hit.toi as f64;
-                    contact_normal = hit.normal.as_dvec3();
-                }
-            }
-        }
-
-        position += velocity * step_time + contact_normal * PLAYER_COLLIDER_OVERLAP as f64;
-        velocity = velocity - (velocity.dot(contact_normal).min(0.0) * contact_normal);
-        time -= step_time;
-    }
+    let (position, velocity, steps) = if movement_control.suppress_clipping.is_empty() {
+        slide_avatar(&mut scenes, position, velocity, time, |scene| {
+            disabled
+                .get(&scene)
+                .into_iter()
+                .chain(inside.get(&scene))
+                .flatten()
+                .collect()
+        })
+    } else {
+        (position + velocity * time, velocity, 1)
+    };
 
     debug!(
         "move {:.7} + {:.7} = {:.7} ({steps} iterations)",

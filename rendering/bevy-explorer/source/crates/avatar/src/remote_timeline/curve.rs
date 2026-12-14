@@ -32,9 +32,8 @@ const CARRY_SPAN_SECS: f64 = 0.3;
 const CARRY_PAIR_MIN_SECS: f64 = 0.1 / (1.0 + CLOSING_SHARE);
 /// Past the newest sample the avatar keeps its velocity for half this, then slows to a halt over
 /// the other half as a time constant: it never goes further than `v·0.2 s`, 200 ms of travel.
-/// Braking and a rise only shorten that. An avatar in the air at the newest sample hangs there
-/// once this window has passed; from then on one sent falling or speeding up downward comes down
-/// to the ground ([`descent`]).
+/// Braking and a rise only shorten that, and so does what the avatar's capsule runs into on the
+/// way ([`RunOn`]).
 const EXTRAPOLATE_REACH_SECS: f64 = 0.2;
 /// Rate of the critically damped spring a correction offset settles on, 1/s. From rest an offset
 /// falls to 53% of itself in 0.1 s and to 5% in 0.3 s, and moves at most 5.8 times its size a
@@ -97,8 +96,7 @@ pub(crate) struct Shaping {
     /// Past the newest point the path runs on ([`extrapolate`]); without, it holds there.
     pub(crate) extrapolate: bool,
     /// How long past the newest point the path runs on, seconds ([`EXTRAPOLATE_REACH_SECS`]):
-    /// the first half at the newest velocity, the second fading it out. An avatar in the air
-    /// comes down once it has passed ([`descent`]).
+    /// the first half at the newest velocity, the second fading it out.
     pub(crate) reach: f64,
     /// A correction past this snaps even in view, m ([`OFFSET_SNAP`]).
     pub(crate) snap: f64,
@@ -289,23 +287,16 @@ pub(crate) struct CurvePose {
 }
 
 /// The pose of the path through `points` at server time `t`: before the first point, the first
-/// point; between two points, their segment; past the last, a bounded extrapolation. `ground` is
-/// the height of the ground under the avatar, if the caller knows it, and `reach` how long past
-/// the last point the path runs on, seconds.
-pub(crate) fn evaluate(
-    points: &[Point],
-    t: f64,
-    edge: EdgeMode,
-    ground: Option<f32>,
-    reach: f64,
-) -> Option<CurvePose> {
+/// point; between two points, their segment; past the last, a bounded extrapolation. `reach` is
+/// how long past the last point the path runs on, seconds.
+pub(crate) fn evaluate(points: &[Point], t: f64, edge: EdgeMode, reach: f64) -> Option<CurvePose> {
     let first = points.first()?;
     if t <= first.s {
         return Some(hold(first));
     }
     let i = points.partition_point(|p| p.s <= t) - 1;
     if i + 1 == points.len() {
-        return Some(extrapolate(points, t, ground, reach));
+        return Some(extrapolate(points, t, reach));
     }
     let (a, b) = (&points[i], &points[i + 1]);
     if b.snap {
@@ -608,8 +599,7 @@ fn hermite(chord: f64, m0: f64, m1: f64, u: f64) -> (f64, f64) {
 /// shipped), then slowing to a halt, so the offset never exceeds `v·reach`. Without a velocity, or at a [`carried`] point, the
 /// chord of a regular last pair.
 /// A grounded avatar does not extrapolate vertically unless its velocity is how the body moves
-/// (a slope or a lift under it: see [`Point::full_velocity`]), and a falling one stops at the
-/// `ground`, where the caller gives one, unless it is already below that.
+/// (a slope or a lift under it: see [`Point::full_velocity`]).
 ///
 /// A player can turn, stop or jump again at any instant, so the path only ever shortens that
 /// line, and only where the newest regular pair shows the body slowing down:
@@ -618,7 +608,7 @@ fn hermite(chord: f64, m0: f64, m1: f64, u: f64) -> (f64, f64) {
 ///   and halts at zero instead of turning back;
 /// - rising (both points airborne, rising and slowing): it slows at the pair's rate, under the
 ///   same fade, and holds its height there, at or under the apex.
-fn extrapolate(points: &[Point], t: f64, ground: Option<f32>, reach: f64) -> CurvePose {
+fn extrapolate(points: &[Point], t: f64, reach: f64) -> CurvePose {
     let n = points.len() - 1;
     let last = &points[n];
     let mut velocity = match last.velocity {
@@ -643,17 +633,8 @@ fn extrapolate(points: &[Point], t: f64, ground: Option<f32>, reach: f64) -> Cur
     let (travel, speed) = braked_travel(ahead, braking, reach);
     let (rise, rise_speed) = braked_travel(ahead, rising, reach);
     let (travel, rise) = (travel as f32, rise as f32);
-    let mut position = last.position + horizontal(velocity) * travel + Vec3::Y * velocity.y * rise;
-    let mut velocity =
-        horizontal(velocity) * speed as f32 + Vec3::Y * velocity.y * rise_speed as f32;
-    if !last.grounded && velocity.y < 0.0 {
-        if let Some(floor) = ground.filter(|&floor| last.position.y >= floor) {
-            if position.y <= floor {
-                position.y = floor;
-                velocity.y = 0.0;
-            }
-        }
-    }
+    let position = last.position + horizontal(velocity) * travel + Vec3::Y * velocity.y * rise;
+    let velocity = horizontal(velocity) * speed as f32 + Vec3::Y * velocity.y * rise_speed as f32;
     CurvePose {
         position,
         velocity,
@@ -760,75 +741,28 @@ fn rise_rate(previous: Vec3, current: Vec3, span: f32) -> f64 {
     }
 }
 
-/// Whether an avatar on a path through `points` hangs in the air at `t`: in the air at the newest
-/// point, and past it by more than the extrapolation's window, `reach` seconds, unless it
-/// [`hovers`] there.
-fn hangs_at(points: &[Point], t: f64, reach: f64) -> bool {
-    points
-        .last()
-        .is_some_and(|last| !last.grounded && t - last.s > reach)
-        && !hovers(points)
+/// A path's run-on past its newest point, for its caller to move the avatar's capsule along
+/// through the scenes' colliders: the sampler draws the run-on where the capsule gets to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RunOn {
+    /// The newest point's position, where the run-on starts.
+    pub(crate) from: Vec3,
+    /// How far from there the path has run at the playhead.
+    pub(crate) so_far: Vec3,
+    /// How far from there it runs before it halts.
+    pub(crate) whole: Vec3,
 }
 
-/// Whether the newest pair of `points` holds still in the air: both points off the ground, sent
-/// slower than [`REST_SPEED`] and within [`REST_POSITION`] of each other, with no snap between
-/// them. Its sender stands in the air (a scene's controller, no gravity, an edge the ground probe
-/// misses) and sends nothing more until it moves; a falling body is sent falling.
-fn hovers(points: &[Point]) -> bool {
-    let [.., a, b] = points else {
-        return false;
-    };
-    let still = |p: &Point| !p.grounded && p.velocity.is_some_and(|v| v.length() < REST_SPEED);
-    still(a) && still(b) && !b.snap && b.position.distance(a.position) < REST_POSITION
-}
-
-/// How far below its extrapolation an avatar in the air at the newest of `points` is drawn
-/// `ahead` seconds past it, m, and how fast it comes down there, m/s. Nothing within the
-/// extrapolation's window; `τ` seconds past its end, the fall of a body sent falling at `v` and
-/// speeding up downward at `g`, `v·(τ − F·(1 − e^(−τ/F))) + g·τ²/2`, `F` being the window's fade:
-/// `v` ramps in over the fade as the extrapolation's own speed fades out, so the descent starts
-/// without a step in speed. `g` is the avatar's own downward acceleration, measured on its newest
-/// airborne pair ([`measured_fall`]): no gravity is assumed, as a scene may move its player
-/// otherwise. An avatar sent neither falling nor speeding up downward (no velocities, or a rise
-/// with no acceleration measured) stays where its extrapolation left it. The window is
-/// `shaping`'s reach ([`EXTRAPOLATE_REACH_SECS`] as shipped).
-fn descent(points: &[Point], ahead: f64, shaping: &Shaping) -> (f32, f32) {
-    let Some(last) = points.last() else {
-        return (0.0, 0.0);
-    };
-    let tau = ahead - shaping.reach;
-    if last.grounded || tau <= 0.0 {
-        return (0.0, 0.0);
+#[cfg(test)]
+impl RunOn {
+    /// How far off its path a flat ground at `height` moves the run-on so far: up to that
+    /// ground, when it runs from above it. For tests without colliders.
+    pub(crate) fn over_flat_ground(&self, height: f32) -> Vec3 {
+        if self.from.y < height {
+            return Vec3::ZERO;
+        }
+        Vec3::Y * (height - self.from.y - self.so_far.y).max(0.0)
     }
-    let gravity = f64::from(measured_fall(points));
-    let fall = f64::from(last.velocity.map_or(0.0, |v| -v.y).max(0.0));
-    let fade = 0.5 * shaping.reach;
-    let ramp = 1.0 - (-tau / fade).exp();
-    let depth = fall * (tau - fade * ramp) + 0.5 * gravity * tau * tau;
-    let speed = fall * ramp + gravity * tau;
-    (depth as f32, speed as f32)
-}
-
-/// How fast the newest regular airborne pair of `points` speeds up downward, m/s²: a pair of the
-/// regular stream with no landing, jump impulse or snap between its points, after the newest
-/// announced move (a glide opening or closing changes how a body falls). 0 without one, or when
-/// it does not speed up downward.
-fn measured_fall(points: &[Point]) -> f32 {
-    points
-        .windows(2)
-        .rev()
-        .take_while(|pair| {
-            !pair[1].grounded && !pair[1].snap && pair[0].announced == pair[1].announced
-        })
-        .find_map(|pair| {
-            let (a, b) = (&pair[0], &pair[1]);
-            let regular = !a.grounded && b.continuous && a.jump_count == b.jump_count;
-            match (regular, a.velocity, b.velocity) {
-                (true, Some(va), Some(vb)) => Some((va.y - vb.y) / (b.s - a.s) as f32),
-                _ => None,
-            }
-        })
-        .map_or(0.0, |fall| fall.max(0.0))
 }
 
 /// What one remote avatar shows this frame.
@@ -870,11 +804,9 @@ pub(crate) struct RenderedPose {
 /// offset together are drawn no faster across the ground than [`drawn_cap`]: what a frame would
 /// move past it, a path run faster than its sender went, stays behind as an offset.
 ///
-/// An avatar left in the air past the newest point, sent falling or speeding up downward, does not
-/// hang there once the extrapolation's window is over: it comes down ([`descent`]) to the ground
-/// the caller found under it, and stops on it; one sent neither, or with no ground found, stays
-/// where it is, as does one sent holding still in the air ([`hovers`]). When samples come again the path's change is a correction like any other, closed
-/// at the cap, not snapped.
+/// Past the newest point the path's run-on is drawn where its caller says the avatar's capsule
+/// gets to along it, through the scenes' colliders ([`RunOn`]). When samples come again the
+/// path's change is a correction like any other, closed at the cap, not snapped.
 pub(crate) struct PoseSampler {
     /// How the path is drawn and its corrections close, from the remote playback settings.
     shaping: Shaping,
@@ -893,11 +825,8 @@ pub(crate) struct PoseSampler {
     last: Option<(f64, u64)>,
     /// The points the last frame was drawn from.
     path: Vec<Point>,
-    /// The ground under the avatar the last frame was drawn over, where its caller knew one.
-    ground: Option<f32>,
-    /// The ground the last frame's avatar, hanging in the air, came down to; `None` while it did
-    /// not hang or knew no ground.
-    floor: Option<f32>,
+    /// Where the last frame drew its run-on, when something was in its way.
+    blocked_at: Option<Vec3>,
     /// Where the last frame drew the avatar, path and offset.
     drawn: Option<Vec3>,
     /// The sender's speeds over the points of the buffer revision they were read for.
@@ -919,29 +848,28 @@ impl PoseSampler {
             heading: Settling::default(),
             last: None,
             path: Vec::new(),
-            ground: None,
-            floor: None,
+            blocked_at: None,
             drawn: None,
             speeds: None,
         }
     }
 
-    /// Whether the avatar on `buffer`'s path is drawn in the air past its newest point at the
-    /// playhead `t`, unless it [`hovers`] there: a fall stops at the ground under it and, once it
-    /// hangs, it comes down to that ground, so its caller looks for it ([`Self::sample_on`]).
-    pub(crate) fn in_the_air_past_newest(&self, buffer: &SampleBuffer, t: f64) -> bool {
+    /// `buffer`'s run-on at the playhead `t`: `None` while the playhead is not past the newest
+    /// point, or the path does not run on, or runs nowhere.
+    pub(crate) fn run_on(&self, buffer: &SampleBuffer, t: f64) -> Option<RunOn> {
         let points = buffer.points();
-        self.shaping.extrapolate
-            && points
-                .last()
-                .is_some_and(|last| !last.grounded && t > last.s)
-            && !hovers(points)
-    }
-
-    /// Whether the avatar on `buffer`'s path hangs in the air at the playhead `t`, past the newest
-    /// point and the extrapolation's window: then it comes down to the ground.
-    fn hangs(&self, buffer: &SampleBuffer, t: f64) -> bool {
-        self.shaping.extrapolate && hangs_at(buffer.points(), t, self.shaping.reach)
+        let last = points
+            .last()
+            .filter(|last| self.shaping.extrapolate && t > last.s)?;
+        let reach = self.shaping.reach;
+        let run = |t| extrapolate(points, t, reach).position - last.position;
+        // 100 times its reach on, a run-on has halted.
+        let whole = run(last.s + 100.0 * reach);
+        (whole != Vec3::ZERO).then(|| RunOn {
+            from: last.position,
+            so_far: run(t),
+            whole,
+        })
     }
 
     /// Draws and corrects the path as `shaping` says from the next frame drawn on. A change of
@@ -964,17 +892,15 @@ impl PoseSampler {
         self.snaps
     }
 
-    /// The path through `points`, over the `ground` ([`evaluate`]), at `t`, drawn as `shaping`
-    /// says: held at the newest point past it when it does not extrapolate. Past the newest point
-    /// an avatar in the air comes down to `floor`, when one is given and it is above it
-    /// ([`descent`]).
+    /// The path through `points` at `t`, drawn as `shaping` says: held at the newest point past
+    /// it when it does not extrapolate, and `blocked` off its run-on past it, which is how far
+    /// what the avatar's capsule ran into moved it ([`RunOn`]).
     fn evaluate(
         &self,
         shaping: &Shaping,
         points: &[Point],
-        ground: Option<f32>,
         t: f64,
-        floor: Option<f32>,
+        blocked: Vec3,
     ) -> Option<CurvePose> {
         if !shaping.extrapolate {
             if let Some(last) = points.last().filter(|last| t > last.s) {
@@ -984,24 +910,14 @@ impl PoseSampler {
                 });
             }
         }
-        let mut pose = evaluate(points, t, shaping.edge, ground, shaping.reach)?;
-        if let (Some(floor), Some(last)) = (floor, points.last()) {
-            if pose.extrapolating && pose.position.y > floor {
-                let (depth, speed) = descent(points, t - last.s, shaping);
-                let y = (pose.position.y - depth).max(floor);
-                pose.velocity.y = if y > floor {
-                    pose.velocity.y - speed
-                } else {
-                    0.0
-                };
-                pose.position.y = y;
-            }
+        let mut pose = evaluate(points, t, shaping.edge, shaping.reach)?;
+        if pose.extrapolating {
+            pose.position += blocked;
         }
         Some(pose)
     }
 
-    /// [`Self::sample_on`] knowing no ground: a fall past the newest point stops at nothing, and an
-    /// avatar hanging in the air stays where it hangs.
+    /// [`Self::sample_on`] with nothing in the run-on's way.
     #[cfg(test)]
     pub(crate) fn sample(
         &mut self,
@@ -1010,32 +926,30 @@ impl PoseSampler {
         dt_real: f64,
         in_view: impl Fn(Vec3) -> bool,
     ) -> Option<RenderedPose> {
-        self.sample_on(buffer, step, dt_real, in_view, None)
+        self.sample_on(buffer, step, dt_real, in_view, Vec3::ZERO)
     }
 
     /// The pose to draw for a frame of `dt_real` real seconds that moved the playhead by `step`;
     /// `None` while the buffer is empty. `in_view` tells whether a position is in the camera's
-    /// view; it is asked only in a frame with a correction over [`OFFSET_UNSEEN_SNAP`]. `ground`
-    /// is the height of the ground under the avatar where it was last drawn, if the caller looked
-    /// for it and found one ([`Self::in_the_air_past_newest`]): a fall past the newest point stops
-    /// at it, and an avatar hanging in the air comes down to it.
+    /// view; it is asked only in a frame with a correction over [`OFFSET_UNSEEN_SNAP`]. `blocked`
+    /// is how far off its path this frame's run-on is drawn ([`Self::run_on`]), zero with nothing
+    /// in its way.
     pub(crate) fn sample_on(
         &mut self,
         buffer: &SampleBuffer,
         step: &PlayheadStep,
         dt_real: f64,
         in_view: impl Fn(Vec3) -> bool,
-        ground: Option<f32>,
+        blocked: Vec3,
     ) -> Option<RenderedPose> {
         let points = buffer.points();
-        let floor = ground.filter(|_| self.hangs(buffer, step.t_play));
-        // The old path is drawn on as the last frame drew it, over its ground and down to its
-        // floor.
-        let old_ground = std::mem::replace(&mut self.ground, ground);
-        let old_floor = std::mem::replace(&mut self.floor, floor);
+        let old_blocked_at = self.blocked_at.take();
         let shaping = self.shaping;
         let drawn_shaping = std::mem::replace(&mut self.drawn_shaping, shaping);
-        let now = self.evaluate(&shaping, points, ground, step.t_play, floor)?;
+        let now = self.evaluate(&shaping, points, step.t_play, blocked)?;
+        if blocked != Vec3::ZERO {
+            self.blocked_at = Some(now.position);
+        }
         let revision = buffer.revision();
         let speeds = match self.speeds {
             Some((seen, speeds)) if seen == revision => speeds,
@@ -1060,9 +974,14 @@ impl PoseSampler {
                     } else {
                         step.t_play
                     };
-                    if let Some(old) =
-                        self.evaluate(&drawn_shaping, &self.path, old_ground, t_old, old_floor)
+                    if let Some(mut old) =
+                        self.evaluate(&drawn_shaping, &self.path, t_old, Vec3::ZERO)
                     {
+                        // A run-on with something in its way stays where the last frame drew
+                        // it: what was in its way a frame ago is not known for this frame.
+                        if let Some(at) = old_blocked_at.filter(|_| old.extrapolating) {
+                            old.position = at;
+                        }
                         let jump = (old.position - now.position).as_dvec3();
                         self.correct(
                             jump,
@@ -1501,7 +1420,7 @@ mod tests {
     }
 
     fn pose_at(buffer: &SampleBuffer, t: f64, edge: EdgeMode) -> CurvePose {
-        evaluate(buffer.points(), t, edge, None, EXTRAPOLATE_REACH_SECS).unwrap()
+        evaluate(buffer.points(), t, edge, EXTRAPOLATE_REACH_SECS).unwrap()
     }
 
     /// Times from `from` to `to` in 1 ms steps.
@@ -1865,58 +1784,6 @@ mod tests {
         let buffer = buffer_of([(0.0, riding)]);
         let height = pose_at(&buffer, 0.05, EdgeMode::default()).position.y;
         assert!((height - 0.25).abs() < 1e-4, "{height} m");
-    }
-
-    #[test]
-    fn a_late_landing_does_not_extrapolate_under_the_ground() {
-        // A jump from a floor at 2 m whose landing is late: the last sample is 0.7 m up, falling
-        // at 7 m/s, and 200 ms of travel would take it 0.7 m under. Over the ground found under
-        // it the fall stops there.
-        let floor = Vec3::new(0.0, 2.0, 0.0);
-        let launch = Vec3::new(4.0, JUMP_SPEED, 0.0);
-        let mut samples = vec![(0.0, moving(floor, Vec3::X * 4.0, true))];
-        for k in 1..=8 {
-            let s = 0.1 * k as f64;
-            let (position, velocity) = ballistic(s, floor, launch);
-            samples.push((s, airborne(position, velocity, 1)));
-        }
-        let buffer = buffer_of(samples);
-        let height = |buffer: &SampleBuffer, t: f64, ground: Option<f32>| {
-            let edge = EdgeMode::default();
-            evaluate(buffer.points(), t, edge, ground, EXTRAPOLATE_REACH_SECS)
-                .unwrap()
-                .position
-                .y
-        };
-        let lowest = |ground: Option<f32>| {
-            millis(0.8, 3.0)
-                .map(|t| height(&buffer, t, ground))
-                .fold(f32::MAX, f32::min)
-        };
-        let over = lowest(Some(floor.y));
-        assert!(over >= floor.y - 1e-6, "{over} m");
-        assert!(
-            over <= floor.y + 1e-3,
-            "it still falls to the floor: {over} m"
-        );
-        // With no ground found under it the fall runs on.
-        let under = lowest(None);
-        assert!(under < floor.y - 0.3, "{under} m");
-
-        // Off a ledge, already below the ground given: the fall goes on.
-        let samples = [
-            (0.0, moving(floor, Vec3::X * 4.0, true)),
-            (
-                0.1,
-                airborne(
-                    floor + Vec3::new(0.4, -0.1, 0.0),
-                    Vec3::new(4.0, -2.0, 0.0),
-                    0,
-                ),
-            ),
-        ];
-        let buffer = buffer_of(samples);
-        assert!(height(&buffer, 0.3, Some(floor.y)) < floor.y - 0.4);
     }
 
     /// Seconds of travel at the newest velocity `ahead` seconds past it with no acceleration
@@ -2581,7 +2448,6 @@ mod tests {
                 buffer.points(),
                 t,
                 EdgeMode::default(),
-                None,
                 EXTRAPOLATE_REACH_SECS,
             )
             .unwrap()
@@ -2723,12 +2589,12 @@ mod tests {
     }
 
     /// Plays `arrivals` at `fps` with a fixed delay of 150 ms that becomes 350 ms at `2.5` s (a
-    /// hard reset), returning the frame times and poses. No ground is found under the avatar.
+    /// hard reset), returning the frame times and poses. Nothing is in a run-on's way.
     fn play(fps: u32, arrivals: &[Arrival], until: f64) -> Vec<(f64, RenderedPose)> {
         play_over(fps, arrivals, until, None)
     }
 
-    /// [`play`] over `ground`, found under the avatar whenever its caller looks for it.
+    /// [`play`] over a flat `ground`, which stops a run-on from above it.
     fn play_over(
         fps: u32,
         arrivals: &[Arrival],
@@ -2755,8 +2621,13 @@ mod tests {
                 rate: 1.0,
                 hard_reset: reset,
             };
-            let ground = ground.filter(|_| sampler.in_the_air_past_newest(&buffer, step.t_play));
-            if let Some(pose) = sampler.sample_on(&buffer, &step, dt, in_view, ground) {
+            let blocked = sampler
+                .run_on(&buffer, step.t_play)
+                .zip(ground)
+                .map_or(Vec3::ZERO, |(run_on, ground)| {
+                    run_on.over_flat_ground(ground)
+                });
+            if let Some(pose) = sampler.sample_on(&buffer, &step, dt, in_view, blocked) {
                 frames.push((now, pose));
             }
         }
@@ -3052,62 +2923,69 @@ mod tests {
         );
     }
 
-    /// A jump from a floor at 0 that lands at 0.8 s on `landing` and runs on there, sampled at
-    /// 10 Hz and received 20 ms later, except that from the landing on the samples are held up
-    /// and arrive at `held_until`.
-    fn jump_onto(landing: f32, held_until: f64) -> Vec<Arrival> {
-        let launch = Vec3::new(4.0, JUMP_SPEED, 0.0);
-        (0..=14)
-            .map(|k| {
-                let s = 0.1 * k as f64;
-                let pose = match k {
-                    0 => moving(Vec3::ZERO, Vec3::X * 4.0, true),
-                    1..=7 => {
-                        let (position, velocity) = ballistic(s, Vec3::ZERO, launch);
-                        airborne(position, velocity, 1)
-                    }
-                    _ => Pose {
-                        jump_count: 1,
-                        ..moving(Vec3::new(4.0 * s as f32, landing, 0.0), Vec3::X * 4.0, true)
-                    },
-                };
-                Arrival {
-                    r: if k >= 8 { held_until } else { s + 0.02 },
-                    sample: sample(s, SampleKind::Delta, pose),
-                }
-            })
-            .collect()
+    /// A fall cut off 0.3 m above a floor runs on down to the floor and stays on it, as its
+    /// caller finds the floor in its way; the landing, when it arrives, moves the avatar nowhere.
+    #[test]
+    fn a_run_on_stopped_by_the_floor_lands_without_a_correction() {
+        let fall = Vec3::Y * -6.0;
+        let mut buffer = buffer_of([
+            (0.0, airborne(Vec3::Y * 0.9, fall, 1)),
+            (0.1, airborne(Vec3::Y * 0.3, fall, 1)),
+        ]);
+        let mut sampler = PoseSampler::new(EdgeMode::default());
+        let dt: f64 = 1.0 / 60.0;
+        for k in 0..=30 {
+            let t = 0.05 + dt * f64::from(k);
+            let landed = k >= 20;
+            if k == 20 {
+                let standing = moving(Vec3::ZERO, Vec3::ZERO, true);
+                buffer.insert(sample(0.2, SampleKind::Delta, standing));
+            }
+            let blocked = sampler
+                .run_on(&buffer, t)
+                .map_or(Vec3::ZERO, |run_on| run_on.over_flat_ground(0.0));
+            let pose = sampler
+                .sample_on(&buffer, &step(t, false), dt, in_view, blocked)
+                .unwrap();
+            assert!(pose.position.y >= -1e-4, "{t}: {} m", pose.position.y);
+            if t > 0.16 {
+                assert!(pose.position.y < 1e-4, "{t}: {} m", pose.position.y);
+            }
+            if landed {
+                assert!(pose.offset.length() < 1e-4, "{t}: {pose:?}");
+            }
+        }
     }
 
+    /// A state sent on the ground with its fall's speed, as a body in the last of its fall is,
+    /// runs on downward past it: its caller moves that run-on through the colliders. A sender
+    /// whose velocity leaves the ground's out does not move down on the ground, and runs nowhere.
     #[test]
-    fn a_late_landing_stops_at_the_ground_found_under_it() {
-        // Jumping a metre down off a ledge, the landing 400 ms late: the avatar comes down to
-        // the ground found under it, the floor it lands on a metre below the ledge it left, and
-        // never under it. It is within 10 cm of that floor when the landing arrives, and stands
-        // on it from then on with no height left to correct.
-        let ledge = Vec3::Y;
-        let arrivals: Vec<Arrival> = jump_onto(-1.0, 1.3)
-            .into_iter()
-            .map(|a| {
-                let mut sample = a.sample;
-                sample.pose.position += ledge;
-                Arrival { r: a.r, sample }
-            })
-            .collect();
-        let frames = play_over(60, &arrivals, 1.6, Some(0.0));
-        let arrival = frames
-            .iter()
-            .position(|(now, _)| *now >= 1.3 - 1e-9)
-            .unwrap();
-        for (now, pose) in &frames {
-            assert!(pose.position.y >= -1e-4, "{now}: {} m", pose.position.y);
-        }
-        let before = frames[arrival - 1].1.position.y;
-        assert!(before < 0.1, "{before} m up as the landing arrives");
-        for (now, pose) in &frames[arrival..] {
-            assert!(pose.position.y.abs() < 1e-4, "{now}: {} m", pose.position.y);
-            assert!(pose.offset.y.abs() < 1e-4, "{now}: {pose:?}");
-        }
+    fn a_state_sent_grounded_and_falling_runs_on_down() {
+        let fall = Vec3::Y * -6.0;
+        let ending = |full_velocity| {
+            let landing = Pose {
+                full_velocity,
+                ..moving(Vec3::Y * 0.1, fall, true)
+            };
+            buffer_of([(0.0, airborne(Vec3::Y * 0.7, fall, 1)), (0.1, landing)])
+        };
+        let sampler = PoseSampler::new(EdgeMode::default());
+        let buffer = ending(true);
+        assert_eq!(sampler.run_on(&buffer, 0.1), None);
+        let run_on = sampler.run_on(&buffer, 0.16).unwrap();
+        assert_eq!(run_on.from, Vec3::Y * 0.1);
+        assert!((run_on.so_far.y + 0.36).abs() < 1e-3, "{run_on:?}");
+        assert!(
+            run_on.whole.y < -1.0 && run_on.whole.y > -1.21,
+            "{run_on:?}"
+        );
+        assert_eq!(
+            run_on.over_flat_ground(0.0),
+            Vec3::Y * -(0.1 + run_on.so_far.y)
+        );
+
+        assert_eq!(sampler.run_on(&ending(false), 0.16), None);
     }
 
     /// A jump straight up from the ground at the origin whose samples stop 0.4 s in, 1.96 m up
@@ -3144,68 +3022,8 @@ mod tests {
     }
 
     #[test]
-    fn an_avatar_left_in_the_air_comes_down_to_the_ground_and_resumes_without_a_jump() {
-        // Nothing comes from 0.4 s, near the apex, until the sender stands where it landed. Past
-        // the extrapolation's window the avatar falls at the 20 m/s² its own samples measured,
-        // onto the ground found under it, instead of hanging in the air; when the samples come
-        // again it is where they say, and nothing jumps.
-        let frames = play_over(60, &jump_cut_off(1.5), 2.4, Some(0.0));
-        let dt = 1.0 / 60.0;
-        let delay = 0.15;
-        let hanging = frames.iter().find(|(now, _)| *now - delay >= 0.6).unwrap();
-        assert!(hanging.1.position.y > 1.9, "{hanging:?}");
-        for w in frames.windows(2) {
-            let ((_, a), (now, b)) = (w[0], w[1]);
-            if now - delay < 0.4 {
-                continue;
-            }
-            let moved = (b.position - a.position).length();
-            assert!(
-                moved <= 12.0 * dt as f32,
-                "{now}: moved {moved} m in a frame"
-            );
-        }
-        // On the ground within 0.8 s of the last sample, and from there on.
-        for (now, pose) in &frames {
-            if now - delay >= 1.2 {
-                assert!(pose.position.y.abs() < 1e-4, "{now}: {pose:?}");
-                assert!(pose.offset.length() < 1e-4, "{now}: {pose:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn an_avatar_left_in_the_air_comes_down_to_the_ground_found_under_it() {
-        // The same jump over ground 3 m below the one it took off from, as off a ledge: it comes
-        // down to the ground the caller found under it.
-        let mut buffer = SampleBuffer::new(Tier::Near);
-        for arrival in jump_cut_off(10.0) {
-            if arrival.r < 1.0 {
-                buffer.insert(arrival.sample);
-            }
-        }
-        let mut sampler = PoseSampler::new(EdgeMode::default());
-        let dt: f64 = 1.0 / 60.0;
-        let mut previous: Option<RenderedPose> = None;
-        for k in 0..=(2.0 / dt).round() as u32 {
-            let t = 0.3 + dt * f64::from(k);
-            let ground = sampler.in_the_air_past_newest(&buffer, t).then_some(-3.0);
-            let pose = sampler
-                .sample_on(&buffer, &step(t, false), dt, in_view, ground)
-                .unwrap();
-            if let Some(previous) = previous {
-                let moved = (pose.position - previous.position).length();
-                assert!(moved <= 16.0 * dt as f32, "{t}: moved {moved} m in a frame");
-            }
-            previous = Some(pose);
-        }
-        let last = previous.unwrap();
-        assert!((last.position.y + 3.0).abs() < 1e-4, "{last:?}");
-    }
-
-    #[test]
-    fn an_avatar_left_in_the_air_with_no_ground_found_stays_where_it_hangs() {
-        // The same jump with no ground found under it, its buffer pruned as the receiver prunes
+    fn an_avatar_left_in_the_air_stays_where_it_hangs() {
+        // The same jump, its buffer pruned as the receiver prunes
         // it, 0.6 s behind the playhead: the avatar rises on to its apex and holds its height
         // there, whatever becomes of the points it stood on.
         let mut buffer = SampleBuffer::new(Tier::Near);
@@ -3239,63 +3057,6 @@ mod tests {
         );
         let last = previous.unwrap();
         assert!((1.9..2.1).contains(&last.position.y), "{last:?}");
-    }
-
-    #[test]
-    fn a_body_with_no_fall_measured_comes_down_at_its_sent_sink_or_not_at_all() {
-        // Sinking steadily at 2 m/s, as under a glider: no acceleration to measure, so a second
-        // past the window it sinks on at 2 m/s.
-        let sinking = |velocity: Option<Vec3>| {
-            buffer_of((0..=3).map(move |k| {
-                let s = 0.1 * f64::from(k);
-                let position = Vec3::Y * (10.0 - 2.0 * s as f32);
-                let pose = Pose {
-                    velocity,
-                    ..airborne(position, Vec3::ZERO, 1)
-                };
-                (s, pose)
-            }))
-        };
-        let gliding = sinking(Some(Vec3::Y * -2.0));
-        assert_eq!(
-            descent(gliding.points(), 0.1, &Shaping::default()),
-            (0.0, 0.0)
-        );
-        let (_, speed) = descent(
-            gliding.points(),
-            EXTRAPOLATE_REACH_SECS + 1.0,
-            &Shaping::default(),
-        );
-        assert!((speed - 2.0).abs() < 1e-3, "{speed}");
-        // Sent no velocity at all (the far tier): it stays where it is.
-        let unknown = sinking(None);
-        assert_eq!(
-            descent(
-                unknown.points(),
-                EXTRAPOLATE_REACH_SECS + 1.0,
-                &Shaping::default(),
-            ),
-            (0.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn an_avatar_held_still_in_the_air_stays_there() {
-        // Held 2 m up over ground at 0 and sent at rest there, then nothing: neither a fall sent
-        // nor one measured, so a second on it is still drawn where it was held.
-        let held = Vec3::Y * 2.0;
-        let buffer =
-            buffer_of((0..=2).map(|k| (0.1 * f64::from(k), airborne(held, Vec3::ZERO, 0))));
-        let mut sampler = PoseSampler::new(EdgeMode::default());
-        let dt: f64 = 1.0 / 60.0;
-        for k in 0..=(1.0 / dt).round() as u32 {
-            let t = 0.2 + dt * f64::from(k);
-            let ground = sampler.hangs(&buffer, t).then_some(0.0);
-            let pose = sampler
-                .sample_on(&buffer, &step(t, false), dt, in_view, ground)
-                .unwrap();
-            assert!((pose.position.y - held.y).abs() < 1e-4, "{t}: {pose:?}");
-        }
     }
 
     /// Offsets on `buffer` from a hard reset of `back` seconds at `t`, for `frames` frames at

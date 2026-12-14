@@ -6,11 +6,13 @@
 //!    [`RemoteTimeline`]: its clock floor, delay statistics and sample buffer.
 //! 2. [`advance_remote_playheads`] moves each playhead toward `now − offset − delay` on real time,
 //!    as the remote playback settings ([`RemotePlayback`]) of this frame say.
-//! 3. [`sample_remote_poses`] reads each path at its playhead, and steps the movement state
+//! 3. [`slide_remote_run_ons`] moves each run past the newest state through the scenes'
+//!    colliders.
+//! 4. [`sample_remote_poses`] reads each path at its playhead, and steps the movement state
 //!    (grounded, the announced jump, air jump or glide, the take-off) to the points it passed.
-//! 4. [`write_remote_poses`] writes the pose to the transform, and the path's own velocity and the
+//! 5. [`write_remote_poses`] writes the pose to the transform, and the path's own velocity and the
 //!    movement state to the animation state.
-//! 5. [`silence_probe::probe_silent_avatars`] asks Pulse for the state of an avatar whose newest
+//! 6. [`silence_probe::probe_silent_avatars`] asks Pulse for the state of an avatar whose newest
 //!    state moves and that has heard nothing since: the delta that stopped it may be lost.
 //!
 //! The gait is the sender's gait blend at the playhead ([`RemoteGait`]), held while airborne. On
@@ -21,6 +23,7 @@
 
 use bevy::{
     ecs::entity::EntityHashMap,
+    platform::collections::HashSet,
     prelude::*,
     render::primitives::{Frustum, Sphere},
 };
@@ -39,7 +42,7 @@ use crate::{
     remote_timeline::{
         buffer::{Inserted, SampleBuffer},
         clock::{ClockFloor, CLOCK_ROLLBACK_SECS},
-        curve::{EdgeMode, PoseSampler, RenderedPose},
+        curve::{EdgeMode, PoseSampler, RenderedPose, RunOn},
         delay::{DelayController, PlayheadStep, Tier},
         legacy_animation::{Announced, Locomotion, StateSampler},
         Pose, Sample, SampleKind,
@@ -52,10 +55,7 @@ use comms::{
     pulse::{plugin::SilenceProbe, PulseSampleKind},
 };
 use dcl_component::{transform_and_parent::DclTransformAndParent, SceneEntityId};
-use scene_runner::{
-    update_world::mesh_collider::{GlobalGroundCollider, SceneColliderData},
-    ContainingScene,
-};
+use scene_runner::update_world::mesh_collider::{slide_avatar, ColliderId, SceneColliderData};
 
 use bevy_console::ConsoleCommand;
 use common::util::AsH160;
@@ -151,11 +151,11 @@ impl Plugin for PlayerMovementPlugin {
             });
         remote_playback::add_remote_playback_console(app);
         add_playback_systems(app);
-        // The scenes' colliders are only in the Explorer. Without a ground an avatar in the air
-        // past its newest state falls on through the extrapolation's window and stays there.
+        // The scenes' colliders are only in the Explorer. Without them a run-on past the newest
+        // state goes through whatever is in its way.
         app.add_systems(
             Update,
-            find_remote_ground
+            slide_remote_run_ons
                 .after(advance_remote_playheads)
                 .before(sample_remote_poses),
         );
@@ -185,15 +185,18 @@ pub(crate) fn add_playback_systems(app: &mut App) {
         );
 }
 
-/// A flat ground at `height` under every remote avatar, where the Explorer looks under each for
-/// its scenes' colliders ([`find_remote_ground`]): for tests that have none.
+/// A flat ground at `height` under every remote avatar, which stops a run-on from above it,
+/// where the Explorer moves each run-on through its scenes' colliders
+/// ([`slide_remote_run_ons`]): for tests that have none.
 #[cfg(test)]
 pub(crate) fn add_flat_ground(app: &mut App, height: f32) {
     app.add_systems(
         Update,
         (move |mut timelines: Query<&mut RemoteTimeline>| {
             for mut timeline in timelines.iter_mut() {
-                timeline.ground = timeline.in_the_air_at().map(|_| height);
+                timeline.blocked = timeline
+                    .run_on()
+                    .map_or(Vec3::ZERO, |run_on| run_on.over_flat_ground(height));
             }
         })
         .after(advance_remote_playheads)
@@ -414,10 +417,12 @@ pub(crate) struct RemoteTimeline {
     states: StateSampler,
     /// This frame's movement state, from [`sample_remote_poses`].
     locomotion: Option<Locomotion>,
-    /// This frame's ground under the avatar, m, from [`find_remote_ground`]: looked for only
-    /// while it is drawn in the air past its newest state, `None` otherwise or with no collider
-    /// under it.
-    ground: Option<f32>,
+    /// How far off its path this frame's run-on past the newest state is drawn, from
+    /// [`slide_remote_run_ons`]: what the avatar's capsule ran into along it moved it there. Zero
+    /// with nothing in its way, or off a run-on.
+    blocked: Vec3,
+    /// The buffer's revision whose whole run-on was swept and met nothing: it is not swept again.
+    clear_run_on: Option<u64>,
 }
 
 impl RemoteTimeline {
@@ -435,18 +440,15 @@ impl RemoteTimeline {
             pose: None,
             states: StateSampler::default(),
             locomotion: None,
-            ground: None,
+            blocked: Vec3::ZERO,
+            clear_run_on: None,
         }
     }
 
-    /// Where to look for the ground under the avatar this frame: where it was last drawn, while
-    /// its playhead is past the newest state of an avatar in the air
-    /// ([`PoseSampler::in_the_air_past_newest`]). `None` otherwise: no other avatar is asked about.
-    fn in_the_air_at(&self) -> Option<Vec3> {
-        let (step, pose) = (self.step?, self.pose?);
-        self.sampler
-            .in_the_air_past_newest(&self.buffer, step.t_play)
-            .then_some(pose.position)
+    /// This frame's run-on past the newest state, while the avatar is drawn on one
+    /// ([`PoseSampler::run_on`]).
+    fn run_on(&self) -> Option<RunOn> {
+        self.sampler.run_on(&self.buffer, self.step?.t_play)
     }
 
     /// The delay the playhead plays behind the server's clock, seconds: measured from this
@@ -572,7 +574,7 @@ impl RemoteTimeline {
         let Some(step) = self.step else { return };
         self.pose = self
             .sampler
-            .sample_on(&self.buffer, &step, dt_real, in_view, self.ground);
+            .sample_on(&self.buffer, &step, dt_real, in_view, self.blocked);
         self.locomotion = self
             .states
             .advance(self.buffer.points(), &step, dt_real.min(dt), now);
@@ -881,36 +883,44 @@ fn advance_remote_playheads(
     }
 }
 
-/// The ground under each remote avatar drawn in the air past its newest state, for its fall to
-/// stop at and, once it hangs there, for it to come down to: the highest collider under where it
-/// was last drawn, in the scenes there and the ground outside them. Only such avatars are asked
-/// about, one ball cast each per scene.
-fn find_remote_ground(
+/// Moves each remote avatar's run-on past its newest state through the scenes' colliders, by
+/// the rules the local player moves by ([`slide_avatar`]): the avatar is drawn where its capsule
+/// gets to. A run-on is first swept whole. One that meets nothing is not swept again, so an
+/// avatar costs one sweep for each state it runs past; one that meets something is moved along
+/// as far as it has run, every frame. A collider the capsule starts in is not in its way: a
+/// position off the wire can be inside the floor its sender stands on.
+fn slide_remote_run_ons(
     mut timelines: Query<&mut RemoteTimeline>,
-    containing: ContainingScene,
-    mut scenes: Query<&mut SceneColliderData>,
-    global_ground: Query<Entity, With<GlobalGroundCollider>>,
+    mut scenes: Query<(Entity, &mut SceneColliderData)>,
 ) {
     for mut timeline in timelines.iter_mut() {
-        let Some(at) = timeline.in_the_air_at() else {
-            timeline.ground = None;
+        timeline.blocked = Vec3::ZERO;
+        let Some(run_on) = timeline.run_on() else {
             continue;
         };
-        let mut ground: Option<f32> = None;
-        for scene in containing
-            .get_position(at)
-            .into_iter()
-            .chain(global_ground.iter())
-        {
-            let Ok(mut colliders) = scenes.get_mut(scene) else {
-                continue;
-            };
-            if let Some((height, _)) = colliders.get_ground(at) {
-                let y = at.y - height;
-                ground = Some(ground.map_or(y, |highest| highest.max(y)));
-            }
+        let revision = timeline.buffer.revision();
+        if timeline.clear_run_on == Some(revision) {
+            continue;
         }
-        timeline.ground = ground;
+        let from = run_on.from.as_dvec3();
+        let started_in: EntityHashMap<HashSet<ColliderId>> = scenes
+            .iter_mut()
+            .filter(|(_, colliders)| colliders.reaches_avatar(from))
+            .map(|(scene, mut colliders)| (scene, colliders.avatar_overlaps(from)))
+            .filter(|(_, overlapped)| !overlapped.is_empty())
+            .collect();
+        // How far off the straight run `by` the capsule ends; `None` when nothing is in its way.
+        let mut slide = |by: Vec3| {
+            let (end, _, sweeps) = slide_avatar(&mut scenes, from, by.as_dvec3(), 1.0, |scene| {
+                started_in.get(&scene).into_iter().flatten().collect()
+            });
+            (sweeps > 1).then(|| (end - from).as_vec3() - by)
+        };
+        if slide(run_on.whole).is_none() {
+            timeline.clear_run_on = Some(revision);
+            continue;
+        }
+        timeline.blocked = slide(run_on.so_far).unwrap_or_default();
     }
 }
 
@@ -987,7 +997,9 @@ fn write_remote_poses(
         let (Some(pose), Some(locomotion)) = (timeline.pose, timeline.locomotion) else {
             continue;
         };
-        actual.translation = pose.position;
+        // No lower than the world's floor, as the local player is held: a run-on down with no
+        // collider in its way stops there.
+        actual.translation = pose.position.with_y(pose.position.y.max(0.0));
         // The path's own velocity, without the correction offset's motion: the gait follows the
         // movement played, not the corrections.
         dynamic_state.velocity = pose.velocity;
@@ -1495,6 +1507,170 @@ mod tests {
             (theta - settled).abs() < 1e-6,
             "the newcomer plays on the offset {theta}, the session's is {settled}"
         );
+    }
+
+    /// An app whose run-ons are moved through `boxes`, each a centre and its half extents, and
+    /// its avatar.
+    fn app_among(boxes: &[(Vec3, Vec3)]) -> (App, Entity) {
+        let (mut app, avatar) = app_with_avatar(FRAME);
+        app.add_systems(
+            Update,
+            slide_remote_run_ons
+                .after(advance_remote_playheads)
+                .before(sample_remote_poses),
+        );
+        let mut colliders = SceneColliderData::default();
+        for (index, (centre, half_extents)) in boxes.iter().enumerate() {
+            colliders.set_wall(
+                &ColliderId::new(SceneEntityId::ROOT, None, index as u32),
+                *centre,
+                *half_extents,
+                Quat::IDENTITY,
+            );
+        }
+        app.world_mut().spawn(colliders);
+        (app, avatar)
+    }
+
+    /// The server time of the first of [`walker`]'s states.
+    const WALKER_FROM: f64 = SERVER_AHEAD + 1.0;
+
+    /// Ten states of a sender walking along x at 4 m/s, at height 0: the last at x 3.6, read 1.92 s
+    /// into the real clock.
+    fn walker(app: &App, avatar: Entity) -> Vec<(f64, PlayerPositionEvent)> {
+        (0..10)
+            .map(|k| {
+                let s = WALKER_FROM + 0.1 * k as f64;
+                let ev = event(avatar, s, 0.4 * k as f32, 4.0);
+                pulse(app, ev, PulseSampleKind::Delta, 0, s - SERVER_AHEAD + 0.020)
+            })
+            .collect()
+    }
+
+    /// Where [`walker`] is drawn a second past its last state, among `boxes`.
+    fn walker_ends_at(boxes: &[(Vec3, Vec3)]) -> f32 {
+        let (mut app, avatar) = app_among(boxes);
+        let mut feed = feed(walker(&app, avatar));
+        until_first_state(&mut app, avatar, &mut feed);
+        while real_now(&app) < 2.9 {
+            frame(&mut app, &mut feed);
+        }
+        rendered_x(&app, avatar)
+    }
+
+    /// A wall across the walker's way, its near face at x 4.5.
+    const WALL: (Vec3, Vec3) = (Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.5, 3.0, 3.0));
+
+    /// A run-on past the newest state stops at a collider in its way, where the local player
+    /// would. A sender at 4 m/s whose states end 0.9 m from a wall runs on 0.8 m with nothing in
+    /// its way, and up to the wall with it there.
+    #[test]
+    fn a_run_on_stops_at_a_collider_in_its_way() {
+        let free = walker_ends_at(&[]);
+        assert!((free - 4.4).abs() < 0.02, "{free} m");
+        let stopped = walker_ends_at(&[WALL]);
+        let reach = 4.5 - common::dynamics::PLAYER_COLLIDER_RADIUS;
+        assert!(
+            (stopped - reach).abs() < 0.01,
+            "{stopped} m against {reach}"
+        );
+    }
+
+    /// A position off the wire can be inside the floor its sender stands on. The floor is then
+    /// not in the run-on's way, and a wall still is.
+    #[test]
+    fn a_run_on_is_not_stopped_by_a_collider_it_starts_in() {
+        let free = walker_ends_at(&[]);
+        for top in [0.001, 0.012, 0.3] {
+            let floor = (Vec3::new(2.0, top - 0.5, 0.0), Vec3::new(20.0, 0.5, 20.0));
+            let over = walker_ends_at(&[floor]);
+            assert!((over - free).abs() < 1e-3, "floor {top} m up: {over} m");
+            let stopped = walker_ends_at(&[floor, WALL]);
+            let reach = 4.5 - common::dynamics::PLAYER_COLLIDER_RADIUS;
+            assert!(
+                (stopped - reach).abs() < 0.01,
+                "floor {top} m up: {stopped} m against {reach}"
+            );
+        }
+    }
+
+    /// The states of a sender that walked on into the wall and stopped there arrive while its
+    /// run-on stands against the wall: the avatar is never drawn in the wall and ends where its
+    /// sender stopped.
+    #[test]
+    fn a_state_that_arrives_while_a_run_on_is_stopped_draws_nothing_in_the_collider() {
+        let (mut app, avatar) = app_among(&[WALL]);
+        let reach = 4.5 - common::dynamics::PLAYER_COLLIDER_RADIUS;
+        let mut states = walker(&app, avatar);
+        for (k, x, speed) in [(10, 4.0, 4.0), (11, reach, 0.0)] {
+            let ev = event(avatar, WALKER_FROM + 0.1 * k as f64, x, speed);
+            states.push(pulse(&app, ev, PulseSampleKind::Delta, 0, 2.5));
+        }
+        let mut feed = feed(states);
+        until_first_state(&mut app, avatar, &mut feed);
+        while real_now(&app) < 3.5 {
+            frame(&mut app, &mut feed);
+            let x = rendered_x(&app, avatar);
+            assert!(x < reach + 0.01, "{x} m at {}", real_now(&app));
+        }
+        let x = rendered_x(&app, avatar);
+        assert!((x - reach).abs() < 0.01, "{x} m against {reach}");
+    }
+
+    /// A teleport that arrives while a run-on stands against a wall cuts the avatar to its place:
+    /// nothing of what stopped the run-on is left on the pose.
+    #[test]
+    fn a_teleport_that_arrives_while_a_run_on_is_stopped_cuts_to_its_place() {
+        let (mut app, avatar) = app_among(&[WALL]);
+        let mut states = walker(&app, avatar);
+        let teleport = event(avatar, WALKER_FROM + 1.0, 20.0, 0.0);
+        states.push(pulse(&app, teleport, PulseSampleKind::Teleport, 0, 2.5));
+        let mut feed = feed(states);
+        until_first_state(&mut app, avatar, &mut feed);
+        while real_now(&app) < 3.5 {
+            frame(&mut app, &mut feed);
+            let x = rendered_x(&app, avatar);
+            assert!(!(4.21..19.99).contains(&x), "{x} m at {}", real_now(&app));
+        }
+        let x = rendered_x(&app, avatar);
+        assert!((x - 20.0).abs() < 0.01, "{x} m");
+    }
+
+    /// A sender falling at 5 m/s whose states end 1 m up runs on 1 m down with nothing under it,
+    /// and onto a floor half a metre up with one there.
+    #[test]
+    fn a_falling_run_on_stops_on_a_floor() {
+        let ends_at = |boxes: &[(Vec3, Vec3)]| {
+            let (mut app, avatar) = app_among(boxes);
+            let states = (0..5)
+                .map(|k| {
+                    let s = WALKER_FROM + 0.1 * k as f64;
+                    let mut ev = event(avatar, s, 0.0, 0.0);
+                    let at = Vec3::new(0.0, 3.0 - 0.5 * k as f32, 0.0);
+                    ev.translation = DclTranslation::from_bevy_translation(at);
+                    ev.velocity = Vec3::new(0.0, -5.0, 0.0);
+                    ev.grounded = Some(false);
+                    pulse(
+                        &app,
+                        ev,
+                        PulseSampleKind::Delta,
+                        0,
+                        s - SERVER_AHEAD + 0.020,
+                    )
+                })
+                .collect();
+            let mut feed = feed(states);
+            until_first_state(&mut app, avatar, &mut feed);
+            while real_now(&app) < 2.9 {
+                frame(&mut app, &mut feed);
+            }
+            app.world().get::<Transform>(avatar).unwrap().translation.y
+        };
+        let free = ends_at(&[]);
+        assert!(free.abs() < 0.02, "{free} m");
+        let floor = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 0.5, 5.0));
+        let stopped = ends_at(&[floor]);
+        assert!((stopped - 0.5).abs() < 0.01, "{stopped} m");
     }
 
     #[test]

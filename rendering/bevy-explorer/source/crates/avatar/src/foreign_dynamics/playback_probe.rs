@@ -97,7 +97,13 @@ impl RemoteTimeline {
             Some(last) if !shaping.extrapolate => t.min(last.s),
             _ => t,
         };
-        evaluate(points, t, shaping.edge, self.ground, shaping.reach).map(|pose| pose.position)
+        evaluate(points, t, shaping.edge, shaping.reach).map(|pose| {
+            if pose.extrapolating {
+                pose.position + self.blocked
+            } else {
+                pose.position
+            }
+        })
     }
 }
 

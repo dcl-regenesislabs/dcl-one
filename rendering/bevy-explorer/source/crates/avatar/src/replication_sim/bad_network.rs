@@ -224,7 +224,7 @@ macro_rules! bad_network_cells {
     };
 }
 
-// Each cell lists no miss, so each is held to the bounds. A start after a gap (jog, zigzag and
+// Each cell but `jump_n9` lists no miss, so each is held to the bounds. A start after a gap (jog, zigzag and
 // jump under N7, N8 and N10) runs the travel the gap hid no faster than 1.7 times the sender's
 // speed by its packets, the gap's chord over its length at least, and starts no earlier than the
 // gap began (`buffer::start_secs`). Path and correction together are drawn no faster than the
@@ -232,7 +232,7 @@ macro_rules! bad_network_cells {
 // a pair whose receive stamps N7's queue packed into milliseconds leave the rest behind. An
 // avatar placed by a late teleport that the playhead then jumps past (N8, N10) runs to the path
 // instead of snapping there (`curve::crosses_teleport`). An avatar in the air through an outage
-// (`jump_n9`) comes down to the ground found under it, here the rig's flat ground.
+// (`jump_n9`) stays where its run-on ends until states come again.
 bad_network_cells! {
     jog_n7: Scenario::jog_start_stop(false), Net::N7 => [];
     jog_n8: Scenario::jog_start_stop(false), Net::N8 => [];
@@ -245,7 +245,7 @@ bad_network_cells! {
 
     jump_n7: Scenario::jump_running(false), Net::N7 => [];
     jump_n8: Scenario::jump_running(false), Net::N8 => [];
-    jump_n9: Scenario::jump_running(false), Net::N9 => [];
+    jump_n9: Scenario::jump_running(false), Net::N9 => [Hang(2.77)];
     jump_n10: Scenario::jump_running(false), Net::N10 => [];
     jump_weak_sender: Scenario::jump_running(false), Net::WEAK_SENDER => [];
 }

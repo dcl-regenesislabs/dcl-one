@@ -380,6 +380,30 @@ async fn cursor_only_publication_fences_stale_owners_and_rejects_ineligible_rows
             .unwrap()
     );
     assert_eq!(replay.cursor().await, before);
+    let set_evidence = async |whole: bool, hashed: bool, folded: i64| {
+        sqlx::query("UPDATE shop.chain_cursor SET full_history = $1, last_block_hash = $2, fold_through = $3 WHERE indexer = 'committee'")
+            .bind(whole)
+            .bind(before.last_block_hash.as_deref().filter(|_| hashed))
+            .bind(folded)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    };
+    for (whole, hashed, folded) in [
+        (false, true, block),
+        (true, false, block),
+        (true, true, block - 1),
+    ] {
+        set_evidence(whole, hashed, folded).await;
+        let ineligible = replay.cursor().await;
+        assert!(
+            !chain_walk::mark_folded(&db.pool, &POLYGON, &current, block)
+                .await
+                .unwrap()
+        );
+        assert_eq!(replay.cursor().await, ineligible);
+    }
+    set_evidence(true, true, block).await;
     assert!(
         chain_walk::mark_folded(&db.pool, &POLYGON, &current, block)
             .await

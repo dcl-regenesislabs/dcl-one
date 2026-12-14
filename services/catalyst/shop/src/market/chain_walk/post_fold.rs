@@ -1,7 +1,7 @@
 //! Share only reads that begin after every participating fold is durable.
 //! One batch belongs to the closes from a single walk on one endpoint.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -10,20 +10,22 @@ use tokio::sync::broadcast;
 /// Latest and safe heights. Each close still applies its own safe floor,
 /// publication lag, stop block and lease fence.
 type Heads = (u64, u64);
-type Observation = Result<Heads, ()>;
+type Observation = Result<Heads, Arc<str>>;
 
 #[derive(Default)]
 pub(in super::super) struct Batch {
     idle_members: usize,
+    max_wait: Duration,
     ready: tokio::sync::Notify,
     deadline: OnceLock<Instant>,
     pending: Mutex<Option<broadcast::WeakSender<Observation>>>,
 }
 
 impl Batch {
-    pub(in super::super) fn new(idle_members: usize) -> Self {
+    pub(in super::super) fn new(idle_members: usize, max_wait: Duration) -> Self {
         Self {
             idle_members,
+            max_wait,
             ..Self::default()
         }
     }
@@ -52,28 +54,26 @@ impl Batch {
     ) -> anyhow::Result<Heads> {
         match self.join() {
             Ok(sender) => {
-                if self.idle_members == 0 {
-                    tokio::task::yield_now().await;
-                } else {
-                    // Only a fully idle group may wait for a slower fold.
-                    // Late arrivals share the original deadline, so a
-                    // missing peer cannot add a wait per projection.
-                    let deadline = *self
-                        .deadline
-                        .get_or_init(|| Instant::now() + Duration::from_millis(1));
-                    let _ = tokio::time::timeout_at(deadline, self.ready.notified()).await;
-                }
+                // Late arrivals share the original deadline, so a missing
+                // peer cannot add a wait per projection.
+                let deadline = *self.deadline.get_or_init(|| Instant::now() + self.max_wait);
+                let _ = tokio::time::timeout_at(deadline, self.ready.notified()).await;
                 self.pending.lock().expect("post-fold batch lock").take();
                 let result = load.await;
                 // One failed observation must not trigger another wave of
                 // sends against a failed endpoint. The leader reports the
                 // original error. Peers retry through normal scheduling.
-                let _ = sender.send(result.as_ref().copied().map_err(|_| ()));
+                let _ = sender.send(
+                    result
+                        .as_ref()
+                        .copied()
+                        .map_err(|e| Arc::from(format!("{e:#}"))),
+                );
                 result
             }
             Err(mut receiver) => match receiver.recv().await {
                 Ok(Ok(heads)) => Ok(heads),
-                Ok(Err(())) => anyhow::bail!("shared post-fold head read failed"),
+                Ok(Err(error)) => anyhow::bail!("shared post-fold head read failed: {error}"),
                 // Cancellation or panic drops the sender. Each
                 // waiter still has its original, unpolled read and budget.
                 Err(_) => load.await,
@@ -90,7 +90,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn idle_peers_dispatch_as_soon_as_ready_and_a_missing_peer_has_one_deadline() {
         let start = Instant::now();
-        let batch = Batch::new(2);
+        let batch = Batch::new(2, Duration::from_millis(1));
         let (a, b) = tokio::join!(
             biased;
             batch.read(async { Ok((100, 98)) }),
@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(a.unwrap(), b.unwrap());
         assert_eq!(Instant::now(), start);
 
-        let batch = Batch::new(3);
+        let batch = Batch::new(3, Duration::from_millis(1));
         for height in [101, 102] {
             assert_eq!(
                 batch.read(async { Ok((height, 98)) }).await.unwrap(),
@@ -111,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn simultaneous_closes_charge_one_pair_of_polygon_reads() {
-        let batch = Batch::default();
+        let batch = Batch::new(3, Duration::from_millis(1));
         let requests = Cell::new(0);
         let read = || {
             batch.read(async {
@@ -128,7 +128,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_later_fold_cannot_join_an_in_flight_or_completed_read() {
-        let batch = Batch::default();
+        let batch = Batch::new(2, Duration::from_millis(1));
         let (started, dispatched) = tokio::sync::oneshot::channel();
         let (finish, wait) = tokio::sync::oneshot::channel();
         let first = batch.read(async {
@@ -158,14 +158,14 @@ mod tests {
 
     #[tokio::test]
     async fn failed_dispatch_does_not_send_a_second_wave() {
-        let batch = Batch::default();
+        let batch = Batch::new(2, Duration::from_millis(1));
         let (leader, follower) = tokio::join!(
             biased;
             batch.read(async { anyhow::bail!("finalized head unavailable") }),
             batch.read(async { panic!("extra send after failed RPC") }),
         );
-        assert!(leader.is_err());
-        assert!(follower.is_err());
+        let cause = leader.unwrap_err().to_string();
+        assert!(follower.unwrap_err().to_string().contains(&cause));
         assert_eq!(
             batch.read(async { Ok((102, 99)) }).await.unwrap(),
             (102, 99)
@@ -175,7 +175,7 @@ mod tests {
     #[tokio::test]
     async fn cancelling_before_or_during_dispatch_releases_waiters() {
         for dispatch in [false, true] {
-            let batch = Batch::default();
+            let batch = Batch::new(2, Duration::from_millis(1));
             let mut follower = Box::pin(batch.read(async { Ok((101, 98)) }));
             {
                 let mut leader = Box::pin(batch.read(std::future::pending()));
@@ -195,7 +195,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_disconnected_waiter_does_not_cancel_the_read() {
-        let batch = Batch::default();
+        let batch = Batch::new(2, Duration::from_millis(1));
         let mut leader = Box::pin(batch.read(async { Ok((101, 98)) }));
         assert!(futures::poll!(&mut leader).is_pending());
         {

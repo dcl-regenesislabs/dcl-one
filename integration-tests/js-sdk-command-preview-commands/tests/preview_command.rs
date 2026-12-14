@@ -522,7 +522,8 @@ async fn test_expectations(
                 }
                 if update_model.src != *src {
                     return Err(anyhow::Error::msg(format!(
-                        "Wrong src on UpdateModel message {i}."
+                        "Wrong src on UpdateModel message {i}. {} != {src}",
+                        update_model.src
                     )));
                 }
             }

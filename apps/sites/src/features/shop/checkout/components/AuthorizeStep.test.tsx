@@ -102,12 +102,14 @@ describe("an Ethereum sale's own approval step", () => {
     expect(named).toBe(screen.getByTestId("authorize-step-contract"));
     expect(named.getAttribute("href")).toBe(`https://etherscan.io/address/${ETHEREUM_MARKET}`);
     expect(named.getAttribute("target")).toBe("_blank");
-    expect(named.getAttribute("rel")).toBe("noreferrer");
+    expect(named.getAttribute("rel")?.split(/\s+/).sort()).toEqual(["noopener", "noreferrer"]);
     unmount();
     // A contract the Shop doesn't name: its whole address, never a shortened one.
     render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false }} grant={async () => {}} onAuthorized={() => {}} onCancel={() => {}} />);
     const bare = screen.getByRole("link", { name: `${auth.spenderAddress} (opens in a new tab)` });
     expect(bare.getAttribute("href")).toBe(`https://etherscan.io/address/${auth.spenderAddress}`);
+    expect(bare.getAttribute("target")).toBe("_blank");
+    expect(bare.getAttribute("rel")?.split(/\s+/).sort()).toEqual(["noopener", "noreferrer"]);
     expect(copy()).not.toContain("…");
   });
 
@@ -573,8 +575,10 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
       expect(progress()).toBe("Step 1 of 2: clear the earlier approval in your wallet.");
       expect(steps()).toEqual(["Clear the earlier approval" + "In your wallet", "Approve up to 2.04 MANA"]);
       await twice.fail(new DirectGrantUnsettledError(true, "reset"));
+      expect(screen.getByRole("alert").textContent).toContain("was sent but hasn't confirmed yet, so no new approval was sent and nothing was bought.");
       expect(steps()).toBe(null);
-      expect(confirmations()).toBe("1 or 2");
+      // The alert says nothing new is sent: no count of prompts beside it.
+      expect(confirmations()).toBe(null);
     });
 
     it("beside a short allowance, says the clearing isn't known yet and that the wallet may ask twice, naming no amount", () => {
@@ -603,12 +607,41 @@ describe("an Ethereum sale's approval that first clears an earlier one", () => {
     await click();
     await fail(new DirectGrantUnsettledError(true, "reset"));
     expect(steps()).toBe(null);
-    expect(confirmations()).toBe("1 or 2");
+    expect(confirmations()).toBe(null);
     expect(copy()).not.toContain("0.24 MANA");
     expect(copy()).not.toContain("cleared");
     // Refused next, before any prompt: still not known.
     await click();
     expect(screen.getByRole("alert").textContent).toContain("Your request to clear your earlier MANA approval was sent, and this browser can't tell yet how it ended");
-    expect(confirmations()).toBe("1 or 2");
+    expect(confirmations()).toBe(null);
+  });
+
+  it.each([
+    { name: "was lost", first: () => new DirectGrantUnsettledError(false, "reset"), said: "Your wallet didn't say whether it sent your request to clear your earlier MANA approval, so no new approval was sent" },
+    { name: "says it was sent, not yet confirmed", first: () => new DirectGrantUnsettledError(true, "reset"), said: "was sent but hasn't confirmed yet, so no new approval was sent and nothing was bought." },
+  ])("after a clearing whose wallet reply $name, counts no prompts beside the alert, nor on retries the clearing still holds", async ({ first, said }) => {
+    const retries: [DirectGrantInFlightError, string][] = [
+      [new DirectGrantInFlightError("prompt", "reset"), "showing your request to clear your earlier MANA approval, and this browser can't tell how it ends, so it won't send a new approval."],
+      [new DirectGrantInFlightError("unknown", "reset"), "so it won't send a new approval. If it went through, your approval is now zero."],
+      [new DirectGrantInFlightError("sent", "reset"), "Your request to clear your earlier MANA approval was sent, and this browser can't tell yet how it ended"],
+    ];
+    const { grant: walked, fail } = walkedGrant([{ legs: ["reset"] }]);
+    let retry = 0;
+    const grant = vi.fn(async (onLeg?: (leg: DirectGrantLeg) => void) =>
+      grant.mock.calls.length > 1 ? Promise.reject(retries[retry++]![0]) : walked(onLeg),
+    );
+    render(<AuthorizeStep auth={ethereum} requiredWei={CAP} direct={{ usdPegged: false, replaces: EARLIER }} grant={grant} onAuthorized={() => {}} onCancel={() => {}} />);
+    await click();
+    await fail(first());
+    expect(screen.getByRole("alert").textContent).toContain(said);
+    expect(confirmations()).toBe(null);
+    expect(row("Wallet confirmations")).toBe(null);
+    // Same step, each retry refused while the clearing is held: the alert says which, and still no count beside it.
+    for (const [, again] of retries) {
+      await click();
+      expect(screen.getByRole("alert").textContent).toContain(again);
+      expect(confirmations()).toBe(null);
+    }
+    expect(grant).toHaveBeenCalledTimes(1 + retries.length);
   });
 });

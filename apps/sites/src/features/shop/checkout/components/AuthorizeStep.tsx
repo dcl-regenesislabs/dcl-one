@@ -179,8 +179,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
   const stepped = !!direct && (clearing.state === "needed" || clearing.state === "cleared" || clearing.state === "held-cleared");
   const first = clearing.state === "needed" ? (busy && asking === "reset" ? "current" : "todo") : "done";
   const second = busy && asking === "cap" ? "current" : "todo";
-  // How many times the wallet asks, where no steps already show it, and only once it is known.
-  const confirmations = !direct ? "1" : clearing.state === "none" ? "1" : clearing.state === "unknown" ? "1 or 2" : null;
+  // How many times the wallet asks, where no steps already show it, and only once it is known. Beside an error that holds
+  // a clearing of unknown outcome, the wallet asks nothing now: no estimate of prompts stands.
+  const confirmations = !direct ? "1" : clearing.state === "none" ? "1" : clearing.state === "unknown" && !error ? "1 or 2" : null;
   const status =
     !direct || error
       ? null
@@ -241,7 +242,7 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
                   className={styles.contract}
                   href={explorer}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   aria-label={`${contractName} (opens in a new tab)`}
                   data-testid="authorize-step-contract"
                 >

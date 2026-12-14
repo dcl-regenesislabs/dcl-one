@@ -312,13 +312,15 @@ pub(crate) fn update_mesh(
                     commands.entity(ent).remove::<PendingPrimitive>();
                     continue;
                 };
-                let Ok(maybe_mesh) =
-                    gltf_mesh_resolver.resolve_mesh_with_skin(src, &scene.hash, name)
-                else {
-                    warn!("failed to load gltf for mesh");
-                    commands.entity(ent).remove::<PendingPrimitive>();
-                    continue;
-                };
+                let maybe_mesh =
+                    match gltf_mesh_resolver.resolve_mesh_with_skin(src, &scene.hash, name) {
+                        Ok(maybe_mesh) => maybe_mesh,
+                        Err(e) => {
+                            warn!("{e}");
+                            commands.entity(ent).remove::<PendingPrimitive>();
+                            continue;
+                        }
+                    };
                 let Some((h_mesh, skinned_by_node)) = maybe_mesh else {
                     commands.entity(ent).try_insert(RetryMeshDefinition);
                     continue;

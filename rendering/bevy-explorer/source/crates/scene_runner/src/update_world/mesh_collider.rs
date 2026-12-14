@@ -2306,8 +2306,14 @@ pub(crate) fn update_colliders<T: ColliderType>(
     // any entity with a mesh collider that we're not using, or where the mesh collider has changed
     let mut definitions = colliders.p1();
     let mut definitions = definitions.iter_many_mut(&pending);
-    while let Some((ent, mut collider_def, container, global_transform, has_collider, build_failed)) =
-        definitions.fetch_next()
+    while let Some((
+        ent,
+        mut collider_def,
+        container,
+        global_transform,
+        has_collider,
+        build_failed,
+    )) = definitions.fetch_next()
     {
         // the definition or an asset changed; a build that fails again marks it again below
         if build_failed {
@@ -2373,6 +2379,13 @@ pub(crate) fn update_colliders<T: ColliderType>(
                     shapes.unscaled_shape(h_mesh.id(), &meshes)
                 }) else {
                     warn!("mesh for a collider is gone or has no main-world data; skipping");
+                    let mesh = HeldAsset {
+                        handle: h_mesh.clone(),
+                        loaded: meshes.contains(h_mesh),
+                    };
+                    commands
+                        .entity(ent)
+                        .try_insert(ColliderBuildFailed::<T>::new(None, Some(mesh)));
                     continue;
                 };
                 ColliderBuilder::new(shape)
@@ -2385,11 +2398,14 @@ pub(crate) fn update_colliders<T: ColliderType>(
                     gltf_mesh_resolver.resolve_mesh_and_gltf(gltf_src, &scene.hash, name);
                 let gltf = gltf.map(|(handle, loaded)| HeldAsset { handle, loaded });
                 let h_mesh = match mesh {
-                    Ok(Some(h_mesh)) => h_mesh,
+                    Ok(Some((h_mesh, _))) => h_mesh,
                     // still loading
                     Ok(None) => continue,
-                    // the resolver warned
-                    Err(_) => {
+                    Err(e) => {
+                        // a failed load the resolver warned
+                        if gltf.as_ref().is_some_and(|gltf| gltf.loaded) {
+                            warn!("{e}");
+                        }
                         commands
                             .entity(ent)
                             .try_insert(ColliderBuildFailed::<T>::new(gltf, None));
@@ -2848,7 +2864,7 @@ mod bounds_tests;
 #[cfg(test)]
 pub(crate) use bounds_tests::regions as regions_of_parcels;
 #[cfg(test)]
-mod build_retry_tests;
+pub(crate) mod build_retry_tests;
 #[cfg(test)]
 mod camera_tests;
 #[cfg(test)]

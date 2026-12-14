@@ -101,26 +101,19 @@ impl GltfMeshResolver<'_, '_> {
         scene_hash: &str,
         name: &str,
     ) -> Result<Option<(Handle<Mesh>, bool)>, anyhow::Error> {
-        let Some(gltf) = self
-            .gltf_resolver
-            .resolve_gltf(gltf_src, scene_hash)?
-            .and_then(|h_gltf| self.gltf_resolver.gltfs.get(h_gltf.id()))
-        else {
-            return Ok(None);
-        };
-        self.mesh_in(gltf, gltf_src, name).map(Some)
+        self.resolve_mesh_and_gltf(gltf_src, scene_hash, name).0
     }
 
-    /// The mesh as [`Self::resolve_mesh`] gives it, and the glTF's handle once its load has
-    /// ended, with whether it loaded: the file stays loaded while the caller keeps the handle. A
-    /// failure is warned here.
+    /// The mesh as [`Self::resolve_mesh_with_skin`] gives it, and the glTF's handle once its
+    /// load has ended, with whether it loaded: the file stays loaded while the caller keeps the
+    /// handle. A failed load is warned by the resolver; a mesh missing from the glTF is not.
     pub(crate) fn resolve_mesh_and_gltf(
         &mut self,
         gltf_src: &str,
         scene_hash: &str,
         name: &str,
     ) -> (
-        Result<Option<Handle<Mesh>>, anyhow::Error>,
+        Result<Option<(Handle<Mesh>, bool)>, anyhow::Error>,
         Option<(Handle<Gltf>, bool)>,
     ) {
         let Some((h_gltf, loaded)) = self.gltf_resolver.settled_gltf(gltf_src, scene_hash) else {
@@ -128,10 +121,7 @@ impl GltfMeshResolver<'_, '_> {
         };
         let mesh = if loaded {
             match self.gltf_resolver.gltfs.get(h_gltf.id()) {
-                Some(gltf) => self
-                    .mesh_in(gltf, gltf_src, name)
-                    .map(|(mesh, _)| Some(mesh))
-                    .inspect_err(|e| warn!("{e}")),
+                Some(gltf) => self.mesh_in(gltf, gltf_src, name).map(Some),
                 None => Ok(None),
             }
         } else {

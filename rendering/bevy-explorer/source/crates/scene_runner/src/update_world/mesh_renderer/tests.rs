@@ -3,11 +3,25 @@ use std::{sync::Arc, time::Duration};
 use bevy::{
     asset::io::memory::{Dir, MemoryAssetReader},
     ecs::component::Tick,
+    ecs::schedule::ExecutorKind,
     gltf::{Gltf, GltfMesh, GltfNode},
+    log::tracing::{
+        field::{Field, Visit},
+        subscriber::with_default,
+        Event, Level, Subscriber,
+    },
+    log::tracing_subscriber::{
+        layer::{Context, SubscriberExt},
+        registry, Layer,
+    },
     platform::collections::HashSet,
+    platform::time::Instant,
     scene::{scene_spawner_system, ScenePlugin},
 };
-use common::structs::{OutOfWorld, PrimaryUser};
+use common::{
+    structs::{OutOfWorld, PrimaryUser},
+    sync::MutexExt,
+};
 use dcl_component::{proto_components::sdk::components::PbMaterial, SceneEntityId};
 use dcl_types::SceneId;
 use ipfs::{IpfsIo, IpfsResource};
@@ -21,6 +35,7 @@ use crate::{
         InstantiationCharges, ProcessingDeadline,
     },
     update_world::material::{MaterialPrepaid, PbMaterialComponent, NEW_MATERIAL_COST},
+    update_world::mesh_collider::build_retry_tests::{model_path, serve, BoxGltfLoader, MODEL},
 };
 
 /// The charges as they stood right after the systems under test ran, before `SpawnScene`
@@ -36,7 +51,11 @@ pub(crate) fn record_charges(charges: Res<InstantiationCharges>, mut charged: Re
 /// the spawner (and the charges reset) in `SpawnScene`. A player in world and one scene root with
 /// a context.
 pub(crate) fn test_app() -> (App, Entity) {
-    let mut app = App::new();
+    app_from(App::new())
+}
+
+/// As [`test_app`], from an app that may already have its asset sources.
+fn app_from(mut app: App) -> (App, Entity) {
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin))
         .init_asset::<Mesh>()
         .init_asset::<SceneMaterial>()
@@ -460,4 +479,63 @@ fn once_the_slice_is_spent_arrivals_wait_and_changes_apply() {
         .sphere
         .clone();
     assert_eq!(app.world().get::<Mesh3d>(shown[0]).unwrap().0, sphere);
+}
+
+/// The messages of the warnings logged on the thread it is the subscriber of.
+#[derive(Clone, Default)]
+struct WarningMessages(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl<S: Subscriber> Layer<S> for WarningMessages {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        if *event.metadata().level() != Level::WARN {
+            return;
+        }
+        struct Message(String);
+        impl Visit for Message {
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        self.0.lock_ignore_poison().push(message.0);
+    }
+}
+
+#[test]
+fn a_gltf_mesh_missing_from_its_gltf_warns_its_name() {
+    let files = Dir::default();
+    files.insert_asset(&model_path(), Vec::new());
+    let mut app = App::new();
+    serve(&mut app, &files);
+    let (mut app, root) = app_from(app);
+    app.register_asset_loader(BoxGltfLoader::default())
+        .edit_schedule(Update, |schedule| {
+            schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+        });
+    let scene_entity = scene_entity(&mut app, root);
+    app.world_mut().spawn((
+        scene_entity,
+        MeshDefinition::Gltf {
+            src: MODEL.to_owned(),
+            name: "missing".to_owned(),
+        },
+    ));
+    let warnings = WarningMessages::default();
+
+    with_default(registry().with(warnings.clone()), || {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while warnings.0.lock_ignore_poison().is_empty() {
+            assert!(Instant::now() < deadline, "the mesh never failed");
+            app.update();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+
+    assert_eq!(
+        *warnings.0.lock_ignore_poison(),
+        [format!("mesh \"missing\" not found in gltf {MODEL}")]
+    );
 }

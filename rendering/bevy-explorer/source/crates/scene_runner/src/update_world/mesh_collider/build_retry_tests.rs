@@ -37,7 +37,7 @@ use scene_material::SceneBounds;
 use super::*;
 
 const SCENE: &str = "hash";
-const MODEL: &str = "model.glb";
+pub(crate) const MODEL: &str = "model.glb";
 const MESH: &str = "box";
 
 /// Bounds a wait for a load against the in-memory reader, which settles within a few frames;
@@ -46,7 +46,7 @@ const LOAD_SETTLE_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Loads any `.glb` as a glTF with one mesh, a box named [`MESH`], and counts its loads.
 #[derive(Clone, Default)]
-struct BoxGltfLoader {
+pub(crate) struct BoxGltfLoader {
     loads: Arc<AtomicUsize>,
     /// Each glTF also depends on [`MISSING_DEPENDENCY`], which no scene holds.
     failing_dependency: bool,
@@ -117,11 +117,24 @@ impl AssetLoader for BoxGltfLoader {
     }
 }
 
-fn model_path() -> PathBuf {
+pub(crate) fn model_path() -> PathBuf {
     PathBuf::from(&IpfsPath::new(IpfsType::new_content_file(
         SCENE.to_owned(),
         MODEL.to_owned(),
     )))
+}
+
+/// Reads `files` as the default asset source; call before `AssetPlugin` is added.
+pub(crate) fn serve(app: &mut App, files: &Dir) {
+    let served = files.clone();
+    app.register_asset_source(
+        AssetSourceId::Default,
+        AssetSource::build().with_reader(move || {
+            Box::new(MemoryAssetReader {
+                root: served.clone(),
+            })
+        }),
+    );
 }
 
 /// Counts the warnings logged on the thread it is the subscriber of.
@@ -160,15 +173,7 @@ fn scene_loading_with(with_model: bool, loader: BoxGltfLoader) -> Fixture {
     let loads = loader.loads.clone();
 
     let mut app = App::new();
-    let served = files.clone();
-    app.register_asset_source(
-        AssetSourceId::Default,
-        AssetSource::build().with_reader(move || {
-            Box::new(MemoryAssetReader {
-                root: served.clone(),
-            })
-        }),
-    );
+    serve(&mut app, &files);
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
         .init_asset::<Mesh>()
         .init_asset::<Gltf>()
@@ -398,6 +403,49 @@ fn a_missing_mesh_name_warns_once() {
         scene.update_for(10);
     });
 
+    assert_eq!(warnings.0.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_gltf_that_fails_to_load_warns_once() {
+    let mut scene = scene(false);
+    let collider = scene.spawn_collider(gltf_mesh(MESH));
+    let warnings = Warnings::default();
+
+    with_default(registry().with(warnings.clone()), || {
+        scene.update_until("the build never failed", |scene| scene.failed(collider));
+        scene.update_for(10);
+    });
+
+    assert_eq!(warnings.0.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_mesh_shape_that_cannot_be_rebuilt_is_tried_once_and_warns_once() {
+    let mut scene = scene(false);
+    // its shape is gone and the mesh keeps no main-world data to build it again from
+    let mut mesh = Mesh::new(
+        bevy::render::mesh::PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    );
+    let mesh = scene
+        .app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(mesh);
+    let shape = SharedShape::ball(0.5);
+    let gone = std::sync::Arc::downgrade(&shape.0);
+    drop(shape);
+    let collider = scene.spawn_collider(MeshColliderShape::Shape(MeshShape::Weak(gone), mesh));
+    let warnings = Warnings::default();
+
+    with_default(registry().with(warnings.clone()), || scene.update_for(5));
+
+    assert!(scene.failed(collider));
     assert_eq!(warnings.0.load(Ordering::Relaxed), 1);
 }
 

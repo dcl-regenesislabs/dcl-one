@@ -34,13 +34,18 @@ def build(tree, dest, debug):
 
 
 def build_pair(ref, output, debug):
+    if git("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("use a clean checkout for the candidate build")
+    candidate = git("rev-parse", "HEAD")
     base = git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    if base == candidate:
+        raise ValueError("baseline and candidate must be different commits")
     if git("diff", "--name-only", base, "HEAD", "--", "schemas"):
         raise ValueError("schema changes require a separate migration rehearsal")
     if output.exists() and any(output.iterdir()):
         raise ValueError("choose an empty build directory")
     output.mkdir(parents=True, exist_ok=True)
-    print("baseline", base, "candidate", git("rev-parse", "HEAD"), flush=True)
+    print("baseline", base, "candidate", candidate, flush=True)
     # Keep both binaries even when Cargo uses the same target directory.
     with tempfile.TemporaryDirectory(prefix="index-baseline-") as tmp:
         tree = Path(tmp) / "checkout"
@@ -74,9 +79,17 @@ def compare(baseline, candidate):
     env = dict(os.environ, INDEX_BASELINE_TEST_BINARY=str(baseline.resolve()))
     # The worker verifies the default scratch prefix before touching a database.
     env.pop("CATALYST_TEST_RUN_ID", None)
-    result = subprocess.run([candidate.resolve(), "--ignored", "--exact", DRIVER, "--nocapture"],
-                            env=env, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=600)
+    try:
+        result = subprocess.run([candidate.resolve(), "--ignored", "--exact", DRIVER, "--nocapture"],
+                                env=env, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=600)
+    except subprocess.TimeoutExpired as error:
+        if error.output:
+            output = error.output
+            if isinstance(output, bytes):
+                output = output.decode(errors="replace")
+            print(output, file=sys.stderr)
+        raise
     print(result.stdout, end="")
     if result.returncode or "test result: ok. 1 passed; 0 failed; 0 ignored;" not in result.stdout:
         raise ValueError("version comparison failed or did not run")

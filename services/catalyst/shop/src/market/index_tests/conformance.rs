@@ -2,7 +2,7 @@
 //! same canonical tip by two routes. Compare durable rows as well as the
 //! public answer so a hidden orphan cannot pass just by folding away.
 
-use super::replay::Replay;
+use super::replay::{Replay, versions::fixture_settings};
 use super::*;
 use crate::chain_index::{committee_index::members, rpc::RpcLog};
 use crate::market::{
@@ -15,12 +15,16 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 /// one row, use a single ABI data word and support same-block writes. Read
 /// from the published consumer, returning None while coverage is unavailable.
 trait Fixture: ChainIndex {
+    fn malformed_data_error(&self) -> &'static str;
     fn event(&self, block: u64, index: u64, value: u8) -> RpcLog;
     async fn rows(&self, db: &PgPool) -> Vec<Value>;
     async fn answer(&self, db: &PgPool, job: &Replay<'_>) -> Option<Value>;
 }
 
 impl Fixture for CommitteeIndex {
+    fn malformed_data_error(&self) -> &'static str {
+        "invalid MemberSet value"
+    }
     fn event(&self, block: u64, index: u64, value: u8) -> RpcLog {
         let mut word = vec![0; 32];
         word[31] = value & 1;
@@ -52,6 +56,9 @@ impl Fixture for CommitteeIndex {
 }
 
 impl Fixture for ManaTransfersIndex {
+    fn malformed_data_error(&self) -> &'static str {
+        "invalid MANA amount width"
+    }
     fn event(&self, block: u64, index: u64, value: u8) -> RpcLog {
         let mut word = vec![0; 32];
         word[31] = value;
@@ -139,15 +146,7 @@ async fn exercise(ix: &impl Fixture, seed: u64) {
     logs.push(ix.event(tip, 0, 0));
     let mut replacement = suffix(ix, &mut rng, fork, tip - 1);
     replacement.push(ix.event(tip, 0, 1));
-    let settings = |budget, window| IndexSettings {
-        chain_id_matic: if ix.chain_id() == 80_002 { 80_002 } else { 137 },
-        chain_id_ethereum: if ix.chain_id() == 80_002 {
-            11_155_111
-        } else {
-            1
-        },
-        ..index_settings(budget, window)
-    };
+    let settings = |budget, window| fixture_settings(ix.chain_id(), budget, window);
     let mut job = Replay::new(&db.pool, ix, tip, logs.clone(), settings(1, width)).await;
     assert!(job.run().await.unwrap().paused);
     let prefix = job.cursor().await;
@@ -165,7 +164,13 @@ async fn exercise(ix: &impl Fixture, seed: u64) {
         .chain_id
         .store(ix.chain_id() as u64, Ordering::SeqCst);
     job.chain.logs.lock()[2]["data"] = json!("0x01");
-    assert!(job.run().await.is_err());
+    let error = job.run().await.unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| cause.to_string() == ix.malformed_data_error()),
+        "unexpected failure: {error:#}"
+    );
     let failed = job.cursor().await;
     assert_eq!(failed.last_block, prefix.last_block);
     assert_eq!(failed.last_block_hash, prefix.last_block_hash);

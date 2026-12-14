@@ -57,3 +57,21 @@ class Versions(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["INDEX_BASELINE_TEST_BINARY"], str(self.old.resolve()))
         self.assertNotIn("CATALYST_TEST_RUN_ID", env)
+
+    @patch("subprocess.run")
+    def test_timeout_keeps_partial_output(self, run):
+        for output in (b"partial trace", "partial trace"):
+            run.side_effect = subprocess.TimeoutExpired([], 1, output=output)
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    compare(self.old, self.new)
+            self.assertIn("partial trace", log.getvalue())
+
+    @patch("subprocess.check_output")
+    def test_build_pair_rejects_untrustworthy_inputs_before_building(self, git):
+        for replies, reason in [(["?? untracked"], "clean checkout"),
+                                (["", "same", "same"], "different commits"),
+                                (["", "new", "old", "schemas/x"], "schema changes")]:
+            git.side_effect = replies
+            with self.assertRaisesRegex(ValueError, reason):
+                MODULE["build_pair"]("base", self.old.parent, True)

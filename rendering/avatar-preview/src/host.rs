@@ -1585,6 +1585,7 @@ fn fit_to_bounds(
         Query<&avatar::AvatarLoadFailures>,
         Query<(), With<avatar::RetryRenderAvatar>>,
     ),
+    mut retries_ended: RemovedComponents<avatar::RetryRenderAvatar>,
 ) {
     let Ok((root, selection, emote, mut control)) = avatars.single_mut() else {
         return;
@@ -1628,7 +1629,8 @@ fn fit_to_bounds(
     }
     // a worn item registered again whose retry built nothing: the avatar code found the outfit
     // as it is built and sends no report, so the avatar shows it now
-    if retry_ended_without_build(&mut built, &gate, retries.contains(root)) {
+    let retry_removed = retries_ended.read().any(|entity| entity == root);
+    if retry_ended_without_build(&mut built, &gate, retries.contains(root), retry_removed) {
         gate.rebuild_expected = false;
         if state.loaded.is_none() && outfit_already_built(&built, &gate, &selection.shape.0) {
             state.loaded = Some(now - 1.0);
@@ -2394,17 +2396,26 @@ fn outfit_already_built(built: &AvatarBuilt, gate: &LoadGate, shape: &PbAvatarSh
     !built.building && !gate.rebuild_expected && built.shape.as_ref() == Some(shape)
 }
 
-/// Follows the retry that a registration of a worn item asks for (`retrying`: the avatar still has
-/// `RetryRenderAvatar`). True once that retry is over with no build started: the avatar code found
-/// the definition equal to the one built (an item registered again with only its name changed,
-/// say) and reports nothing. A retry that starts a build is followed by that build's report.
-fn retry_ended_without_build(built: &mut AvatarBuilt, gate: &LoadGate, retrying: bool) -> bool {
+/// Follows the retry that a registration of a worn item asks for (`retrying`: the avatar has
+/// `RetryRenderAvatar` now; `removed`: it was taken off since the last call, which the avatar code
+/// can do before this runs in the same frame, so the retry is never seen on the avatar). True once
+/// that retry is over with no build started: the avatar code found the definition equal to the
+/// one built (an item registered again with only its name changed, say) and reports nothing. A
+/// retry that starts a build is followed by that build's report.
+fn retry_ended_without_build(
+    built: &mut AvatarBuilt,
+    gate: &LoadGate,
+    retrying: bool,
+    removed: bool,
+) -> bool {
     if !gate.rebuild_expected || built.building {
         built.retry_seen = false;
         return false;
     }
-    if retrying {
+    if retrying || removed {
         built.retry_seen = true;
+    }
+    if retrying {
         return false;
     }
     std::mem::take(&mut built.retry_seen)
@@ -2991,21 +3002,81 @@ mod tests {
         let mut built = AvatarBuilt::default();
         let mut gate = LoadGate::default();
         // no registration: nothing to follow
-        assert!(!retry_ended_without_build(&mut built, &gate, false));
+        assert!(!retry_ended_without_build(&mut built, &gate, false, false));
         gate.rebuild_expected = true;
         // the retry not yet on the avatar, then on it
-        assert!(!retry_ended_without_build(&mut built, &gate, false));
-        assert!(!retry_ended_without_build(&mut built, &gate, true));
+        assert!(!retry_ended_without_build(&mut built, &gate, false, false));
+        assert!(!retry_ended_without_build(&mut built, &gate, true, false));
         // over with no build started: the definition compared equal
-        assert!(retry_ended_without_build(&mut built, &gate, false));
+        assert!(retry_ended_without_build(&mut built, &gate, false, true));
         // once only
-        assert!(!retry_ended_without_build(&mut built, &gate, false));
+        assert!(!retry_ended_without_build(&mut built, &gate, false, false));
         // a retry that starts a build is followed by the build's report instead
-        assert!(!retry_ended_without_build(&mut built, &gate, true));
+        assert!(!retry_ended_without_build(&mut built, &gate, true, false));
         built.building = true;
-        assert!(!retry_ended_without_build(&mut built, &gate, false));
+        assert!(!retry_ended_without_build(&mut built, &gate, false, true));
         built.building = false;
-        assert!(!retry_ended_without_build(&mut built, &gate, false));
+        assert!(!retry_ended_without_build(&mut built, &gate, false, false));
+    }
+
+    #[test]
+    fn a_retry_put_on_and_taken_off_between_two_fits_still_ends_the_wait() {
+        let mut built = AvatarBuilt::default();
+        let gate = LoadGate {
+            rebuild_expected: true,
+            ..default()
+        };
+        // the avatar code took the retry off (and built nothing) before the fit ran: the fit only
+        // sees that it was removed
+        assert!(retry_ended_without_build(&mut built, &gate, false, true));
+        assert!(!retry_ended_without_build(&mut built, &gate, false, false));
+        // taken off and put back in the same frame (the avatar code tries again next frame): the
+        // retry goes on
+        assert!(!retry_ended_without_build(&mut built, &gate, true, true));
+        assert!(retry_ended_without_build(&mut built, &gate, false, true));
+    }
+
+    /// The fit follows a registration's retry whatever order the avatar code's systems run in
+    /// against it: put on and taken off by other systems in one frame, with no build reported.
+    #[test]
+    fn the_fit_sees_a_retry_the_avatar_code_took_off_before_it_ran() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<bool>);
+        fn take_off(
+            mut commands: Commands,
+            retrying: Query<Entity, With<avatar::RetryRenderAvatar>>,
+        ) {
+            for entity in &retrying {
+                commands
+                    .entity(entity)
+                    .remove::<avatar::RetryRenderAvatar>();
+            }
+        }
+        fn follow(
+            mut built: Local<AvatarBuilt>,
+            mut removed: RemovedComponents<avatar::RetryRenderAvatar>,
+            retries: Query<Entity, With<avatar::RetryRenderAvatar>>,
+            mut seen: ResMut<Seen>,
+        ) {
+            let gate = LoadGate {
+                rebuild_expected: true,
+                ..default()
+            };
+            let removed = removed.read().count() > 0;
+            let ended = retry_ended_without_build(&mut built, &gate, !retries.is_empty(), removed);
+            seen.0.push(ended);
+        }
+        let mut app = App::new();
+        app.init_resource::<Seen>()
+            .add_systems(Update, (take_off, follow).chain());
+        let avatar = app.world_mut().spawn(avatar::RetryRenderAvatar).id();
+        app.update();
+        app.update();
+        assert!(app
+            .world()
+            .get::<avatar::RetryRenderAvatar>(avatar)
+            .is_none());
+        assert_eq!(app.world().resource::<Seen>().0, vec![true, false]);
     }
 
     #[test]

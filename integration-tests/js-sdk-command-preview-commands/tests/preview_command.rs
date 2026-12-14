@@ -78,6 +78,63 @@ async fn adding_new_glb_file() {
 
 /// Adding a txt file should send UpdateScene
 #[tokio::test]
+async fn adding_multiple_new_txt_file() {
+    tokio::select! {
+        _ = runner(
+            &[],
+            &[
+                FileModifications::Create("assets/a.txt"),
+                FileModifications::Create("assets/b.txt"),
+                FileModifications::Create("assets/c.txt"),
+            ],
+            &[Expectiation::UpdateScene]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
+/// Adding multiple png file should send a single UpdateScene
+#[tokio::test]
+async fn adding_multiple_new_png_file() {
+    tokio::select! {
+        _ = runner(
+            &[],
+            &[
+                FileModifications::Create("assets/a.png"),
+                FileModifications::Create("assets/b.png"),
+                FileModifications::Create("assets/c.png")
+            ],
+            &[Expectiation::UpdateScene]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
+/// Adding multiple glb file should send a single UpdateModel with type UmtChange
+#[tokio::test]
+async fn adding_multiple_new_glb_file() {
+    tokio::select! {
+        _ = runner(
+            &[],
+            &[
+                FileModifications::Create("assets/a.glb"),
+                FileModifications::Create("assets/b.glb"),
+                FileModifications::Create("assets/c.glb")
+            ],
+            &[Expectiation::UpdateModel("assets/c.glb", UpdateModelType::UmtChange)]
+        ) => {},
+        _ = tokio::time::sleep(Duration::from_secs(30)) => {
+            panic!("Test timeout")
+        }
+    };
+}
+
+/// Adding a txt file should send UpdateScene
+#[tokio::test]
 async fn updating_txt_file() {
     tokio::select! {
         _ = runner(

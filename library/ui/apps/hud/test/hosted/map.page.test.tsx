@@ -617,6 +617,22 @@ describe('map place panel', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keyboard open, then pointer row click leaves no focus on Share', async () => {
+    serve({ search: [CLUB] })
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(panel()).getByRole('menuitem', { name: 'Share on X' })).toHaveFocus()
+    await userEvent.click(within(panel()).getByRole('menuitem', { name: 'Copy Link' }))
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
+    expect(share).not.toHaveFocus()
+    vi.unstubAllGlobals()
+  })
+
   it('moves the focus into a share menu the pointer opened when the keyboard presses Share again', async () => {
     serve({ search: [CLUB] })
     renderMap()

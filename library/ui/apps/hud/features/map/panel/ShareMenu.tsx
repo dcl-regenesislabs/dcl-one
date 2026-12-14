@@ -1,6 +1,6 @@
 // The share menu of a place or an event: post on X, or copy its link. Opened from the keyboard its first item
-// takes the focus, which goes back to the Share button when the menu closes; opened with the pointer, none. While
-// open it is a cancel layer, so the engine's Cancel closes it wherever the focus is.
+// takes the focus, which goes back to the Share button when the menu closes from the keyboard; opened with the
+// pointer, or closed by a pointer press on one of its rows, none. While open it is a cancel layer, so the engine's Cancel closes it wherever the focus is.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ShareLinks } from '@explorer-core/features/map/shareLinks'
@@ -46,10 +46,23 @@ export function ShareMenu({ links, menu }: { links: ShareLinks; menu: ShareMenuS
     if (document.activeElement instanceof HTMLElement && !ref.current?.contains(document.activeElement)) opener.current = document.activeElement
     ref.current?.querySelector('button')?.focus()
   }, [menu.keyboardPresses])
-  // Before the menu leaves the page, while the focus can still be found inside it.
+  // Before the menu leaves the page, while the focus can still be found inside it. A pointer press inside it,
+  // with no key since, closes it with no focus on Share: the next key is the game's.
   useLayoutEffect(() => {
     const node = ref.current
+    let pointerPressed = false
+    const onPointerDown = (): void => {
+      pointerPressed = true
+    }
+    const onKeyDown = (): void => {
+      pointerPressed = false
+    }
+    node?.addEventListener('pointerdown', onPointerDown)
+    node?.addEventListener('keydown', onKeyDown)
     return () => {
+      node?.removeEventListener('pointerdown', onPointerDown)
+      node?.removeEventListener('keydown', onKeyDown)
+      if (pointerPressed) return
       if (node?.contains(document.activeElement) && opener.current?.isConnected) opener.current.focus()
     }
   }, [])

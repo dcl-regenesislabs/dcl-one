@@ -30,13 +30,18 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     const prev = document.activeElement
     traps.push(root)
     root.focus()
+    // The deferred correction of a Tab from the page, cleared when the trap lets go so it cannot pull the focus
+    // back into a trap that is no longer active.
+    let pending: ReturnType<typeof setTimeout> | undefined
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Tab') return
       const at = document.activeElement
       if (at == null || at === document.body) {
         if (traps.at(-1) !== root) return
         const back = e.shiftKey
-        setTimeout(() => {
+        clearTimeout(pending)
+        pending = setTimeout(() => {
+          pending = undefined
           const now = document.activeElement
           if (now instanceof Node && root.contains(now)) return
           const f = tabbable(root)
@@ -65,6 +70,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('keydown', onKey, true)
+      clearTimeout(pending)
       traps.splice(traps.lastIndexOf(root), 1)
       // Don't hand focus back while a fatal overlay owns input: the popup trap deactivates exactly
       // because the crash modal took the lock, and it has already focused itself — restoring here

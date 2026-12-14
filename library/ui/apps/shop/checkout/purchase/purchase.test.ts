@@ -8,7 +8,7 @@ import { setSplitPaymentForTests } from "@shop/payment/present";
 import { partitionCart, type CartGroup } from "@shop/cart/partition";
 import { createCartStore } from "@dcl/one-ui/apps/shop/wallet-account";
 import { type CartStorage, type CartStore } from "@shop/cart/store";
-import { offerQuote, type CartLine, type PurchaseOffer } from "@shop/model/purchase";
+import { offerQuote, type CartLine, type GroupProgress, type PurchaseOffer } from "@shop/model/purchase";
 import { CHAIN } from "@shop/model/chain";
 import type { ManaWei } from "@shop/model/money";
 import type { Session } from "@shop/model/settlement";
@@ -438,12 +438,12 @@ type Harness = {
 };
 
 async function harness(
-  opts: { method?: "credits" | "mana"; offer?: PurchaseOffer; tradeId?: string | null; handlers?: FakeHandlers; resolvers?: Partial<SettlementResolvers>; session?: Session; relay?: "ok" | "refuse" | "down" | "fail-after-send"; refuseStatus?: number; refuseEvidence?: boolean; refuseBody?: Record<string, unknown>; failStatus?: number; failBody?: unknown; confirm?: "success" | "reverted" | "none" } = {},
+  opts: { method?: "credits" | "mana"; lineMethod?: "credits" | "mana"; offer?: PurchaseOffer; tradeId?: string | null; handlers?: FakeHandlers; resolvers?: Partial<SettlementResolvers>; session?: Session; relay?: "ok" | "refuse" | "down" | "fail-after-send"; refuseStatus?: number; refuseEvidence?: boolean; refuseBody?: Record<string, unknown>; failStatus?: number; failBody?: unknown; confirm?: "success" | "reverted" | "none" } = {},
 ): Promise<Harness> {
   const session = opts.session ?? web3();
   const offer = opts.offer ?? (opts.method === "mana" ? wearableResale(session) : creatorOrder(session));
   const tradeId = opts.tradeId !== undefined ? (opts.tradeId ?? undefined) : opts.method === "mana" ? "trade-resale-1" : "trade-creator-1";
-  const { store, lines, storage } = cartWith([{ offer, tradeId, name: "Line" }]);
+  const { store, lines, storage } = cartWith([{ offer, tradeId, name: "Line", ...(opts.lineMethod ? { method: opts.lineMethod } : {}) }]);
   const chain = createFakeChain();
   const relay = createFakeRelay({
     mode: opts.relay ?? "ok",
@@ -1955,6 +1955,71 @@ describe("a group on a chain the relay doesn't run: a Polygon line on an Amoy de
       credits.chain.receipts.set(used.txHash!.toLowerCase(), "success");
       expect(await watchGroup({ ...credits.deps, ctx: { ...credits.deps.ctx, reader: node(credits, 20n, 20n).reader } }, used)).toMatchObject({ status: "confirmed" });
       expect(directRecords()).toEqual([]);
+    });
+
+    it("raises the floor of a store mint's own approval, the store's, and leaves the marketplace's alone", async () => {
+      // The line set to MANA: a store sale.
+      const h = await harness({ method: "mana", lineMethod: "mana", offer: storeMint(web3()), tradeId: null });
+      amoyDeployment();
+      const store = requireContracts(CHAIN.POLYGON).collectionStore!.address.toLowerCase();
+      expect(h.group.key).toMatchObject({ method: "mana", chainId: CHAIN.POLYGON, call: { kind: "storeBuy" } });
+      expect(h.group.key.contract.toLowerCase()).toBe(store);
+      h.chain.allowances.set(`137:${BOOK.buyer}:${store}`, 10n ** 20n);
+      const { result, confirmed, txHash } = await late(h);
+      expect(result).toEqual({ status: "confirmed", txHash });
+      expect(confirmed).toBe(1);
+      const storeAuth: ShopAuthorization = { ...AUTH(), spenderAddress: store };
+      expect(localStorage.getItem(directGrantKey(storeAuth, BOOK.buyer))).toBe(JSON.stringify({ floor: "20" }));
+      expect(localStorage.getItem(KEY())).toBeNull();
+    });
+
+    describe("a group restored from storage that names no approval here", () => {
+      /** A pending MANA sale off the relay's chain, its group's key as `key` makes it, once its receipt `ends` (or never). */
+      async function restored(key: (k: GroupProgress["key"]) => unknown, ends: "success" | "reverted" | null) {
+        const h = await manaSale();
+        expect(await runGroup(h.deps, h.group, h.resolved)).toMatchObject({ status: "pending" });
+        const sent = statusOf(h);
+        if (ends) h.chain.receipts.set(sent.txHash!.toLowerCase(), ends);
+        const progress = { ...sent, key: key(sent.key) } as GroupProgress;
+        const asked = h.wallet.requests.length;
+        const dispatch = vi.spyOn(h.store, "dispatch");
+        const result = await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader } }, progress);
+        const terminal = dispatch.mock.calls.filter(([, event]) => event.type === "confirmed" || event.type === "failed").map(([, event]) => event.type);
+        dispatch.mockRestore();
+        expect(h.wallet.requests).toHaveLength(asked);
+        expect(directRecords()).toEqual([]);
+        return { h, sent, result, terminal };
+      }
+      const unknownChain = (k: GroupProgress["key"]) => ({ ...k, chainId: 999 });
+      const notAString = (k: GroupProgress["key"]) => ({ ...k, contract: 42 });
+      const noContract = (k: GroupProgress["key"]) => ({ ...k, contract: undefined });
+
+      it.each([
+        ["a chain the book doesn't have", unknownChain],
+        ["a spender that isn't a string", notAString],
+        ["no spender", noContract],
+      ])("follows %s to its receipt all the same, its floor alone skipped: confirmed, reverted or pending", async (_name, key) => {
+        const ok = await restored(key, "success");
+        expect(ok.result).toEqual({ status: "confirmed", txHash: ok.sent.txHash });
+        expect(ok.terminal).toEqual(["confirmed"]);
+        const bad = await restored(key, "reverted");
+        expect(bad.result).toMatchObject({ status: "failed", failure: { kind: "reverted" } });
+        expect(bad.terminal).toEqual(["failed"]);
+        const open = await restored(key, null);
+        expect(open.result).toEqual({ status: "pending", txHash: open.sent.txHash });
+        expect(open.terminal).toEqual([]);
+      });
+
+      it.each([
+        ["no key", () => undefined],
+        ["a chain that isn't a number", (k: GroupProgress["key"]) => ({ ...k, chainId: "137" })],
+      ])("leaves %s pending, no chain guessed, and a valid group after it is still followed", async (_name, key) => {
+        const { h, sent, result, terminal } = await restored(key, "success");
+        expect(result).toEqual({ status: "pending", txHash: sent.txHash });
+        expect(terminal).toEqual([]);
+        expect(await watchGroup({ ...h.deps, ctx: { ...h.deps.ctx, reader: node(h, 20n, 20n).reader } }, sent)).toEqual({ status: "confirmed", txHash: sent.txHash });
+        expect(localStorage.getItem(KEY())).toBe(JSON.stringify({ floor: "20" }));
+      });
     });
   });
 

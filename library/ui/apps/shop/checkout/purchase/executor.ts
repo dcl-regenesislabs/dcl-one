@@ -35,7 +35,7 @@ import { ASSET_TYPE } from "@shop/checkout/lib/trade";
 import { friendlyError, isRejection, relayLimitText } from "@shop/checkout/lib/errors";
 import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
-import { requireContracts } from "../chain/contracts";
+import { chainContracts, requireContracts } from "../chain/contracts";
 import { checkoutLineFor, purchaseTargetFor, toUnits, tradeManaPrice, type ResolvedLine } from "./cart";
 import { buyManyWithCredits, CallNotKeptError, groupPurchases, type AnyPurchase, type BuiltUseCredits } from "./credits";
 import { buyManyGasless, isSettlementPending, waitForSettlement } from "./gasless";
@@ -808,22 +808,37 @@ export async function runGroups(
 }
 
 /**
+ * The approval whose floor an off-relay MANA sale raises once confirmed: the buyer's MANA on its chain for its own spender,
+ * with the buyer and locks it was sent with. Null for any other group, and for a restored one whose chain has no MANA in the
+ * book or whose spender isn't a string: then only that floor is skipped.
+ */
+function directFloorScope(key: Partial<GroupProgress["key"]>, chainId: number, ctx: CheckoutDeps["ctx"]) {
+  if (key.method !== "mana" || !offRelayChain(chainId) || typeof key.contract !== "string") return null;
+  const mana = chainContracts(chainId)?.mana.address;
+  if (!mana) return null;
+  const auth: ShopAuthorization = { kind: AuthorizationKind.Allowance, contractAddress: mana, spenderAddress: key.contract, chainId };
+  return { auth, buyer: ctx.buyer, locks: ctx.locks };
+}
+
+/**
  * Follow a group that may have been broadcast. With a hash: its receipt (a late receipt confirms it).
  * Without one (the relay gave no usable answer): the credit's own record, since the server reconciles
  * the chain's CreditUsed events; a MANA group without a hash stays pending, honestly unknown.
  * A MANA sale off the relay's chain seen confirmed here raises its approval's floor to its receipt's block, as its own
  * wait would have (`raiseDirectFloorLocked`), for the buyer and scope it was sent with: a node behind it would answer the
- * allowance it spent. That bookkeeping never touches the outcome: the sale is confirmed whatever it meets.
+ * allowance it spent. That bookkeeping never touches the outcome: the sale is confirmed whatever it meets. A group restored
+ * from storage is checked only as far as its account and shape (`readCheckout`): one with no chain to follow its hash on
+ * stays pending, no chain guessed, and one whose chain or spender names no approval here is followed all the same, its
+ * floor alone skipped (`directFloorScope`).
  */
 export async function watchGroup(deps: CheckoutDeps, progress: GroupProgress): Promise<GroupResult> {
   const { ctx, store } = deps;
   if (progress.status !== "submitted" && progress.status !== "pending") return { status: "skipped", reason: progress.status };
   if (progress.txHash) {
-    const { method, chainId, contract } = progress.key;
-    const direct =
-      method === "mana" && offRelayChain(chainId)
-        ? { auth: { kind: AuthorizationKind.Allowance, contractAddress: requireContracts(chainId).mana.address, spenderAddress: contract, chainId } as ShopAuthorization, buyer: ctx.buyer, locks: ctx.locks }
-        : null;
+    const key: Partial<GroupProgress["key"]> | undefined = progress.key;
+    if (!key || typeof key.chainId !== "number" || !Number.isSafeInteger(key.chainId)) return { status: "pending", txHash: progress.txHash };
+    const chainId = key.chainId;
+    const direct = directFloorScope(key, chainId, ctx);
     let block: bigint;
     try {
       block = (await waitForSettlement(ctx.reader, chainId, progress.txHash, ctx.wait)).blockNumber;
@@ -831,7 +846,7 @@ export async function watchGroup(deps: CheckoutDeps, progress: GroupProgress): P
       if (isRevertedTxError(e)) {
         const failure: GroupFailure = { kind: "reverted", message: "The transaction failed on-chain. Nothing was bought." };
         dispatchSafe(store, progress.keyId, { type: "failed", failure });
-        const released = progress.key.method === "credits" ? await release(deps, progress.creditIds) : [];
+        const released = key.method === "credits" ? await release(deps, progress.creditIds) : [];
         return { status: "failed", failure, released };
       }
       return { status: "pending", txHash: progress.txHash };

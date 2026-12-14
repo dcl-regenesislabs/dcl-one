@@ -102,7 +102,7 @@ impl EventProjection for ManaTransfersIndex {
         }
     }
 
-    async fn store(
+    async fn store_events(
         &self,
         conn: &mut PgConnection,
         logs: &[RpcLog],

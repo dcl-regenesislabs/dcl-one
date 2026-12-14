@@ -525,6 +525,38 @@ fn items(source: &str) -> Vec<(&str, String)> {
     out
 }
 
+/// The catalogue must write or veto in the cursor transaction. Check
+/// every production implementation, including generic event adapters and
+/// writers outside market, so no new hook can silently bypass that path.
+#[test]
+fn cursor_only_writers_never_override_the_publication_hook() {
+    let mut transactional = Vec::new();
+    let mut cursor_only = Vec::new();
+    for (path, source) in sources() {
+        for (line, body) in items(&source) {
+            if !line.starts_with("impl") || !line.contains("ChainIndex for ") {
+                continue;
+            }
+            if body.contains("fn cursor_only_publication(") {
+                assert!(
+                    !body.contains("fn publish("),
+                    "{path}: {line} skips its publication hook"
+                );
+                cursor_only.push(line.to_owned());
+            } else if body.contains("fn publish(") {
+                transactional.push(line.to_owned());
+            }
+        }
+    }
+    assert!(cursor_only.iter().any(|line| line.contains("NftIndex")));
+    for index in ["CollectionsIndex", "CollectionsV1Index"] {
+        assert!(
+            transactional.iter().any(|line| line.contains(index)),
+            "{index} must publish transactionally"
+        );
+    }
+}
+
 /// Only the catalogue's gated reads read the shaped columns of
 /// `shop.account_listing_token` (`legacy_price`, `legacy_created_at`). A row
 /// of an older shape holds no price, so a reader that skipped

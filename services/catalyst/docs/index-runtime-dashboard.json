@@ -1,13 +1,18 @@
 {
-  "__inputs": [
-    {
-      "name": "DS_PROMETHEUS",
-      "label": "Prometheus",
-      "type": "datasource",
-      "pluginId": "prometheus",
-      "pluginName": "Prometheus"
-    }
-  ],
+  "templating": {
+    "list": [
+      {
+        "name": "prometheus",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1,
+        "includeAll": false,
+        "multi": false,
+        "options": []
+      }
+    ]
+  },
   "title": "Catalyst · Index runtime",
   "schemaVersion": 39,
   "version": 1,
@@ -23,7 +28,7 @@
       "title": "RPC attempts per hour",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 0,
@@ -38,7 +43,7 @@
           "legendFormat": "{{network}} · {{indexer}} · {{phase}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -55,7 +60,7 @@
       "title": "RPC refusals per hour",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 12,
@@ -70,7 +75,7 @@
           "legendFormat": "{{network}} · {{indexer}} · {{phase}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -87,7 +92,7 @@
       "title": "Reused post-fold observations per hour",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 0,
@@ -102,7 +107,7 @@
           "legendFormat": "{{network}} · {{indexer}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -119,7 +124,7 @@
       "title": "Shop blocks committed per second",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 12,
@@ -134,7 +139,7 @@
           "legendFormat": "{{network}} · {{indexer}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -151,7 +156,7 @@
       "title": "Window commit · p95",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 0,
@@ -166,7 +171,7 @@
           "legendFormat": "{{network}} · {{indexer}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -183,7 +188,7 @@
       "title": "Fold · p95",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 12,
@@ -198,7 +203,7 @@
           "legendFormat": "{{network}} · {{indexer}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -215,7 +220,7 @@
       "title": "Publication lag in blocks · p95",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 0,
@@ -230,7 +235,7 @@
           "legendFormat": "{{network}} · {{indexer}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],
@@ -247,7 +252,7 @@
       "title": "Shop attempts per 1,000 committed projection blocks",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "${prometheus}"
       },
       "gridPos": {
         "x": 12,
@@ -262,7 +267,7 @@
           "legendFormat": "{{network}}",
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "${prometheus}"
           }
         }
       ],

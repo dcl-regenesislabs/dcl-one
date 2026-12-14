@@ -167,10 +167,10 @@ pub type Gate = Arc<dyn Fn() -> BoxFuture<'static, anyhow::Result<Option<String>
 mod registration;
 
 /// A fresh index for each lease acquisition.
-pub type MakeIndex = registration::Factory<dyn ChainIndex>;
+pub type MakeIndex = registration::Factory;
 
 /// One projection a supervisor walks.
-pub type Projection = registration::Runnable<dyn ChainIndex>;
+pub type Projection = registration::Runnable;
 
 /// The projections of one network and what their attempts read with.
 pub struct Supervisor {
@@ -184,6 +184,8 @@ pub struct Supervisor {
     /// How long a projection's own step in a shared walk (its gate, its
     /// opening, its filters, its commit) may take before it leaves the walk.
     pub member_deadline: Duration,
+    /// Maximum wait across all idle closes of a shared walk.
+    pub post_fold_wait: Duration,
     /// What the shared walks cost, summed.
     pub stats: Arc<SharedStats>,
     /// Where accepted windows are compared (`CHAIN_LOGS_SOURCE=shadow`).
@@ -283,10 +285,12 @@ enum Attempt {
 enum Done {
     /// A lease request.
     Requested(sqlx::Result<Option<LeaseGuard>>),
-    /// A projection's attempt alone, or its close after a shared walk, where
+    /// A projection's attempt alone or hint after a pause, where
     /// its cursor stood after it, and whether it still walks alone (a
     /// backfill owed).
     Attempted(Attempt, Option<Checkpoint>, bool),
+    /// A group close keeps the normal cadence even when idle.
+    Closed(Attempt, Option<Checkpoint>, bool),
     /// A shared walk, member by member.
     Grouped(Vec<(usize, MemberEnd)>),
     /// A shared walk cut short by a lost lease or the stop.
@@ -722,7 +726,7 @@ fn dispatch_close(
             Attempt::Ran(Ok(_)) => hint(&sup, index.as_ref(), &lost, &stop).await,
             _ => false,
         };
-        Done::Attempted(attempt, checkpoint, alone)
+        Done::Closed(attempt, checkpoint, alone)
     });
     running.insert(handle.id(), Running::one(i));
     slot.phase = Phase::Running;
@@ -867,8 +871,12 @@ async fn settle(
                     idle &= out.blocks() == 0 && !out.rebuilt && out.reorg_rewound_to.is_none();
                 }
             }
-            let batch = (count > 1)
-                .then(|| Arc::new(chain_walk::PostFoldBatch::new(if idle { count } else { 0 })));
+            let batch = (idle && count > 1).then(|| {
+                Arc::new(chain_walk::PostFoldBatch::new(
+                    count,
+                    supervisor.post_fold_wait,
+                ))
+            });
             for (j, mut end) in ends {
                 if let MemberEnd::Walked {
                     close: Some(close), ..
@@ -1013,8 +1021,6 @@ fn idle_publication(o: &PassOutcome) -> bool {
         && !o.rebuilt
         && o.quarantined.is_none()
         && o.reorg_rewound_to.is_none()
-        && o.logs == 0
-        && o.rows_written == 0
         && o.indexed_to.checked_add(1) == Some(o.from_block)
 }
 
@@ -1049,6 +1055,7 @@ async fn settle_one(
         slot.stood_by = true;
         return;
     }
+    let grouped = matches!(done, Done::Closed(..));
     let (outcome, checkpoint, alone) = match done {
         Done::Requested(Ok(Some(guard))) => {
             if stopping {
@@ -1076,7 +1083,9 @@ async fn settle_one(
             slot.stood_by = true;
             return;
         }
-        Done::Attempted(outcome, checkpoint, alone) => (outcome, checkpoint, alone),
+        Done::Attempted(outcome, checkpoint, alone) | Done::Closed(outcome, checkpoint, alone) => {
+            (outcome, checkpoint, alone)
+        }
         Done::Crashed(msg) => (Attempt::Panicked(msg), None, false),
         Done::Grouped(_) | Done::GroupInterrupted => return,
     };
@@ -1095,7 +1104,9 @@ async fn settle_one(
             let idle = acquisition
                 .index
                 .idle_delay_cap()
-                .filter(|_| supervisor.settings.idle_backoff && !alone && idle_publication(&o))
+                .filter(|_| {
+                    supervisor.settings.idle_backoff && !grouped && !alone && idle_publication(&o)
+                })
                 .map(|cap| (o.head, cap));
             slot.due = now + slot.cadence.next_delay(cfg.interval, idle);
             slot.invitable = o.folded && !o.paused && o.quarantined.is_none();
@@ -1438,17 +1449,8 @@ fn visit_projections(
     state: &Arc<MarketplaceState>,
     net: ChainNet,
     rentals: Option<bool>,
-    mut visit: impl FnMut(registration::Registration<dyn ChainIndex>),
+    mut visit: impl FnMut(registration::Registration),
 ) {
-    let mut add = |job, url, make: MakeIndex, gate, cfg| {
-        visit(registration::Registration {
-            job,
-            url,
-            make,
-            gate,
-            cfg,
-        });
-    };
     let settings = &state.settings.market.indexes;
     let market_cfg = || {
         PeriodicCfg::every(settings.interval)
@@ -1470,28 +1472,28 @@ fn visit_projections(
                 .boxed()
             })
         };
-        add(
-            "nft-index",
-            state.catalogue_rpc_url(net),
-            Arc::new(move || {
+        visit(registration::Registration {
+            job: "nft-index",
+            url: state.catalogue_rpc_url(net),
+            make: Arc::new(move || {
                 Arc::new(
                     super::nft_index::NftIndex::for_chain(net, chain_id)
                         .expect("validated NFT index chain")
                         .with_catalogue_gate(),
                 )
             }),
-            Some(gate),
-            market_cfg(),
-        );
+            gate: Some(gate),
+            cfg: market_cfg(),
+        });
     }
     if settings.sales_enabled && net == ChainNet::Ethereum && mainnet {
-        add(
-            "sales-index",
-            state.chain_rpc_url(net),
-            Arc::new(|| Arc::new(super::ethereum_sales::EthereumSalesIndex)),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "sales-index",
+            url: state.chain_rpc_url(net),
+            make: Arc::new(|| Arc::new(super::ethereum_sales::EthereumSalesIndex)),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.sales_enabled
         && (net == ChainNet::Matic || chain_id == ChainNet::Ethereum.testnet_chain_id())
@@ -1521,35 +1523,37 @@ fn visit_projections(
                 .boxed()
             })
         };
-        add(
-            "sales-index",
+        visit(registration::Registration {
+            job: "sales-index",
             url,
-            Arc::new(move || Arc::new(index)),
-            (net == ChainNet::Matic).then_some(gate),
-            market_cfg(),
-        );
+            make: Arc::new(move || Arc::new(index)),
+            gate: (net == ChainNet::Matic).then_some(gate),
+            cfg: market_cfg(),
+        });
     }
     if settings.trade_events_enabled {
         let chain_id = settings.chain_id(net);
-        add(
-            "trade-events-index",
-            state.trade_events_rpc_url(net),
-            Arc::new(move || Arc::new(super::trade_events::TradeEventsIndex { net, chain_id })),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "trade-events-index",
+            url: state.trade_events_rpc_url(net),
+            make: Arc::new(move || {
+                Arc::new(super::trade_events::TradeEventsIndex { net, chain_id })
+            }),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.committee_enabled && net == ChainNet::Matic {
         let index = super::committee_index::CommitteeIndex::for_chain(chain_id)
             .expect("validated Polygon index chain");
         if let Some(url) = state.polygon_index_rpc_url() {
-            add(
-                "committee-index",
-                Some(url),
-                Arc::new(move || Arc::new(index)),
-                None,
-                market_cfg(),
-            );
+            visit(registration::Registration {
+                job: "committee-index",
+                url: Some(url),
+                make: Arc::new(move || Arc::new(index)),
+                gate: None,
+                cfg: market_cfg(),
+            });
         }
     }
     if settings.collections_enabled && net == ChainNet::Matic {
@@ -1589,10 +1593,10 @@ fn visit_projections(
                 .boxed()
             })
         };
-        add(
-            "collections-index",
-            url.clone(),
-            {
+        visit(registration::Registration {
+            job: "collections-index",
+            url: url.clone(),
+            make: {
                 let project = settings.collections_owned.contains(&ChainNet::Matic);
                 let http = state.http.clone();
                 Arc::new(move || {
@@ -1603,74 +1607,74 @@ fn visit_projections(
                     })
                 })
             },
-            Some(gate),
-            market_cfg(),
-        );
+            gate: Some(gate),
+            cfg: market_cfg(),
+        });
     }
     if settings.collections_enabled && net == ChainNet::Ethereum && mainnet {
         // The closed collections-v1 set: a static filter, no gate.
         let project = settings.collections_owned.contains(&ChainNet::Ethereum);
-        add(
-            "collections-index",
-            state.chain_rpc_url(net),
-            Arc::new(move || {
+        visit(registration::Registration {
+            job: "collections-index",
+            url: state.chain_rpc_url(net),
+            make: Arc::new(move || {
                 Arc::new(super::collections_v1::CollectionsV1Index::projecting(
                     project,
                 ))
             }),
-            None,
-            market_cfg(),
-        );
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.third_party_registry_enabled && net == ChainNet::Matic {
         let index = super::third_party_registry::ThirdPartyRegistryIndex::for_chain(chain_id)
             .expect("validated Polygon index chain");
-        add(
-            "third-party-registry-index",
-            state.polygon_index_rpc_url(),
-            Arc::new(move || Arc::new(index)),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "third-party-registry-index",
+            url: state.polygon_index_rpc_url(),
+            make: Arc::new(move || Arc::new(index)),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if settings.mana_transfers_enabled && mainnet {
-        add(
-            "mana-transfers-index",
-            state.chain_rpc_url(net),
-            Arc::new(move || Arc::new(super::mana_transfers::ManaTransfersIndex { net })),
-            None,
-            market_cfg(),
-        );
+        visit(registration::Registration {
+            job: "mana-transfers-index",
+            url: state.chain_rpc_url(net),
+            make: Arc::new(move || Arc::new(super::mana_transfers::ManaTransfersIndex { net })),
+            gate: None,
+            cfg: market_cfg(),
+        });
     }
     if net == ChainNet::Ethereum && rentals != Some(false) {
         use crate::rentals::index::RentalsIndex;
         let mainnet_url = state.venue_rpc_url(1);
         if rentals.unwrap_or(mainnet_url.is_some()) {
-            add(
-                "rentals-index",
-                mainnet_url,
-                Arc::new(|| Arc::new(RentalsIndex::mainnet())),
-                None,
+            visit(registration::Registration {
+                job: "rentals-index",
+                url: mainnet_url,
+                make: Arc::new(|| Arc::new(RentalsIndex::mainnet())),
+                gate: None,
                 // LAND owner pages require a fresh mainnet Rentals publication.
-                market_cfg().with_jitter(Duration::from_secs(20)),
-            );
+                cfg: market_cfg().with_jitter(Duration::from_secs(20)),
+            });
         }
         // A Sepolia endpoint opts the worker into the separate testnet history.
         if let Some(url) = state.sepolia_rentals_rpc_url() {
             let fold_listings = settings.chain_id_ethereum == ChainNet::Ethereum.testnet_chain_id();
-            add(
-                "rentals-index-sepolia",
-                Some(url),
-                Arc::new(move || Arc::new(RentalsIndex::sepolia(fold_listings))),
-                None,
-                if fold_listings {
+            visit(registration::Registration {
+                job: "rentals-index-sepolia",
+                url: Some(url),
+                make: Arc::new(move || Arc::new(RentalsIndex::sepolia(fold_listings))),
+                gate: None,
+                cfg: if fold_listings {
                     market_cfg().with_jitter(Duration::from_secs(20))
                 } else {
                     PeriodicCfg::every(settings.interval)
                         .with_jitter(Duration::from_secs(20))
                         .with_error_backoff(Duration::from_secs(1800))
                 },
-            );
+            });
         }
     }
 }
@@ -1751,6 +1755,7 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs, rentals: Option<bo
                 settings: state.settings.market.indexes.clone(),
                 projections,
                 member_deadline: Duration::from_secs(60),
+                post_fold_wait: Duration::from_millis(1),
                 stats: Arc::default(),
                 shadow,
                 portal: admission,
@@ -2076,11 +2081,87 @@ mod tests {
                 ..pass.clone()
             },
             PassOutcome {
-                rows_written: 1,
+                stable_tip: false,
+                ..pass.clone()
+            },
+            PassOutcome {
+                folded: false,
+                ..pass.clone()
+            },
+            PassOutcome {
+                quarantined: Some("wrong chain".into()),
                 ..pass.clone()
             },
         ] {
             assert!(!idle_publication(&active));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_independent_idle_committee_passes_can_delay_the_next_poll() {
+        let jobs = Jobs::new();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        jobs.spawn("idle-cadence", move |ctx| async move {
+            let mut delays = Vec::new();
+            for (enabled, grouped, alone, registry) in [
+                (true, false, false, false),
+                (false, false, false, false),
+                (true, true, false, false),
+                (true, false, true, false),
+                (true, false, false, true),
+            ] {
+                let mut job = projection("test", "http://rpc");
+                job.cfg = PeriodicCfg::every(Duration::from_secs(5));
+                job.make = if registry {
+                    Arc::new(|| Arc::new(crate::market::third_party_registry::POLYGON))
+                } else {
+                    Arc::new(|| Arc::new(crate::market::committee_index::POLYGON))
+                };
+                let mut sup = supervisor(vec![job]);
+                sup.settings.idle_backoff = enabled;
+                let job = &sup.projections[0];
+                let mut slot = slot(job, Some(checkpoint(99)), Instant::now());
+                let mut series = Vec::new();
+                for _ in 0..4 {
+                    let attempt = Attempt::Ran(Ok(PassOutcome {
+                        stable_tip: true,
+                        published: true,
+                        folded: true,
+                        indexed_to: 99,
+                        from_block: 100,
+                        head: 101,
+                        ..Default::default()
+                    }));
+                    let finish = if grouped {
+                        Done::Closed
+                    } else {
+                        Done::Attempted
+                    };
+                    slot.phase = Phase::Running;
+                    let now = Instant::now();
+                    settle_one(
+                        &ctx,
+                        &sup,
+                        std::slice::from_ref(&job.cfg),
+                        &mut slot,
+                        0,
+                        finish(attempt, Some(checkpoint(99)), alone),
+                        &None,
+                        false,
+                    )
+                    .await;
+                    series.push((slot.due - now).as_secs());
+                    tokio::time::sleep_until(slot.due).await;
+                }
+                delays.push(series);
+            }
+            let _ = tx.send(delays);
+            Ok(())
+        });
+        let delays = rx.await.unwrap();
+        assert_eq!(delays[0], [5, 5, 10, 15]);
+        for series in &delays[1..] {
+            assert_eq!(series, &[5, 5, 5, 5]);
         }
     }
 
@@ -2124,6 +2205,7 @@ mod tests {
             settings: IndexSettings::default(),
             projections,
             member_deadline: Duration::from_secs(60),
+            post_fold_wait: Duration::from_millis(1),
             stats: Arc::default(),
             shadow: None,
             portal: None,
@@ -2148,10 +2230,7 @@ mod tests {
         assert!(rpc.head_block().await.is_err());
         let until = sup.cooldowns.until(&url).unwrap();
         let now = Instant::now();
-        let budget = Budget {
-            remaining: 3,
-            first_window_used: true,
-        };
+        let budget = Budget::strict(3, 0);
         for (i, p) in sup.projections.iter().enumerate() {
             let mut s = slot(p, Some(checkpoint(50)), now);
             fall_back(&mut s, budget, now);

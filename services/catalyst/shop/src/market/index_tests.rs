@@ -9748,6 +9748,8 @@ async fn a_backfill_stops_between_narrowed_windows_on_cancel_or_budget() {
 
 /// A source recording every window the walk accepts.
 struct Recording<'a> {
+    bad_header: Option<u64>,
+    bad_prefix: bool,
     inner: chain_walk::RpcSource<'a>,
     offers: Mutex<Vec<(u64, u64, String)>>,
 }
@@ -9775,7 +9777,11 @@ impl chain_walk::LogSource for Recording<'_> {
         chain_walk::Read<crate::chain_index::rpc::BlockHeader>,
         crate::chain_index::rpc::RpcError,
     > {
-        self.inner.header(number).await
+        let mut read = self.inner.header(number).await?;
+        if self.bad_header == Some(number) {
+            read.value.number += 1;
+        }
+        Ok(read)
     }
     async fn window(
         &self,
@@ -9784,7 +9790,11 @@ impl chain_walk::LogSource for Recording<'_> {
         groups: &[chain_walk::LogGroup],
         chunk: &mut usize,
     ) -> Result<chain_walk::Window, crate::chain_index::rpc::RpcError> {
-        self.inner.window(from, to, groups, chunk).await
+        let mut window = self.inner.window(from, to, groups, chunk).await?;
+        if self.bad_prefix {
+            window.reached = to + 1;
+        }
+        Ok(window)
     }
     async fn block_times(
         &self,
@@ -9797,6 +9807,56 @@ impl chain_walk::LogSource for Recording<'_> {
             .lock()
             .push((read.from, read.reached, read.reached_hash.to_string()));
     }
+}
+
+/// The first request covers 0..=29. The provider narrows it to 0..=9.
+/// Corrupt the source's answer after RPC decoding to exercise the walker's
+/// guards even when a transport would reject the same response earlier.
+#[tokio::test]
+async fn invalid_window_evidence_never_advances_the_cursor() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let chain = FakeChain::new(100, vec![], 10, 1000);
+    let url = serve(chain).await;
+    let settings = index_settings(100, 30);
+    let st = state_over(db.pool.clone(), &url, settings.clone(), false);
+    let ix = super::mana_transfers::ManaTransfersIndex {
+        net: ChainNet::Matic,
+    };
+    let owner = chain_walk::test_owner(&db.pool, &ix, &settings).await;
+    for (bad_header, bad_prefix, reason) in [
+        (Some(29), false, "window opening header mismatch"),
+        (Some(9), false, "window end header mismatch"),
+        (None, true, "outside requested range"),
+    ] {
+        let source = Recording {
+            bad_header,
+            bad_prefix,
+            inner: chain_walk::RpcSource::new(Rpc::at(&st.http, &url)),
+            offers: Mutex::new(Vec::new()),
+        };
+        let err = chain_walk::run_pass(&db.pool, &source, &ix, &settings, &owner, None, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains(reason), "{err:#}");
+        assert!(source.offers.lock().is_empty());
+        let cur = chain_walk::cursor(&db.pool, ix.indexer(), ix.net())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cur.last_block, -1);
+        assert!(cur.last_block_hash.is_none());
+        assert!(cur.folded_block.is_none());
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM shop.chain_checkpoint")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+    db.drop().await;
 }
 
 /// Only a window whose bracket held is offered: a fork while its logs are
@@ -9814,6 +9874,8 @@ async fn only_a_window_whose_bracket_held_is_offered() {
         net: ChainNet::Matic,
     };
     let source = Recording {
+        bad_header: None,
+        bad_prefix: false,
         inner: chain_walk::RpcSource::new(Rpc::at(&st.http, &url)),
         offers: Mutex::new(Vec::new()),
     };
@@ -11584,6 +11646,9 @@ mod supervisor {
     struct Hooked {
         /// Interleave successful folds and publications with physical RPCs.
         fold_trace: Option<Arc<FakeChain>>,
+        // Synchronize publication of the pair before their next scheduled pass.
+        published_pair: Option<Arc<tokio::sync::Barrier>>,
+        pending_repair: Option<Arc<std::sync::atomic::AtomicBool>>,
         inner: Option<Arc<dyn ChainIndex>>,
         fold_gate: Option<Arc<tokio::sync::Semaphore>>,
         entered: Arc<AtomicUsize>,
@@ -11739,6 +11804,26 @@ mod supervisor {
                     .push(format!("published {}", self.indexer()));
             }
         }
+        async fn after_publish(
+            &self,
+            _pool: &PgPool,
+            source: &dyn chain_walk::LogSource,
+            _owner: &chain_walk::Owner,
+            _window_blocks: u64,
+            _remaining: usize,
+        ) -> anyhow::Result<usize> {
+            let requests = if let Some(pending) = &self.pending_repair
+                && pending.swap(false, Ordering::SeqCst)
+            {
+                source.header(42).await?.requests
+            } else {
+                0
+            };
+            if let Some(pair) = &self.published_pair {
+                pair.wait().await;
+            }
+            Ok(requests)
+        }
         fn abandon(&self) {
             assert!(!self.abandon_panics, "a hooked index's cleanup panicked");
             self.inner().abandon()
@@ -11796,6 +11881,7 @@ mod supervisor {
             settings: st.settings.market.indexes.clone(),
             projections,
             member_deadline: Duration::from_secs(60),
+            post_fold_wait: Duration::from_millis(1),
             stats: Arc::default(),
             shadow: None,
             portal: test_portal(),
@@ -11880,11 +11966,46 @@ mod supervisor {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "measures idle post-fold RPC traffic on scratch PostgreSQL"]
     async fn benchmark_shared_idle_heads() {
-        use tokio::sync::Semaphore;
-
         let db = ScratchDb::create()
             .await
             .expect("set CATALYST_TEST_DATABASE_URL");
+        run_idle_heads(db, 50, false).await;
+    }
+
+    #[tokio::test]
+    async fn shared_idle_heads_follow_both_folds_and_keep_repairs_and_failures_independent() {
+        let Some(db) = ScratchDb::create().await else {
+            return;
+        };
+        let recorder = dcl_metrics::Registry::new(&[chain_walk::FAMILIES])
+            .unwrap()
+            .builder(dcl_metrics::PrometheusBuilder::new())
+            .unwrap()
+            .build_recorder();
+        let handle = recorder.handle();
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
+        run_idle_heads(db, 1, true).await;
+        // Either projection can lead. Only the follower of the successful
+        // observation records a reuse. The failed observation adds none.
+        let scrape = handle.render();
+        let followers: Vec<_> = scrape
+            .lines()
+            .filter(|line| line.starts_with("catalyst_index_shared_heads_total{"))
+            .collect();
+        assert_eq!(followers.len(), 1, "{scrape}");
+        assert!(
+            [chain_walk::INDEXER_MANA, INDEXER_TRADE_EVENTS].iter().any(|index| {
+                followers[0] == format!(r#"catalyst_index_shared_heads_total{{indexer="{index}",network="matic"}} 1"#)
+            }),
+            "{scrape}"
+        );
+    }
+
+    async fn run_idle_heads(db: ScratchDb, passes: usize, check_repair_and_failure: bool) {
+        use tokio::sync::Semaphore;
+
+        let pair = check_repair_and_failure.then(|| Arc::new(tokio::sync::Barrier::new(2)));
+        let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let net = ChainNet::Matic;
         let chain = FakeChain::new(100, vec![], 1000, 1000);
         chain.finalized_lag.store(2, Ordering::SeqCst);
@@ -11894,6 +12015,8 @@ mod supervisor {
         let admit = Arc::new(Semaphore::new(0));
         let traced = |name: &str, make: MakeIndex| {
             let trace = chain.clone();
+            let published_pair = pair.clone();
+            let pending_repair = (name == "mana-transfers-index").then(|| pending.clone());
             let mut job = projection(
                 name,
                 net,
@@ -11902,6 +12025,8 @@ mod supervisor {
                     Arc::new(Hooked {
                         inner: Some(make()),
                         fold_trace: Some(trace.clone()),
+                        published_pair: published_pair.clone(),
+                        pending_repair: pending_repair.clone(),
                         ..Hooked::default()
                     })
                 }),
@@ -11924,7 +12049,12 @@ mod supervisor {
                 Arc::new(move || Arc::new(TradeEventsIndex { net, chain_id: 137 })),
             ),
         ];
-        let sup = supervisor(&st, net, projections);
+        let mut sup = supervisor(&st, net, projections);
+        if check_repair_and_failure {
+            // Give the database time to schedule both owner checks even on busy CI.
+            // The benchmark keeps the production one-millisecond window.
+            sup.post_fold_wait = Duration::from_secs(5);
+        }
         let stats = sup.stats.clone();
         let jobs = Jobs::new().with_first_pass_now(true);
         chain_jobs::spawn(&jobs, sup);
@@ -11952,10 +12082,10 @@ mod supervisor {
             );
         }
 
-        const PASSES: usize = 50;
+        pending.store(check_repair_and_failure, Ordering::SeqCst);
         let mut post_fold = 0;
         let mut shared = 0;
-        for _ in 0..PASSES {
+        for _ in 0..passes {
             chain.calls.lock().clear();
             let before = stats.walks.load(Ordering::SeqCst);
             admit.add_permits(2);
@@ -11974,6 +12104,16 @@ mod supervisor {
             // Each opening reads one pair, leaving only post-fold traffic.
             let pairs = count("head").checked_sub(openings).unwrap();
             assert!((openings..=indexes.len()).contains(&pairs), "{calls:?}");
+            if check_repair_and_failure {
+                assert!(grouped, "{calls:?}");
+                assert_eq!(pairs, 1, "{calls:?}");
+                let repair = calls.iter().position(|tag| tag == "header 42").unwrap();
+                let publication = calls
+                    .iter()
+                    .position(|tag| tag == &format!("published {}", chain_walk::INDEXER_MANA))
+                    .unwrap();
+                assert!(repair > publication, "{calls:?}");
+            }
             post_fold += 2 * pairs;
             for index in indexes {
                 let folded = calls
@@ -11998,12 +12138,46 @@ mod supervisor {
                 previous.insert(index, stamp);
             }
         }
+        if check_repair_and_failure {
+            // The opening succeeds, then the shared closing head fails.
+            // Both publications must retain their previous timestamps.
+            chain.calls.lock().clear();
+            chain.head_reads_left.store(1, Ordering::SeqCst);
+            pending.store(true, Ordering::SeqCst);
+            admit.add_permits(2);
+            await_admission().await;
+            let calls = std::mem::take(&mut *chain.calls.lock());
+            assert_eq!(
+                calls.iter().filter(|tag| *tag == "head").count(),
+                2,
+                "{calls:?}"
+            );
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|tag| tag.starts_with("folded "))
+                    .count(),
+                2,
+                "{calls:?}"
+            );
+            assert!(
+                !calls.iter().any(|tag| tag.starts_with("published ")),
+                "{calls:?}"
+            );
+            assert!(pending.load(Ordering::SeqCst));
+            for index in indexes {
+                assert_eq!(
+                    cursor(&db.pool, index, net).await.unwrap().folded_at,
+                    Some(previous[index])
+                );
+            }
+        }
         assert!(jobs.shutdown(Duration::from_secs(5)).await.is_empty());
         db.drop().await;
         assert!(shared > 0, "no shared walks measured");
-        let baseline = PASSES * indexes.len() * 2;
+        let baseline = passes * indexes.len() * 2;
         println!(
-            "idle_passes={PASSES} shared_passes={shared} post_fold_requests={post_fold} independent_requests={baseline} saved={}",
+            "idle_passes={passes} shared_passes={shared} post_fold_requests={post_fold} independent_requests={baseline} saved={}",
             baseline - post_fold
         );
     }
@@ -14308,20 +14482,8 @@ mod supervisor {
         assert_eq!(
             budgets,
             vec![
-                (
-                    0,
-                    chain_walk::Budget {
-                        remaining: 0,
-                        first_window_used: true
-                    }
-                ),
-                (
-                    1,
-                    chain_walk::Budget {
-                        remaining: 3,
-                        first_window_used: true
-                    }
-                ),
+                (0, chain_walk::Budget::strict(0, 0)),
+                (1, chain_walk::Budget::strict(3, 0)),
             ],
             "three windows paid at two and one requests each"
         );
@@ -14342,10 +14504,7 @@ mod supervisor {
             &settings,
             &holdings[0],
             None,
-            chain_walk::Budget {
-                remaining: 0,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(0, 0),
             None,
             &|_| {},
         )
@@ -14366,10 +14525,7 @@ mod supervisor {
             &settings,
             &holdings[1],
             None,
-            chain_walk::Budget {
-                remaining: 0,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(0, 0),
             None,
             &|_| {},
         )
@@ -14389,10 +14545,7 @@ mod supervisor {
             &settings,
             &holdings[1],
             None,
-            chain_walk::Budget {
-                remaining: 3,
-                first_window_used: true,
-            },
+            chain_walk::Budget::strict(3, 0),
             None,
             &|_| {},
         )
@@ -15817,7 +15970,9 @@ mod recovery {
         let st = state_over(db.pool.clone(), &url, index_settings(100, 1_000), false);
         let err = try_pass(&st, &url, &ix).await.unwrap_err();
         assert!(format!("{err:#}").contains("invalid MANA amount width"));
-        assert!(!handle.render().contains("catalyst_index_committed_"));
+        let failed = handle.render();
+        assert!(!failed.contains("catalyst_index_committed_"));
+        assert!(!failed.contains("catalyst_index_commit_seconds_count"));
 
         *chain.logs.lock() = vec![log_json(&event)];
         chain.calls.lock().clear();
@@ -15835,6 +15990,7 @@ mod recovery {
         );
         let scrape = handle.render();
         for (name, expected) in [
+            ("commit_seconds_count", 1),
             ("committed_blocks_total", 89),
             ("committed_logs_total", 1),
             ("committed_rows_total", 1),
@@ -18048,10 +18204,7 @@ mod compare_sources_tests {
                 &settings,
                 &Arc::default(),
                 None,
-                chain_walk::Budget {
-                    remaining: 0,
-                    first_window_used: true,
-                },
+                chain_walk::Budget::strict(0, 0),
                 None,
                 &|_| {},
             )

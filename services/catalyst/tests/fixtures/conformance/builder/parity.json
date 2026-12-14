@@ -792,7 +792,7 @@
       "anchors": []
     },
     "slack-review-threads": {
-      "text": "Every operation that notifies the curators: upstream at the pinned revision posts each notice to the channel by itself. The node threads them per review, as builder-server does from df90f4f: a publication or changes submitted on an approved collection start a thread, every other notice replies in the current one (with `thread_ts`, under a short root when the collection has none), the root's reactions show the review's state, and a verdict from the current claim is reported in the thread, one message for the collection and one reply per item, which the job posted itself before the builder took over its Slack messages.",
+      "text": "Every operation that notifies the curators: upstream posts each notice to the channel by itself. The node threads them per review: a publication or changes submitted on an approved collection start a thread, every other notice replies in the current one (with `thread_ts`, under a short root when the collection has none), the root's reactions show the review's state, and a verdict from the current claim, unless it is a retryable error, is reported in the thread: one message for the collection and one reply per item. Where a capture's notice text also differs as curation-notice-inert-text states, this gap explains the note, which carries both differences.",
       "captures": [
         "source/393-collection-curation-request-assigned.json",
         "source/407-collection-curation-unassign.json",

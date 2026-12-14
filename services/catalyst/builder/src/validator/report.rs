@@ -299,8 +299,11 @@ impl Bot {
                 &[],
             )
             .await;
-        if completed.is_ok() {
-            self.share_landed(&first).await;
+        match completed {
+            Ok(_) => self.share_landed(&first).await,
+            Err(_) => {
+                let _ = self.post(&text, Some(&thread.ts)).await;
+            }
         }
     }
 

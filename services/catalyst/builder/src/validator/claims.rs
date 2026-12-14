@@ -583,7 +583,8 @@ pub async fn settle(
     Ok(Told {
         collection: Some(collection),
         name,
-        report: Some(report),
+        // A retryable error hands the request out again; its next verdict reports.
+        report: (!retry).then_some(report),
         notices,
     })
 }

@@ -1400,7 +1400,26 @@ async fn a_verdict_from_the_current_claim_settles_the_request_and_changes_no_cur
     let mut retryable = result_of(&retaken, "error");
     retryable["retryable"] = json!(true);
     retryable["reason"] = json!("render server crashed");
+    let reports = || {
+        node.slack
+            .calls("chat.postMessage")
+            .iter()
+            .filter(|body| {
+                body["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("*Collection "))
+            })
+            .count()
+    };
+    node.state.notices.settled().await;
+    let reported = reports();
     assert_eq!(verdict(&node, other, &retryable).await, (204, Value::Null));
+    node.state.notices.settled().await;
+    assert_eq!(
+        reports(),
+        reported,
+        "a retryable error is reported by the verdict after it"
+    );
     assert_eq!(
         verdict(&node, other, &result_of(&retaken, "passed")).await,
         (204, Value::Null),

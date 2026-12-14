@@ -14,7 +14,7 @@ use common::{
 use comms::BlockedOrBanned;
 use input_manager::{InputManager, InputPriority};
 
-use crate::{ghost::AvatarGhost, BeyondMaxAvatars};
+use crate::ghost::AvatarGhost;
 use bevy_console::ConsoleCommand;
 use console::DoAddConsoleCommand;
 
@@ -133,7 +133,6 @@ fn nametag_height(head: f32, head_scale: f32, others: [f32; 3], offset: f32, gli
 #[derive(QueryData)]
 pub(crate) struct Overhead {
     is_local: Has<PrimaryUser>,
-    beyond_max: Has<BeyondMaxAvatars>,
     blocked: Has<BlockedOrBanned>,
     modifiers: Option<&'static PlayerModifiers>,
     drawn: Option<&'static InheritedVisibility>,
@@ -145,8 +144,8 @@ impl OverheadItem<'_> {
     }
 
     /// Whether the space over the player's head is one to draw in: nametags are on, and the
-    /// avatar, standing at `avatar`, is not one too many, blocked, hidden or scaled to
-    /// nothing, nor the local player's own seen through their eyes (`first_person`).
+    /// avatar, standing at `avatar`, is not blocked, hidden (the Max Avatars cap hides the player
+    /// itself, so it is among these) or scaled to nothing, nor the local player's own seen through their eyes (`first_person`).
     pub(crate) fn shows(
         &self,
         visible: &NametagsVisible,
@@ -154,7 +153,6 @@ impl OverheadItem<'_> {
         first_person: bool,
     ) -> bool {
         visible.0
-            && !self.beyond_max
             && !self.blocked
             && !self.modifiers.is_some_and(|modifiers| modifiers.hide)
             // a scene hides its avatars by their visibility, their parents' or a scale of

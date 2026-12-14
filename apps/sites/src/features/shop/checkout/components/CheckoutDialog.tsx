@@ -9,6 +9,7 @@
 // balance, an item, the packs that finish a purchase the Credits fall short of, the progress and the failure panel.
 import { ReviewEndedError, type ReviewToken } from "@shop/model/review";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -31,7 +32,7 @@ import { isIapMode } from "@dcl/one-ui/apps/shop/iap";
 import { MAX_OFFER_PACKS, offerablePacks } from "@shop/credits/packs";
 import { createPackCheckout } from "@dcl/one-ui/apps/shop/credits/payments";
 import CategoryFlap from "../../discovery/components/CategoryFlap";
-import { ShopCatalogueCreditsAmount, ShopCatalogueManaAmount, ShopConfetti, ShopManaMark, shopCreditsCoinUrl } from "@dcl/one-ui";
+import { CurrencyTip, OverlayLayer, ShopCatalogueCreditsAmount, ShopCatalogueManaAmount, ShopConfetti, ShopManaMark, shopCreditsCoinUrl, useOverlayLayer } from "@dcl/one-ui";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { rarityCardPalette } from "@shop/discovery/lib/rarity";
@@ -162,17 +163,38 @@ export function DialogShell(props: {
   status?: string;
   children: ReactNode;
 }) {
+  // The tips inside draw into the shell, above the page and outside the card's opening animation.
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const { layer, dismissTop } = useOverlayLayer(root);
+  const { ref: dialogRef } = props.dialog;
+  const ref = useCallback(
+    (element: HTMLDivElement | null) => {
+      dialogRef.current = element;
+      setRoot(element);
+    },
+    [dialogRef],
+  );
+  useEffect(() => {
+    // Ahead of the dialog's own Escape (useDialog's, on the window): an open tip closes alone and the press stops there.
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && dismissTop()) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [dismissTop]);
   return (
-    <div className={styles.root} data-shop-tokens role="dialog" aria-modal="true" aria-label={props.label} data-testid={props.testId} ref={props.dialog.ref} tabIndex={-1} onKeyDown={props.dialog.onKeyDown}>
-      {props.status !== undefined ? (
-        <p className={styles.sr} role="status" aria-atomic="true" data-testid={`${props.testId}-status`}>
-          {props.status}
-        </p>
-      ) : null}
-      <div className={styles.scrim} onClick={props.busy ? undefined : props.onClose} aria-hidden="true" data-testid={`${props.testId}-scrim`} />
-      <div className={styles.card} data-tall={props.tall || undefined} data-phase={props.phase} data-method={props.method || undefined}>
-        {props.children}
-      </div>
+    <div className={styles.root} data-shop-tokens role="dialog" aria-modal="true" aria-label={props.label} data-testid={props.testId} ref={ref} tabIndex={-1} onKeyDown={props.dialog.onKeyDown}>
+      <OverlayLayer layer={layer}>
+        {props.status !== undefined ? (
+          <p className={styles.sr} role="status" aria-atomic="true" data-testid={`${props.testId}-status`}>
+            {props.status}
+          </p>
+        ) : null}
+        <div className={styles.scrim} onClick={props.busy ? undefined : props.onClose} aria-hidden="true" data-testid={`${props.testId}-scrim`} />
+        <div className={styles.card} data-tall={props.tall || undefined} data-phase={props.phase} data-method={props.method || undefined}>
+          {props.children}
+        </div>
+      </OverlayLayer>
     </div>
   );
 }
@@ -214,7 +236,9 @@ export function DialogHead(props: { title: string; balance: DialogBalance; busy:
         ) : balance.credits === null ? (
           // A balance that can't be read: the coin and a dash, and no amount for a screen reader to announce.
           <>
-            <img src={shopCreditsCoinUrl} alt="" aria-hidden="true" className={styles.balanceIco} />
+            <CurrencyTip currency="credits">
+              {(ref) => <img ref={ref} src={shopCreditsCoinUrl} alt="" aria-hidden="true" className={styles.balanceIco} />}
+            </CurrencyTip>
             <span className={styles.balanceValue}>—</span>
           </>
         ) : (

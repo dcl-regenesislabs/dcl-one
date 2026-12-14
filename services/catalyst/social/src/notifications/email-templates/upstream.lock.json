@@ -20,6 +20,14 @@
     {
       "file": "worlds_permission_revoked.content.handlebars",
       "change": "arrayToString reads metadata.permissions instead of the top-level permissions, which the notification never has; upstream rendered an empty list."
+    },
+    {
+      "file": "credits_on_demand_granted.content.handlebars",
+      "change": "Use the configured Credits email artwork base for grant images."
+    },
+    {
+      "file": "credits_on_demand_granted.subject.handlebars",
+      "change": "Use the configured Credits email artwork base for grant images."
     }
   ],
   "files": {
@@ -33,8 +41,8 @@
     "bid_accepted.subject.handlebars": "b1ae8d9b88d691b92663083817f005336b7b2207e9b7dc4a3d3ab9cc8f7c490b",
     "bid_received.content.handlebars": "ff748b86e0dcf503c9b1c0e105853801ecfcc0d9e670e194453b7f747128ab2a",
     "bid_received.subject.handlebars": "a041ae0ed68e2c97c025ba85856f17ae74301ec218945279470f58e403f9f711",
-    "credits_on_demand_granted.content.handlebars": "5371923f6a15da3b9bff221be22585940eb9fe597c419a19895082a5f93b5349",
-    "credits_on_demand_granted.subject.handlebars": "e3b4230d6b4d0eca88717a757ca5abb89d996d2b7dbb556898835c03becdee33",
+    "credits_on_demand_granted.content.handlebars": "6f183c21a6ec92f4176bba62fc7b9ebb4ad96817930352f1be940011834d238d",
+    "credits_on_demand_granted.subject.handlebars": "75a7d00624526fbf80f364dd45ce02d4c0f32397268085ca13a4d543f1b6895f",
     "credits_reminder_claim_credits.content.handlebars": "397ca730ef6995ef759e2c2a114b41f28c0bb3a05f2a7bd3b2191e8e0bdc442d",
     "credits_reminder_claim_credits.subject.handlebars": "f6d7483a7cd66b54c605c7bfff47e1b9b4008d56aa0158a100d54e5fcbef8e1a",
     "credits_reminder_complete_goals.content.handlebars": "c937f70a82e64d395d6c8f252ded6967d8b2c03b972eed5638e8b222516b50a9",

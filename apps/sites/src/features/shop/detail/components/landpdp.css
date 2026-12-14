@@ -255,8 +255,12 @@
   font-weight: 600;
   line-height: 1.25;
 }
+/* The unit is drawn, not read: the price reads its MANA with the network ("MANA on Ethereum") from its own text. The plain
+   declaration first: an engine without alternative text for `content` (before Safari 17.4, Firefox 128) drops the second
+   and still draws the unit, though it may read it before the hidden name. */
 .shop-landpdp .shop-landtoken__price-mana::after {
   content: " MANA";
+  content: " MANA" / "";
 }
 .shop-landpdp .shop-landtoken__fiat {
   color: var(--dcl-text-secondary-on-brand);

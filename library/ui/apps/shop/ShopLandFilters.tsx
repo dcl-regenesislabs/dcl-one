@@ -15,6 +15,7 @@ import { InputWebCreatorTools } from '../../components/InputWebCreatorTools/Inpu
 import { RadioLabel } from '../../components/RadioLabel/RadioLabel'
 import { Switch } from '../../components/Switch/Switch'
 import { GeneralMana, GeneralMapPin } from '../../foundations/icons/general'
+import { CurrencyTip } from '../../components/CurrencyTip/CurrencyTip'
 import { ShopFilters } from '../../components/ShopFilters/ShopFilters'
 import { ShopFilterSection } from './ShopCategoryFilter'
 import { PriceRange, type PriceRangeProps } from '../../components/PriceRange/PriceRange'
@@ -441,13 +442,18 @@ function LandPriceRange({
           setDrag((d) => (handle === 'low' ? { ...d, low: position } : { ...d, high: position })),
         onCommit: commit
       }}
+      // LAND is priced in Ethereum's MANA: each end's mark names it on hover under CurrencyTips.
       ends={[
         <>
-          <GeneralMana size={16} aria-hidden="true" />
+          <CurrencyTip currency={{ network: 'ethereum' }}>
+            {(ref) => <GeneralMana ref={ref} size={16} aria-hidden="true" />}
+          </CurrencyTip>
           {low.toLocaleString('en-US')}
         </>,
         <>
-          <GeneralMana size={16} aria-hidden="true" />
+          <CurrencyTip currency={{ network: 'ethereum' }}>
+            {(ref) => <GeneralMana ref={ref} size={16} aria-hidden="true" />}
+          </CurrencyTip>
           {high.toLocaleString('en-US')}
         </>
       ]}

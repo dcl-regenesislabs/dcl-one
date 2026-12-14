@@ -961,7 +961,11 @@ async fn an_entity_denied_after_publication_is_404_and_retired_on_both_replicas(
         "a tombstone"
     );
     assert!(
-        crate::shared::test_wait::until(async || f.file(bundle).is_none()).await,
+        // The background task unlinks the file before deleting its ledger row.
+        crate::shared::test_wait::until(async || {
+            f.file(bundle).is_none() && f.row(bundle).await.is_none()
+        })
+        .await,
         "the bundle only the denied manifest listed is retired"
     );
     f.assert_unpublished(bundle).await;

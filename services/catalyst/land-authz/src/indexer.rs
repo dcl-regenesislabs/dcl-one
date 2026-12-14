@@ -677,6 +677,10 @@ async fn repair_transfer_parties(
         let upper = first
             .saturating_add(TRANSFER_REPAIR_WINDOW - 1)
             .min(ceiling_block);
+        let upper = match *state.transfer_retry.lock() {
+            Some((from, bound)) if from == first => upper.min(bound),
+            _ => upper,
+        };
         let same = |header: &BlockHeader| header.hash.eq_ignore_ascii_case(&checkpoint);
         *requests += 1;
         if !same(&rpc.block_header(ceiling_block).await?) {
@@ -684,6 +688,10 @@ async fn repair_transfer_parties(
                 "checkpoint block {ceiling} changed; the transfer repair waits for the cursor check"
             )));
         }
+        // The outer repair timer can drop this future before the RPC reader
+        // returns its budget hint. Keep a smaller retry ready for that case.
+        // Only a committed repair clears the hint and advances durable work.
+        *state.transfer_retry.lock() = Some((first, first + (upper - first) / 2));
         let (logs, reached, used) = match rpc
             .get_logs_bounded(
                 first,
@@ -695,7 +703,11 @@ async fn repair_transfer_parties(
             .await
         {
             Ok(read) => read,
-            Err(RpcError::Budget { requests: used, .. }) => {
+            Err(RpcError::Budget {
+                upper,
+                requests: used,
+            }) => {
+                *state.transfer_retry.lock() = Some((first, upper));
                 *requests += used;
                 return Ok(());
             }
@@ -773,6 +785,7 @@ async fn repair_transfer_parties(
             }));
         }
         tx.commit().await?;
+        *state.transfer_retry.lock() = None;
         tracing::info!(network = %settings.network, from = first, to = reached, logs = logs.len(), "land-authz: repaired transfer senders and transactions");
     }
 }
@@ -1855,7 +1868,8 @@ pub async fn sync_range(
 ) -> Result<(), IndexError> {
     let network = &state.settings.network;
     // Two calls are the smallest useful range: getLogs plus omitted timestamps.
-    let request_budget = request_budget.max(2);
+    // The RPC reader reserves usize::MAX for calls without a retry budget.
+    let request_budget = request_budget.clamp(2, usize::MAX - 1);
     // The hash the block before `from` was committed with: each range
     // checks that it still builds on it.
     let mut committed: Option<String> = sqlx::query_scalar(
@@ -2480,7 +2494,7 @@ pub(crate) async fn run_pass_with_budget(
         biased;
         _ = ctx.cancel.cancelled() => { outcome.paused = true; }
         _ = tokio::time::sleep(LEGACY_REPAIR_TIME_LIMIT) => {
-            tracing::warn!("land-authz: historical timestamp repair time budget exhausted");
+            tracing::warn!("land-authz: historical repair time budget exhausted");
         }
         result = async {
             let repaired = async {

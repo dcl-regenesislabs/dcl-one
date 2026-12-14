@@ -532,6 +532,10 @@
   }
 
   @media (hover: none) {
+    .card:not(.explorer) .live {
+      pointer-events: none;
+    }
+
     .swap {
       display: grid;
       gap: var(--dcl-space-8);

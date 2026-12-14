@@ -188,8 +188,10 @@ logout via the profile chip.
 The 3D nametags, the pointer-lock crosshair, and projected proximity tips are drawn **in the engine**
 (the nametags by `crates/avatar/src/nametag`, the rest by the bridge scene), not the DOM, so `?mock=1`
 can't show them and screenshots can't be deterministic. Verify these by hand (or have an agent drive
-the Chrome extension against a live world) after any change to `crates/avatar/src/nametag` or
-`bridge-scene/src/domains/{pointer,proximity,avatarPointer}.*`. `/nametag_state` reports every shown
+the Chrome extension against a live world) after any change to `crates/avatar/src/nametag`,
+`bridge-scene/src/domains/{pointer,proximity,avatarPointer,passportPreview}.*`,
+`apps/bevy-explorer/src/play/shell/shop/purchaseAvatar.*`, `library/ui/apps/hud/features/profile/PassportAvatar.tsx`
+or `library/ui/apps/hud/features/shop/ShellPurchasePreview.tsx`. `/nametag_state` reports every shown
 tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test bubble:
 
 - [ ] **Nametags** appear above every avatar's head, follow them while walking, and **face the camera**.
@@ -287,12 +289,36 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       player's, shows a spinner in its left column, then the live avatar fading in and waving once,
       on the panel's own background with no edge where the column meets the rest of the panel, at
       any window size. A left drag turns it with the rotate cursor in the pointer's place and it
-      coasts to a stop; the wheel and
-      a right drag do nothing. Badges hides it; back on another tab it faces front and does not wave
-      again. A click on an equipped emote's tile plays that emote. Nothing under the passport shows
-      in the column or takes its clicks: open it over the world's chat, the Backpack, the Shop, the
-      lobby and another passport (the Photos tab's people), and close it: what was under it draws
+      coasts to a stop; the wheel and a right drag do nothing here (the stage zooms only for the
+      purchase dialog's avatar, below). Badges hides it; back on another tab it faces front and does
+      not wave again. A click on an equipped emote's tile plays that emote. Nothing under the passport
+      shows in the column or takes its clicks: open it over the world's chat, the Backpack, the Shop,
+      the lobby and another passport (the Photos tab's people), and close it: what was under it draws
       again. With no engine (`?mock=1`) the column shows the profile's picture at once.
+- [ ] **Purchase dialog avatar** (`apps/bevy-explorer/src/play/shell/shop/purchaseAvatar.tsx`,
+      `library/ui/apps/hud/features/shop/ShellPurchasePreview.tsx`, on the passport's stage): BUY on
+      one wearable or emote in the in-world Shop opens the dialog with a spinner in the avatar's
+      window, then the buyer wearing the item, on the dialog's own colour, with no edge at the
+      window's rounded corners; a cart or a NAME shows no window. "Drag to rotate · Scroll to zoom"
+      sits at the avatar's feet until the first drag or wheel. A left drag turns the avatar (a press
+      on the hint too) and the wheel zooms toward the pointer, both only inside the window; outside
+      it the dialog scrolls as before. An emote plays at once, with STOP (then PLAY) at the window's
+      foot and the hint just above it, each on its own rounded see-through pill with the avatar showing
+      right around it (no dark box behind either). A passport opened over the dialog takes the avatar and the window
+      closes, empty; once the passport closes the avatar is drawn anew at the whole body and the
+      wheel starts over. A passport open under the dialog shows its picture until the dialog closes,
+      then gets its avatar back, its spinner up until the engine draws it anew. STOP / PLAY shows a
+      ring inside its own box when Tab reaches it; with the keyboard on it when the avatar goes (a
+      passport takes the stage), the focus moves to CANCEL, where Tab and Escape keep working, and STOP
+      back does not take it. An avatar that can't be drawn, or no answer from
+      the engine within 15 seconds (the app's deadline; the shell gives up after 20 if the app itself
+      never answers, its frame reloaded), leaves the window closed and empty; the purchase still
+      works. Covered by `apps/bevy-explorer/src/play/test/purchaseAvatar.test.tsx` and
+      `apps/bevy-explorer/src/play/test/browser/purchaseAvatar.browser.test.ts` (the cut, real presses,
+      drags, the wheel, STOP's focus ring, Enter and its focus handed to CANCEL in Chrome), and by `library/ui/apps/hud/test/hosted/shellPurchasePreview.test.tsx`
+      and `passportAvatar.test.tsx` (the stage shared with the passport). No visual baseline: the dialog
+      is drawn by the `/play` shell, not by `?mock=1`; the browser test checks its paint instead (what is
+      under the window shows at the corners of STOP's and the hint's boxes, at HUD scales 1 and 0.75).
 - [ ] **Minimap Camera style** (`bridge-scene/src/domains/minimap.tsx`, map region): picking Camera in
       Minimap settings, expanding the minimap in that style and entering a World each show the map
       square black until the engine reports `minimapReady`, then the top-down view, with nothing of
@@ -707,9 +733,10 @@ applies the gates. Expectations:
 
 ## Passport-opened Shop
 
-The passport's BUY or VIEW (an equipped item's, a creation's) opens the in-world Shop on that item
+The passport's VIEW (an equipped item's, a creation's) opens the in-world Shop on that item
 (`session.shop.openItem`, offered only where the host has the in-world Shop and the scene editor does not hold the
-HUD). Expectations:
+HUD); its BUY opens the purchase dialog over the passport (`session.shop.buyItem`), and the Shop on the item only
+where that dialog won't open. Expectations:
 
 - **BUY or VIEW by sale state.** An item on primary sale wears the ON SALE ribbon and its lifted card shows its
   Credits price (when it has one), BUY and a square link to its web page; any other listed item shows VIEW. A
@@ -721,16 +748,29 @@ HUD). Expectations:
   is a new ask) and is cleared when the Shop closes. `openItem` opens the Shop outright (`showShop`), never as a toggle.
 - **The passport goes first.** Unsaved profile edits ask "Discard changes?" before the Shop opens; Keep editing opens
   nothing.
+- **BUY buys over the passport**, which stays until the purchase's Go to backpack (asked first with unsaved edits,
+  as the Shop is), and the Backpack opens. Another purchase holding the dialog opens nothing. An earlier purchase
+  holding the item (alone, or as one of a cart's lines) and still settling opens nothing new: the shell shows its
+  dialog again over the passport, and the passport follows the operation the shell answered with, so its Go to
+  backpack goes where BUY's would, while the Shop's page, if mounted, still lets go of what the cart bought. A
+  checkout of several parts says Go to backpack on its last part only: the passport hears it when the item is in that
+  part, and otherwise the Shop's page takes it if mounted (with only the passport, the dialog just closes). The host refusing the purchase opens the Shop on the item, as VIEW does,
+  unless the passport closed or another popup opened over it while the shell answered. A purchase started again from
+  the dialog (TRY AGAIN, a changed price) is followed on to its Go to backpack; one cancelled or failed, or a passport
+  closed, is no longer followed, and its Go to backpack, if any, is the Shop's.
 - **Only Polygon collection items** (`inWorldShopItem`: a collections-v2 urn with a 20-byte contract) open in the
   in-world Shop; any other listed item's BUY or VIEW is its web link.
-- **The Shop takes it while rendering**, on its home, reads the urn's own catalogue row
-  (`fetchCatalogItemByUrn`), and opens its panel tried on: an emote at once, a wearable once the look is known, or
-  without the try-on after `ASKED_LOOK_WAIT_MS`. An item it cannot find says so in a toast. The player's own choice
-  (a pick, a try-on, an outfit, a section, a typed search) or closing the Shop drops an ask not opened yet.
+- **The Shop takes it while rendering**, on its catalogue (Wearables, or Emotes for an emote), reads the urn's own
+  catalogue row (`fetchCatalogItemByUrn`), and opens its panel tried on: an emote at once, a wearable once the look is
+  known, or without the try-on after `ASKED_LOOK_WAIT_MS`. An item it cannot find says so in a toast. The player's own
+  choice (a pick, a try-on, an outfit, a section, a typed search) or closing the Shop drops an ask not opened yet.
 - Tests: `library/ui/apps/hud/test/hosted/shopRequest.test.tsx` (the session contract);
-  `library/ui/apps/hud/test/hosted/passport.container.test.tsx` (the discard confirm); `profile.passport` and
-  `profile.passportCreations` (the tiles' action); `apps/bevy-explorer/src/play/test/inWorldShop.test.tsx` ("opened
-  on an item").
+  `library/ui/apps/hud/test/hosted/passport.container.test.tsx` (the discard confirm, BUY over the passport and its
+  fallback); `profile.passport` and `profile.passportCreations` (the tiles' action);
+  `apps/bevy-explorer/src/play/test/inWorldShop.test.tsx` ("opened on an item");
+  `apps/bevy-explorer/src/play/test/scenePurchase.test.ts` (what BUY opens and follows);
+  `apps/bevy-explorer/src/play/test/inWorldShopCart.test.tsx` (a cart purchase BUY showed again, with the Shop
+  mounted).
 
 ## Preview texture optimization
 
@@ -754,6 +794,36 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
   toasts; each state; the replay rule; the stale progress timeout; one toast per scene; Reload
   through the session),
   `src/test/bridgeTextureOptimization.test.ts` (the relay).
+
+## Auto Graphics message
+
+When Auto Graphics starts lowering graphics for the session, and when it stops, the engine relays what it lowered
+(`autoGraphics`, from `getAutoGraphicsStream`, `bridge-scene/src/domains/autoGraphics.ts`) and the shared
+HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it as one toast under the key
+`autoGraphics`. Expectations:
+
+- The toast names "Graphics lowered to keep things smooth", what changed ("Shadows off · Resolution 70% ·
+  Bloom off": only the parts that apply) and that the saved settings did not change. It has a Dismiss and a
+  **Settings** button (accessible name "Open graphics settings") and goes after 15 s; a later message
+  replaces it in place.
+- While the engine is still lowering (`lowering`), the toast says "Lowering graphics to keep things
+  smooth…" with the same reassurance and buttons and no list of what changed; the message that follows
+  when it stops replaces it and names what changed.
+- It shows only while the session is in the world and the HUD's chrome is up (no menu page, editor, photo mode,
+  hidden HUD or popup over the HUD, and not the embedded mode). A message arriving at any other time is dropped, not held, and the
+  toast goes when the chrome goes.
+- **Settings** opens the Settings page on the Performance tab, where Auto Graphics lives, not on the tab last
+  used. Sign-out clears the pending message.
+- `?mock=1&mockautographics=1` raises a sample message 4 s after the mock reports the world shown (drop it with a page open to see the gating).
+- Tests: `library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx` (the real HUD: shown in the world with the chrome up, dropped before the world or with photo mode, hidden HUD or a page open);
+  `library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` (the session's message and `settings.openOn`;
+  the toast's content, gating, Settings and Dismiss, expiry and replacement); the relay's
+  `src/test/bridgeAutoGraphics.test.ts` (each notice forwarded as the page message; a runtime without the
+  stream); the end-to-end `apps/bevy-explorer/e2e/specs/auto-graphics.test.ts`.
+
+Not yet baselined: the Auto Graphics toast (tier-1.5 visual baseline). Its contract is tier-1:
+`library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` and `autoGraphicsHud.test.tsx`. The tier-1.5
+`panel-settings` baseline also needs refreshing for the mock's new Performance tab (its Auto Graphics row).
 
 ## Rewards
 

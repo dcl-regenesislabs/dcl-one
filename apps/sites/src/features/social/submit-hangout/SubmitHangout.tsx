@@ -24,6 +24,7 @@ import type { TrackContext } from "@/core/lib/telemetry/track";
 import { isStepValid, toEventSchedule, type EventScheduleSource, type HangoutDraft } from "@/data/lib/catalyst/landings/submit-hangout";
 import type { HangoutOptions } from "@/data/lib/catalyst/landings/hangout-options";
 import { heroWhen, scheduleLine } from "../../components/event-schedule";
+import scroll from "@dcl/one-ui/components/ScrollThumb/ScrollThumb.module.css";
 import styles from "./SubmitHangout.module.css";
 import HangoutAssociations from "./HangoutAssociations";
 import SubmitSuccess from "./SubmitSuccess";
@@ -247,6 +248,29 @@ function SubmitHangoutInner({
   const canAdvanceForm = !uploading && (value === "cover" || (isStepValid(value, d) && (value !== "details" || communityAllowed)));
 
   const editingInline = inline && (value === "review" || value === "preview");
+  const actionBarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroller = document.scrollingElement;
+    const actionBar = actionBarRef.current;
+    if (!(scroller instanceof HTMLElement) || !actionBar) return;
+
+    const hadScrollbarStyle = scroller.classList.contains(scroll.nativeWeb);
+    const padding = "scroll-padding-block-end";
+    const previousPadding = scroller.style.getPropertyValue(padding);
+    const previousPriority = scroller.style.getPropertyPriority(padding);
+    // Let native focus scrolling account for the space obscured by the bar.
+    const reserveActionSpace = () => scroller.style.setProperty(padding, `calc(${actionBar.offsetHeight}px + var(--dcl-space-8))`);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(reserveActionSpace);
+    scroller.classList.add(scroll.nativeWeb);
+    reserveActionSpace();
+    observer?.observe(actionBar, { box: "border-box" });
+
+    return () => {
+      observer?.disconnect();
+      if (!hadScrollbarStyle) scroller.classList.remove(scroll.nativeWeb);
+      scroller.style.setProperty(padding, previousPadding, previousPriority);
+    };
+  }, [editingInline, isForm]);
   const previewSchedule = inline && value === "preview"
     ? { ...toEventSchedule(d, originalSchedule), finish_at: null, next_start_at: null, next_finish_at: null }
     : null;
@@ -299,32 +323,36 @@ function SubmitHangoutInner({
           <>
             {editingInline ? (
               <div className={styles.editorColumns}>
-                <div className={styles.coverPanel}>
-                  <fieldset className={styles.editorSection}><legend>{text("Cover")}</legend>{fields("cover")}</fieldset>
-                  {uploadFeedback}
-                  <fieldset className={styles.editorSection}><legend>{text("Event details")}</legend>{fields("details")}</fieldset>
-                </div>
-                <div className={styles.schedulePanel}>
-                  {reviewNotice && <Notice tone={reviewTone}>{reviewNotice}</Notice>}
-                  <div className={styles.sections}>
-                    <fieldset className={styles.editorSection}><legend>{text("Schedule")}</legend>{fields("schedule")}</fieldset>
-                    <fieldset className={styles.editorSection}><legend>{text("Location")}</legend>{fields("location")}</fieldset>
-                    <HangoutAssociations draft={d} options={options} canChangeCommunity={canChangeCommunity} onEdit={onEdit} />
+                <div className={styles.editorFields}>
+                  <div className={styles.coverPanel}>
+                    <fieldset className={styles.editorSection}><legend>{text("Cover")}</legend>{fields("cover")}</fieldset>
+                    {uploadFeedback}
+                    <fieldset className={styles.editorSection}><legend>{text("Event details")}</legend>{fields("details")}</fieldset>
                   </div>
-                  <div className={styles.editorActions}>
-                    <div className={styles.reviewBar}>
-                      <p><GeneralInfoButton size={16} aria-hidden="true" />{text("The event submission will be reviewed by our team, you'll be notified by email")}</p>
-                      <Button size="lg" variant="tertiary" disabled={!canSubmit} onClick={() => send({ type: "PREVIEW" })}>{text("Preview")}</Button>
+                  <div className={styles.schedulePanel}>
+                    {reviewNotice && <Notice tone={reviewTone}>{reviewNotice}</Notice>}
+                    <div className={styles.sections}>
+                      <fieldset className={styles.editorSection}><legend>{text("Schedule")}</legend>{fields("schedule")}</fieldset>
+                      <fieldset className={styles.editorSection}><legend>{text("Location")}</legend>{fields("location")}</fieldset>
+                      <HangoutAssociations draft={d} options={options} canChangeCommunity={canChangeCommunity} onEdit={onEdit}>
+                        {privateFieldsEditable && <ContactEmail value={d.contact} onEdit={onEdit} />}
+                      </HangoutAssociations>
                     </div>
-                    <div className={styles.formActions}>
-                      {mode === "edit" && onDelete && (
-                        <Button size="lg" variant="tertiary" className={styles.delete} trailingIcon={<GeneralDelete size={20} aria-hidden="true" />} onClick={onDelete}>
-                          {text("Delete")}
-                        </Button>
-                      )}
-                      <Button size="lg" variant="tertiary" href={cancelHref} onClick={cancelClick}>{text("Cancel")}</Button>
-                      <Button size="lg" disabled={!canSubmit} onClick={() => send({ type: "SUBMIT" })}>{text(mode === "edit" ? "Save changes" : "Submit Event")}</Button>
-                    </div>
+                  </div>
+                </div>
+                <div ref={actionBarRef} className={styles.editorActions}>
+                  <div className={styles.reviewBar}>
+                    <p><GeneralInfoButton size={16} aria-hidden="true" />{text("The event submission will be reviewed by our team, you'll be notified by email")}</p>
+                    <Button size="lg" variant="tertiary" disabled={!canSubmit} onClick={() => send({ type: "PREVIEW" })}>{text("Preview")}</Button>
+                  </div>
+                  <div className={styles.formActions}>
+                    {mode === "edit" && onDelete && (
+                      <Button size="lg" variant="tertiary" className={styles.delete} trailingIcon={<GeneralDelete size={20} aria-hidden="true" />} onClick={onDelete}>
+                        {text("Delete")}
+                      </Button>
+                    )}
+                    <Button size="lg" variant="tertiary" href={cancelHref} onClick={cancelClick}>{text("Cancel")}</Button>
+                    <Button size="lg" disabled={!canSubmit} onClick={() => send({ type: "SUBMIT" })}>{text(mode === "edit" ? "Save changes" : "Submit Event")}</Button>
                   </div>
                 </div>
               </div>
@@ -451,6 +479,11 @@ function BackToEvents() {
   return <Button size="md" variant="tertiary" href={href} onClick={navigate}>{text("Back")}</Button>;
 }
 
+function ContactEmail({ value, onEdit }: { value: string; onEdit: (patch: Partial<HangoutDraft>) => void }) {
+  const { text } = useEventsCopy();
+  return <InputWebCreatorTools className={styles.field} label={text("Contact email")} type="email" placeholder="hello@example.com" value={value} onChange={(event) => onEdit({ contact: event.target.value })} />;
+}
+
 function StepFields({
   step,
   draft,
@@ -539,7 +572,7 @@ function StepFields({
           </Notice>
         )}
         {privateFieldsEditable && <>
-          <InputWebCreatorTools className={styles.field} label={text("Contact email")} type="email" value={draft.contact} onChange={(event) => onEdit({ contact: event.target.value })} />
+          {!inline && <ContactEmail value={draft.contact} onEdit={onEdit} />}
           <WebTextarea rootClassName={styles.field} label={text("Details for moderators")} rows={inline ? 3 : 2} value={draft.details} maxLength={5000} onChange={(event) => onEdit({ details: event.target.value })} />
         </>}
       </div>

@@ -7,7 +7,7 @@
 // join requests their communities received and their own requests.
 
 import { Button, CommunityCard, CountBadge, EmptyState, MaskIcon, Spinner, SwapLabel, Tooltip } from '@dcl/one-ui'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Avatar, Chip, ControlButton, Kebab, People, Search, SearchField, VerifiedBadge } from '../../design'
 import { nameColor, splitName } from '@explorer-core/lib/identity'
 import { knownUserColor } from '../session/profileStore'
@@ -15,13 +15,14 @@ import { MainMenuShell } from '../menu/MainMenuShell'
 import { MenuBackdrop } from '../menu/MenuBackdrop'
 import { confirmRejectInvite, openCommunityModal, SECTION_LOAD_ERROR } from './CommunityModal'
 import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
+import { roleLabel } from '@explorer-core/features/communities/roles'
 import type { RequestAnswer } from './RequestRowActions'
 import { openMemberMenu } from './MemberMenu'
 import { openPassport } from '../profile/Passport'
 import { openCommunityCreateModal } from './CommunityCreateModal'
 import type { Community, CommunityInvitesMessage, CommunityRequestMember, CommunityRequestsGroup } from '@explorer-core/engine/protocol'
 import type { CommunitiesState, EngineSession, ProfileState, VoiceChatSession } from '../session/useEngineSession'
-import { startCallWith, streamLive } from '../voiceChat/callGate'
+import { inCommunityStream, startCallWith, streamLive } from '../voiceChat/callGate'
 import { useOptionalSession } from '../session/SessionContext'
 import styles from './CommunitiesPage.module.css'
 import { LoadMore } from './LoadMore'
@@ -32,6 +33,10 @@ import { nativeProfileImage } from '@hud-host'
 import addIcon from '../../assets/events/add-icn.png'
 import arrowLeftIcon from '../../assets/events/arrow-left.png'
 import arrowRightIcon from '../../assets/events/arrow-right.png'
+import playersIcon from '../../assets/events/players-icn.png'
+import streamIcon from '../../assets/voice/stream-large.png'
+import streamListeningIcon from '../../assets/voice/stream-listening.png'
+import discoverArt from '../../assets/communities/discover-communities.png'
 
 /** The wait after the last keystroke before searching, so typing sends one read. */
 export const SEARCH_DELAY_MS = 1000
@@ -46,6 +51,88 @@ function CommunityThumb({ community, className }: { community: Pick<Community, '
     <span className={`${styles.thumb} ${className}`} style={shown ? undefined : { background: nameColor(community.id) }} aria-hidden="true">
       {shown ? <img src={src} alt="" onLoad={picture.onLoad} onError={picture.onError} /> : community.name.charAt(0).toUpperCase()}
     </span>
+  )
+}
+
+/** One of My Communities: its picture, with the listening mark while the user is in its stream or
+ *  else its listeners while it streams; its name; and, for an owner or moderator, the role and the
+ *  join requests it received. */
+function MyCommunityRow({
+  c,
+  listening,
+  listeners,
+  requests,
+  onOpen
+}: {
+  c: Community
+  listening: boolean
+  /** The stream's listeners while it is live; null when it is not. */
+  listeners: number | null
+  requests: number
+  onOpen: () => void
+}): React.JSX.Element {
+  const role = roleLabel(c.role)
+  const managed = role != null
+  const requestsText = `${requests} Request${requests > 1 ? 's' : ''} Received`
+  const metaId = useId()
+  const streamId = useId()
+  const streamLabel = listening ? 'Listening to this stream' : listeners != null ? `Live stream, ${listeners} listening` : null
+  // the stream's mark and the role line describe the row, which keeps the community's name
+  const describedBy = [streamLabel != null ? streamId : null, managed ? metaId : null].filter((id) => id != null).join(' ')
+  return (
+    <div
+      className={styles.sideRow}
+      onClick={onOpen}
+      role="button"
+      tabIndex={0}
+      aria-label={c.name}
+      aria-describedby={describedBy === '' ? undefined : describedBy}
+    >
+      <span className={styles.sideThumbBox}>
+        <CommunityThumb community={c} className={styles.sideThumb} />
+        {listening ? (
+          <span className={styles.listening} role="img" aria-label="Listening to this stream">
+            <img src={streamListeningIcon} alt="" width={18} height={18} draggable={false} />
+          </span>
+        ) : listeners != null ? (
+          <span className={styles.listeners} role="img" aria-label={`Live stream, ${listeners} listening`}>
+            <MaskIcon className={styles.listenersStream} src={streamIcon} size={18} />
+            <MaskIcon className={styles.listenersPlayers} src={playersIcon} size={16} />
+            <span className={styles.listenersCount}>{listeners}</span>
+          </span>
+        ) : null}
+        {streamLabel != null && <span className={styles.srOnly} id={streamId}>{streamLabel}</span>}
+      </span>
+      <span className={styles.sideTexts}>
+        <span className={styles.sideName} title={c.name}>{c.name}</span>
+        {managed && (
+          <span className={styles.sideMeta} id={metaId}>
+            <span className={styles.role}>{role}</span>
+            {requests > 0 && (
+              <span className={styles.requests}>
+                {requestsText}
+                <span className={styles.requestsDot} aria-hidden="true" />
+              </span>
+            )}
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+/** My Communities with none: the "Discover Communities" panel, which points to the browse grid. */
+const DISCOVER_TIPS = ['🎯 Connect over shared interests', '🔔 Get notified about community events', '💬 Chat in a shared channel']
+function DiscoverCommunities(): React.JSX.Element {
+  return (
+    <div className={styles.discover}>
+      <span className={styles.discoverTitle}>✨ Discover Communities</span>
+      <span className={styles.discoverSubtitle}>Find your people and hang out!</span>
+      <img className={styles.discoverArt} src={discoverArt} alt="" draggable={false} />
+      <ul className={styles.discoverTips}>
+        {DISCOVER_TIPS.map((tip) => <li key={tip} className={styles.discoverTip}>{tip}</li>)}
+      </ul>
+    </div>
   )
 }
 
@@ -449,6 +536,11 @@ export function CommunitiesPage({
               <MaskIcon className={styles.chevron} src={arrowRightIcon} size={12} />
             </button>
           </div>
+          {/* with none, the panel stands in for the whole section, its title too */}
+          {communities.loaded && mine.length === 0 ? (
+            <DiscoverCommunities />
+          ) : (
+          <>
           <div className={styles.myHead}>
             <span className={styles.sideHead}>My Communities</span>
             {mine.length > 0 && (
@@ -467,17 +559,19 @@ export function CommunitiesPage({
               </button>
             )}
           </div>
-          {mine.length === 0 ? (
-            <span className={styles.sideEmpty}>You haven't joined any communities yet.</span>
-          ) : (
-            <div className={styles.sideList}>
-              {mine.map((c) => (
-                <div key={c.id} className={styles.sideRow} onClick={() => viewCommunity(c.id)} role="button" tabIndex={0}>
-                  <CommunityThumb community={c} className={styles.sideThumb} />
-                  <span className={styles.sideName} title={c.name}>{c.name}</span>
-                </div>
-              ))}
-            </div>
+          <div className={styles.sideList}>
+            {mine.map((c) => (
+              <MyCommunityRow
+                key={c.id}
+                c={c}
+                listening={inCommunityStream(voiceChat?.state ?? null, c.id)}
+                listeners={live(c) ? (voiceChat?.active.find((v) => v.communityId === c.id)?.participantCount ?? c.voiceChatStatus?.participantCount ?? 0) : null}
+                requests={communities.requestsReceived[c.id] ?? 0}
+                onOpen={() => viewCommunity(c.id)}
+              />
+            ))}
+          </div>
+          </>
           )}
         </aside>
 

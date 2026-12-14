@@ -220,6 +220,8 @@
   /* White over the menu backdrop (sRGB level about 0.15): 3% reads as 11%, 5% as 17%. */
   --wash-3: rgba(255, 255, 255, 0.11); /* 3% white: separators, a dark plate hovered */
   --wash-5: rgba(255, 255, 255, 0.17); /* 5% white: a clear row hovered */
+  --wash-2: rgba(255, 255, 255, 0.08); /* 2% white: a My Communities row's role plate */
+  --communities-tip-rim: var(--dcl-gradient-cerise); /* the empty My Communities tips' left bar */
   --surface-light: var(--text); /* light buttons, fields, popups */
   --surface-light-press: #c8c8c8;
   --ink-on-light: var(--panel);

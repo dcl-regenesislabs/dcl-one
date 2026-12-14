@@ -14,6 +14,25 @@ export function normalizePath(path: string): string {
   return parts.join('/');
 }
 
+/** Resolves `.` and `..` segments of a project path, dropping the ones that climb above its root. */
+export function normalizeScenePath(path: string): string {
+  const parts: string[] = [];
+  for (const part of path.split(/[\\/]/)) {
+    if (!part || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  return parts.join('/');
+}
+
+/** Whether `path` is relative, uses `/` as its only separator and has no `..` segment. */
+export function isSafeResourcePath(path: string): boolean {
+  if (!path || path.includes('\\') || path.startsWith('/') || /^[a-zA-Z]:/.test(path)) {
+    return false;
+  }
+  return !path.split('/').includes('..');
+}
+
 /**
  * Returns the common directory prefix of all resource paths.
  * Used to compute the asset base path for relative path resolution.

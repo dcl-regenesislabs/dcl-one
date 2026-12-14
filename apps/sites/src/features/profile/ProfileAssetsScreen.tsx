@@ -111,6 +111,7 @@ export function ProfileAssetsScreen({ profile, own, tabs, onTab }: ProfileAssets
                 iconWash
                 icon={<BackpackUpperBody size={48} />}
                 title="No assets yet"
+                titleAnnouncedSeparately
                 subtitle="Go to the Shop and start creating your unique look"
                 actions={
                   <Button href={SHOP_HREF} onClick={routerClick(SHOP_HREF)} size="lg">

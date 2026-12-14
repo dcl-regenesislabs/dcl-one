@@ -9,9 +9,10 @@ use std::{
     sync::OnceLock,
 };
 
+use bevy::log::tracing_subscriber::{Layer, Registry};
 use bevy::{
     app::AppExit,
-    log::{tracing_subscriber::Layer, LogPlugin},
+    log::{tracing_subscriber::fmt::writer::BoxMakeWriter, BoxedLayer},
     prelude::*,
 };
 use clap::Parser;
@@ -24,7 +25,8 @@ use perf_output::{
 };
 use system_ui::crash_report;
 use webgpu_build::{
-    serialized_app_config, DecentralandApp, DecentralandAppConfig, DecentralandArguments,
+    logging::Logging, serialized_app_config, DecentralandApp, DecentralandAppConfig,
+    DecentralandArguments,
 };
 
 // mimalloc; with the profiler, wrapped to count every allocation and its bytes
@@ -205,29 +207,29 @@ fn main() {
     create_logs_folder();
     create_log_files();
 
-    let decentraland_app = DecentralandApp::new(LogPlugin {
-        filter: "wgpu=error,naga=error,bevy_animation=error,matrix=error,symphonia=warn"
-            .to_string(),
-        custom_layer: move |_| {
-            // appending, as `startup_error` does, so neither writes over the other's lines
-            let (non_blocking, guard) = tracing_appender::non_blocking(
-                File::options()
-                    .append(true)
-                    .open(SESSION_LOG.get().unwrap())
-                    .unwrap(),
+    let decentraland_app = DecentralandApp::new(Logging {
+        // `RUST_LOG`, when set, replaces the default filter
+        filter: std::env::var("RUST_LOG")
+            .ok()
+            .filter(|filter| !filter.is_empty())
+            .unwrap_or_else(|| {
+                "info,wgpu=error,naga=error,bevy_animation=error,matrix=error,symphonia=warn"
+                    .to_owned()
+            }),
+        record_layer: {
+            // the benchmark log, then the ring `/scene_logs` reads
+            let layer = <PerfLogLayer as Layer<Registry>>::and_then(
+                PerfLogLayer::new(&BENCHMARK_LOG),
+                LogRingLayer::new(),
             );
-            Box::leak(guard.into());
-            let layer = bevy::log::tracing_subscriber::fmt::layer()
-                .with_writer(non_blocking)
-                .with_ansi(false)
-                .and_then(PerfLogLayer::new(&BENCHMARK_LOG))
-                .and_then(LogRingLayer::new());
             #[cfg(feature = "performance-profiler")]
-            let layer =
-                layer.and_then(webgpu_build::perf::profiled_scopes::profiled_scopes_layer());
-            Some(Box::new(layer))
+            let layer = Layer::<Registry>::and_then(
+                layer,
+                webgpu_build::perf::profiled_scopes::profiled_scopes_layer(),
+            );
+            Some(Box::new(layer) as BoxedLayer)
         },
-        ..default()
+        session_log: Some(BoxMakeWriter::new(session_log_writer())),
     });
 
     #[cfg(target_os = "linux")]
@@ -279,6 +281,19 @@ fn main() {
     if exit_code != 0 {
         std::process::exit(exit_code);
     }
+}
+
+/// The session log, appended to as `startup_error` appends, so neither writes over the other's
+/// lines.
+fn session_log_writer() -> tracing_appender::non_blocking::NonBlocking {
+    let (non_blocking, guard) = tracing_appender::non_blocking(
+        File::options()
+            .append(true)
+            .open(SESSION_LOG.get().unwrap())
+            .unwrap(),
+    );
+    Box::leak(guard.into());
+    non_blocking
 }
 
 fn decentraland_app_config() -> Result<DecentralandAppConfig, UserError> {

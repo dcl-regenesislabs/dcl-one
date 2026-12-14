@@ -7,7 +7,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const shop = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../shell/shop/purchase', () => ({ createShellShop: () => ({ request: shop.request }) }))
-vi.mock('../shell/shop/overlay', () => ({ createShopOverlay: () => ({}) }))
+// The dialog's line to the app for its avatar (shop/purchaseAvatar), kept as the Shop's code gets it.
+const dialog = vi.hoisted(() => ({ preview: undefined as undefined | import('../shell/shop/purchaseAvatar').ShopPreviewLink }))
+vi.mock('../shell/shop/overlay', () => ({
+  createShopOverlay: (_restoreFocus: unknown, preview: typeof dialog.preview) => {
+    dialog.preview = preview
+    return {}
+  }
+}))
 const topUp = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../shell/credits/topUp', () => ({ createShellTopUp: () => ({ request: topUp.request, open: () => false, dialogOpen: () => false }) }))
 vi.mock('../shell/credits/overlay', () => ({ createTopUpOverlay: () => ({}) }))
@@ -20,6 +27,7 @@ const page = vi.hoisted(() => ({ reload: vi.fn() }))
 vi.mock('@explorer-core/lib/reloadPage', () => ({ reloadPage: page.reload }))
 
 import { SHOP_BUSY, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
+import { SHOP_PREVIEW_EVENT, SHOP_PREVIEW_STATE } from '@dcl/one-ui/apps/shop/purchasePreview'
 import { mountPlayShell } from '../shell/mount'
 
 let app: Window
@@ -91,6 +99,31 @@ describe('the Credits balance before the Shop is loaded', () => {
     expect(await ask('shop.balance', { mana: true })).toMatchObject({ result: { v: 1, credits: 700, mana: '1' } })
     expect(shop.request).toHaveBeenCalledWith('shop.balance', { mana: true })
     expect(light.readShellBalance).not.toHaveBeenCalled()
+  })
+})
+
+describe('the purchase dialog’s avatar', () => {
+  it('asks the app’s frame, and hears only the app’s own well-formed answers while listened to', async () => {
+    shop.request.mockResolvedValue([])
+    await ask('shop.status')
+    const link = dialog.preview!
+    const posted = vi.spyOn(app, 'postMessage').mockImplementation(() => {})
+    const event = { type: SHOP_PREVIEW_EVENT, v: 1, open: null } as const
+    link.post(event)
+    expect(posted).toHaveBeenCalledWith(event, location.origin)
+    const heard = vi.fn()
+    const stop = link.listen(heard)
+    const answer = { type: SHOP_PREVIEW_STATE, v: 1, id: 3, state: 'ready' }
+    const from = (data: unknown, source: Window = app): void => void window.dispatchEvent(new MessageEvent('message', { data, origin: location.origin, source }))
+    from(answer)
+    expect(heard).toHaveBeenCalledWith(answer)
+    from({ ...answer, state: 'maybe' })
+    from({ ...answer, v: 2 })
+    from(answer, window)
+    expect(heard).toHaveBeenCalledTimes(1)
+    stop()
+    from(answer)
+    expect(heard).toHaveBeenCalledTimes(1)
   })
 })
 

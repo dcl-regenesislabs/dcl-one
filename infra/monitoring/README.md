@@ -1,5 +1,10 @@
 # Catalyst alerts
 
+The repository structure check runs every rule suite with Prometheus 3.5.0
+when a rule file, its tests or the check's workflow changes. Each `*.rules.yml` file
+requires a corresponding `*.test.yml` file in this directory. The commands
+below run each suite locally.
+
 ## Index alerts
 
 Every `catalyst index` process starts its lag monitor and binds
@@ -48,6 +53,17 @@ or replay flag determines whether a cursor can publish. Mirror age
 measures seconds since the last complete pass, using the freshness budget
 of the mirror's readers.
 
+`CatalystIndexSalesReceiptsDeferred` warns when the ten-minute rate of
+deferred individual receipt retries stays positive for 15 minutes across a
+cluster's workers on one network. The window spans the five-minute retry
+interval. Workers expose zero before competing for the sales lease, so a
+scraped standby's first deferral counts immediately. If the first scrape
+comes after a deferral, the next increase starts the timer, typically one
+retry interval later. A handover that leaves a full window without a visible
+increase resets the timer. A single burst clears before the warning fires.
+Check provider batch refusals, sales transaction duration and the oldest
+unread receipt in `shop.sale_execution`. The counter includes work from rolled-back folds.
+
 An unavailable height or age is `NaN`. A configured source with no row or
 usable head, including an enabled index missing its RPC, sets
 `catalyst_index_source_observed` to zero. LAND checks the configured
@@ -55,8 +71,6 @@ registry pair as well as the network. A failed database read leaves the
 sampler's timestamp at the last successful read. Disabled
 jobs have no expected series. The deployment owns target discovery, rule
 loading and receiver configuration.
-
-Run both checks from this directory.
 
 ```sh
 promtool check rules index.rules.yml
@@ -107,8 +121,6 @@ A `shared` line has `shared_from`, the id of the request that led the read,
 in place of `bound_ms`.
 In Postgres, a read route's backends carry
 `application_name = 'read <route template>'`.
-
-Run both checks from this directory.
 
 ```sh
 promtool check rules reads.rules.yml

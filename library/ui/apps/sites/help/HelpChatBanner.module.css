@@ -46,10 +46,6 @@
   overflow-wrap: anywhere;
 }
 
-.action {
-  margin-top: var(--dcl-space-16);
-}
-
 .emailActions,
 .copyControl {
   display: flex;
@@ -57,6 +53,7 @@
   gap: var(--dcl-space-12);
 }
 
+.subtitle + .action,
 .emailActions {
   margin-top: var(--dcl-space-16);
 }

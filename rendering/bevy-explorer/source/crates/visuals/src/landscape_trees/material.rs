@@ -15,6 +15,7 @@ use bevy::{
         },
     },
 };
+use boimp::{bake::ImposterBakeMaterialExtension, Imposter};
 
 use super::ASSET_DIR;
 
@@ -213,6 +214,9 @@ pub(crate) struct TreeSway {
     /// Speed, strength and frequency of the flutter; w is 1 while the surface sways, else 0.
     #[uniform(102)]
     flutter: Vec4,
+    /// The shares of a model's range over which its sway fades out ([`super::lod::wind_rest`]).
+    #[uniform(103)]
+    rest: Vec4,
 }
 
 impl TreeSway {
@@ -220,6 +224,7 @@ impl TreeSway {
         let Some(wind) = wind else {
             return Self::default();
         };
+        let (fading, still) = super::lod::wind_rest();
         Self {
             sway: Vec4::new(wind.speed, wind.strength, wind.frequency, wind.turbulence),
             direction: wind.direction.extend(0.0),
@@ -229,6 +234,7 @@ impl TreeSway {
                 wind.flutter_frequency,
                 f32::from(u8::from(enabled)),
             ),
+            rest: Vec4::new(fading, still, 0.0, 0.0),
         }
     }
 }
@@ -247,6 +253,28 @@ impl MaterialExtension for TreeSway {
     }
     fn fragment_shader() -> ShaderRef {
         super::soft_shadows_fragment()
+    }
+}
+
+pub(crate) type TreeImpostor = ExtendedMaterial<ImpostorLight>;
+
+/// boimp's impostor material, lit as the trees' surfaces are and dithered over its visibility
+/// range (`landscape_tree_impostor.wgsl`).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub(crate) struct ImpostorLight {}
+
+impl MaterialExtension for ImpostorLight {
+    type Base = Imposter;
+
+    fn fragment_shader() -> ShaderRef {
+        super::impostor_fragment()
+    }
+}
+
+/// Baked into an impostor, a surface keeps its colour, cut-out, normals and roughness.
+impl ImposterBakeMaterialExtension for TreeSway {
+    fn imposter_fragment_shader() -> ShaderRef {
+        super::tree_bake_shader()
     }
 }
 

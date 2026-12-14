@@ -2,7 +2,8 @@
 // (SHOP.md: a displayed conversion never changes a charge); these screens never print a credit price
 // for LAND, an estate, a rental or a resale.
 
-import { ShopManaMark as ManaMark } from "@dcl/one-ui";
+import { ShopManaMark as ManaMark, useCurrencyName, useCurrencyTipsOn } from "@dcl/one-ui";
+import accessibility from "../ShopAccessibility.module.css";
 import { formatMana, manaWei, type ManaWei } from "@shop/model/money";
 import "./land.css";
 
@@ -16,13 +17,27 @@ export function manaText(wei: bigint | string): string {
  */
 export function Mana({ wei, text, network = "ethereum", suffix }: { wei?: bigint | string; text?: string; network?: "ethereum" | "polygon"; suffix?: string }) {
   const value = wei !== undefined ? manaText(wei) : (text ?? "");
+  // The mark's own name for this MANA, on the host's chains (Sepolia, Polygon Amoy on a test build): the title and the
+  // read text say what the mark's tip says.
+  const name = useCurrencyName({ network });
+  const title = `${value} ${name}`;
+  // While the mark names the currency on hover, the exact amount's title moves to the figure: one tip each.
+  const tips = useCurrencyTipsOn();
   return (
-    <span className="shop-land-mana" title={`${value} MANA${network === "polygon" ? " on Polygon" : " on Ethereum"}`}>
+    <span className="shop-land-mana" title={tips ? undefined : title}>
       <ManaMark size={14} network={network} />
-      <span className="shop-land-mana__value">{value}</span>
+      <span className="shop-land-mana__value" title={tips ? title : undefined}>
+        {value}
+      </span>
+      <span className={accessibility.visuallyHidden}> {name}</span>
       {suffix ? <span className="shop-land-mana__suffix">{suffix}</span> : null}
     </span>
   );
+}
+
+/** The MANA a figure beside an (aria-hidden) mark is in, for assistive technology: " MANA on Ethereum". */
+export function ManaName({ network = "ethereum" }: { network?: "ethereum" | "polygon" }) {
+  return <span className={accessibility.visuallyHidden}> {useCurrencyName({ network })}</span>;
 }
 
 const DATE = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" });

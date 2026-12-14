@@ -7,7 +7,7 @@ import { openCommunityCreateModal, openCommunityEditModal, readCommunityPicture 
 import { SessionProvider } from '../../features/session/SessionContext'
 import { PopupHost, ToastHost, closeTopPopup, resetPopups } from '../../design'
 import type { Community, CommunityDetailMessage, CommunityMember, CommunityPlaceOption, CommunityPlaceOptionsMessage } from '@explorer-core/engine/protocol'
-import type { CommunitiesState, CommunityMembers, CommunitySave } from '../../features/session/useEngineSession'
+import type { CommunitiesState, CommunityMembers, CommunitySave, VoiceChatSession } from '../../features/session/useEngineSession'
 import { fakeProfileState, fakeSession } from '../harness'
 import type { CardAction } from '../../features/communities/MemberMenu'
 import { setPlaceLike } from '@explorer-core/features/map/mapApi'
@@ -268,6 +268,98 @@ describe('communities page clicks', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+// My Communities' rows (role, join requests received, stream) and the panel shown with none.
+describe('My Communities', () => {
+  const idle = fakeSession().voiceChat.state!
+  function renderMine(mine: Community[], over: Partial<CommunitiesState> = {}, voice: Partial<VoiceChatSession> = {}): void {
+    const session = fakeSession()
+    session.voiceChat = { ...session.voiceChat, ...voice }
+    session.communities = { ...session.communities, open: true, list: mine, loadBrowse: vi.fn(), ...over }
+    render(
+      <SessionProvider value={session}>
+        <CommunitiesPage communities={session.communities} profile={fakeProfileState()} voiceChat={session.voiceChat} onNavigate={vi.fn()} />
+        <PopupHost />
+      </SessionProvider>
+    )
+  }
+  const row = (name: string): HTMLElement => screen.getByRole('button', { name })
+
+  it('shows an owner and a moderator their role and the join requests received; a member neither', () => {
+    renderMine(
+      [
+        community({ id: 'o', name: 'Owned', role: 'owner', privacy: 'private' }),
+        community({ id: 'm', name: 'Moderated', role: 'moderator', privacy: 'private' }),
+        community({ id: 'p', name: 'Plain', role: 'member', privacy: 'private' })
+      ],
+      // a member's community never shows a count, even one the data holds
+      { requestsReceived: { o: 3, m: 1, p: 4 } }
+    )
+    expect(row('Owned')).toHaveTextContent(/OwnedOwner3 Requests Received$/)
+    expect(row('Owned')).toHaveAccessibleDescription('Owner3 Requests Received')
+    expect(row('Moderated')).toHaveTextContent(/ModeratedModerator1 Request Received$/)
+    expect(row('Plain')).toHaveTextContent(/Plain$/)
+    expect(row('Plain')).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('shows no requests line while a managed community has none', () => {
+    renderMine([community({ id: 'o', name: 'Owned', role: 'owner', privacy: 'private' }), community({ id: 'm', name: 'Moderated', role: 'moderator' })], { requestsReceived: { o: 0 } })
+    expect(row('Owned')).toHaveTextContent(/OwnedOwner$/)
+    expect(row('Moderated')).toHaveTextContent(/ModeratedModerator$/)
+    expect(screen.queryByText(/Requests? Received/)).toBeNull()
+  })
+
+  it('marks a live community with its listeners, and the one the user listens to with the listening mark', () => {
+    renderMine(
+      [
+        community({ id: 'a', name: 'OnAir', role: 'member', voiceChatStatus: { isActive: true, participantCount: 3, moderatorCount: 1 } }),
+        community({ id: 'b', name: 'Listening', role: 'member' }),
+        community({ id: 'c', name: 'Quiet', role: 'member' })
+      ],
+      {},
+      {
+        activeLoaded: true,
+        active: [
+          { communityId: 'a', communityName: 'OnAir', isMember: true, positions: [], worlds: [], participantCount: 20, moderatorCount: 1 },
+          { communityId: 'b', communityName: 'Listening', isMember: true, positions: [], worlds: [], participantCount: 5, moderatorCount: 1 }
+        ],
+        state: { ...idle, status: 'inCall', kind: 'community', communityId: 'b', connection: 'connected' }
+      }
+    )
+    // the live list's count wins over the community's own snapshot
+    expect(within(row('OnAir')).getByRole('img', { name: 'Live stream, 20 listening' })).toHaveTextContent('20')
+    expect(within(row('Listening')).getByRole('img', { name: 'Listening to this stream' })).toBeInTheDocument()
+    // a screen reader hears the stream with the row
+    expect(row('OnAir')).toHaveAccessibleDescription('Live stream, 20 listening')
+    expect(row('Listening')).toHaveAccessibleDescription('Listening to this stream')
+    expect(row('Quiet')).not.toHaveAttribute('aria-describedby')
+    expect(within(row('Listening')).queryByRole('img', { name: /Live stream/ })).toBeNull()
+    expect(within(row('Quiet')).queryByRole('img')).toBeNull()
+  })
+
+  it('with none, shows the Discover Communities panel in place of the section, with no button', () => {
+    renderMine([])
+    expect(screen.getByText('✨ Discover Communities')).toBeInTheDocument()
+    expect(screen.getByText('Find your people and hang out!')).toBeInTheDocument()
+    const panel = screen.getByText('Find your people and hang out!').parentElement!
+    expect(within(panel).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '🎯 Connect over shared interests',
+      '🔔 Get notified about community events',
+      '💬 Chat in a shared channel'
+    ])
+    expect(panel.querySelector('img')).toHaveAttribute('src', expect.stringContaining('discover-communities'))
+    expect(within(panel).queryByRole('button')).toBeNull()
+    // the section's title and VIEW ALL go with it
+    expect(screen.queryByText('My Communities')).toBeNull()
+    expect(screen.queryByRole('button', { name: /VIEW ALL/ })).toBeNull()
+  })
+
+  it('shows no panel before the list is read', () => {
+    renderMine([], { loaded: false })
+    expect(screen.queryByText('✨ Discover Communities')).toBeNull()
+    expect(screen.getByText('My Communities')).toBeInTheDocument()
   })
 })
 

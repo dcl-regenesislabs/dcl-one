@@ -4,7 +4,8 @@ import {
   components,
   createRaycastSystem,
   Engine,
-  RaycastQueryType
+  RaycastQueryType,
+  RaycastShape
 } from '../../../packages/@dcl/ecs/src'
 import { Vector3 } from '../../../packages/@dcl/sdk/math'
 
@@ -485,5 +486,21 @@ describe('Raycast Helper System should', () => {
     await engine.update(1)
 
     expect(raycastComponent.getOrNull(raycastEntity)).not.toBeNull()
+  })
+
+  it('pass shape and includeWorld through the raycast helper', async () => {
+    const raycastEntity = engine.addEntity()
+    raycastHelperSystem.registerLocalDirectionRaycast(raycastEntity, (_result) => {}, {
+      direction: Vector3.Down(),
+      queryType: RaycastQueryType.RQT_HIT_FIRST,
+      shape: RaycastShape.RS_AVATAR,
+      includeWorld: true
+    })
+
+    await engine.update(1)
+
+    const attachedRaycast = raycastComponent.get(raycastEntity)
+    expect(attachedRaycast.shape).toBe(RaycastShape.RS_AVATAR)
+    expect(attachedRaycast.includeWorld).toBe(true)
   })
 })

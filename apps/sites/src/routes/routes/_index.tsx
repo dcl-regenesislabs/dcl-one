@@ -101,6 +101,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
   return (
     <SitesLayout
       active="play"
+      shadeOnScroll
       overlayNav
       headerSurface="overlay"
       footerCopy={sitesFooterCopy[locale]}

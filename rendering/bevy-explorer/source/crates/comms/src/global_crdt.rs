@@ -14,7 +14,8 @@ use common::{
     structs::{
         AudioDecoderError, EmoteCommand, EmoteLifecycle, EmoteLifecycleEvent, EmoteLifecycleSource,
         EmoteMask, GlobalCrdtStateUpdate, HeadSync, MoveKind, PlayerAddress, PlayerLanguage,
-        PointAtSync, SceneDrivenAnimationRequest, TimeOfDay, EMOTE_TRANSITION_SECONDS,
+        PlayerModifiers, PointAtSync, SceneDrivenAnimationRequest, TimeOfDay,
+        EMOTE_TRANSITION_SECONDS,
     },
     util::{AsH160, ModifyComponentExt},
 };
@@ -569,6 +570,19 @@ impl ForeignPlayer {
             .try_insert(PlayerAddress(address));
     }
 
+    /// Whether the local user may see the player's avatar, the Max Avatars cap aside: not blocked
+    /// or banned, not hidden by a scene's modifier area, and on a Pulse transport that still
+    /// exists. The player's visibility and the cap's count both ask it, so a player hidden for
+    /// one of these never takes a slot from one that would show.
+    pub fn is_shown_apart_from_cap(
+        &self,
+        moderated: bool,
+        modifiers: &PlayerModifiers,
+        transports: &Query<&Transport>,
+    ) -> bool {
+        !moderated && !modifiers.hide && self.has_pulse_transport(transports)
+    }
+
     /// Whether the player belongs to a Pulse transport that still exists.
     pub fn has_pulse_transport(&self, transports: &Query<&Transport>) -> bool {
         self.transports.iter().any(|&entity| {
@@ -599,12 +613,19 @@ pub struct NearbyPanning {
     pub strength: f32,
 }
 
+impl NearbyPanning {
+    /// How far a voice at one side is moved from the centre, 0 to 1. Measured from the player,
+    /// anyone beside you is fully to one side at any distance, and at 1 the far ear would hear
+    /// nothing.
+    pub const DEFAULT_STRENGTH: f32 = 0.75;
+}
+
 impl Default for NearbyPanning {
     fn default() -> Self {
         Self {
             spatialize: true,
             smooth: false,
-            strength: 1.0,
+            strength: Self::DEFAULT_STRENGTH,
         }
     }
 }
@@ -1764,6 +1785,23 @@ pub fn acceptable_emote_urn(urn: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A speaker fully to one side is placed at three quarters of the way, not the edge, by
+    /// default, and a full-strength setting still reaches the edge.
+    #[test]
+    fn voices_pan_at_three_quarter_strength_by_default() {
+        let settings = NearbyPanning::default();
+        assert_eq!(settings.strength, 0.75);
+        let mut pan = VoicePan::default();
+        assert_eq!(pan.update(1.0, &settings, 0.0), 0.875);
+        assert_eq!(pan.update(0.0, &settings, 0.0), 0.125);
+        assert_eq!(pan.update(0.5, &settings, 0.0), 0.5);
+        let full = NearbyPanning {
+            strength: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(pan.update(1.0, &full, 0.0), 1.0);
+    }
 
     #[derive(Resource, Default)]
     struct Doomed(Option<String>);

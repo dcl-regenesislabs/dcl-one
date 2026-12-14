@@ -24,6 +24,17 @@
     gap: var(--dcl-space-16);
   }
 
+  /* The row of `plain` tabs (pdp-activity's Tabs): no bar, rule or inline padding; space/8 apart, space/4 on a phone. */
+  .plain {
+    gap: var(--dcl-space-8);
+  }
+
+  @media (max-width: 767.98px) {
+    .plain {
+      gap: var(--dcl-space-4);
+    }
+  }
+
   /* A row of the design system's pill-icon-text pills, space/8 apart. */
   .pillIcon {
     flex-wrap: wrap;

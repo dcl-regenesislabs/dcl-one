@@ -568,6 +568,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_redeemed_seat_counts_through_the_roster_observation_boundary() {
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let world = world(&pool).await;
+        // Pin the database clock on this fixture's only connection.
+        sqlx::raw_sql(
+            "CREATE SCHEMA fixture;
+             CREATE FUNCTION fixture.clock_timestamp() RETURNS timestamptz
+               LANGUAGE sql AS $$ SELECT timestamptz '2025-01-01 00:00:02+00' $$;
+             SET search_path = fixture, pg_catalog, content, meta",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO social.world_admission_reservations
+               (world_name, scenes, room, identity, created_at, redeemed_at, expires_at)
+             VALUES ($1, true, 'scene-a', 'one', clock_timestamp() - interval '3 seconds',
+                     clock_timestamp() - interval '2 seconds', clock_timestamp() + interval '5 minutes')",
+        )
+        .bind(world.key())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Keep paused time from auto-advancing while PostgreSQL handles I/O.
+        tokio::time::pause();
+        let keep_awake = tokio::spawn(async {
+            loop {
+                tokio::task::yield_now().await;
+            }
+        });
+        let older = empty();
+        tokio::time::advance(Duration::from_micros(1)).await;
+        let equal = empty();
+        tokio::time::advance(Duration::from_micros(1)).await;
+        let newer = empty();
+        tokio::time::advance(Duration::from_secs(2) - Duration::from_micros(1)).await;
+        let next = token("scene-b", "two");
+        for (when, roster) in [("before", &older), ("at", &equal)] {
+            let decision = reserve_on(&pool, &world, true, &next, roster, 1, b"other")
+                .await
+                .unwrap();
+            assert!(
+                matches!(decision, Decision::Full),
+                "roster sampled {when} redemption must still charge the seat, got {decision:?}"
+            );
+        }
+        reserve_on(&pool, &world, true, &next, &newer, 1, b"other")
+            .await
+            .unwrap()
+            .grant();
+        keep_awake.abort();
+    }
+
+    #[tokio::test]
     async fn scene_hop_requires_matching_grant_and_session_and_respects_earlier_empty_rosters() {
         let Some(pool) = crate::db::scratch::pool(2).await else {
             return;
@@ -604,6 +661,20 @@ mod tests {
                 .unwrap(),
             Decision::Full
         ));
+        // Model a later roster after the redeemed hold has aged. The SQL clock
+        // precedes the response, so subtracting the roster's monotonic age can
+        // otherwise put the sample before redemption on a busy runner.
+        let aged = sqlx::query(
+            "UPDATE social.world_admission_reservations
+             SET created_at=created_at-interval '10 seconds',
+                 redeemed_at=redeemed_at-interval '10 seconds'
+             WHERE grant_id=$1 AND redeemed_at IS NOT NULL",
+        )
+        .bind(first.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(aged.rows_affected(), 1);
         let moved = reserve_on(&pool, &world, true, &b, &empty(), 1, b"other")
             .await
             .unwrap()

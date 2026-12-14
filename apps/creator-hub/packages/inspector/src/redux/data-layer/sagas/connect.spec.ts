@@ -29,6 +29,7 @@ describe('WebSocket Connection Saga', () => {
       .put(connected({ dataLayer }))
       .hasFinalState({
         error: undefined,
+        errorCount: 0,
         reconnectAttempts: 0,
         removingAsset: {},
         reloadAssets: [],

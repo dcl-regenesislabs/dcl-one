@@ -345,6 +345,20 @@ describe('the session’s invites and requests', () => {
     expect(await screen.findByText(INVITE_SENT)).toBeInTheDocument()
   })
 
+  it('keeps each managed community’s requests received, from the counter and from the section', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    expect(h.session().communities.requestsReceived).toEqual({})
+    act(() => h.driver.emit({ kind: 'communityInvitesCount', count: 4, received: { c8: 3, c9: 0 } }))
+    expect(h.session().communities.requestsReceived).toEqual({ c8: 3, c9: 0 })
+    // the section lists only the communities with requests
+    act(() => h.driver.emit(invites({ requestsReceived: [{ community: community({ id: 'c9', role: 'owner' }), requests: [person(1)], total: 1 }] })))
+    expect(h.session().communities.requestsReceived).toEqual({ c9: 1 })
+    // a section whose requests could not be read leaves the last counts
+    act(() => h.driver.emit(invites({ failed: ['requestsReceived'] })))
+    expect(h.session().communities.requestsReceived).toEqual({ c9: 1 })
+  })
+
   it('toasts a failed answer instead of showing it on a card', async () => {
     render(<ToastHost />)
     const h = renderSession()

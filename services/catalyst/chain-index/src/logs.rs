@@ -290,8 +290,14 @@ pub(crate) async fn fetch_window(
                     requests: spent,
                 });
             }
+            // Keep an unbounded window unbounded across groups and chunks.
+            // The reader uses this distinction when its deadline expires.
+            let remaining = match budget {
+                usize::MAX => usize::MAX,
+                limit => limit - spent,
+            };
             match rpc
-                .get_logs_bounded(from, out.reached, &address, &group.topics, budget - spent)
+                .get_logs_bounded(from, out.reached, &address, &group.topics, remaining)
                 .await
             {
                 Ok((logs, upper, _)) => {

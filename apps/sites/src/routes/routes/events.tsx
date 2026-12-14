@@ -133,7 +133,7 @@ function EventsRoute({ loaderData }: Route.ComponentProps) {
   // My Events (`?tab=my`) is a view of this page: EventsView swaps the All Events section for it.
   return (
     <HydrationBoundary state={loaderData?.dehydratedState ?? undefined}>
-      <SitesLayout active="whatson" headerSurface="overlay" overlayNav footerCopy={footerCopy}>
+      <SitesLayout active="whatson" shadeOnScroll headerSurface="overlay" overlayNav footerCopy={footerCopy}>
         <EventAdminTabs active="events" />
         <EventsView
           sid={first.sid}

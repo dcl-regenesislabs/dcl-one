@@ -109,4 +109,20 @@ describe('ShopPaymentMethodStep', () => {
     expect(buy()).toBeDisabled()
     expect(props.onPick).toHaveBeenLastCalledWith(null)
   })
+
+  it('reads the asset price with its unit before any hover, the coin and the title aside', () => {
+    step({ credits: { credits: 1250 }, mana: null, combined: null }, { priceCredits: 1250 })
+    expect(readText(screen.getByTestId('asset-price'))).toBe('1,250 Credits')
+  })
 })
+
+/** What a screen reader reads of an element: its text without aria-hidden subtrees. A title is an attribute, never read. */
+function readText(element: Element): string {
+  const walk = (node: Node): string =>
+    node.nodeType === Node.TEXT_NODE
+      ? (node.textContent ?? '')
+      : node instanceof Element && node.getAttribute('aria-hidden') === 'true'
+        ? ''
+        : [...node.childNodes].map(walk).join('')
+  return walk(element).replace(/\s+/g, ' ').trim()
+}

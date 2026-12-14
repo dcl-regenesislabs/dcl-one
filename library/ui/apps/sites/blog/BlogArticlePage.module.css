@@ -6,6 +6,10 @@
   padding: var(--dcl-space-64) var(--dcl-layout-margin-x) 0;
 }
 
+.previewBanner {
+  margin-bottom: var(--dcl-space-24);
+}
+
 .back {
   align-self: flex-start;
 }

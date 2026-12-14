@@ -16,7 +16,7 @@ import type { ReviewToken } from '@shop/model/review'
 import { isShopApiError } from '@shop/api/client'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
 import type { ShopSigner } from '@shop/api/signer'
-import { CARD_CLOSED, cardRefusal, getUsdBalance, type CardPurchases, type UsdBalance } from '@shop/credits/credits'
+import { CARD_CLOSED, CARD_READ_BOUND_MS, cardRefusal, getUsdBalance, type CardPurchases, type UsdBalance } from '@shop/credits/credits'
 import { loginExpired, rootAddress, type StoredLogin } from '@explorer-core/features/auth/sso'
 import { ShellError } from '@explorer-core/lib/shellReply'
 import {
@@ -40,10 +40,6 @@ import { isSafeImageUrl } from '../safeDisplay'
 /** The watch while the buyer is most likely paying, then while the payment may still land. */
 const WATCH_FIRST = { intervalMs: 1_500, timeoutMs: 60_000 }
 const WATCH_THEN = { intervalMs: 10_000, timeoutMs: 10 * 60_000 }
-
-/** How long the app's question waits for the card switch: well under the app's 10 s for a shell request, so a slow
- *  read answers available and leaves the decision to the node, as a failed one does. */
-export const CARD_READ_BOUND_MS = 5_000
 
 const NOT_AVAILABLE = 'Card payments are not available right now.'
 const UNAVAILABLE_NOW = 'Card payments are temporarily unavailable. Please try again later.'

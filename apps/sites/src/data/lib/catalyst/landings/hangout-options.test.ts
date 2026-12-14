@@ -23,14 +23,16 @@ describe("when loading community options for a hangout", () => {
 describe("when searching native featured assets", () => {
   let item: string;
   let collection: string;
+  let creator: string;
   beforeEach(() => {
     item = "urn:decentraland:matic:collections-v2:0x1111111111111111111111111111111111111111:2";
     collection = "urn:decentraland:ethereum:collections-v2:0x3333333333333333333333333333333333333333";
-    vi.mocked(getJSON).mockImplementation(async (path) => ({ data: path.endsWith("items") ? [{ urn: item, name: "Native wearable", thumbnail: null }, { urn: "invalid", name: "Unsupported" }] : [{ urn: collection, name: "Native collection", thumbnail: null }] }));
+    creator = "0x4444444444444444444444444444444444444444";
+    vi.mocked(getJSON).mockImplementation(async (path) => ({ data: path.endsWith("items") ? [{ urn: item, name: "Native wearable", thumbnail: null, creator, rarity: "mythic" }, { urn: "invalid", name: "Unsupported" }] : [{ urn: collection, name: "Native collection", thumbnail: null }] }));
   });
   afterEach(() => vi.resetAllMocks());
-  it("should combine actual items and collections while excluding unsupported asset URNs", async () => {
-    await expect(searchFeaturedAssets("native")).resolves.toEqual([{ urn: item, name: "Native wearable", thumbnail: null, kind: "item" }, { urn: collection, name: "Native collection", thumbnail: null, kind: "collection" }]);
+  it("should carry item creator and rarity alongside matching collections and omit unsupported URNs", async () => {
+    await expect(searchFeaturedAssets("native")).resolves.toEqual([{ urn: item, name: "Native wearable", thumbnail: null, creator, rarity: "mythic", kind: "item" }, { urn: collection, name: "Native collection", thumbnail: null, kind: "collection" }]);
   });
   it("should resolve an exact collection URN without issuing an unrelated item search", async () => {
     await searchFeaturedAssets(collection);

@@ -351,6 +351,10 @@ def client(args):
                  "/places/place/?position=1,2", "/places/world/?name=sample.dcl.eth",
                  "/places/world?name=sample.dcl.eth", "/events/api/status",
                  "/events/assets/event-default.webp",
+                 "/notifications/assets/credits/notification-icon.png",
+                 "/notifications/assets/referral/referral-invited-user-accepted-icon.png",
+                 "/notifications/assets/streaming/streaming-notification.png",
+                 "/notifications/assets/email/hero-credits.png",
                  "/profile-images/alice", "/worlds-content-server/status", "/shop-api/v1/catalog"]:
         hit(path, "apis")
     for alias in table["aliases"]:

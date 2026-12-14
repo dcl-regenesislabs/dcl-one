@@ -3,6 +3,8 @@
 // order, priced in credits (USD-pegged MANA) or plain MANA. Ported from the legacy builder's
 // SellCollectionModal + PutForSaleOffchainModal.
 import { Network, TradeAssetType, TradeType, type Trade, type TradeCreation } from '@dcl/schemas'
+import { confirmIntent, type ConfirmedIntent } from '@shop/market/lib/intentProvider'
+import type { ListingIntent } from '@shop/market/lib/signingIntent'
 import { ContractName, getCollectionContract, getContract } from './chain/contracts'
 import { isAddress, maxUint256, parseEther, toHex, zeroAddress } from 'viem'
 import type { ContractCall, ContractData } from './auth'
@@ -16,6 +18,7 @@ import {
   TradeNotFoundError,
   getOffchainMarketplaceContract,
   getTradeContract,
+  isTradeSignedBy,
   toOnChainTrade,
   type SignatureIndexes,
   type UnsignedTrade
@@ -269,6 +272,30 @@ export function buildItemOrder(
   }
 }
 
+/**
+ * The listing as the creator confirmed it: the item, its price and who is paid, every remaining unit, until the chosen
+ * expiry. A signer that asks the creator nothing signs `buildItemOrder`'s order only if it is exactly this.
+ */
+export function listingIntent(params: SellItemParams): ListingIntent {
+  const { address, chainId, collection, item, price, beneficiary, expiresAt } = params
+  const sales = getItemSales(item)
+  return {
+    kind: 'listing',
+    account: address,
+    chainId,
+    asset: { kind: 'item', contract: collection.contractAddress ?? '', itemId: BigInt(item.tokenId ?? '0') },
+    price:
+      price.kind === 'free'
+        ? { kind: 'free' }
+        : price.kind === 'mana'
+          ? { kind: 'mana', wei: price.manaWei }
+          : { kind: 'usdPegged', wei: BigInt(creditsToUsdWei(price.credits)) },
+    beneficiary,
+    uses: sales ? sales.maxSupply - sales.minted : 0,
+    expiresAtMs: expiresAt
+  }
+}
+
 function toReceivedAsset(price: SalePrice, mana: string, beneficiary: string): UnsignedTrade['received'][number] {
   switch (price.kind) {
     case 'free':
@@ -317,7 +344,8 @@ export function randomSalt(): string {
 /** The chain reads, wallet signature and server call the sequence needs, so it can run against fakes in tests. */
 export type SellItemDeps = {
   fetchSignatureIndexes: (signer: string, chainId: number) => Promise<SignatureIndexes>
-  signTrade: (trade: UnsignedTrade) => Promise<string>
+  /** Signs `trade`, which must be exactly `intent`: the listing the creator confirmed (`listingIntent`). */
+  signTrade: (trade: UnsignedTrade, intent: ConfirmedIntent<ListingIntent>) => Promise<string>
   createTrade: (trade: TradeCreation) => Promise<string>
   /** The wallet prompt is over; the order is being stored. */
   onSigned?: () => void
@@ -329,7 +357,10 @@ export async function sellItem(params: SellItemParams, deps: SellItemDeps): Prom
   try {
     const indexes = await deps.fetchSignatureIndexes(params.address, params.chainId)
     const trade = buildItemOrder(params, indexes, (deps.randomSalt ?? randomSalt)())
-    const signature = await deps.signTrade(trade)
+    // The creator confirmed these params: the sell form's, or a new price on the terms of an order they signed. Until the
+    // creators' pages build the intent from the form themselves, it mirrors the order's own params: it pins what is
+    // signed to them, not to what the screen showed.
+    const signature = await deps.signTrade(trade, confirmIntent(listingIntent(params)))
     deps.onSigned?.()
     const tradeId = await deps.createTrade({ ...trade, signature })
     // The trade id is what lets the row's menu re-price or cancel the listing without a refetch.
@@ -419,6 +450,12 @@ export type UpdatePriceDeps = Omit<CancelListingDeps, 'onSigned'> &
     onSigned?: (step: 'cancel' | 'sign') => void
     /** The old listing is gone; a failure from here on leaves the item off sale. */
     onCancelled?: (terms: ListingTerms) => void
+    /**
+     * The wallet signs without asking (an email account's in-app wallet): the new order reuses the old one's payee and
+     * expiry, so they are read only from an order this account provably signed. A browser wallet shows the new order
+     * to its user, so any order the account can cancel will do (a contract wallet's included).
+     */
+    signsWithoutAsking: boolean
   }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
@@ -457,6 +494,10 @@ export async function updatePrice(params: UpdatePriceParams, deps: UpdatePriceDe
       { tradeId, contractAddress: params.collection.contractAddress!, itemId: params.item.tokenId! },
       deps
     )
+    // The new order keeps the old one's beneficiary and expiry, which the creator confirmed when they signed it. For a
+    // wallet that signs without asking, they are read only from an order provably theirs, before it is taken down.
+    if (deps.signsWithoutAsking && !(await isTradeSignedBy(trade, params.address)))
+      throw new SellItemError('generic', `The current listing of item ${params.item.id} is not one this account signed`)
     terms = getListingTerms(trade, params.address)
     await cancelOrder(trade, { ...deps, onSigned: () => deps.onSigned?.('cancel') })
   } catch (error) {

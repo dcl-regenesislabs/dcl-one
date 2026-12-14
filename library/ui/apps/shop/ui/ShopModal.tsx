@@ -1,7 +1,8 @@
 // ShopModal — the design system's Explorer modal (explorer-modal/no-title-bar/…/desktop), as the Shop's dialogs use it:
 // a 600px Brand/Purple Dark card with a pink glow off its top-right corner and another under its bottom edge, a centred
 // 472px column whose sections stand 32px apart, and its CTA row last (`wide`: an 800px card around a 672px column, for
-// content laid out across, such as the Credits packs). With `onClose`, the design's close-button (filled, 40px) stands
+// content laid out across, such as the Credits packs; `preview`: the Shop file's Buy Item with the avatar, a 769px card
+// around a 649px column, 60px in from each side). With `onClose`, the design's close-button (filled, 40px) stands
 // 16px in from its top-right corner. The card is at most its container's height less 40px; content past it scrolls inside
 // the card's padding while the close-button stays put. Presentational: the host draws the scrim, places the card and owns
 // focus and Escape.
@@ -17,8 +18,8 @@ export interface ShopModalProps {
   actions?: React.ReactNode
   /** Work in progress (Processing): said to assistive technology. */
   busy?: boolean
-  /** `wide`: the 800px card with a 672px column. */
-  size?: 'md' | 'wide'
+  /** `wide`: the 800px card with a 672px column; `preview`: the 769px card with a 649px column. */
+  size?: 'md' | 'wide' | 'preview'
   /** Shows the close-button at the top-right corner, which calls this. */
   onClose?: () => void
   /** The close-button's accessible name. */
@@ -34,7 +35,11 @@ export function ShopModal({ label, children, actions, busy = false, size = 'md',
       <div className={styles.scroll}>
         <div className={styles.content}>
           {children}
-          {actions != null && <div className={styles.actions}>{actions}</div>}
+          {actions != null && (
+            <div className={styles.actions} data-dialog-actions="">
+              {actions}
+            </div>
+          )}
         </div>
       </div>
     </div>

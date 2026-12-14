@@ -48,11 +48,21 @@ const DRAIN_EVERY: Duration = Duration::from_secs(1);
 /// back to back. Meanwhile the entries stay, so the network reads live.
 const REBUILD_AT_MOST_EVERY: Duration = Duration::from_secs(300);
 
-/// How long a newer predicate version's drain may go without a pass before
-/// an older one takes the network over (a rollback past a version bump).
-/// The LAND offers' refresh stands down on the same terms
-/// (`land_listing::refresh_at`).
+/// How long a newer predicate version's drain may go without a recorded
+/// pass ([`HEARTBEAT_EVERY`]) before an older one takes the network over (a
+/// rollback past a version bump). The LAND offers' refresh stands down on
+/// the same terms (`land_listing::refresh_at`).
 pub(super) const NEWER_STALE_AFTER: Duration = Duration::from_secs(600);
+
+/// How often a pass that changes nothing records itself: the legs drain's
+/// `drained_at`, and the LAND and item offers' refreshes' `refreshed_at`
+/// (`land_listing::refresh_at`, `item_offer::refresh_at`), are rewritten by
+/// such a pass only once they are this old, so an idle pass commits no
+/// write. Their only reader is an older version's stand-down
+/// ([`NEWER_STALE_AFTER`]), which this must stay well below: a running
+/// version's recorded pass is never older than this plus one pass.
+pub(super) const HEARTBEAT_EVERY: Duration = Duration::from_secs(60);
+const _: () = assert!(HEARTBEAT_EVERY.as_secs() * 5 <= NEWER_STALE_AFTER.as_secs());
 
 /// The columns the drain writes, in [`super::catalog::listing_legs_select_sql`]'s order.
 const LEG_COLUMNS: &str = "trade_id, sent_asset_id, received_asset_id, network, network_key, chain_id, type, \
@@ -320,8 +330,9 @@ pub async fn drain(pool: &PgPool, net: ChainNet) -> anyhow::Result<Drained> {
         .fetch_one(&mut *tx)
         .await?;
         if owed {
-            // Nothing was changed: only the pass is recorded.
-            note_pass(&mut *tx, network).await?;
+            // Nothing was changed: only the pass is recorded, at most every
+            // [`HEARTBEAT_EVERY`].
+            note_pass(&mut *tx, network, true).await?;
             tx.commit().await?;
             REBUILDS_DEFERRED.handle([network]).increment(1);
             return Ok(Drained::Deferred);
@@ -359,9 +370,10 @@ pub async fn drain(pool: &PgPool, net: ChainNet) -> anyhow::Result<Drained> {
     let outcome = if rebuild {
         if recently_built {
             // A marker committed after the check above, consumed here: the
-            // consumption rolls back, and the pass is recorded on its own.
+            // consumption rolls back, and the pass is recorded on its own,
+            // at most every [`HEARTBEAT_EVERY`].
             tx.rollback().await?;
-            note_pass(pool, network).await?;
+            note_pass(pool, network, true).await?;
             REBUILDS_DEFERRED.handle([network]).increment(1);
             return Ok(Drained::Deferred);
         }
@@ -463,7 +475,10 @@ pub async fn drain(pool: &PgPool, net: ChainNet) -> anyhow::Result<Drained> {
                 .collect();
             super::item_offer::copy_consumed(&mut tx, net, &affected, &legs, &nfts, false).await?;
         }
-        note_pass(&mut *tx, network).await?;
+        // An idle pass (nothing consumed) records itself at most every
+        // [`HEARTBEAT_EVERY`]: its DELETE matched no row, so with the
+        // record skipped its transaction writes nothing.
+        note_pass(&mut *tx, network, entries == 0).await?;
         if entries == 0 {
             Drained::Idle
         } else {
@@ -494,14 +509,23 @@ pub async fn drain(pool: &PgPool, net: ChainNet) -> anyhow::Result<Drained> {
 /// Records a pass of this version's drain (`drained_at`, the clock at the
 /// statement), which an older version's drain reads before it takes the
 /// network over ([`NEWER_STALE_AFTER`]). Legs another version built are
-/// left to its drain.
-async fn note_pass<'e>(conn: impl sqlx::PgExecutor<'e>, network: &str) -> sqlx::Result<()> {
+/// left to its drain. A pass that changed nothing (`idle`: nothing owed, or
+/// a deferred rebuild) records itself only once the last record is
+/// [`HEARTBEAT_EVERY`] old; otherwise it matches no row and writes nothing.
+async fn note_pass<'e>(
+    conn: impl sqlx::PgExecutor<'e>,
+    network: &str,
+    idle: bool,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE shop.trade_listing_state SET drained_at = timezone('UTC', clock_timestamp()) \
-         WHERE network = $1 AND predicate_version = $2",
+         WHERE network = $1 AND predicate_version = $2 \
+           AND (NOT $3 OR drained_at < timezone('UTC', clock_timestamp()) - make_interval(secs => $4))",
     )
     .bind(network)
     .bind(PREDICATE_VERSION)
+    .bind(idle)
+    .bind(HEARTBEAT_EVERY.as_secs_f64())
     .execute(conn)
     .await?;
     Ok(())
@@ -1051,6 +1075,103 @@ mod tests {
             );
             assert_eq!(untouched().await.0, 0, "{case}");
         }
+    }
+
+    /// The `drained_at` of `network`'s state and its row version (`xmin`,
+    /// `ctid`): an `UPDATE` that matches the row changes both.
+    async fn heartbeat(pool: &PgPool, network: &str) -> (chrono::NaiveDateTime, String, String) {
+        sqlx::query_as(
+            "SELECT drained_at, xmin::text, ctid::text FROM shop.trade_listing_state WHERE network = $1",
+        )
+        .bind(network)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Moves `network`'s `drained_at` `secs` seconds back.
+    async fn age_heartbeat(pool: &PgPool, network: &str, secs: f64) {
+        sqlx::query(
+            "UPDATE shop.trade_listing_state SET drained_at = drained_at - make_interval(secs => $2) \
+             WHERE network = $1",
+        )
+        .bind(network)
+        .bind(secs)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// An idle pass, and a deferred one, whose version recorded a pass less
+    /// than [`HEARTBEAT_EVERY`] ago write nothing: `drained_at` and the row
+    /// version stay.
+    #[tokio::test]
+    async fn a_pass_with_nothing_to_do_and_a_fresh_heartbeat_writes_nothing() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        drain_all(&pool).await.unwrap();
+        age_heartbeat(&pool, "matic", 10.0).await;
+        let before = heartbeat(&pool, "matic").await;
+        assert_eq!(drain(&pool, ChainNet::Matic).await.unwrap(), Drained::Idle);
+        assert_eq!(heartbeat(&pool, "matic").await, before, "idle");
+        sqlx::query(
+            "INSERT INTO shop.trade_listing_dirty (network, kind) VALUES ('matic', 'rebuild')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            drain(&pool, ChainNet::Matic).await.unwrap(),
+            Drained::Deferred
+        );
+        assert_eq!(heartbeat(&pool, "matic").await, before, "deferred");
+    }
+
+    /// An idle pass whose version's recorded pass is older than
+    /// [`HEARTBEAT_EVERY`] records itself.
+    #[tokio::test]
+    async fn an_idle_pass_refreshes_a_heartbeat_older_than_the_interval() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        drain_all(&pool).await.unwrap();
+        age_heartbeat(&pool, "matic", HEARTBEAT_EVERY.as_secs_f64() + 5.0).await;
+        assert_eq!(drain(&pool, ChainNet::Matic).await.unwrap(), Drained::Idle);
+        let quiet: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM timezone('UTC', clock_timestamp()) - drained_at)::float8 \
+             FROM shop.trade_listing_state WHERE network = 'matic'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(quiet < 5.0, "the idle pass recorded itself: {quiet} s ago");
+    }
+
+    /// A newer version whose idle passes record themselves only every
+    /// [`HEARTBEAT_EVERY`] still holds the network: an older drain stands
+    /// down while the newer one's last record is older than the interval
+    /// but within [`NEWER_STALE_AFTER`].
+    #[tokio::test]
+    async fn a_throttled_heartbeat_of_a_newer_version_still_stands_an_older_one_down() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        drain_all(&pool).await.unwrap();
+        sqlx::query(
+            "UPDATE shop.trade_listing_state SET predicate_version = $1, \
+                 drained_at = timezone('UTC', clock_timestamp()) - make_interval(secs => $2) \
+             WHERE network = 'matic'",
+        )
+        .bind(PREDICATE_VERSION + 1)
+        .bind(HEARTBEAT_EVERY.as_secs_f64() * 1.5)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            drain(&pool, ChainNet::Matic).await.unwrap(),
+            Drained::StoodDown
+        );
     }
 
     /// A network whose drain fails waits out its own backoff while the other

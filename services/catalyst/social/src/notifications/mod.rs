@@ -18,6 +18,7 @@
 //! `x-original-path` so the signature still verifies.
 
 pub mod admin;
+pub(crate) mod assets;
 pub mod common_email;
 pub mod community;
 pub mod delivery;
@@ -323,6 +324,7 @@ impl admin::AdminSecretSource for SharedState {
 /// and refusals keep upstream's JSON wire ([`errors::json_wire`]).
 pub fn router(state: SharedState) -> Router {
     Router::new()
+        .route("/assets/{*path}", get(assets::get))
         .route("/status", get(handlers::get_status))
         .route(
             "/notifications",

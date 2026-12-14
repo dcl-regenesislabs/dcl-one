@@ -101,15 +101,18 @@ export function decodeQuote(value: unknown): Quote | null {
   }
   if (v.method === "mana") {
     const amount = parseManaWei(v.amount);
-    return amount === null ? null : { method: "mana", amount };
+    if (amount === null) return null;
+    if (v.usdCents === undefined) return { method: "mana", amount };
+    // A USD price that doesn't parse is no quote: the trade it would hold the signer to is unknown.
+    const usdCents = parseUsdCents(v.usdCents);
+    return usdCents === null || usdCents <= 0 ? null : { method: "mana", amount, usdCents };
   }
   return null;
 }
 
 export function encodeQuote(quote: Quote): Json {
-  return quote.method === "credits"
-    ? { method: "credits", quoted: quote.quoted }
-    : { method: "mana", amount: manaToWire(quote.amount) };
+  if (quote.method === "credits") return { method: "credits", quoted: quote.quoted };
+  return quote.usdCents === undefined ? { method: "mana", amount: manaToWire(quote.amount) } : { method: "mana", amount: manaToWire(quote.amount), usdCents: quote.usdCents };
 }
 
 export function decodeGroupTotal(value: unknown): GroupTotal | null {

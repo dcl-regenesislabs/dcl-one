@@ -218,7 +218,10 @@ const mockMemberChanges = new Map<string, Map<string, string | null>>()
 // The Members tab's other sections, by community: join requests received, invites sent and bans.
 const mockPerson = (n: number, name: string): CommunityRequestMember => ({ address: `0x${(0xa0 + n).toString(16).padStart(40, '0')}`, name, role: 'none', requestId: `rq-${n}` })
 const mockSections: Record<CommunityMemberSection, Map<string, CommunityRequestMember[]>> = {
-  requests: new Map([['c8', [mockPerson(1, 'Fenix#a1b2'), mockPerson(2, 'Moonwalker'), mockPerson(3, 'Gaia#77fe')]]]),
+  requests: new Map([
+    ['c8', [mockPerson(1, 'Fenix#a1b2'), mockPerson(2, 'Moonwalker'), mockPerson(3, 'Gaia#77fe')]],
+    ['c5', [mockPerson(7, 'Nova#5e1f')]]
+  ]),
   invites: new Map([['c8', [mockPerson(4, 'Orbit'), mockPerson(5, 'Lumen#0c3d')]]]),
   banned: new Map([['c8', [{ ...mockPerson(6, 'Troll#dead'), requestId: '' }]]])
 }
@@ -241,7 +244,7 @@ const mockCommunities: Community[] = [
   { id: 'c2', name: 'Chiri Storytelling', description: "This space brings to life Chiri's adventures. Gathering cozy Social Gamers, Creators, Digi Fashion lovers, Virtual Citizens & more!", thumbnail: '', membersCount: 374, role: 'none', ownerName: 'Chiri', privacy: 'private' },
   { id: 'c3', name: 'VTATV', description: 'Virtual television and live shows broadcast from inside Decentraland.', thumbnail: '', membersCount: 186, role: 'none', ownerName: 'VTATV', pendingInviteId: 'inv-c3' },
   { id: 'c4', name: 'ABC Decentraland', description: 'Adventures and education for newcomers to the metaverse.', thumbnail: '', membersCount: 436, role: 'none', ownerName: 'BillyTeacoin' },
-  { id: 'c5', name: 'Toxic Events', description: 'The wildest parties and events in DCL.', thumbnail: '', membersCount: 601, role: 'member', ownerName: 'ToxicWaifu' },
+  { id: 'c5', name: 'Toxic Events', description: 'The wildest parties and events in DCL.', thumbnail: '', membersCount: 601, role: 'moderator', ownerName: 'ToxicWaifu', privacy: 'private' },
   { id: 'c6', name: 'Last Slice Creators', description: 'A community of pizza-loving 3D creators.', thumbnail: '', membersCount: 164, role: 'none', ownerName: 'Lastraum', privacy: 'private', pendingInviteId: 'inv-c6' },
   { id: 'c7', name: 'SheFi', description: 'Empowering women in web3 and DeFi.', thumbnail: '', membersCount: 310, role: 'none', ownerName: 'msjoedor' },
   { id: 'c8', name: 'Community Building DCL', description: 'Helping communities grow in Decentraland.', thumbnail: '', membersCount: 639, role: 'owner', ownerName: 'TheCryptKeeper', privacy: 'private' },
@@ -446,6 +449,8 @@ const mockSettings: Setting[] = [
   level('Shadows Distance', 'graphics', 100, 100, 10),
   choice('Play current scene streams only', 'graphics', ON_OFF, 0),
   choice('Jiggle Bones', 'graphics', ON_OFF, 1),
+  // The engine names this category 'Performance' (capitalised), which the Settings tab opened by the Auto Graphics message matches exactly.
+  choice('Auto Graphics', 'Performance', ON_OFF, 0),
   level('Master Volume', 'audio', 100),
   { ...level('Scene Volume', 'audio', 100), description: 'The volume of music and sound effects played by scenes in the world.' },
   { ...level('System Volume', 'audio', 100), description: 'The volume of interface sounds: menu buttons, chat pings and call alerts.' },
@@ -906,6 +911,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Mirrors the real session domain's latch, so a page that says hello after the player spawned
   // (a reload) is re-told, as the bridge scene does.
   let playerSpawned = false
+  // ?mockautographics=1: the sample Auto Graphics notice goes a few seconds after the mock reports the world
+  // shown (the first sceneLoading with visible: false), once the HUD's chrome is up to take it.
+  let autoGraphicsSent = false
+  const onWorldShown = (): void => {
+    if (autoGraphicsSent || new URLSearchParams(location.search).get('mockautographics') !== '1') return
+    autoGraphicsSent = true
+    setTimeout(() => reply({ kind: 'autoGraphics', notice: { lowering: false, shadowsOff: true, renderScalePercent: 70, bloomOff: false } }), 4000)
+  }
   const spawnPlayer = (): void => {
     setTimeout(() => {
       playerSpawned = true
@@ -926,6 +939,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
           }
         })
         if (pending > 0 && mockHold() !== 'loading') setTimeout(() => tick(i + 1), 250)
+        else if (pending === 0) onWorldShown()
       }
       tick(0)
     }, 500)
@@ -1582,7 +1596,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       if (msg.open != null) reply({ kind: 'passportPreviewState', id: msg.open.id, state: 'failed' })
       return
     }
-    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewEmote') return
+    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewZoom' || msg.kind === 'passportPreviewEmote') return
     if (msg.kind === 'interactableArea') return
     if (msg.kind === 'minimapConfig') {
       // No engine in mock mode — the Camera style has nothing to render. The DOM styles
@@ -1750,8 +1764,10 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'getCommunityInvitesCount') {
       const invites = mockCommunities.filter((c) => c.pendingInviteId != null).length
-      const received = mockCommunities.filter((c) => (c.role === 'owner' || c.role === 'moderator') && c.privacy === 'private').reduce((n, c) => n + mockSection('requests', c.id).length, 0)
-      setTimeout(() => reply({ kind: 'communityInvitesCount', count: invites + received }), 300)
+      const managed = mockCommunities.filter((c) => (c.role === 'owner' || c.role === 'moderator') && c.privacy === 'private')
+      const received = Object.fromEntries(managed.map((c) => [c.id, mockSection('requests', c.id).length]))
+      const count = invites + Object.values(received).reduce((n, t) => n + t, 0)
+      setTimeout(() => reply({ kind: 'communityInvitesCount', count, received }), 300)
       return
     }
     if (msg.kind === 'getCommunityInvites') {

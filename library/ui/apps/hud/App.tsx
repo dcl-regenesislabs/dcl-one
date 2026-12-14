@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import { EngineRpc } from '@explorer-core/engine/engineRpc'
 import { EngineHost, preloadEngine } from './features/engine/EngineHost'
 import type { LoginDriver } from '@explorer-core/engine/driver'
@@ -38,20 +38,22 @@ import { openWorldVisit } from './components/WorldVisitModal'
 import { confirmOpenLink, confirmTeleport } from './features/chat/chatLinkPrompts'
 import { openPermissionDialog } from './features/permissions/PermissionDialog'
 import { openWorldPasswordDialog } from './features/worldAccess/WorldPasswordDialog'
-import { PopupHost, ToastHost, showDialog } from './design'
+import { PopupHost, ToastHost, hasOpenPopup, showDialog, subscribePopups } from './design'
 import { SessionProvider } from './features/session/SessionContext'
 import type { PurchaseSceneItem } from './features/itemPurchase/answer'
 import { bootMode, hostEntryParams, isNativeHud, unrecognisedEntryParams, untrustedLaunchParams, untrustedLaunchRealm } from '@hud-host'
 import { FpsMeter } from './features/debug/FpsMeter'
 import { UnderEngineWindow } from './features/engine/UnderEngineWindow'
+import { ShellPurchasePreview } from './features/shop/ShellPurchasePreview'
 import { DebugPanelHost } from './features/debug/DebugPanel'
 import { BootProgress } from './features/engine/BootProgress'
 import { StartupFlow } from './features/startup/StartupFlow'
 import { useBeforeWorld, useLoginMusic } from './features/startup/useLoginMusic'
 import { SceneLoadingOverlay } from './features/session/SceneLoadingOverlay'
 import { openTravelError } from './features/session/TravelError'
+import { useAutoGraphicsToast } from './features/autoGraphics/autoGraphicsToast'
 import { usePlatformBanNotices } from './features/session/PlatformBanDialog'
-import { useEngineSession, type EngineSession } from './features/session/useEngineSession'
+import { useEngineSession, type EngineSession, type OpenItemPurchase } from './features/session/useEngineSession'
 import { useWindowKeyDown } from './lib/useWindowKeyDown'
 import { useHudInsetReport } from './lib/hudInset'
 import { isMobile, isChromiumBased, hasBypassCookie } from '@explorer-core/lib/isMobile'
@@ -182,6 +184,9 @@ export interface HudAppHost {
   /** Opens the host's purchase confirmation for one collection item a scene asked to sell, and
    *  resolves with how it ended. Absent where the host cannot buy: such a request is unavailable. */
   purchaseSceneItem?: PurchaseSceneItem
+  /** Opens the host's purchase confirmation for one collection item over the HUD (the passport's BUY), and resolves once
+   *  it is open. Absent where the host cannot buy: BUY then opens the item in the Shop. */
+  openItemPurchase?: OpenItemPurchase
   /** After the Shop surface crashed, before it opens again. */
   onShopCrash?(): void
   /** Providers around the whole HUD (/play's query client). */
@@ -301,7 +306,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const session = useEngineSession(createDriver, { purchaseSceneItem: host.purchaseSceneItem })
+  const session = useEngineSession(createDriver, { purchaseSceneItem: host.purchaseSceneItem, openItemPurchase: host.openItemPurchase })
   // The tip emote once the host says a tip was sent (Donate, where the host can sign one).
   useTipEmote(session.emotes.play)
   useGiftTransfers(session.profile.data?.address, session.playSound)
@@ -516,6 +521,10 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   // the chrome and the reticle and keeps the scene's own UI
   const chrome = !pageOpen && editorMode === 'off' && !session.photoMode.active && !session.hudHidden
   const loadingShown = loadingScreenShown({ phase: session.phase, editorMode, createOpen: session.create.open })
+  // the Auto Graphics message shows only in the world with the chrome up and no popup over it (its
+  // Settings action cannot open beneath a modal), and is dropped otherwise
+  const popupOpen = useSyncExternalStore(subscribePopups, hasOpenPopup)
+  useAutoGraphicsToast(session.autoGraphics, session.phase === 'world' && chrome && !popupOpen && !HIDE_HUD, session.settings.openOn)
   usePanelSounds(session.playSound, { page: pageOpen, emotes: session.emotes.open, friends: session.friends.open })
 
   // Tell the engine how much of the screen the persistent HUD occupies. A full-screen page is
@@ -640,6 +649,8 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
       {/* Popups (imperative overlay stack) live inside the session provider so popup-mounted surfaces
           — the world <ProfileCard> — can read useSession(). */}
       <PopupHost />
+      {/* The shell's purchase dialog's avatar, drawn by the engine through every layer above (only in the shell). */}
+      {inShell && <ShellPurchasePreview />}
       <ToastHost />
       <FriendOnlineToastHost />
       <ConnectivityFeedback state={session.connectivity.state} retry={session.connectivity.retry} exit={exitApplication} sceneBanned={session.minimap.sceneBan != null} />

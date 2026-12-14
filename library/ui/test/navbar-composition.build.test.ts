@@ -248,11 +248,11 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
       )
     expect(await active()).toBe('Close menu')
     for (const label of [
+      'Buy credits',
       'Discover',
       'Docs',
       'Blog',
       'Photos',
-      'Buy credits',
       'Connect wallet',
       'Decentraland home',
       'Close menu'
@@ -263,11 +263,11 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
     for (const label of [
       'Decentraland home',
       'Connect wallet',
-      'Buy credits',
       'Photos',
       'Blog',
       'Docs',
       'Discover',
+      'Buy credits',
       'Close menu'
     ]) {
       await key('Tab', true)
@@ -528,7 +528,7 @@ describe('when a public NavBar composes app-owned controls in Chromium', () => {
       `(()=>{const a=document.querySelector('[data-testid=navbar-panel]').getAnimations()[0];a.pause();a.currentTime=0})()`
     )
     await key('Tab')
-    expect(await evaluate('document.activeElement.textContent')).toBe('Discover')
+    expect(await evaluate('document.activeElement.textContent')).toBe('Buy credits')
     expect(
       await evaluate(
         `(()=>{const p=document.querySelector('[data-testid=navbar-panel]'),a=document.activeElement,r=a.getBoundingClientRect();return {animations:p.getAnimations().length,visible:a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),bottom:p.contains(document.elementFromPoint(200,820)),locked:document.body.style.overflow==='hidden',header:document.querySelector('nav[aria-label="Main"]').getBoundingClientRect().bottom}})()`

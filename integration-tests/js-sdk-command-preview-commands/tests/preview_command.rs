@@ -133,7 +133,7 @@ async fn adding_multiple_new_glb_file() {
     };
 }
 
-/// Adding a txt file should send UpdateScene
+/// Updating a txt file should send UpdateScene
 #[tokio::test]
 async fn updating_txt_file() {
     tokio::select! {
@@ -148,7 +148,7 @@ async fn updating_txt_file() {
     };
 }
 
-/// Adding a png file should send UpdateScene
+/// Updating a png file should send UpdateScene
 #[tokio::test]
 async fn updating_png_file() {
     tokio::select! {
@@ -163,7 +163,7 @@ async fn updating_png_file() {
     };
 }
 
-/// Adding a glb file should send UpdateModel with type UmtChange
+/// Updating a glb file should send UpdateModel with type UmtChange
 #[tokio::test]
 async fn updating_glb_file() {
     tokio::select! {

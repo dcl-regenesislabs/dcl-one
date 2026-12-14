@@ -24,10 +24,13 @@ import {
   type FriendCTALabels
 } from '@dcl/one-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Avatar, BlockUserIcon, Check, Chip, ColorPicker, ContextMenu, ControlButton, Copy, Icon, Kebab, Message, Pencil, ReportFlag, Search, Tabs, VerifiedBadge, showConfirm, type ContextMenuItem, type TabItem, NameSeal } from '../../design'
+import { Avatar, BlockUserIcon, Check, Chip, ColorPicker, ContextMenu, ControlButton, Icon, Kebab, Pencil, ReportFlag, Search, Tabs, VerifiedBadge, showConfirm, type ContextMenuItem, type TabItem, NameSeal } from '../../design'
 import giftIcon from '../../assets/gifting/gift.png'
 import jumpInIcon from '../../assets/friends/jump-in.png'
 import callIcon from '../../assets/voice/call.png'
+import chatIcon from '../../assets/passport/chat.png'
+import colorIcon from '../../assets/passport/color.png'
+import copyIcon from '../../assets/passport/copy.png'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { track } from '@explorer-core/lib/analytics'
 import { fetchCatalogItemsByUrn, fetchCreations, inWorldShopItem, marketplaceUrl, type CreationItem, type Creations } from '@explorer-core/features/shop/shopApi'
@@ -94,13 +97,13 @@ const FRIEND_LABELS: Partial<FriendCTALabels> = {
 const ACCEPT_LABELS: Partial<FriendCTALabels> = { ...FRIEND_LABELS, add: 'ACCEPT FRIEND' }
 
 // The shared copy control says the result to assistive technology; the notice beside the button is the passport's.
-function CopyButton({ value, label, copied }: { value: string; label: string; copied: string }): React.JSX.Element {
+function CopyButton({ value, label, copied }: { value: string; label: 'name' | 'address'; copied: string }): React.JSX.Element {
   return (
     <CopyFeedback value={value} showTooltip={false} durationMs={COPIED_MS} copiedLabel={copied}>
       {(copy, state) => (
         <>
-          <button type="button" className={styles.copy} title={`Copy ${label}`} onClick={copy}>
-            <Copy size={17} strokeWidth={1.7} />
+          <button type="button" className={label === 'address' ? `${styles.copy} ${styles.copyAddress}` : styles.copy} title={`Copy ${label}`} onClick={copy}>
+            <MaskIcon src={copyIcon} size={17} />
           </button>
           {state === 'copied' && (
             <span className={styles.copied} aria-hidden="true">
@@ -902,7 +905,20 @@ export function ProfilePassport({
               {/* A claimed name's colour, as unity-explorer offers it: own passport only, since an
                   unclaimed name always shows its derived colour. */}
               {canEdit && claimed && (
-                <ColorPicker label="Name color" value={nameColor} presets={NAME_COLOR_PRESETS} hueOnly swatch onChange={editing.pickNameColor} />
+                <span className={styles.nameColor}>
+                  <ColorPicker
+                    label="Name color"
+                    value={nameColor}
+                    presets={NAME_COLOR_PRESETS}
+                    hueOnly
+                    onChange={editing.pickNameColor}
+                    trigger={(button) => (
+                      <ControlButton className={styles.squareBtn} aria-pressed={undefined} {...button}>
+                        <MaskIcon src={colorIcon} size={20} />
+                      </ControlButton>
+                    )}
+                  />
+                </span>
               )}
             </div>
             <div className={styles.addrRow}>
@@ -924,7 +940,7 @@ export function ProfilePassport({
             {canTalk && onMessage != null && (
               <Tooltip appearance="hud" label="Chat" side="bottom">
                 <ControlButton className={styles.headIconBtn} aria-label="Chat" aria-pressed={undefined} onClick={() => onMessage(profile.address)}>
-                  <Message size={24} lines />
+                  <MaskIcon src={chatIcon} size={24} />
                 </ControlButton>
               </Tooltip>
             )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import styles from './ColorPicker.module.css'
 import { hexToHsv, hsvToHex, type Hsv } from './hsv'
 
@@ -12,8 +12,11 @@ export type ColorPickerProps = {
   onChange: (hex: string) => void
   /** Only the hue bar; a hue picked there is fully saturated and bright. */
   hueOnly?: boolean
-  /** The button is the colour alone, without the COLOR text and the chevron. */
-  swatch?: boolean
+  /**
+   * Draws the button that opens the popup, in place of the COLOR button. It is given the button's accessible
+   * name, whether the popup is open and what a press does.
+   */
+  trigger?: (button: { 'aria-label': string; 'aria-expanded': boolean; onClick: () => void }) => ReactNode
   /**
    * Called as the popup opens, with a function that closes it; what it returns runs as the popup leaves. A
    * host registers the popup there with whatever closes its layers.
@@ -35,7 +38,7 @@ export function ColorPicker({
   presets,
   onChange,
   hueOnly = false,
-  swatch = false,
+  trigger,
   whileOpen
 }: ColorPickerProps) {
   const [open, setOpen] = useState(false)
@@ -91,16 +94,8 @@ export function ColorPicker({
 
   return (
     <div className={styles.root} ref={root}>
-      {swatch ? (
-        <button
-          type="button"
-          className={styles.swatch}
-          aria-label={label}
-          aria-expanded={open}
-          onClick={toggle}
-        >
-          <span className={styles.swatchFill} style={{ background: value }} />
-        </button>
+      {trigger != null ? (
+        trigger({ 'aria-label': label, 'aria-expanded': open, onClick: toggle })
       ) : (
         <button
           type="button"
@@ -195,7 +190,7 @@ function Bar({
           disabled={value <= 0}
           onClick={() => onChange(value - STEP)}
         >
-          ‹
+          <Arrow />
         </button>
         <div className={[styles.track, track].filter(Boolean).join(' ')} style={trackStyle}>
           <input
@@ -216,9 +211,17 @@ function Bar({
           disabled={value >= 0.999}
           onClick={() => onChange(value + STEP)}
         >
-          ›
+          <Arrow />
         </button>
       </div>
     </div>
+  )
+}
+
+function Arrow() {
+  return (
+    <svg className={styles.arrow} viewBox="0 0 75 128" aria-hidden="true">
+      <path d="M60 0 75 15.5 32 64 75 112.5 60 128 0 64Z" />
+    </svg>
   )
 }

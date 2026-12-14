@@ -524,7 +524,7 @@ describe('the name colour picker', () => {
     return s
   }
   const pickPreset = async (hex: string): Promise<void> => {
-    // The popup stays open after a pick, so the swatch is pressed only to open it.
+    // The popup stays open after a pick, so the button is pressed only to open it.
     if (screen.queryByRole('dialog', { name: 'Name color' }) == null) await userEvent.click(screen.getByRole('button', { name: 'Name color' }))
     await userEvent.click(screen.getByRole('radio', { name: hex }))
   }

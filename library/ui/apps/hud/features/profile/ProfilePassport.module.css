@@ -129,15 +129,30 @@
   color: var(--white-50);
 }
 .copy {
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  color: rgba(255, 255, 255, 0.7);
+  flex: none;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--white-30);
+  cursor: pointer;
 }
-.copy:hover {
-  color: #fff;
+.copy:hover,
+.copy:focus-visible {
+  background: var(--white-3);
+}
+/* The address's plate is lilac under the pointer and dark while pressed. */
+.copyAddress:hover,
+.copyAddress:focus-visible {
+  background: color-mix(in srgb, var(--dcl-rarities-legendary-light) 10%, transparent);
+}
+.copyAddress:active {
+  background: var(--dcl-transparencies-black-20);
 }
 .copied {
   position: absolute;
@@ -173,6 +188,14 @@
 }
 .nameRow .squareBtn {
   margin-left: 10px;
+}
+/* The name colour button, 8px after the pencil with the row's gap; its popup opens from the button's left edge. */
+.nameColor {
+  display: inline-flex;
+  margin-left: 4px;
+}
+.nameColor .squareBtn {
+  margin-left: 0;
 }
 .claimBtn {
   height: 36px;

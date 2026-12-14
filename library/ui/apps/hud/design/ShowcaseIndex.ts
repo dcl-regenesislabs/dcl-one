@@ -47,7 +47,7 @@ export const SHOWCASE_INDEX = [
   { name: 'Pager', title: 'Pager', components: ['Pager'] },
   { name: 'BrowsePage', title: 'Browse page (BrowseToolbar · BrowseControl · BrowsePanel · BrowseLoading)', components: ['Tabs', 'SearchField', 'Dropdown'] },
   { name: 'ColorPicker', title: 'ColorPicker (avatar colors)', components: ['ColorPicker'] },
-  { name: 'NameColorPicker', title: 'ColorPicker (swatch, hue only: name colour)', components: ['ColorPicker'] },
+  { name: 'NameColorPicker', title: 'ColorPicker (own button, hue only: name colour)', components: ['ColorPicker'] },
   { name: 'Brand', title: 'Brand', components: [] },
   { name: 'Avatar', title: 'Avatar', components: ['Avatar'] },
   { name: 'WearableCard', title: 'WearableCard (backpack)', components: ['WearableCard'] },

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
+  Button,
   Checkbox,
   CoverUploader,
   CheckboxLabel,
@@ -1511,9 +1512,9 @@ export const formEntries: GalleryEntry[] = [
         render: () => <ColorPickerExample />
       },
       {
-        id: 'swatch',
-        title: 'A swatch with the hue bar only, beside a name',
-        render: () => <ColorPickerExample swatch />
+        id: 'trigger',
+        title: 'The hue bar only, opened by a button of the page beside a name',
+        render: () => <ColorPickerExample trigger />
       }
     ]
   },
@@ -1689,9 +1690,9 @@ const HAIR_COLORS = [
 ]
 const NAME_COLORS = ['#a140ff', '#ff40ad', '#ff9840', '#ffe340', '#40ff45', '#40eaff']
 
-function ColorPickerExample({ swatch = false }: { swatch?: boolean }) {
-  const [color, setColor] = useState(swatch ? '#40eaff' : '#5b310f')
-  if (!swatch)
+function ColorPickerExample({ trigger = false }: { trigger?: boolean }) {
+  const [color, setColor] = useState(trigger ? '#40eaff' : '#5b310f')
+  if (!trigger)
     return (
       <ColorPicker label="Hair color" value={color} presets={HAIR_COLORS} onChange={setColor} />
     )
@@ -1703,7 +1704,17 @@ function ColorPickerExample({ swatch = false }: { swatch?: boolean }) {
         value={color}
         presets={NAME_COLORS}
         hueOnly
-        swatch
+        trigger={(button) => (
+          <Button
+            appearance="hud"
+            control="pill"
+            variant="solid"
+            aria-pressed={undefined}
+            {...button}
+          >
+            Color
+          </Button>
+        )}
         onChange={setColor}
       />
     </span>

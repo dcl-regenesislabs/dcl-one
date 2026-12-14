@@ -102,7 +102,8 @@ describe("when a signed-in visitor opens the download page", () => {
     const mask = frames()[0]!.closest<HTMLElement>("[style*='pointer-events']")!.style;
     expect(`${mask.maskImage}${mask.getPropertyValue("-webkit-mask-image")}`).toMatch(/to right.*to bottom/);
     // The layers must intersect: added together, the opaque bottom layer would cancel the side fades.
-    expect(`${mask.maskComposite}${mask.getPropertyValue("-webkit-mask-composite")}`).toMatch(/intersect|source-in/);
+    expect(mask.maskComposite).toBe("intersect");
+    expect(mask.getPropertyValue("-webkit-mask-composite")).toBe("source-in");
   });
 
   it("should unmount the preview when the box leaves the viewport and mount it again on return", async () => {

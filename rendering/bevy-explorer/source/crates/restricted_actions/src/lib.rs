@@ -3462,8 +3462,10 @@ mod portable_urn_tests {
             serde_json::json!({ "scenesUrn": scenes }),
         );
         let base_url = escaped.pid.split_once("baseUrl=").unwrap().1;
+        // canonicalized on both sides: windows canonical paths carry a verbatim prefix the url drops
+        let read_back = url::Url::parse(base_url).unwrap().to_file_path().unwrap();
         assert_eq!(
-            url::Url::parse(base_url).unwrap().to_file_path().unwrap(),
+            read_back.canonicalize().unwrap(),
             export.join("export 100%41 #2").canonicalize().unwrap()
         );
 

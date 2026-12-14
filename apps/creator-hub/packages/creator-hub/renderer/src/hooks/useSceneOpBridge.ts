@@ -1,6 +1,7 @@
 import { type MutableRefObject, useEffect } from 'react';
 
 import type { initRpc } from '/@/modules/rpc';
+import type { CreateEntitiesEntry } from '/shared/types/scene-entities';
 
 import { ai } from '#preload';
 
@@ -15,6 +16,7 @@ export const SCENE_OP_HANDLERS: Record<
 > = {
   create_entity: (scene, p) =>
     scene.createEntity(p.name as string | undefined, p.parent as number | undefined),
+  create_entities: (scene, p) => scene.createEntities(p.entities as CreateEntitiesEntry[]),
   remove_entity: (scene, p) => scene.removeEntity(p.entity as number),
   set_parent: (scene, p) => scene.setParent(p.entity as number, p.parent as number),
   set_component: (scene, p) =>

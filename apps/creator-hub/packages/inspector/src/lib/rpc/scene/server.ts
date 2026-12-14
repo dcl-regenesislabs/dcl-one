@@ -1,6 +1,6 @@
 import { ScreenshotTools, Vector3 } from '@babylonjs/core';
 import type { Entity, IEngine } from '@dcl/ecs';
-import { EntityState, Name as NameEngine } from '@dcl/ecs';
+import { Name as NameEngine } from '@dcl/ecs';
 import type { Transport } from '@dcl/mini-rpc';
 import { RPC } from '@dcl/mini-rpc';
 
@@ -52,6 +52,14 @@ import {
   toSceneSpawnPoint,
   type SceneJsonSpawnPoint,
 } from '../../data-layer/host/utils/component';
+import { clearRollbackMark, markNextUpdateAsRollback } from '../../sdk/connect-stream';
+import { requireEntity, requireEntityName, resolveComponent } from './entity-args';
+import {
+  applyCreateEntities,
+  type CreateEntitiesEntry,
+  type CreatedEntity,
+  planCreateEntities,
+} from './create-entities';
 
 enum Method {
   TOGGLE_COMPONENT = 'toggle_component',
@@ -83,6 +91,7 @@ enum Method {
   // provided (always, when embedded). They run the inspector's real operations layer on
   // the live engine, so the viewport updates and undo/redo + autosave come for free.
   CREATE_ENTITY = 'create_entity',
+  CREATE_ENTITIES = 'create_entities',
   REMOVE_ENTITY = 'remove_entity',
   SET_PARENT = 'set_parent',
   SET_COMPONENT = 'set_component',
@@ -143,6 +152,7 @@ type Params = {
   /** `paths`: the changed files, relative to the project; omitted when unknown. */
   [Method.NOTIFY_ASSETS_CHANGED]: { paths?: string[] };
   [Method.CREATE_ENTITY]: { name?: string; parent?: number };
+  [Method.CREATE_ENTITIES]: { entities: CreateEntitiesEntry[] };
   [Method.REMOVE_ENTITY]: { entity: number };
   [Method.SET_PARENT]: { entity: number; parent: number };
   [Method.SET_COMPONENT]: { entity: number; component: string; value: Record<string, unknown> };
@@ -188,6 +198,7 @@ type Result = {
   [Method.NOTIFY_SCENE_BUILD]: void;
   [Method.NOTIFY_ASSETS_CHANGED]: void;
   [Method.CREATE_ENTITY]: { entity: number };
+  [Method.CREATE_ENTITIES]: { entities: CreatedEntity[] };
   [Method.REMOVE_ENTITY]: { entity: number };
   [Method.SET_PARENT]: { entity: number; parent: number };
   [Method.SET_COMPONENT]: { entity: number; component: string };
@@ -209,41 +220,6 @@ type Result = {
   [Method.SAVE_SCENE]: void;
   [Method.SET_RECORDING]: { ok: true };
 };
-
-// Validate an AI-supplied entity id before branding it as an Entity. The id comes from the
-// model, so a hallucinated number would otherwise corrupt the CRDT or throw deep in the ECS;
-// this turns it into a readable tool error instead. RootEntity (0) is always valid.
-function requireEntity(engine: IEngine, id: number): Entity {
-  const entity = id as Entity;
-  if (entity === engine.RootEntity) return entity;
-  if (engine.getEntityState(entity) === EntityState.UsedEntity) return entity;
-  throw new Error(`No entity with id ${id} exists in the scene.`);
-}
-
-// Resolve a component by its full registered name ("core::Transform"), its short name
-// ("Transform", as scene_state reports), or a numeric id string. Returns null if not
-// registered — the handler turns that into a readable error for the assistant.
-function resolveComponent(engine: IEngine, nameOrId: string) {
-  try {
-    return engine.getComponent(nameOrId);
-  } catch {
-    /* not an exact registered name — fall through */
-  }
-  const asNum = Number(nameOrId);
-  if (Number.isFinite(asNum)) {
-    try {
-      return engine.getComponent(asNum);
-    } catch {
-      /* not a valid id */
-    }
-  }
-  for (const comp of engine.componentsIter()) {
-    if (comp.componentName === nameOrId || comp.componentName.split('::').pop() === nameOrId) {
-      return comp;
-    }
-  }
-  return null;
-}
 
 const isParcelCoords = (value: unknown): value is { x: number; y: number } =>
   !!value &&
@@ -449,9 +425,25 @@ export class SceneServer extends RPC<Method, Params, Result> {
       this.handle('create_entity', async ({ name, parent }) => {
         const parentEntity =
           parent === undefined ? engine.RootEntity : requireEntity(engine, parent);
-        const entity = operations.addChild(parentEntity, name ?? 'Entity');
+        const entity = operations.addChild(parentEntity, requireEntityName(name ?? 'Entity'));
         await operations.dispatch();
         return { entity: entity as number };
+      });
+
+      this.handle('create_entities', async ({ entities }) => {
+        const plan = planCreateEntities(engine, entities);
+        try {
+          return { entities: applyCreateEntities(engine, operations, plan) };
+        } catch (e) {
+          markNextUpdateAsRollback(engine);
+          throw e;
+        } finally {
+          try {
+            await operations.dispatch();
+          } finally {
+            clearRollbackMark(engine);
+          }
+        }
       });
 
       this.handle('remove_entity', async ({ entity }) => {
@@ -470,6 +462,12 @@ export class SceneServer extends RPC<Method, Params, Result> {
         const target = requireEntity(engine, entity);
         const comp = resolveComponent(engine, component);
         if (comp === null) throw new Error(`Unknown component "${component}".`);
+        if (comp.componentName === NameEngine.componentName) {
+          if (typeof value.value !== 'string') {
+            throw new Error('A Name value is { value: string }.');
+          }
+          requireEntityName(value.value);
+        }
         if (comp.has(target)) {
           operations.updateValue(comp as never, target, value);
         } else {
@@ -539,6 +537,7 @@ export class SceneServer extends RPC<Method, Params, Result> {
       // spawn it through the real addAsset (which owns id allocation + {assetPath}/{self}/
       // sync-component/trigger placeholder resolution — see repo CLAUDE.md).
       this.handle('place_smart_item', async ({ assetId, name, position }) => {
+        if (name !== undefined) requireEntityName(name);
         if (enumEntity === undefined) {
           throw new Error('Smart items are unavailable in this session.');
         }

@@ -24,14 +24,14 @@ export function addChild(engine: IEngine) {
 
 export function generateUniqueName(engine: IEngine, Name: NameComponent, value: string): string {
   const baseName = getSuffixDigits(value) !== -1 ? value.slice(0, value.lastIndexOf('_')) : value;
-  const pattern = new RegExp(`^${baseName.toLowerCase()}(_\\d+)?$`, 'i');
+  const base = baseName.toLowerCase();
   const nodes = getNodes(engine);
 
   let isFirst = true;
   let max = 1;
   for (const $ of nodes) {
     const name = (Name.getOrNull($.entity)?.value || '').toLowerCase();
-    if (pattern.test(name)) {
+    if (isNumberedName(name, base)) {
       isFirst = false;
       const suffix = getSuffixDigits(name);
       if (suffix !== -1) {
@@ -43,6 +43,13 @@ export function generateUniqueName(engine: IEngine, Name: NameComponent, value: 
   const suffix = isFirst ? '' : `_${max + 1}`;
 
   return `${baseName}${suffix}`;
+}
+
+function isNumberedName(name: string, base: string): boolean {
+  if (name === base) return true;
+  return (
+    name.lastIndexOf('_') === base.length && name.startsWith(base) && getSuffixDigits(name) !== -1
+  );
 }
 
 export function getSuffixDigits(name: string): number {

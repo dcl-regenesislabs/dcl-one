@@ -11,6 +11,7 @@ import { BevySceneContext } from '../../renderer/bevy/BevySceneContext';
 import { onSceneBuildEvent, type SceneBuildEvent } from '../../logic/scene-build-events';
 import { onRiggedModelsForgotten } from '../../logic/rigged-model-cache';
 import { SceneClient } from './client';
+import { MAX_ENTITY_NAME_LENGTH } from './entity-args';
 import { SceneServer } from './server';
 import { getSceneClient } from './index';
 
@@ -399,6 +400,7 @@ describe('SceneServer RPC scene mutations', () => {
   // A fake component registry: Transform exists on the entity, GltfContainer does not.
   const transform = { componentId: 1, componentName: 'core::Transform', has: () => true };
   const gltf = { componentId: 2, componentName: 'core::GltfContainer', has: () => false };
+  const name = { componentId: 3, componentName: 'core-schema::Name', has: () => true };
 
   beforeEach(() => {
     parent = new InMemoryTransport();
@@ -429,9 +431,10 @@ describe('SceneServer RPC scene mutations', () => {
       getComponent: (nameOrId: string | number) => {
         if (nameOrId === 'core::Transform' || nameOrId === 1) return transform;
         if (nameOrId === 'core::GltfContainer' || nameOrId === 2) return gltf;
+        if (nameOrId === 'core-schema::Name' || nameOrId === 3) return name;
         throw new Error('Component not found');
       },
-      componentsIter: () => [transform, gltf][Symbol.iterator](),
+      componentsIter: () => [transform, gltf, name][Symbol.iterator](),
     } as any;
 
     new SceneServer(iframe, store, undefined, undefined, ops as any, engine);
@@ -497,6 +500,53 @@ describe('SceneServer RPC scene mutations', () => {
     await expect(
       host.request('set_component', { entity: 512, component: 'Nope', value: {} }),
     ).rejects.toThrow('Unknown component');
+  });
+
+  describe('when create_entity is given a name that could break entity-names.ts', () => {
+    it.each([
+      ['a double quote', 'Sign "Welcome"'],
+      ['a control character', 'a\nb'],
+      ['a line separator', 'a\u2028b'],
+      ['more characters than the limit', 'x'.repeat(MAX_ENTITY_NAME_LENGTH + 1)],
+    ])('should refuse a name with %s and add nothing', async (_case, value) => {
+      await expect(host.request('create_entity', { name: value })).rejects.toThrow(/name/);
+      expect(ops.addChild).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when set_component sets a Name', () => {
+    describe('and the name could break entity-names.ts', () => {
+      it('should refuse it and change nothing', async () => {
+        await expect(
+          host.request('set_component', {
+            entity: 512,
+            component: 'Name',
+            value: { value: 'back\\slash' },
+          }),
+        ).rejects.toThrow('A name cannot hold');
+        expect(ops.updateValue).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('and the value is not a string', () => {
+      it('should refuse it and change nothing', async () => {
+        await expect(
+          host.request('set_component', { entity: 512, component: 'Name', value: { value: 7 } }),
+        ).rejects.toThrow('A Name value is { value: string }.');
+        expect(ops.updateValue).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('and the name is ordinary text', () => {
+      it('should set it', async () => {
+        await host.request('set_component', {
+          entity: 512,
+          component: 'Name',
+          value: { value: 'Front Door' },
+        });
+        expect(ops.updateValue).toHaveBeenCalledWith(name, 512, { value: 'Front Door' });
+      });
+    });
   });
 
   it('remove_component: removes the resolved component', async () => {
@@ -639,6 +689,18 @@ describe('SceneServer RPC catalog + script + smart item', () => {
     );
     expect(result).toEqual({ entity: 600, name: 'My Door' });
     vi.unstubAllGlobals();
+  });
+
+  describe('when place_smart_item is given a name that could break entity-names.ts', () => {
+    it('should refuse it before importing or spawning anything', async () => {
+      const importAsset = vi.fn();
+      vi.mocked(getDataLayerInterface).mockReturnValue({ importAsset } as any);
+      await expect(
+        host.request('place_smart_item', { assetId: 'door', name: 'Door"; evil(); "' }),
+      ).rejects.toThrow('A name cannot hold');
+      expect(importAsset).not.toHaveBeenCalled();
+      expect(ops.addAsset).not.toHaveBeenCalled();
+    });
   });
 
   it('place_smart_item: rejects a built-in animation and says how to play it', async () => {

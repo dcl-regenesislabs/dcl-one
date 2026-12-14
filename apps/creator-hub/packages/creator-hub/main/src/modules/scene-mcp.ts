@@ -28,6 +28,12 @@ import {
   type AiAskRequest,
   type AiRevertResult,
 } from '/shared/types/ipc';
+import {
+  ENTITY_NAME_RULE,
+  isSafeEntityName,
+  MAX_CREATE_ENTITIES,
+  MAX_ENTITY_NAME_LENGTH,
+} from '/shared/types/scene-entities';
 import { MAIN_WINDOW_ID } from '../mainWindow';
 import { getWindow } from './window';
 import { isRealmDown } from './realm-status';
@@ -76,6 +82,10 @@ function dataLayerDown(): boolean {
 }
 
 const MAX_ROSTER_ROWS = 200;
+const entityName = z
+  .string()
+  .max(MAX_ENTITY_NAME_LENGTH, { message: ENTITY_NAME_RULE })
+  .refine(isSafeEntityName, { message: ENTITY_NAME_RULE });
 const SCREENSHOT_TIMEOUT_MS = 12_000;
 // Cap the request body so a buggy/compromised MCP client can't OOM the main process, and cap
 // live sessions so a client that opens without closing (or crashes) can't leak them forever.
@@ -179,6 +189,7 @@ function requestSceneOpRaw(op: string, params: Record<string, unknown>): Promise
 // always ship model files); everything else is a single dispatch = 1 entry.
 const MUTATION_UNDO_COST: Record<string, number> = {
   create_entity: 1,
+  create_entities: 1,
   remove_entity: 1,
   set_parent: 1,
   set_component: 1,
@@ -593,11 +604,51 @@ function registerTools(server: McpServer, caller: McpCaller): void {
     description:
       'Add a new entity to the scene graph, optionally named and/or parented to another entity by id. Returns the new entity id. The change appears live in the editor, autosaves, and is undoable. Use scene_state first to see existing entities and pick a parent.',
     inputSchema: {
-      name: z
-        .string()
+      name: entityName
         .optional()
-        .describe('Human-readable Name shown in the hierarchy (e.g. "Front Door")'),
+        .describe(
+          `Human-readable Name shown in the hierarchy (e.g. "Front Door"). ${ENTITY_NAME_RULE}`,
+        ),
       parent: z.number().optional().describe('Parent entity id; omit to place at the scene root'),
+    },
+  });
+
+  registerSceneOpTool(server, caller, 'create_entities', {
+    title: 'Create entities',
+    description: `Add up to ${MAX_CREATE_ENTITIES} entities, with their components, in one editor operation: one autosave, one preview reload and one undo step for the whole batch. Use it instead of create_entity + set_component whenever you place more than a few entities (props, walls, floors, lights, sounds). Each entry has an optional name (renumbered like create_entity: a second "Tree" becomes "Tree_2"), an optional parent (an existing entity id, or { entry: i } for an earlier entry i of this batch) and components (component name → value, the same names and value shapes set_component takes; Transform takes position/rotation/scale, its parent comes from the entry; editor components, inspector::…, cannot be set). Every entry is checked before anything is added: if one is invalid, nothing is created and the error names the entry. Returns the new entities (id + final name) in input order.`,
+    inputSchema: {
+      entities: z
+        .array(
+          z
+            .object({
+              name: entityName
+                .optional()
+                .describe(
+                  `Name shown in the hierarchy; code finds the entity by it. ${ENTITY_NAME_RULE}`,
+                ),
+              parent: z
+                .union([
+                  z.number(),
+                  z.object({
+                    entry: z.number().int().min(0).describe('Index of an earlier entry'),
+                  }),
+                ])
+                .optional()
+                .describe(
+                  'An existing entity id, or { entry: i } for an earlier entry; omit for the scene root',
+                ),
+              components: z
+                .record(z.string(), z.record(z.string(), z.unknown()))
+                .optional()
+                .describe(
+                  'Component name → value, e.g. { "Transform": { "position": { "x": 8, "y": 0, "z": 8 } }, "GltfContainer": { "src": "assets/Models/tree.glb" } }',
+                ),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(MAX_CREATE_ENTITIES)
+        .describe('The entities to add, in order'),
     },
   });
 
@@ -657,8 +708,7 @@ function registerTools(server: McpServer, caller: McpCaller): void {
       'Place a Smart Item from the catalog into the open scene. `assetId` comes from search_catalog. Optional `position` is world metres (defaults to 8,0,8). The item brings its own behaviour (e.g. a door that opens when clicked) — this is how you add interactive objects. Applies live, autosaves, undoable.',
     inputSchema: {
       assetId: z.string().describe('Catalog asset id (from search_catalog)'),
-      name: z
-        .string()
+      name: entityName
         .optional()
         .describe('Name for the placed entity (defaults to the asset name)'),
       position: z

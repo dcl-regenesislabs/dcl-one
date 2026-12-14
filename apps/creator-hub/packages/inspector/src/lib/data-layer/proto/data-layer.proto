@@ -9,6 +9,7 @@ message UndoRedoResponse {
 
 message CrdtStreamMessage {
   bytes data = 1;
+  optional bool rollback = 2;
 }
 
 message AssetData {

@@ -7,7 +7,9 @@ import { drainResponse } from '../../logic/fetch'
 import i18next from 'i18next'
 
 import type { Result } from 'arg'
-const GITHUB_API_BASE = 'https://api.github.com/repos/decentraland/documentation/contents/ai-sdk-context'
+// decentraland/documentation, the previous home of these files, is archived and still serves an
+// outdated copy; decentraland/docs is the maintained one.
+const GITHUB_API_BASE = 'https://api.github.com/repos/decentraland/docs/contents/ai-sdk-context'
 interface GitHubFile {
   name: string
   path: string
@@ -30,7 +32,7 @@ export function help(options: Options) {
   options.components.logger.log(`
   Usage: 'sdk-commands get-context-files [options]'
     Options:
-      -h, --help                Gets & updates context files from https://github.com/decentraland/documentation/tree/main/ai-sdk-context only on valid scenes
+      -h, --help                Gets & updates context files from https://github.com/decentraland/docs/tree/main/ai-sdk-context only on valid scenes
 
     Example:
     - Get context files:

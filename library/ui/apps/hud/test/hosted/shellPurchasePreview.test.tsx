@@ -32,7 +32,8 @@ function setup(backpack: Partial<EngineSession['backpack']> = {}) {
   const sent: Sent[] = []
   const loadLook = vi.fn()
   const base = fakeSession()
-  const session = { ...base, backpack: { ...base.backpack, equipped: EQUIPPED, forceRender: [], colors: { skin: '#cc9966' }, loadLook, ...backpack }, passportPreview: { send: (m: Sent) => void sent.push(m), state: null } } as EngineSession
+  let session = { ...base, backpack: { ...base.backpack, equipped: EQUIPPED, forceRender: [], colors: { skin: '#cc9966' }, loadLook, ...backpack }, passportPreview: { send: (m: Sent) => void sent.push(m), state: null } } as EngineSession
+  let answered: EngineSession['passportPreview']['state'] = null
   const tree = (state: EngineSession['passportPreview']['state']): React.JSX.Element => (
     <SessionProvider value={{ ...session, passportPreview: { ...session.passportPreview, state } }}>
       <ShellPurchasePreview />
@@ -53,7 +54,12 @@ function setup(backpack: Partial<EngineSession['backpack']> = {}) {
     hand: (id: number, hand: ShopPreviewHand) =>
       act(() => void window.dispatchEvent(new MessageEvent('message', { data: { type: SHOP_PREVIEW_INPUT, v: 1, id, hand }, origin: location.origin, source: window }))),
     /** The engine's answer about its stage. */
-    engine: (state: EngineSession['passportPreview']['state']) => view.rerender(tree(state)),
+    engine: (state: EngineSession['passportPreview']['state']) => view.rerender(tree((answered = state))),
+    /** The look the engine reports now (the Backpack's), the engine's last answer unchanged. */
+    look: (now: Partial<EngineSession['backpack']>) => {
+      session = { ...session, backpack: { ...session.backpack, ...now } }
+      view.rerender(tree(answered))
+    },
     stageId: () => (opens(sent).at(-1) as { id: number }).id
   }
 }
@@ -103,6 +109,41 @@ describe('the purchase dialog’s avatar, on the app’s side', () => {
     expect(s.told()).toEqual([])
     act(() => void vi.advanceTimersByTime(1))
     expect(s.told()).toEqual([{ type: SHOP_PREVIEW_STATE, v: 1, id: 7, state: 'failed' }])
+  })
+
+  it('draws an avatar whose look comes after the 15 s failure, and tells the shell ready for that same dialog', () => {
+    vi.useFakeTimers()
+    // No body shape yet (the engine answers an empty look until the player has loaded, and sends it again once it has).
+    const s = setup({ equipped: [] })
+    s.shell({ id: 7 })
+    act(() => void vi.advanceTimersByTime(15000))
+    expect(s.told()).toEqual([{ type: SHOP_PREVIEW_STATE, v: 1, id: 7, state: 'failed' }])
+    expect(opens(s.sent)).toEqual([])
+    expect(screen.getByTestId('window').textContent).toBe('none')
+    s.look({ equipped: EQUIPPED })
+    expect(opens(s.sent).at(-1)).toMatchObject({ look: { bodyShape: BODY }, background: 'purchase' })
+    expect(screen.getByTestId('window').textContent).not.toBe('none')
+    // Still only its own stage's answer: one for another is dropped, late or not.
+    s.engine({ id: s.stageId() + 100, state: 'ready' })
+    expect(s.told()).toHaveLength(1)
+    s.engine({ id: s.stageId(), state: 'ready' })
+    expect(s.told()).toEqual([
+      { type: SHOP_PREVIEW_STATE, v: 1, id: 7, state: 'failed' },
+      { type: SHOP_PREVIEW_STATE, v: 1, id: 7, state: 'ready' }
+    ])
+  })
+
+  it('takes a late ready for its own stage after the 15 s failure, the look in place all along', () => {
+    vi.useFakeTimers()
+    const s = setup()
+    s.shell({ id: 7 })
+    const asked = s.stageId()
+    act(() => void vi.advanceTimersByTime(15000))
+    expect(s.told()).toEqual([{ type: SHOP_PREVIEW_STATE, v: 1, id: 7, state: 'failed' }])
+    // The engine was slow, not gone: its answer for this stage still opens the avatar, and nothing asks it again.
+    s.engine({ id: asked, state: 'ready' })
+    expect(s.told().at(-1)).toEqual({ type: SHOP_PREVIEW_STATE, v: 1, id: 7, state: 'ready' })
+    expect(opens(s.sent)).toHaveLength(1)
   })
 
   it('never passes the last dialog’s answer to a new one: it waits for its own avatar', () => {

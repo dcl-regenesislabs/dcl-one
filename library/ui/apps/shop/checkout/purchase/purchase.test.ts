@@ -37,6 +37,7 @@ import {
   createFakeShop,
   createFakeWallet,
   creatorTrade,
+  relayedApproval,
   resaleTrade,
   type FakeHandlers,
 } from "../fakes";
@@ -1473,6 +1474,30 @@ describe("a relayed MANA group the relay answers", () => {
     expect(result).toMatchObject({ status: "failed" });
     // Zero approval posts as well as zero sales.
     expect(h.relay.posts).toHaveLength(0);
+    expect(h.wallet.sent).toHaveLength(0);
+  });
+
+  it("a relay-only rail's in-app approval with its own relay off is neither signed, posted nor sent from the wallet", async () => {
+    const h = await harness({ method: "mana", session: web2() });
+    // No allowance: the in-app wallet would sign the approve itself, with no step of ours. The deployment's relay is on.
+    const deps = { ...h.deps, ctx: { ...h.deps.ctx, relayOnly: true, gasless: false } };
+    expect(await runGroup(deps, h.group, h.resolved)).toMatchObject({ status: "failed" });
+    expect(h.wallet.requests.filter((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toEqual([]);
+    expect(h.relay.posts).toHaveLength(0);
+    expect(h.wallet.sent).toHaveLength(0);
+  });
+
+  it("control: the same in-app approval with its rail's relay on goes through the relay, then the sale", async () => {
+    const h = await harness({ method: "mana", session: web2() });
+    const deps = { ...h.deps, ctx: { ...h.deps.ctx, relayOnly: true, gasless: true } };
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
+    try {
+      await runGroup(deps, h.group, h.resolved);
+    } finally {
+      delete (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__;
+    }
+    // Relayed (this fake relay never sets the allowance, so the sale's own check approves again, through the relay too).
+    expect(h.relay.posts.map(relayedApproval).filter((a) => a !== null).length).toBeGreaterThan(0);
     expect(h.wallet.sent).toHaveLength(0);
   });
 

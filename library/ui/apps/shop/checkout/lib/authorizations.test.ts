@@ -13,7 +13,8 @@ import { requireContracts } from "../chain/contracts";
 import type { ChainReader } from "../chain/rpc";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet, relayedApproval } from "../fakes";
-import { encodeExecuteMetaTransaction } from "../chain/metatx";
+import { encodeExecuteMetaTransaction, GaslessUnavailableError } from "../chain/metatx";
+import { NoSenderError } from "../chain/sender";
 import { TxRevertedError } from "../chain/wallet";
 import {
   AuthorizationKind,
@@ -74,7 +75,7 @@ describe("an exact grant that may still land", () => {
    * and one browser's Web Locks. An approve the relay answered with its hash, and that succeeds, has run: its nonce is
    * spent and the allowance is its amount. One whose answer was lost has not run yet, as far as the reads go.
    */
-  function rail(mode: "fail-after-send" | "refuse", relayed: (post: number) => "success" | "reverted" = () => "success") {
+  function rail(mode: "ok" | "fail-after-send" | "refuse" | "down", relayed: (post: number) => "success" | "reverted" = () => "success") {
     const chain = createFakeChain();
     let posts = 0;
     const relay = createFakeRelay({
@@ -736,5 +737,136 @@ describe("an exact grant that may still land", () => {
     const { ctx, sent } = rail("fail-after-send");
     await setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true });
     expect(sent()).toEqual([maxUint256]);
+  });
+  it("an exact grant with its rail's relay off sends nothing, not even its recorded approve again: the record stays as it was", async () => {
+    const { relay, ctx, signatures } = rail("fail-after-send");
+    await expect(setAuthorization({ review: reviewAttempt(), ...ctx, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(AuthorizationPendingError);
+    const record = readPendingGrant(allowance, BOOK.buyer);
+    relay.state.mode = "ok";
+    const clock = later(PENDING_GRANT_HOLD_MS + 1);
+    try {
+      // The deployment's relay is on; this caller's rail says off.
+      await expect(setAuthorization({ review: reviewAttempt(), ...ctx, gasless: false, auth: allowance, active: true, amount: GAP })).rejects.toBeInstanceOf(ExactGrantUnavailableError);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(relay.posts).toHaveLength(1);
+    expect(signatures()).toBe(1);
+    expect(readPendingGrant(allowance, BOOK.buyer)).toEqual(record);
+  });
+
+  it("an exact grant with its rail's relay on goes through the relay when the deployment's is off", async () => {
+    (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
+    const { relay, ctx, sent } = rail("ok");
+    await setAuthorization({ review: reviewAttempt(), ...ctx, gasless: true, auth: allowance, active: true, amount: GAP });
+    expect(relay.posts).toHaveLength(1);
+    expect(sent()).toEqual([]);
+  });
+
+  describe("only through the relay (the in-world Shop's, whose sale goes only through it)", () => {
+    const asked = (wallet: { requests: { method: string }[] }, method: string) => wallet.requests.filter((r) => r.method === method).length;
+    const grant = (ctx: ReturnType<typeof rail>["ctx"], more: { gasless?: boolean; relayOnly?: boolean; walletKind?: "web3" | "managed" } = {}) =>
+      setAuthorization({ review: reviewAttempt(), ...ctx, relayOnly: true, ...more, auth: allowance, active: true }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+
+    it("with the relay off nothing is signed, posted or sent from the wallet", async () => {
+      (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
+      const { relay, wallet, ctx } = rail("ok");
+      const e = await grant(ctx);
+      expect(e).toBeInstanceOf(GaslessUnavailableError);
+      expect((e as GaslessUnavailableError).reason).toBe("disabled");
+      expect(asked(wallet, "eth_signTypedData_v4")).toBe(0);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+      expect(relay.posts).toHaveLength(0);
+    });
+
+    it("its rail's setting wins over the deployment's: off for it, nothing is signed, posted or sent", async () => {
+      const { relay, wallet, ctx } = rail("ok");
+      const e = await grant(ctx, { gasless: false });
+      expect((e as GaslessUnavailableError).reason).toBe("disabled");
+      expect(asked(wallet, "eth_signTypedData_v4")).toBe(0);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+      expect(relay.posts).toHaveLength(0);
+    });
+
+    it("on for it with the deployment's off, it goes through the relay and the allowance is set", async () => {
+      (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { gasless: false };
+      const { chain, relay, wallet, ctx } = rail("ok");
+      expect(await grant(ctx, { gasless: true })).toBeNull();
+      expect(relay.posts).toHaveLength(1);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+      expect(chain.allowances.get(allowanceKey)).toBe(maxUint256);
+    });
+
+    it("a refusal the relay marked as not sent is the error: the wallet never sends it instead", async () => {
+      const { relay, wallet, ctx } = rail("refuse");
+      const e = await grant(ctx);
+      expect((e as GaslessUnavailableError).reason).toBe("relayer-rejected");
+      expect(relay.posts).toHaveLength(1);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+    });
+
+    it("a lost answer is the error, never a second approve from the wallet", async () => {
+      const { relay, wallet, ctx } = rail("fail-after-send");
+      const e = await grant(ctx);
+      expect((e as GaslessUnavailableError).reason).toBe("relayer-unreachable");
+      expect(relay.posts).toHaveLength(1);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+    });
+
+    it("an unreachable relay too", async () => {
+      const { wallet, ctx } = rail("down");
+      const e = await grant(ctx);
+      expect((e as GaslessUnavailableError).reason).toBe("relayer-unreachable");
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+    });
+
+    it("a relayed approve that reverted is never sent again from the wallet", async () => {
+      const { relay, wallet, ctx } = rail("ok", () => "reverted");
+      expect(await grant(ctx)).toBeInstanceOf(TxRevertedError);
+      expect(relay.posts).toHaveLength(1);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+    });
+
+    it("off the relay's chain it is refused before the wallet is asked anything", async () => {
+      (window as { __SHOP_CHAIN__?: unknown }).__SHOP_CHAIN__ = { settlementChainId: CHAIN.AMOY };
+      const { relay, wallet, ctx } = rail("ok");
+      const e = await grant(ctx);
+      expect(e).toBeInstanceOf(NoSenderError);
+      expect((e as Error).message).toMatch(/only through the fee-free relay/);
+      expect(wallet.requests).toEqual([]);
+      expect(relay.posts).toHaveLength(0);
+    });
+
+    it("an allowance a sale tops up goes the same way: refused, nothing from the wallet; one already covering asks nothing", async () => {
+      const { chain, relay, wallet, ctx } = rail("refuse");
+      await expect(ensureAuthorization({ review: reviewAttempt(), ...ctx, relayOnly: true, auth: allowance, requiredWei: 5n })).rejects.toBeInstanceOf(GaslessUnavailableError);
+      expect(relay.posts).toHaveLength(1);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+      chain.allowances.set(allowanceKey, 5n);
+      await ensureAuthorization({ review: reviewAttempt(), ...ctx, relayOnly: true, auth: allowance, requiredWei: 5n });
+      expect(relay.posts).toHaveLength(1);
+    });
+
+    it("control: without it, the same refusal falls back to the wallet, in full", async () => {
+      const { ctx, sent } = rail("refuse");
+      expect(await grant(ctx, { relayOnly: false })).toBeNull();
+      expect(sent()).toEqual([maxUint256]);
+    });
+
+    it("control: without it, its rail's relay off sends from the wallet, never through the relay", async () => {
+      const { relay, ctx, sent } = rail("ok");
+      expect(await grant(ctx, { relayOnly: false, gasless: false })).toBeNull();
+      expect(relay.posts).toHaveLength(0);
+      expect(sent()).toEqual([maxUint256]);
+    });
+
+    it("control: an in-app wallet never falls back, relay only or not", async () => {
+      const { wallet, ctx } = rail("refuse");
+      expect(await grant(ctx, { relayOnly: false, walletKind: "managed" })).toBeInstanceOf(GaslessUnavailableError);
+      expect(asked(wallet, "eth_sendTransaction")).toBe(0);
+    });
   });
 });

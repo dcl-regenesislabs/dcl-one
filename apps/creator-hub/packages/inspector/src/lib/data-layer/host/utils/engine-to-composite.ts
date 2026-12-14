@@ -141,6 +141,38 @@ function setDifference(set: Set<any>, other: Set<any>) {
   return new Set([...set].filter(x => !other.has(x)));
 }
 
+/** The value as a quoted TypeScript string literal, with U+2028 and U+2029 escaped too. */
+export function toStringLiteral(value: string): string {
+  return JSON.stringify(value)
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+/**
+ * The source of the entity names enum: one member per name, its key the name reduced to a
+ * TypeScript identifier and its value the name itself.
+ */
+export function entityNamesSource(names: string[], typeName: string): string {
+  const keys = new Set<string>();
+  let source = '// Auto-generated entity names from the scene\n\n';
+  source +=
+    '\n/**\n * Object containing all entity names in the scene for autocomplete support.\n */\n';
+  source += `export enum ${typeName} {\n`;
+
+  for (const name of names) {
+    let key = name.replace(/[^a-zA-Z0-9_]/g, '_').replace(/^[0-9]/, '_$&');
+    if (keys.has(key)) {
+      let suffix = 1;
+      while (keys.has(`${key}_${suffix}`)) suffix++;
+      key = `${key}_${suffix}`;
+    }
+    keys.add(key);
+    source += `  ${key} = ${toStringLiteral(name)},\n`;
+  }
+
+  return source + '} \n';
+}
+
 /**
  * Generate a TypeScript declaration file with a string literal union type containing all entity names in the scene.
  * This allows for type-safe references to entities by name in scene scripts.
@@ -185,47 +217,7 @@ export async function generateEntityNamesType(
 
     __ENTITY_NAMES_CACHE = namesSet;
 
-    // Remove duplicates
-    const uniqueNames = Array.from(namesSet);
-
-    // Generate valid TypeScript identifiers and handle duplicates in a single pass
-    const validNameMap = new Map<string, string>();
-    const finalNames: Array<{ original: string; valid: string }> = [];
-
-    for (const name of uniqueNames) {
-      // Create a valid TypeScript identifier
-      let validName = name
-        .replace(/[^a-zA-Z0-9_]/g, '_') // Replace non-alphanumeric chars with underscore
-        .replace(/^[0-9]/, '_$&'); // Prepend underscore if starts with number
-
-      // Handle collision if this valid name already exists
-      if (validNameMap.has(validName)) {
-        // Add numeric suffix for uniqueness
-        let suffix = 1;
-        while (validNameMap.has(`${validName}_${suffix}`)) {
-          suffix++;
-        }
-        validName = `${validName}_${suffix}`;
-      }
-
-      // Store the mapping and add to result
-      validNameMap.set(validName, name);
-      finalNames.push({ original: name, valid: validName });
-    }
-
-    // Generate the .d.ts file content
-    let fileContent = '// Auto-generated entity names from the scene\n\n';
-
-    // Add a constant object with name keys for IDE autocompletion
-    fileContent +=
-      '\n/**\n * Object containing all entity names in the scene for autocomplete support.\n */\n';
-    fileContent += `export enum ${typeName} {\n`;
-
-    for (const { original, valid } of finalNames) {
-      fileContent += `  ${valid} = "${original}",\n`;
-    }
-
-    fileContent += '} \n';
+    const fileContent = entityNamesSource(Array.from(namesSet), typeName);
 
     // Check if file exists and compare content before writing
     const fileExists = await fs.existFile(outputPath);

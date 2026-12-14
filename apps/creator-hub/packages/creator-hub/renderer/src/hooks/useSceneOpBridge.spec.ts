@@ -23,11 +23,13 @@ describe('useSceneOpBridge', () => {
 
   describe('when the editor has a scene loaded', () => {
     let createEntity: ReturnType<typeof vi.fn>;
+    let createEntities: ReturnType<typeof vi.fn>;
     let ref: { current: any };
 
     beforeEach(() => {
       createEntity = vi.fn().mockResolvedValue({ entity: 512 });
-      ref = { current: { scene: { createEntity } } };
+      createEntities = vi.fn().mockResolvedValue({ entities: [{ entity: 513, name: 'Tree' }] });
+      ref = { current: { scene: { createEntity, createEntities } } };
     });
 
     // No AI-assistant flag reaches this hook: an outside agent's write must be answered with
@@ -41,6 +43,20 @@ describe('useSceneOpBridge', () => {
         expect(ai.sceneOpResult).toHaveBeenCalledWith('op-1', true, { entity: 512 }),
       );
       expect(createEntity).toHaveBeenCalledWith('Cube', undefined);
+    });
+
+    it('should pass a batch to the inspector in one call', async () => {
+      const entities = [{ name: 'Tree', components: { Transform: {} } }];
+      renderHook(() => useSceneOpBridge(ref));
+
+      listener!({ id: 'op-5', op: 'create_entities', params: { entities } });
+
+      await waitFor(() =>
+        expect(ai.sceneOpResult).toHaveBeenCalledWith('op-5', true, {
+          entities: [{ entity: 513, name: 'Tree' }],
+        }),
+      );
+      expect(createEntities).toHaveBeenCalledWith(entities);
     });
 
     it('should report an inspector error as a failed op', async () => {

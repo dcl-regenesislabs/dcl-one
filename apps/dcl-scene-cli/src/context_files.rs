@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const DEFAULT_API: &str =
-    "https://api.github.com/repos/decentraland/documentation/contents/ai-sdk-context";
+    "https://api.github.com/repos/decentraland/docs/contents/ai-sdk-context";
 
 struct RemoteFile {
     name: String,
@@ -193,7 +193,7 @@ async fn fetch_listing(client: &reqwest::Client, url: &str) -> Result<Value> {
         UserError::new(
             "could not list the AI context files",
             TrySteps::one("check the network connection and retry").and(
-                "the corpus lives in the decentraland/documentation repo under ai-sdk-context — download it manually if GitHub is unreachable",
+                "the corpus lives in the decentraland/docs repo under ai-sdk-context — download it manually if GitHub is unreachable",
             ),
         )
         .why(why)

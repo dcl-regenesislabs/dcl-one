@@ -29,6 +29,7 @@ import { redrawAvatarHitboxes, setAvatarHitboxes } from './avatar-hitboxes';
 import { nextSceneOffset } from './scene-origin';
 import type { ParcelCoords } from './scene-origin';
 import { createSceneUiVisibility, sceneUiVisibleAfter } from './scene-ui-visibility';
+import { cleanErrorMessage, isDevWarning, sceneError } from './scene-errors';
 
 /**
  * Super-user editor agent for the inspector's Bevy renderer.
@@ -252,43 +253,10 @@ async function reportSceneErrors(): Promise<void> {
     if (!error) continue;
     if (reportedErrors.has(error.key)) continue;
     reportedErrors.add(error.key);
-    // Skip benign DEV WARNINGS: React (and react-ecs) log warnings via console.error,
-    // so they arrive as SceneError entries (e.g. "ERROR Warning: Each child in a list
-    // should have a unique key prop"). These aren't fatal — the scene keeps running —
-    // so they must NOT trigger the "runtime error, can't run" toast + stop the scene.
-    // A real error never carries the framework's "Warning:" tag.
-    const stripped = error.message.replace(/^ERROR\s+/, '').trim();
-    if (/^Warning:/i.test(stripped)) continue;
+    // A framework development warning is not fatal: the scene keeps running.
+    if (isDevWarning(error.message)) continue;
     bus.postToPage({ kind: 'scene-error', message: cleanErrorMessage(error.message) });
   }
-}
-
-/** A scene error in a `/scene_logs` line, keyed on its seq. An engine without the log
- * cursor writes `[<ts>] SceneError|SystemError: <message>` with no seq; that entry is
- * keyed on the whole line. `s`: a message may carry a `\r`, which `.` alone does not match. */
-function sceneError(line: string): { key: string; message: string } | undefined {
-  const entry = line.match(/^(\d+) \[[\d.]+\] \[scene\] error (.*)$/s);
-  if (entry) return { key: entry[1], message: entry[2] };
-  const older = line.match(/^\[[\d.]+\]\s+(?:SceneError|SystemError):\s*(.*)$/s);
-  return older ? { key: line, message: older[1] } : undefined;
-}
-
-/** Turn a raw log message into a short, single-line summary for the toast, or '' if
- * the engine gave us nothing usable (the host then shows a generic detail). */
-function cleanErrorMessage(raw: string): string {
-  // `console.error(...)` prefixes every entry with "ERROR " (the engine's console
-  // shim) — drop it. The value may inline a stack as escaped or real `\n`; keep the
-  // first line only, and cap the length.
-  const withoutPrefix = raw.replace(/^ERROR\s+/, '');
-  let firstLine = withoutPrefix.split('\\n')[0].split('\n')[0].trim();
-  // The web engine serializes objects with JSON.stringify, so a thrown Error (no
-  // enumerable keys) collapses to "{}" — useless as a message. Treat contentless
-  // blobs as empty so the host falls back to a generic detail.
-  if (/^(\{\s*\}|\[\s*\]|null|""|'')$/.test(firstLine)) return '';
-  // JSON.stringify also wraps a plain string arg in quotes — unwrap for readability.
-  const quoted = firstLine.match(/^"(.*)"$/);
-  if (quoted) firstLine = quoted[1];
-  return firstLine.length > 200 ? `${firstLine.slice(0, 197)}...` : firstLine;
 }
 
 /** Install the throttled scene-error poll. */

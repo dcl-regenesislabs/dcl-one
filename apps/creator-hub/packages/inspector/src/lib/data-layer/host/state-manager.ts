@@ -48,6 +48,8 @@ export interface Transaction {
   operations: Operation[];
   source: 'engine' | 'undo' | 'redo' | 'external';
   completed: boolean;
+  /** Holds changes the sender took back before sending them (a failed `create_entities`). */
+  rollback?: boolean;
 }
 
 export interface StateProvider {
@@ -83,6 +85,7 @@ export class StateManager {
   // any edit that lands meanwhile (the next keystroke of a rename) has to be queued, or it is
   // silently lost even though the engine already holds it.
   private captureSuspended = false;
+  private capturingRollback = false;
   private readonly fs: FileSystemInterface;
   private readonly engine: IEngine;
   private readonly getInspectorPreferences: () => InspectorPreferences;
@@ -161,6 +164,16 @@ export class StateManager {
     }
   }
 
+  /** Runs `update` synchronously, marking the transaction its engine changes join as a rollback. */
+  captureRollback(update: () => void): void {
+    this.capturingRollback = true;
+    try {
+      update();
+    } finally {
+      this.capturingRollback = false;
+    }
+  }
+
   private addToCurrentTransaction(operation: Operation): void {
     if (!this.pendingTransaction) {
       this.pendingTransaction = {
@@ -193,6 +206,7 @@ export class StateManager {
       this.pendingTimeouts.add(timeoutId);
     }
 
+    if (this.capturingRollback) this.pendingTransaction.rollback = true;
     this.pendingTransaction.operations.push(operation);
 
     // NOTE: we deliberately do NOT force-commit mid-burst on a size cap. Committing splits a

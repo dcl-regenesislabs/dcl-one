@@ -565,6 +565,15 @@
   --passport-link: #57c2ff; /* a passport link, its mark and its title: 8.5:1 on its chip where the Overview draws it, 4.7:1 at the panel's foot, where the gradient is lightest */
   --passport-divider: rgba(255, 255, 255, 0.26); /* the line over an editor's CANCEL and SAVE: white at 10%, worked out over the card */
   --passport-achieved: #1a7f0b; /* a badge's achieved marks: a green its white capitals reach 5:1 on */
+  /* ---- community form ---- the create and edit form and its NAME gate */
+  --community-form-ruby-press: #e41e43; /* RETRY and EDIT COMMUNITY pressed */
+  --community-form-ruby-off: rgba(255, 45, 85, 0.2); /* the same disabled: only the fill fades */
+  --community-form-cancel-hover: rgba(0, 0, 0, 0.7);
+  --community-form-white-1: rgba(255, 255, 255, 0.012); /* a linked place's remove box */
+  --community-form-flare-hover: rgba(0, 0, 0, 0.047); /* darkens GET A NAME's flare by 4.7 % */
+  --community-form-title: 30px; /* the refusal's and the gate's titles */
+  --community-form-heading: 32px; /* the form's title: the design's heading size, which the shared token raises on wide screens */
+  --community-form-ring-room: 6px; /* room beside the field list for a field's rings: 3px, or 6px with the keyboard ring round the error one */
 }
 
 /* ---- item rarity ----

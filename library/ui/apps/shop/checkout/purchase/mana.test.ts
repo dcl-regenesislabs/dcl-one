@@ -227,6 +227,38 @@ describe("the MANA a rail lets a contract pull", () => {
     expect(approvals()).toEqual([{ owner: BUYER, spender: STORE, amount: maxUint256 }]);
   });
 
+  it("a relay-only rail whose allowance the relay refuses never approves from the wallet, and its sale is never sent", async () => {
+    const { ctx, relay } = rail();
+    relay.state.mode = "refuse";
+    const wallet = ctx.provider as ReturnType<typeof createFakeWallet>;
+    await expect(buyMintWithMana({ ...ctx, relayOnly: true }, { mint })).rejects.toBeInstanceOf(GaslessUnavailableError);
+    expect(relay.posts).toHaveLength(1);
+    expect(wallet.sent).toEqual([]);
+  });
+
+  it("a relay-only rail with its own relay off approves nothing and sends nothing, the deployment's relay on", async () => {
+    const { ctx, relay } = rail();
+    const wallet = ctx.provider as ReturnType<typeof createFakeWallet>;
+    await expect(buyMintWithMana({ ...ctx, relayOnly: true, gasless: false }, { mint })).rejects.toBeInstanceOf(GaslessUnavailableError);
+    expect(wallet.requests.filter((r) => r.method === "eth_signTypedData_v4" || r.method === "eth_sendTransaction")).toEqual([]);
+    expect(relay.posts).toHaveLength(0);
+  });
+
+  it("control: the same refusal on an ordinary rail approves from the wallet, in full", async () => {
+    const { ctx, chain, relay } = rail();
+    relay.state.mode = "refuse";
+    let n = 0;
+    const wallet = createFakeWallet({
+      onSend: () => {
+        const hash = `0x${(++n).toString(16).padStart(64, "0")}` as Hex;
+        chain.receipts.set(hash, "success");
+        return hash;
+      },
+    });
+    await buyMintWithMana({ ...ctx, provider: wallet }, { mint }).catch(() => null);
+    expect(wallet.sent.map((tx) => tx.to.toLowerCase())).toContain(requireContracts(CHAIN.POLYGON).mana.address.toLowerCase());
+  });
+
   it("the split approves the CreditsManager exactly the gap, never an unlimited allowance, and encodes the credit and the gap apart", async () => {
     const { ctx, chain, relay, key, approvals } = rail();
     await buyMintWithCreditsAndMana(ctx, { mint, credits: [credit], manaGapWei: GAP });

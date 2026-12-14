@@ -67,6 +67,10 @@ export const useWorkspace = () => {
     dispatch(workspaceActions.updatePackages(project));
   }, []);
 
+  const updateSdk = useCallback((project: Project) => {
+    dispatch(workspaceActions.updateSdk(project));
+  }, []);
+
   const updateSdkSkills = useCallback((project: Project) => {
     dispatch(workspaceActions.updateSdkSkills(project));
   }, []);
@@ -127,6 +131,7 @@ export const useWorkspace = () => {
     unlistProjects,
     openFolder,
     updatePackages,
+    updateSdk,
     updateSdkSkills,
     updateProject,
     updateSceneJson,

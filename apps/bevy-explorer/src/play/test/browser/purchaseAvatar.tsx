@@ -11,7 +11,16 @@ import type { ShopPreviewLink } from '../../shell/shop/purchaseAvatar'
 document.documentElement.style.setProperty('--ui-scale', '1')
 document.head.append(Object.assign(document.createElement('style'), { textContent: '*,*::before,*::after{animation:none!important;transition:none!important}' }))
 
-type Probe = { appPresses: number; pressedOn: string | null; playing: boolean | null; hands: ShopPreviewHand[]; wheelKept: boolean | null; closes: number }
+type Probe = {
+  appPresses: number
+  pressedOn: string | null
+  playing: boolean | null
+  /** The window the app was last asked to draw the avatar in. */
+  opened: { x: number; y: number; width: number; height: number } | null
+  hands: ShopPreviewHand[]
+  wheelKept: boolean | null
+  closes: number
+}
 const probe = window as unknown as Probe & {
   renderPurchase: (kind: 'hat' | 'emote') => void
   showMethod: (name?: string) => void
@@ -21,6 +30,7 @@ const probe = window as unknown as Probe & {
 probe.appPresses = 0
 probe.pressedOn = null
 probe.playing = null
+probe.opened = null
 probe.hands = []
 probe.wheelKept = null
 probe.closes = 0
@@ -48,6 +58,7 @@ const link: ShopPreviewLink = {
     }
     if (event.open == null) return
     probe.playing = event.open.playing
+    probe.opened = event.open.rect
     const id = event.open.id
     asked = id
     setTimeout(() => listeners.forEach((listener) => listener({ type: 'bevy-app:shop-preview', v: 1, id, state: 'ready' })))

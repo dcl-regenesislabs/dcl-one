@@ -105,6 +105,23 @@ describe('generateUniqueName', () => {
 
     expect(result).toBe('SomeName');
   });
+
+  describe('when the name holds characters a regular expression treats as syntax', () => {
+    it.each(['C++', 'Lamp (', '*Star', 'Tree (1)', 'a.b', '[x]', 'Sign "Welcome"', 'back\\slash'])(
+      'should number a second %s instead of throwing',
+      name => {
+        _addChild(engine.RootEntity, name);
+
+        expect(generateUniqueName(engine, Name, name)).toBe(`${name}_2`);
+      },
+    );
+
+    it('should not count a name the characters would match as a pattern', () => {
+      _addChild(engine.RootEntity, 'aXb');
+
+      expect(generateUniqueName(engine, Name, 'a.b')).toBe('a.b');
+    });
+  });
 });
 
 describe('getSuffixDigits', () => {

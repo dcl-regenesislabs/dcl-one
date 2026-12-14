@@ -123,6 +123,7 @@ export {
 // The full-colour Credits coin (library/ui/assets), for an app's own Credits price.
 export { default as shopCreditsCoinUrl } from '../../assets/credits-coin.svg'
 export { HolidayLights } from './holiday/HolidayLights'
+export { HolidaySnowflake } from './holiday/HolidaySnowflake'
 export { Snowfall, type SnowArea, type SnowDepth } from './holiday/Snowfall'
 export {
   SHOP_ACTIVITY_PAGE,

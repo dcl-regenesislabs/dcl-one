@@ -422,8 +422,8 @@ State, in every build:
   `"all"`; the debug panel's Run overrides section shows `summary` and clears them all): from the settings launch flags (`--fps`,
   `--vsync`, `--no_fog`, `--threads`, `--impost`, `--impost_multi`, `--bake`, `--sysinfo`,
   `--scene_log_to_console`), the console commands that set a setting (`/fps`, `/scene_threads`,
-  `/fog`, `/impost`, `/impost_multisample`, `/spring_bones`, `/avatar_demo cap`) and the host
-  (`/session_graphics`). Their settings show the run's value, disabled; the config file keeps
+  `/fog`, `/impost`, `/impost_multisample`, `/spring_bones`, `/avatar_demo cap`), Auto Graphics (shadows, render scale
+  and bloom while lowered) and the host (`/session_graphics`). Their settings show the run's value, disabled; the config file keeps
   the player's, and a preset or setting changed meanwhile changes the player's. A field has one
   override: a later one replaces the earlier (the host's `/session_graphics fps 30` replaces
   `--fps`), and `clear`, or ending the later one, gives the player's value back, not the earlier
@@ -724,6 +724,12 @@ State, in every build:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the
   source was created), `retryDelaySeconds` (the wait before the scheduled one, else null),
   `retryGaveUp` and `lastError`.
+- `/auto_graphics_state`: Auto Graphics' reading (enabled, phase, rung, the shadows, render scale and bloom it
+  lowered, the last frame, CPU and GPU medians (`gpuMs`, null when no frame had a GPU time), the display's
+  frame time, the seconds left of the warm-up,
+  `waitingForBoundary` (a descent in which no rung helped ended, or something else ended one of
+  its overrides, and none is tried until the next boundary), and the messages the controller raised). `/auto_graphics_notice` raises a sample message
+  (shadows off, 70%, not counted) without changing any setting, to check the HUD's Auto Graphics toast.
 
 On the web only:
 

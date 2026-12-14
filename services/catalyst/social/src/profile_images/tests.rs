@@ -196,6 +196,49 @@ async fn an_invalid_entity_id_is_a_400_before_any_lookup() {
     }
 }
 
+#[tokio::test]
+async fn events_default_avatar_is_a_bundled_png_without_a_database() {
+    let scratch = Scratch::default();
+    let pool = lazy_pool();
+    let events = crate::explore::ExploreState::new(
+        pool.clone(),
+        crate::explore::Settings::for_tests(),
+        None,
+    );
+    let images = app(
+        pool,
+        scratch.storage("avatar").await,
+        Settings::for_tests(scratch.temp("avatar-cache")),
+    );
+    let app = Router::new()
+        .nest("/events", crate::explore::router(Arc::new(events)))
+        .nest("/profile-images", images);
+    let path = "/profile-images/event-avatars/default.png";
+    for part in ["face", "body"] {
+        let req = Request::get(format!("/events/api/profile/invalid/{part}.png"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(response.headers()["location"], path);
+    }
+    let (status, ct, _, bytes) = get_image(&app, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ct.as_deref(), Some("image/png"));
+    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+    assert!(image.to_rgba8().pixels().any(|pixel| pixel[3] > 0));
+    assert_eq!(
+        cache_control(&app, path).await.1.as_deref(),
+        Some("public, max-age=86400")
+    );
+    assert_eq!(
+        get_image(&app, "/profile-images/event-avatars/invalid/face.png")
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 /// The primary path: the deployed profile's own snapshot files, keyed by
 /// entity id, read from the blob store; a profile without the file, a
 /// non-profile entity and an unknown id are 404 when no other source is
@@ -268,6 +311,21 @@ async fn snapshots_are_served_from_the_profile_entity_content_files() {
         "an image keeps its day"
     );
 
+    let placeholder = get_image(&app, "/event-avatars/default.png").await.3;
+    for (file, snapshot) in [("face.png", PNG), ("body.png", PNG_BODY)] {
+        let path = format!("/event-avatars/{bare}/{file}");
+        let (status, ct, _, bytes) = get_image(&app, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(ct.as_deref(), Some("image/png"));
+        assert_eq!(bytes, placeholder);
+        assert_eq!(
+            cache_control(&app, &path).await.1.as_deref(),
+            Some("no-store")
+        );
+        let path = format!("/event-avatars/{entity}/{file}");
+        assert_eq!(&get_image(&app, &path).await.3[..], snapshot);
+    }
+
     // A blob the store holds under another entity type is not a profile image.
     let scene = fake_cid();
     let scene_id: i32 = sqlx::query_scalar(
@@ -305,6 +363,13 @@ async fn snapshots_are_served_from_the_profile_entity_content_files() {
     assert_eq!(
         withheld, missing,
         "a withheld entity reads as one without an image"
+    );
+    assert_eq!(
+        get_image(&app, &format!("/event-avatars/{entity}/face.png"))
+            .await
+            .3,
+        placeholder,
+        "a withheld portrait is indistinguishable from a missing one"
     );
     store.denylist().remove(&entity);
 
@@ -414,6 +479,13 @@ async fn the_origin_is_the_last_resort_and_its_answers_are_kept_in_the_blob_stor
     let (status, _, _, bytes) = get_image(&app, &format!("/entities/{entity}/body.png")).await;
     assert_eq!((status, &bytes[..]), (StatusCode::OK, PNG_BODY));
     assert_eq!(
+        &get_image(&app, &format!("/event-avatars/{entity}/face.png"))
+            .await
+            .3[..],
+        PNG,
+        "a stored origin copy still wins"
+    );
+    assert_eq!(
         count(&state.producer.counters.origin),
         2,
         "face and body are stored independently"
@@ -434,6 +506,11 @@ async fn the_origin_is_the_last_resort_and_its_answers_are_kept_in_the_blob_stor
     assert!(
         calls.load(Ordering::SeqCst) > before + 2,
         "a 5xx is retried within the budget"
+    );
+    let (status, _, retry, _) = get_image(&app, &format!("/event-avatars/{broken}/face.png")).await;
+    assert_eq!(
+        (status, retry.as_deref()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("5"))
     );
 
     let scene = fake_cid();

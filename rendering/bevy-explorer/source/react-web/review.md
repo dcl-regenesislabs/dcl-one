@@ -176,7 +176,7 @@ from the communities the account is a member of; `library/ui/apps/hud/test/hoste
 `apps/bevy-explorer/e2e/specs/community-chat.test.ts` with a member account), creating, editing
 and deleting a community (it needs an account with a claimed NAME), linking places to it (an account
 that owns a LAND or a World with a deployed scene; `library/ui/apps/hud/test/hosted/communities.clicks.test.tsx` covers the
-form, the places picker, the card's ADD PLACE and place delete, the content-check screens, the picture checks, the card's Edit and Delete, the member row and menu, and the browse grid's search, paging and card buttons; `library/ui/apps/hud/test/hosted/communities.invites.test.tsx` covers the Invites & Requests section and its counter, accepting and rejecting invites, the card's Banned, Join Requests and Invited sections, the Invite to Community submenu and the notifications that open a card; `library/ui/apps/hud/test/hosted/communities.announcements.test.tsx` covers the Announcements tab's paging, posting, deleting, liking, marks and toasts, and `src/test/bridgeCommunities.test.ts` the bridge's posts calls and the service's official mark; posting needs an owner or moderator account, and the official mark an author in the explorer feature flags' `alfa-official-wallets` list on a dcl-one node; acting on a member needs a second account in a community the first owns or moderates, an invite or a join request needs a second account too, and finding a community past the first browse page needs a service with more than 20) — these need seeded
+form, the places picker, the card's ADD PLACE and place delete, the content-check screens, the picture checks, the card's Edit and Delete, the member row and menu, and the browse grid's search, paging and card buttons; `library/ui/apps/hud/test/hosted/communities.invites.test.tsx` covers the Invites & Requests section and its counter, accepting and rejecting invites, the card's Banned, Join Requests and Invited sections, the Invite to Community submenu and the notifications that open a card; `library/ui/apps/hud/test/hosted/communities.announcements.test.tsx` covers the Announcements tab's paging, posting, deleting, liking, marks and toasts, `library/ui/apps/hud/test/hosted/communities.photos.test.tsx` covers the card's Places and Photos tabs (a place's creator, a World's access, the empty texts, the photos' paging and the photo viewer), and `src/test/bridgeCommunities.test.ts` the bridge's posts and photos calls and the service's official mark; posting needs an owner or moderator account, and the official mark an author in the explorer feature flags' `alfa-official-wallets` list on a dcl-one node; acting on a member needs a second account in a community the first owns or moderates, an invite or a join request needs a second account too, and finding a community past the first browse page needs a service with more than 20) — these need seeded
 data and are covered deterministically in tier 1. **TODO to deepen tier 2** (would need engine query commands or
 fixtures): map *UI* teleport by clicking a parcel, a `/mic_state` query to confirm the mic toggle,
 logout via the profile chip.
@@ -795,6 +795,36 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
   through the session),
   `src/test/bridgeTextureOptimization.test.ts` (the relay).
 
+## Auto Graphics message
+
+When Auto Graphics starts lowering graphics for the session, and when it stops, the engine relays what it lowered
+(`autoGraphics`, from `getAutoGraphicsStream`, `bridge-scene/src/domains/autoGraphics.ts`) and the shared
+HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it as one toast under the key
+`autoGraphics`. Expectations:
+
+- The toast names "Graphics lowered to keep things smooth", what changed ("Shadows off · Resolution 70% ·
+  Bloom off": only the parts that apply) and that the saved settings did not change. It has a Dismiss and a
+  **Settings** button (accessible name "Open graphics settings") and goes after 15 s; a later message
+  replaces it in place.
+- While the engine is still lowering (`lowering`), the toast says "Lowering graphics to keep things
+  smooth…" with the same reassurance and buttons and no list of what changed; the message that follows
+  when it stops replaces it and names what changed.
+- It shows only while the session is in the world and the HUD's chrome is up (no menu page, editor, photo mode,
+  hidden HUD or popup over the HUD, and not the embedded mode). A message arriving at any other time is dropped, not held, and the
+  toast goes when the chrome goes.
+- **Settings** opens the Settings page on the Performance tab, where Auto Graphics lives, not on the tab last
+  used. Sign-out clears the pending message.
+- `?mock=1&mockautographics=1` raises a sample message 4 s after the mock reports the world shown (drop it with a page open to see the gating).
+- Tests: `library/ui/apps/hud/test/hosted/autoGraphicsHud.test.tsx` (the real HUD: shown in the world with the chrome up, dropped before the world or with photo mode, hidden HUD or a page open);
+  `library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` (the session's message and `settings.openOn`;
+  the toast's content, gating, Settings and Dismiss, expiry and replacement); the relay's
+  `src/test/bridgeAutoGraphics.test.ts` (each notice forwarded as the page message; a runtime without the
+  stream); the end-to-end `apps/bevy-explorer/e2e/specs/auto-graphics.test.ts`.
+
+Not yet baselined: the Auto Graphics toast (tier-1.5 visual baseline). Its contract is tier-1:
+`library/ui/apps/hud/test/hosted/autoGraphics.test.tsx` and `autoGraphicsHud.test.tsx`. The tier-1.5
+`panel-settings` baseline also needs refreshing for the mock's new Performance tab (its Auto Graphics row).
+
 ## Rewards
 
 A reward's two notifications, on every host. Expectations:
@@ -824,9 +854,17 @@ Expectations:
   page ends the grid with a RETRY row, and paging waits for it instead of asking on every scroll.
 - **The grid** (`ReelGrid`) mounts only the rows near the viewport; it reports what is on screen only
   once it has measured it. Gallery: 6 x 306x230 with month headers; passport: 4 columns at 272:201,
-  no headers. A thumbnail is disabled until its image has loaded.
+  no headers. A thumbnail is disabled until its image has loaded. Each is the shared `Photo` with
+  `appearance="hud"`: the photo fills its cell, so photos are 4px apart, and hover, keyboard focus or
+  an open menu draw a 4px orange outline over the cell's edge and show the 16x41 options button; keyboard
+  focus adds a white ring inside the outline. In
+  selection mode a picked tile keeps that outline. The Gallery, full page and compact, fades the
+  scroller's top and bottom 50px and draws the shared `ScrollThumb` 8px from the right edge in place
+  of the browser's scrollbar (`edgeFade`, `scrollThumb` of the grid's layout); the passport does
+  neither.
 - **The options menu** (`design/AnchoredMenu` around `ContextMenu`): Set as Public, Share on X, Copy
-  Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`). The passport offers
+  Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`), 186 wide with 20px
+  icons. The passport offers
   it only on your own passport, and making a photo private there drops it at once (back in place if
   the write fails). It is portaled with `--ui-scale`, opens below-right of the ⋮ and flips or clamps
   at the screen edges: check it visually near the edges. From the keyboard (Enter or Space on the ⋮,

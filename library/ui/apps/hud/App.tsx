@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import { EngineRpc } from '@explorer-core/engine/engineRpc'
 import { EngineHost, preloadEngine } from './features/engine/EngineHost'
 import type { LoginDriver } from '@explorer-core/engine/driver'
@@ -38,7 +38,7 @@ import { openWorldVisit } from './components/WorldVisitModal'
 import { confirmOpenLink, confirmTeleport } from './features/chat/chatLinkPrompts'
 import { openPermissionDialog } from './features/permissions/PermissionDialog'
 import { openWorldPasswordDialog } from './features/worldAccess/WorldPasswordDialog'
-import { PopupHost, ToastHost, showDialog } from './design'
+import { PopupHost, ToastHost, hasOpenPopup, showDialog, subscribePopups } from './design'
 import { SessionProvider } from './features/session/SessionContext'
 import type { PurchaseSceneItem } from './features/itemPurchase/answer'
 import { bootMode, hostEntryParams, isNativeHud, unrecognisedEntryParams, untrustedLaunchParams, untrustedLaunchRealm } from '@hud-host'
@@ -51,6 +51,7 @@ import { StartupFlow } from './features/startup/StartupFlow'
 import { useBeforeWorld, useLoginMusic } from './features/startup/useLoginMusic'
 import { SceneLoadingOverlay } from './features/session/SceneLoadingOverlay'
 import { openTravelError } from './features/session/TravelError'
+import { useAutoGraphicsToast } from './features/autoGraphics/autoGraphicsToast'
 import { usePlatformBanNotices } from './features/session/PlatformBanDialog'
 import { useEngineSession, type EngineSession, type OpenItemPurchase } from './features/session/useEngineSession'
 import { useWindowKeyDown } from './lib/useWindowKeyDown'
@@ -520,6 +521,10 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   // the chrome and the reticle and keeps the scene's own UI
   const chrome = !pageOpen && editorMode === 'off' && !session.photoMode.active && !session.hudHidden
   const loadingShown = loadingScreenShown({ phase: session.phase, editorMode, createOpen: session.create.open })
+  // the Auto Graphics message shows only in the world with the chrome up and no popup over it (its
+  // Settings action cannot open beneath a modal), and is dropped otherwise
+  const popupOpen = useSyncExternalStore(subscribePopups, hasOpenPopup)
+  useAutoGraphicsToast(session.autoGraphics, session.phase === 'world' && chrome && !popupOpen && !HIDE_HUD, session.settings.openOn)
   usePanelSounds(session.playSound, { page: pageOpen, emotes: session.emotes.open, friends: session.friends.open })
 
   // Tell the engine how much of the screen the persistent HUD occupies. A full-screen page is

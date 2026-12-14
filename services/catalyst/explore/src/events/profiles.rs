@@ -88,8 +88,7 @@ const SCHEDULE_FIELDS: [&str; 8] = [
     "active_until",
 ];
 
-/// gatsby `Profile/routes.js`: the avatar every miss redirects to, cached a day.
-const DEFAULT_AVATAR: &str = "https://decentraland.org/images/male.png";
+/// The same cache lifetime as the original Events avatar redirects.
 const AVATAR_TTL_SECS: u64 = 86_400;
 
 pub async fn is_moderator(pool: &PgPool, address: &str) -> Result<bool, ApiError> {
@@ -235,36 +234,27 @@ pub async fn avatar_body(
 }
 
 async fn avatar(state: &SharedState, user: &str, which: Snapshot) -> Result<Response, ApiError> {
+    // With no valid public URL, keep the redirect on the request origin.
+    let base = state
+        .settings
+        .configured_public_base
+        .as_deref()
+        .unwrap_or_default();
     let target = match profile(state, user).await? {
-        Some((entity_id, metadata)) => snapshot_url(
-            &metadata,
-            &entity_id,
-            which,
-            &state.settings.events_asset_base_url,
-        ),
+        Some((entity_id, metadata)) => snapshot_url(&metadata, &entity_id, which, base),
         None => None,
     };
-    Ok(avatar_redirect(target.as_deref()))
+    Ok(avatar_redirect(target, base))
 }
 
 /// Keep snapshots hosted on this origin. For a foreign snapshot or an
 /// avatar without uploaded pictures, use the node's profile image service.
-fn snapshot_url(
-    metadata: &Value,
-    entity_id: &str,
-    which: Snapshot,
-    events_asset_base: &str,
-) -> Option<String> {
+fn snapshot_url(metadata: &Value, entity_id: &str, which: Snapshot, own: &str) -> Option<String> {
     let avatar = metadata.pointer("/avatars/0/avatar")?.as_object()?;
     let (keys, file): (&[&str], &str) = match which {
         Snapshot::Face => (&["face256", "face"], "face.png"),
         Snapshot::Body => (&["body"], "body.png"),
     };
-    // `events_asset_base` is `<PUBLIC_URL>/events` (`Settings::events_asset_base_for`).
-    let own = events_asset_base
-        .trim_end_matches('/')
-        .strip_suffix("/events")
-        .unwrap_or(events_asset_base);
     if let Some(snapshots) = avatar.get("snapshots")
         && let Some(value) = keys.iter().find_map(|key| {
             snapshots
@@ -279,27 +269,29 @@ fn snapshot_url(
     {
         return Some(value.to_owned());
     }
-    Some(format!("{own}/profile-images/entities/{entity_id}/{file}"))
+    Some(format!(
+        "{own}/profile-images/event-avatars/{entity_id}/{file}"
+    ))
 }
 
-/// gatsby `redirectTo`: a non-URL falls back to the default avatar; the
-/// answer is express's 302 with `Cache-Control: max-age=86400` (fixtures
-/// `events.get_profile_face`, `events.get_profile_face.invalid`, `events.get_profile_body`).
-fn avatar_redirect(url: Option<&str>) -> Response {
+/// The base is the validated public URL or empty for a root-relative redirect.
+fn avatar_redirect(url: Option<String>, base: &str) -> Response {
     let url = url
         .filter(|url| {
-            url::Url::parse(url)
-                .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
+            (base.is_empty() && url.starts_with("/profile-images/event-avatars/"))
+                || url::Url::parse(url)
+                    .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
         })
-        .unwrap_or(DEFAULT_AVATAR);
+        .unwrap_or_else(|| format!("{base}/profile-images/event-avatars/default.png"));
+    let body = format!("Found. Redirecting to {url}");
     (
         StatusCode::FOUND,
         [
-            (header::LOCATION, url.to_owned()),
+            (header::LOCATION, url),
             (header::CACHE_CONTROL, format!("max-age={AVATAR_TTL_SECS}")),
             (header::CONTENT_TYPE, "text/plain; charset=utf-8".to_owned()),
         ],
-        format!("Found. Redirecting to {url}"),
+        body,
     )
         .into_response()
 }
@@ -2334,6 +2326,44 @@ mod tests {
         assert_eq!(body["data"]["subscriptions"], json!([]));
     }
 
+    const TEST_DEFAULT_AVATAR: &str = "/profile-images/event-avatars/default.png";
+
+    #[test]
+    fn default_avatar_redirect_uses_the_public_prefix() {
+        let response = avatar_redirect(None, "https://node.example/prefix");
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(
+            response.headers()["location"],
+            "https://node.example/prefix/profile-images/event-avatars/default.png"
+        );
+        assert_eq!(response.headers()["cache-control"], "max-age=86400");
+    }
+
+    #[test]
+    fn missing_or_invalid_public_base_keeps_the_entity_path() {
+        for raw in [
+            None,
+            Some("node.example"),
+            Some("https://node.example/?x=1"),
+        ] {
+            let base = crate::Settings::configured_public_base_for(raw).unwrap_or_default();
+            let target = snapshot_url(
+                &json!({"avatars":[{"avatar":{}}]}),
+                "bafyid",
+                Snapshot::Face,
+                &base,
+            );
+            assert_eq!(
+                avatar_redirect(target, &base).headers()["location"],
+                "/profile-images/event-avatars/bafyid/face.png"
+            );
+            assert_eq!(
+                avatar_redirect(None, &base).headers()["location"],
+                "/profile-images/event-avatars/default.png"
+            );
+        }
+    }
+
     /// gatsby `Profile/routes.js`: the face and body snapshots of the profile
     /// this node holds, the default avatar for a non-address or an unknown
     /// wallet, `Cache-Control: max-age=86400`.
@@ -2364,7 +2394,7 @@ mod tests {
         ] {
             let (status, headers, body) = get(&app, &uri).await;
             assert_eq!(status, StatusCode::FOUND, "{uri}");
-            assert_eq!(headers["location"], DEFAULT_AVATAR);
+            assert_eq!(headers["location"], TEST_DEFAULT_AVATAR);
             assert_eq!(headers["cache-control"], "max-age=86400");
             assert!(
                 headers["content-type"]
@@ -2372,7 +2402,7 @@ mod tests {
                     .unwrap()
                     .starts_with("text/plain")
             );
-            assert_eq!(body, format!("Found. Redirecting to {DEFAULT_AVATAR}"));
+            assert_eq!(body, format!("Found. Redirecting to {TEST_DEFAULT_AVATAR}"));
         }
         let known = address(&Wallet::random());
         let entity_id = test_support::deploy_profile(
@@ -2392,16 +2422,17 @@ mod tests {
         assert_eq!(status, StatusCode::FOUND);
         assert_eq!(
             headers["location"],
-            format!("http://localhost/profile-images/entities/{entity_id}/face.png")
+            format!("/profile-images/event-avatars/{entity_id}/face.png")
         );
         let (_, headers, _) = get(&app, &format!("/api/profile/{known}/body.png")).await;
         assert_eq!(
             headers["location"],
-            format!("http://localhost/profile-images/entities/{entity_id}/body.png"),
+            format!("/profile-images/event-avatars/{entity_id}/body.png"),
             "a foreign snapshot host is rendered here, not redirected to"
         );
         assert!(
-            avatar_redirect(Some("javascript:alert(1)")).headers()["location"] == DEFAULT_AVATAR
+            avatar_redirect(Some("javascript:alert(1)".into()), "").headers()["location"]
+                == TEST_DEFAULT_AVATAR
         );
     }
 
@@ -2623,7 +2654,7 @@ mod tests {
         let (entity, _) = test_support::held_profile(&pool, user).await.unwrap();
         assert_eq!(
             redirect(&app, &format!("/api/profile/{user}/face.png")).await,
-            format!("http://localhost/profile-images/entities/{entity}/face.png")
+            format!("/profile-images/event-avatars/{entity}/face.png")
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
@@ -2667,7 +2698,7 @@ mod tests {
             assert_eq!(body["error"], format!("Not found profile for \"{user}\""));
             assert_eq!(
                 redirect(&app, &format!("/api/profile/{user}/face.png")).await,
-                DEFAULT_AVATAR
+                TEST_DEFAULT_AVATAR
             );
         }
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -2700,7 +2731,7 @@ mod tests {
             let other = address(&Wallet::random());
             assert_eq!(
                 redirect(&app, &format!("/api/profile/{other}/face.png")).await,
-                DEFAULT_AVATAR
+                TEST_DEFAULT_AVATAR
             );
             assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
             let _ = std::fs::remove_dir_all(tmp);
@@ -2771,29 +2802,19 @@ mod tests {
                 &metadata,
                 "bafyid",
                 Snapshot::Face,
-                "https://node.example/prefix/events"
+                "https://node.example/prefix"
             ),
-            Some("https://node.example/prefix/profile-images/entities/bafyid/face.png".into())
+            Some("https://node.example/prefix/profile-images/event-avatars/bafyid/face.png".into())
         );
         assert_eq!(
-            snapshot_url(
-                &metadata,
-                "bafyid",
-                Snapshot::Body,
-                "https://node.example/events"
-            ),
-            Some("https://node.example/profile-images/entities/bafyid/body.png".into()),
+            snapshot_url(&metadata, "bafyid", Snapshot::Body, "https://node.example"),
+            Some("https://node.example/profile-images/event-avatars/bafyid/body.png".into()),
             "a foreign host is not redirected to"
         );
         let held = "https://node.example/content/contents/bafbody";
         let metadata = json!({"avatars":[{"avatar":{"snapshots":{"body":held}}}]});
         assert_eq!(
-            snapshot_url(
-                &metadata,
-                "bafyid",
-                Snapshot::Body,
-                "https://node.example/events"
-            ),
+            snapshot_url(&metadata, "bafyid", Snapshot::Body, "https://node.example"),
             Some(held.into())
         );
         assert_eq!(
@@ -2801,9 +2822,9 @@ mod tests {
                 &json!({"avatars":[{"avatar":{}}]}),
                 "bafyid",
                 Snapshot::Face,
-                "https://node.example/events"
+                "https://node.example"
             ),
-            Some("https://node.example/profile-images/entities/bafyid/face.png".into())
+            Some("https://node.example/profile-images/event-avatars/bafyid/face.png".into())
         );
         for foreign in [
             "https://profile-images.decentraland.org/entities/bafyid/body.png",
@@ -2816,23 +2837,13 @@ mod tests {
         ] {
             let metadata = json!({"avatars":[{"avatar":{"snapshots":{"body":foreign}}}]});
             assert_eq!(
-                snapshot_url(
-                    &metadata,
-                    "bafyid",
-                    Snapshot::Body,
-                    "https://node.example/events"
-                ),
-                Some("https://node.example/profile-images/entities/bafyid/body.png".into()),
+                snapshot_url(&metadata, "bafyid", Snapshot::Body, "https://node.example"),
+                Some("https://node.example/profile-images/event-avatars/bafyid/body.png".into()),
                 "{foreign}"
             );
         }
         assert_eq!(
-            snapshot_url(
-                &json!({"avatars":[]}),
-                "x",
-                Snapshot::Face,
-                "http://localhost/events"
-            ),
+            snapshot_url(&json!({"avatars":[]}), "x", Snapshot::Face, ""),
             None
         );
         assert_eq!(

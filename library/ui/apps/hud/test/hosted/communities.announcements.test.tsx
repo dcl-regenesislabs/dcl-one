@@ -38,7 +38,7 @@ function renderCard(role: string, state: CommunityPosts | null, privacy = 'publi
     <>
       <CommunityModal
         community={community(role, privacy)}
-        detail={{ kind: 'communityDetail', id: 'c1', places: [], events: [], photos: [] }}
+        detail={{ kind: 'communityDetail', id: 'c1', places: [], events: [] }}
         me={{ address: ME, name: 'Me' }}
         posts={state}
         {...props}
@@ -56,7 +56,7 @@ function renderCard(role: string, state: CommunityPosts | null, privacy = 'publi
     <>
       <CommunityModal
         community={community(role, privacy)}
-        detail={{ kind: 'communityDetail', id: 'c1', places: [], events: [], photos: [] }}
+        detail={{ kind: 'communityDetail', id: 'c1', places: [], events: [] }}
         me={{ address: ME, name: 'Me' }}
         posts={next}
         {...props}

@@ -360,10 +360,16 @@ impl ProfileImagesState {
     }
 }
 
-/// The two image routes, served at the root (the `profile-images.` vhost)
-/// and under the old gateway prefix `/profile-images` by the caller.
+/// Mounted at the root and under `/profile-images`. Only the Events routes
+/// substitute the placeholder when the normal lookup finds no picture.
 pub fn router(state: SharedState) -> Router {
+    let avatars = Router::new()
+        .route("/event-avatars/{entity}/face.png", get(images::face))
+        .route("/event-avatars/{entity}/body.png", get(images::body))
+        .route_layer(axum::middleware::map_response(images::event_fallback))
+        .route("/event-avatars/default.png", get(images::default_avatar));
     Router::new()
+        .merge(avatars)
         .route("/entities/{entity}/face.png", get(images::face))
         .route("/entities/{entity}/body.png", get(images::body))
         .layer(axum::middleware::from_fn(

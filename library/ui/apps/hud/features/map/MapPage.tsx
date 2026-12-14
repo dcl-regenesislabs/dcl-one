@@ -9,6 +9,7 @@ import { homeOf, isPlacePanelHome, placeHomeTarget } from '@explorer-core/featur
 import { isRoad, isWorldPlace, type PlacePhoto } from '@explorer-core/features/map/mapApi'
 import type { DiscoverPlace } from '@explorer-core/features/places/placesApi'
 import type { EventData } from '@explorer-core/engine/protocol'
+import { eventDestination } from '@explorer-core/features/events/eventsApi'
 import { parseParcel, playerMarkerPosition, worldToGrid, type Vec2 } from '@explorer-core/features/map/mapCoords'
 import { mapLayers } from '@explorer-core/features/map/mapLayersStore'
 import type { EventMarker, PlaceMarker } from '@explorer-core/features/map/mapMarkers'
@@ -207,10 +208,10 @@ export function MapPage({
       )
     }
   }
-  const jumpInEvent = (): void => {
-    const view = snap.event
-    if (view == null) return
-    go(() => map.teleportToPlace(view.event.x, view.event.y), () => nav.clearInput())
+  const jumpInEvent = (event: EventData): void => {
+    const dest = eventDestination(event)
+    if (dest == null) return
+    go(() => (dest.kind === 'world' ? map.changeRealm(dest.realm) : map.teleportToPlace(dest.x, dest.y)), () => nav.clearInput())
   }
   const placeIsHome = (place: DiscoverPlace, origin: Vec2 | null): boolean => isPlacePanelHome(home, place, origin)
   const toggleHome = (place: DiscoverPlace, origin: Vec2 | null): void => {
@@ -319,6 +320,7 @@ export function MapPage({
               onStopNavigation={navigation.stop}
               onJumpIn={jumpInPlace}
               onOpenEvent={(event: EventData) => void nav.selectEvent(event, snap.place?.place ?? null)}
+              onJumpInEvent={jumpInEvent}
               onOpenPhoto={(photos, index) => setPhoto({ photos, index })}
             />
           )}

@@ -34,7 +34,8 @@ impl AppSetting for CameraSmoothing {
             match self {
                 Self::Raw => "Raw\nNo smoothing. The camera follows your input directly.",
                 Self::Smoothed =>
-                    "Smoothed\nA light exponential smoothing takes the edge off sharp movements.",
+                    "Smoothed\nThe camera eases into each turn and runs on briefly after it. \
+                     In photo mode, a light smoothing takes the edge off sharp movements.",
                 Self::Drunk => "Drunk\nHeavy smoothing for a loose, floaty feel.",
             }
         )

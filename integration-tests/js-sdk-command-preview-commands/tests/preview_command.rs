@@ -530,23 +530,25 @@ async fn test_expectations(
         }
     }
 
-    if !websocket_is_empty(test_websocket).await {
-        return Err(anyhow::Error::msg(
-            "Websocket was not empty at the end of the test",
-        ));
+    if let Some(message) = next_message_with_timeout(test_websocket, 5).await {
+        Err(anyhow::Error::msg(format!(
+            "Received a message after the end of the test. '{message:?}"
+        )))
+    } else {
+        Ok(())
     }
-
-    Ok(())
 }
 
-async fn websocket_is_empty(test_websocket: &mut TestWebsocket) -> bool {
+async fn next_message_with_timeout(
+    test_websocket: &mut TestWebsocket,
+    timeout: u64,
+) -> Option<Result<PreviewMessage, anyhow::Error>> {
     tokio::select! {
-        _ = test_websocket.next_message() => {
-            log::error!("Websocket had extra messages.");
-            false
+        message = test_websocket.next_message() => {
+            message
         }
-        _ = tokio::time::sleep(Duration::from_secs(5)) => {
-            true
+        _ = tokio::time::sleep(Duration::from_secs(timeout)) => {
+            None
         }
     }
 }

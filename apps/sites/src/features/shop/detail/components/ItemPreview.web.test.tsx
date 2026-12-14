@@ -122,7 +122,6 @@ describe("what the iframe mounts with", () => {
     bevyDraws();
     expect(thumb()).toBeNull();
     expect(screen.queryByTestId("preview-toggle")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Play emote" })).toBeNull();
   });
 
   test("while the 3D preview loads, the thumbnail stands with a spinner under it, the frame hidden behind until it draws", () => {

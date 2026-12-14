@@ -38,10 +38,18 @@ function workerModules(): Plugin {
   };
 }
 
+// Cloudflare gives a worker no file address, which the bundle's own loader and its asset links read at start.
+function workerAddress(): Plugin {
+  return {
+    name: "worker-address",
+    renderChunk: (code) => code.replaceAll("import.meta.url", '"file:///preview/_worker.js"'),
+  };
+}
+
 // Bundles the preview worker and every package it imports into one file, so it ships without node_modules.
 export default defineConfig({
   publicDir: false,
-  plugins: [previewDataFile(), workerModules(), esmExternalRequirePlugin({ external: [/^node:/, ...builtinModules] })],
+  plugins: [previewDataFile(), workerModules(), workerAddress(), esmExternalRequirePlugin({ external: [/^node:/, ...builtinModules] })],
   ssr: { noExternal: true, target: "node" },
   build: {
     ssr: "scripts/preview/worker.mts",

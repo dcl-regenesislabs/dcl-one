@@ -53,14 +53,34 @@ export type AuthorizeStepProps = {
   closeOnEscape?: boolean;
 };
 
+/**
+ * What the step knows of an earlier allowance the wallet clears before the cap (off the relay's chain): `needed` while it
+ * stands, read before the step or found once the grant runs; `cleared` once its clearing mined; `unknown` while a clearing's
+ * outcome isn't known; `none` with nothing to clear. `stated` is the earlier allowance it can still name (0n once it no
+ * longer can), and `for` the `direct` it was learned for: another one starts again from its own.
+ */
+type Clearing = { for?: DirectApproval; state: "needed" | "cleared" | "unknown" | "none"; stated: bigint };
+
+function readClearing(direct?: DirectApproval): Clearing {
+  const stated = direct?.replaces ?? 0n;
+  return { for: direct, state: stated > 0n ? "needed" : "none", stated };
+}
+
 export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, onAuthorized, onCancel, closeOnEscape }: AuthorizeStepProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The approval the wallet is asked for now, off the relay's chain; and whether one cleared an earlier allowance, read
-  // before the step or found when it ran (the wallet then asks twice).
-  const [leg, setLeg] = useState<DirectGrantLeg | null>(null);
-  const [resets, setResets] = useState(false);
-  const twice = !!direct && ((direct.replaces ?? 0n) > 0n || resets);
+  const [learned, setLearned] = useState<Clearing>(() => readClearing(direct));
+  const clearing = learned.for === direct ? learned : readClearing(direct);
+  const known = useRef(clearing);
+  known.current = clearing;
+  function learn(next: Omit<Clearing, "for">) {
+    known.current = { ...next, for: direct };
+    setLearned(known.current);
+  }
+  // Which of a clearing's two prompts the wallet holds now, for the attempt under way.
+  const [progress, setProgress] = useState<1 | 2 | null>(null);
+  // Two prompts while an earlier allowance stands, and through the cap that follows its clearing.
+  const twice = !!direct && (clearing.state === "needed" || (busy && progress === 2));
   const spender = contractAt(auth.chainId, auth.spenderAddress);
   const spenderName = spender?.label ?? shortAddress(auth.spenderAddress);
   // The grant waits on the wallet: what follows it is the step's callback as it is then, never the one the click saw, and
@@ -78,22 +98,35 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
   async function authorize() {
     setBusy(true);
     setError(null);
-    // The cap is asked for after a clearing only once that clearing mined: declined then, the earlier approval is gone.
-    let cleared = false;
+    // A retry names its prompt only once the wallet gets it: nothing is left from the attempt before.
+    setProgress(null);
     let last: DirectGrantLeg | null = null;
     try {
       await grant((next) => {
-        if (next === "reset") setResets(true);
-        if (next === "cap" && last === "reset") cleared = true;
+        const was = last;
         last = next;
-        if (shown.current) setLeg(next);
+        if (!shown.current) return;
+        if (next === "reset") {
+          // A clearing runs: two prompts again, naming the earlier allowance only while it is the one read before.
+          learn({ ...known.current, state: "needed" });
+          setProgress(1);
+        } else if (was === "reset") {
+          // The cap is asked for after a clearing only once that clearing mined: the earlier allowance is gone.
+          learn({ state: "cleared", stated: 0n });
+          setProgress(2);
+        } else {
+          // The cap alone, its attempt's only prompt: after a clearing this step saw mine, still that one.
+          learn({ state: known.current.state === "cleared" ? "cleared" : "none", stated: 0n });
+        }
       });
       if (shown.current) authorized.current();
     } catch (e) {
       if (!shown.current) return;
-      setLeg(null);
+      if ((e instanceof DirectGrantInFlightError || e instanceof DirectGrantUnsettledError) && e.leg === "reset") {
+        learn({ state: "unknown", stated: 0n });
+      }
       setError(
-        isRejection(e) && cleared
+        isRejection(e) && known.current.state === "cleared"
           ? `You declined the new approval in your wallet. The earlier one was already cleared, so ${spenderName} can't move your MANA now. Nothing was bought.`
           : isRejection(e)
           ? "You declined the approval in your wallet."
@@ -145,7 +178,11 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
           <p>
             To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move up to{" "}
             <b>{formatMana(requiredWei as ManaWei, { group: true })} MANA</b> from your wallet, the most this purchase can take.
-            {twice ? " Your wallet asks you to confirm twice." : " Your wallet asks you to confirm it once."}
+            {twice
+              ? " Your wallet asks you to confirm twice."
+              : clearing.state === "unknown"
+                ? " Your wallet may ask you to confirm twice."
+                : " Your wallet asks you to confirm it once."}
           </p>
         ) : (
           <p>
@@ -159,11 +196,11 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
             . Your wallet asks you to confirm it once.
           </p>
         )}
-        {twice ? (
+        {direct && clearing.state === "needed" ? (
           <p className={styles.note} data-testid="authorize-step-reset">
-            {direct?.replaces ? (
+            {clearing.stated > 0n ? (
               <>
-                It already lets {spenderName} move {formatMana(direct.replaces as ManaWei, { group: true })} MANA, and
+                It already lets {spenderName} move {formatMana(clearing.stated as ManaWei, { group: true })} MANA, and
                 Ethereum&apos;s MANA can&apos;t change one approval amount into another.
               </>
             ) : (
@@ -171,6 +208,17 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
             )}{" "}
             So your wallet first asks to clear the earlier approval, then to approve the new amount: two transactions, each
             with its own network fee.
+          </p>
+        ) : direct && clearing.state === "cleared" ? (
+          <p className={styles.note} data-testid="authorize-step-reset">
+            {busy && progress === 2
+              ? "Your earlier approval is cleared. Your wallet now asks to approve the new amount, the second of the two transactions, with its own network fee."
+              : "Your earlier approval is cleared, so only the new amount is left to approve: one transaction, with its own network fee."}
+          </p>
+        ) : direct && clearing.state === "unknown" ? (
+          <p className={styles.note} data-testid="authorize-step-reset">
+            This browser can&apos;t tell yet whether your earlier approval was cleared. If it wasn&apos;t, your wallet first asks
+            to clear it, then to approve the new amount: two transactions, each with its own network fee.
           </p>
         ) : null}
         {direct?.usdPegged ? (
@@ -180,9 +228,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, direct, grant, 
           </p>
         ) : null}
         <p className={styles.note}>You can revoke it any time from the Shop settings.</p>
-        {busy && twice && leg ? (
+        {busy && progress ? (
           <p className={styles.note} data-testid="authorize-step-progress" aria-live="polite">
-            {leg === "reset" ? (
+            {progress === 1 ? (
               "Step 1 of 2: clear the earlier approval in your wallet."
             ) : (
               <>Step 2 of 2: approve up to {formatMana((requiredWei ?? 0n) as ManaWei, { group: true })} MANA in your wallet.</>

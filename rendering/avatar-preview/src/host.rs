@@ -1575,6 +1575,7 @@ fn fit_to_bounds(
         ),
         With<PreviewAvatar>,
     >,
+    playback: Query<(&AnimationPlayer, &AnimationTransitions)>,
     surfaces: Surfaces,
     windows: Query<&Window, With<PrimaryWindow>>,
     (mut reports, mut emote_events): (
@@ -1671,7 +1672,14 @@ fn fit_to_bounds(
             control.duration,
             now,
         );
-        if !settled && now - state.changed_at < 10.0 {
+        // An emote can arrive after the body settles. Its first poses would then
+        // include the idle clip until the animation player finishes blending.
+        let blending = state.emote_wanted
+            && gate.emote_failed.is_none()
+            && playback
+                .get(root)
+                .is_ok_and(|(player, transitions)| clip_is_blending(player, transitions));
+        if (!settled || blending) && now - state.changed_at < 10.0 {
             return;
         }
         // hold the clip and its sound while the pose is stepped through it
@@ -2381,6 +2389,13 @@ fn fit_settled(
         && (duration > 0.0 || emote_failed)
 }
 
+fn clip_is_blending(player: &AnimationPlayer, transitions: &AnimationTransitions) -> bool {
+    transitions
+        .get_main_animation()
+        .and_then(|clip| player.animation(clip))
+        .is_some_and(|animation| animation.weight() < 1.0)
+}
+
 /// Whether `shape` is what the avatar already shows: its last build reported, none is under way
 /// and no worn item was registered again since.
 fn outfit_already_built(built: &AvatarBuilt, gate: &LoadGate, shape: &PbAvatarShape) -> bool {
@@ -2718,6 +2733,20 @@ mod tests {
         again.samples = None;
         again.outfit_changed(3.0, Some(&mut paused), &mut held);
         assert_eq!((paused, held), (true, true));
+    }
+
+    #[test]
+    fn framing_waits_for_the_main_clip_to_reach_full_weight() {
+        let mut player = AnimationPlayer::default();
+        let mut transitions = AnimationTransitions::default();
+        assert!(!clip_is_blending(&player, &transitions));
+        let clip = bevy::animation::graph::AnimationNodeIndex::new(1);
+        transitions
+            .play(&mut player, clip, std::time::Duration::from_millis(200))
+            .set_weight(0.5);
+        assert!(clip_is_blending(&player, &transitions));
+        player.animation_mut(clip).unwrap().set_weight(1.0);
+        assert!(!clip_is_blending(&player, &transitions));
     }
 
     #[test]

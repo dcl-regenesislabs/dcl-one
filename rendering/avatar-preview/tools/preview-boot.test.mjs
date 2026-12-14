@@ -710,6 +710,17 @@ test('a page with a switcher opens on the stored view and follows the visitor', 
   assert.deepEqual(views(disabled.commands).at(-1), { op: 'view', item: true, instant: undefined });
 });
 
+test('a view choice survives updates to the same wearable and expires on a different product', async () => {
+  const page = await hatPage('&mode=marketplace&type=avatar');
+  page.click('show-item');
+  await page.update({ urns: [HAT], skin: '#ffccaa' });
+  assert.equal(page.switcher().view, 'item');
+  await page.update({ urns: ['urn:decentraland:off-chain:base-avatars:m_sweater'] });
+  assert.equal(page.switcher().view, 'avatar');
+  await page.update({ urns: [HAT] });
+  assert.equal(page.switcher().view, 'avatar');
+});
+
 // the page's storage, recording every value the page writes to it
 function recordedStore(initial) {
   const writes = [];

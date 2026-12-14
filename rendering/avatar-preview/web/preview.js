@@ -771,7 +771,8 @@ async function apply(prepared) {
     // controls) opens on the item; on a page that names its mode, the one last picked (stored), else the item, as
     // Unity opens. A page that offers no switcher has a pick only if an earlier update showed the switcher for the
     // same item and `type`
-    const picked = state.picked && solo && state.picked.urn === solo.urn && state.picked.type === o.type ? state.picked.item : null;
+    if (state.picked && (!solo || state.picked.urn !== solo.urn || state.picked.type !== o.type)) state.picked = null;
+    const picked = state.picked?.item;
     const itemView = !!solo && (locked || (picked ?? (o.type === 'wearable' ? true : o.type === 'avatar' ? false
       : !o.mode ? (!switcherAvailable(o) || !namesAvatar(o)) : !savedAvatarShown())));
     state.view = itemView ? 'item' : 'avatar';

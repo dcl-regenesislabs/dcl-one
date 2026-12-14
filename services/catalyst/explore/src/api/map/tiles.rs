@@ -2315,22 +2315,30 @@ mod tests {
         assert_eq!(state.map.tiles_builds(), 1);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_build_whose_request_goes_away_is_published_and_not_repeated() {
+    #[test]
+    fn a_build_whose_request_goes_away_is_published_and_not_repeated() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap()
+            .block_on(cancel_queued_build());
+    }
+
+    async fn cancel_queued_build() {
         let state = crate::api::tests_support::state_without_db().await;
-        let mut tiles = HashMap::new();
-        for x in 0..100 {
-            for y in 0..100 {
-                let mut t = owned_tile();
-                (t.id, t.x, t.y) = (coords_to_id(x, y), x, y);
-                tiles.insert(t.id.clone(), t);
-            }
-        }
+        let tile = owned_tile();
         state.map.set(super::super::Grid::from_tiles(
-            tiles,
+            HashMap::from([(tile.id.clone(), tile)]),
             1,
             chrono::Utc::now().naive_utc(),
         ));
+        // Occupy the only blocking thread until the request has dropped its
+        // join handle. Even a one-tile build must still be queued at that point.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let blocker = tokio::task::spawn_blocking(move || {
+            held.recv_timeout(crate::shared::test_wait::HANG_GUARD)
+        });
         let (headers, q) = (HeaderMap::new(), projected());
         // The first request starts its build on the blocking pool and goes
         // away while it waits for it.
@@ -2341,8 +2349,14 @@ mod tests {
         }
         assert_eq!(state.map.tiles_builds(), 1);
 
-        // The next request waits for that build and answers its body.
-        let resp = serve_tiles(&state, &headers, &q, false).await;
+        // The next request must join that flight before the cache is filled.
+        let next = serve_tiles(&state, &headers, &q, false);
+        tokio::pin!(next);
+        assert!(futures::poll!(&mut next).is_pending());
+        assert_eq!(state.map.tiles_builds(), 1);
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap();
+        let resp = next.await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), 8 << 20)
             .await

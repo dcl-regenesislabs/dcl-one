@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentPropsWithoutRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { NavCreditsBalance } from './NavCreditsBalance'
@@ -11,6 +12,17 @@ describe('NavCreditsBalance', () => {
       expect(link).toHaveAttribute('href', '/shop/credits')
       expect(link).toHaveTextContent('12,345')
       expect(link.querySelector('img')).toHaveAttribute('aria-hidden', 'true')
+    })
+  })
+
+  describe('when the linked balance has a tooltip', () => {
+    it('describes the focused link with the currency name', async () => {
+      render(<NavCreditsBalance href="/shop/credits" label="10" tooltip="Créditos" />)
+      const link = screen.getByRole('link')
+      await userEvent.setup().tab()
+      const tip = await screen.findByRole('tooltip')
+      expect(link).toHaveAttribute('aria-describedby', tip.id)
+      expect(tip).toHaveTextContent('Créditos')
     })
   })
 

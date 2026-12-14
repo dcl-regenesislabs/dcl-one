@@ -53,6 +53,9 @@ use wallet::{
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 static SESSION_LOG: OnceLock<String> = OnceLock::new();
+/// Allocations of this size and over are mapped on their own and unmapped when freed.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const LARGE_ALLOC_BYTES: libc::c_int = 128 * 1024;
 /// Malloc arenas in the engine.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const MALLOC_ARENAS: u8 = 2;
@@ -111,7 +114,7 @@ struct Args {
     #[arg(
         long,
         value_name = "hz",
-        default_value_t = 30,
+        default_value_t = 60,
         value_parser = clap::value_parser!(u32).range(1..), help_heading = HEADLESS
     )]
     tick_hz: u32,
@@ -414,6 +417,12 @@ fn tune_for_server() {
         if unsafe { libc::mallopt(libc::M_ARENA_MAX, libc::c_int::from(MALLOC_ARENAS)) } != 1 {
             eprintln!("[headless] could not limit malloc arenas");
         }
+        // a fixed threshold: glibc otherwise raises it as large blocks are freed, and a scene's
+        // load-time buffers then stay in the heap until the next trim instead of being unmapped
+        // SAFETY: as above
+        if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE_ALLOC_BYTES) } != 1 {
+            eprintln!("[headless] could not fix the malloc mmap threshold");
+        }
         // glibc keeps freed memory inside its arenas: a scene that finished loading or was
         // removed leaves its peak behind until it is trimmed back to the OS. Started after the
         // arena limit, as the first thread beside this one
@@ -470,6 +479,7 @@ fn main() -> AppExit {
     TIMEOUT.set(args.timeout).ok();
     if args.orchestrated {
         tune_for_server();
+        dcl_deno_ipc::RETURN_FREED_MEMORY.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     // v8 runtime must init on the main thread before the App is built (matches the tests).

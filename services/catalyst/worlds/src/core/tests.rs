@@ -2649,6 +2649,38 @@ async fn a_settings_thumbnail_waits_for_an_unlink_batch_and_stores_what_it_remov
 }
 
 #[tokio::test]
+async fn settings_reject_concurrent_claims_to_the_same_realm_override() {
+    let Some(f) = fixture().await else { return };
+    let (first, second, owner) = (world_name(), world_name(), Wallet::random().address);
+    let alias = format!("realm-{}", Uuid::new_v4().simple());
+    let original = WorldSettingsUpdate {
+        realm_name_override: Some(alias.clone()),
+        realm_name_override_provided: true,
+        ..Default::default()
+    };
+    let folded = WorldSettingsUpdate {
+        realm_name_override: Some(alias.to_uppercase()),
+        ..original.clone()
+    };
+    let (left, right) = tokio::join!(
+        store::update_world_settings(&f.pool, &first, &owner, Some(&owner), &original, None),
+        store::update_world_settings(&f.pool, &second, &owner, Some(&owner), &folded, None),
+    );
+    let (winner, refusal) = match (left, right) {
+        (Ok(_), Err(error)) => (&first, error),
+        (Err(error), Ok(_)) => (&second, error),
+        outcomes => panic!("expected one alias claim: {outcomes:?}"),
+    };
+    assert!(refusal.is_bad_request());
+    assert!(refusal.public_message().contains("already assigned"));
+    assert!(
+        store::update_world_settings(&f.pool, winner, &owner, Some(&owner), &original, None)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
 async fn settings_version_tracks_settings_writes() {
     let Some(f) = fixture().await else { return };
     let (world, owner) = (world_name(), Wallet::random().address);

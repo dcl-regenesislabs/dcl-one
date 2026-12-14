@@ -64,6 +64,11 @@ struct FakeGateway {
     held_sessions: Mutex<HashMap<String, String>>,
     holds_error: AtomicBool,
     holds_calls: AtomicUsize,
+    /// The LiveKit status every island occupant read fails with while set.
+    occupant_error: Mutex<Option<u16>>,
+    /// Island occupant reads never answer while set, as a stalled LiveKit.
+    occupant_stalled: AtomicBool,
+    occupant_reads: AtomicUsize,
     mint_parked: AtomicBool,
     mint_pause: Mutex<Option<Arc<Notify>>>,
     mint_entered: Notify,
@@ -198,7 +203,14 @@ impl ClusterGateway for FakeGateway {
         &self,
         room: &str,
         wallet: &str,
-    ) -> Result<IslandOccupant, GatewayError> {
+    ) -> Result<IslandOccupant, OccupantError> {
+        self.occupant_reads.fetch_add(1, Ordering::Relaxed);
+        if self.occupant_stalled.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
+        if let Some(status) = *self.occupant_error.lock() {
+            return Err(crate::gatekeeper::livekit::RoomServiceError::Status(status).into());
+        }
         let held = self.holds_participant(room, wallet).await?;
         if let Some(session) = self.held_sessions.lock().get(room) {
             return Ok(IslandOccupant::Session(session.clone()));
@@ -795,6 +807,121 @@ async fn an_unknown_or_unreadable_occupant_blocks_even_expired_fenced_recovery()
         assert!(commits.lock().is_empty(), "{lookup_error}");
         assert!(h.delivered().is_empty(), "{lookup_error}");
     }
+}
+
+/// Records the island occupant outcomes the subscriber reports to the authority.
+struct OccupantReports {
+    inner: FakeAssignmentFence,
+    reports: Mutex<Vec<bool>>,
+    /// Counts occupant reads as the desire generation, so a failure shows when its was taken.
+    gateway: Mutex<Option<Arc<FakeGateway>>>,
+    failed_generations: Mutex<Vec<Option<u64>>>,
+}
+
+#[async_trait]
+impl AssignmentFence for OccupantReports {
+    async fn lock_selected(
+        &self,
+        snapshot: &PeerClusterSnapshot,
+    ) -> Result<
+        Box<dyn crate::gatekeeper::admission::cluster::fence::RealmAssignmentLease>,
+        crate::gatekeeper::admission::cluster::fence::FenceError,
+    > {
+        self.inner.lock_selected(snapshot).await
+    }
+
+    async fn lock_realm(
+        &self,
+        wallet: &str,
+        session: &str,
+    ) -> Result<
+        Box<dyn crate::gatekeeper::admission::cluster::fence::RealmAssignmentLease>,
+        crate::gatekeeper::admission::cluster::fence::FenceError,
+    > {
+        self.inner.lock_realm(wallet, session).await
+    }
+
+    fn selected_occupant_generation(&self, _wallet: &str) -> Option<u64> {
+        let gateway = self.gateway.lock().clone()?;
+        u64::try_from(gateway.occupant_reads.load(Ordering::Relaxed)).ok()
+    }
+
+    fn selected_occupant_failed(&self, _wallet: &str, generation: Option<u64>) {
+        self.failed_generations.lock().push(generation);
+        self.reports.lock().push(false);
+    }
+
+    fn selected_occupant_read(&self, _wallet: &str) {
+        self.reports.lock().push(true);
+    }
+}
+
+/// A failed occupant read names the provider's error in its warning and lets the authority slow
+/// the wallet's maintenance; a completed one lets it return to its usual pace.
+#[tokio::test(flavor = "current_thread")]
+async fn fenced_occupant_reads_report_each_outcome_and_log_a_failure() {
+    let (logs, _guard) = LogBuffer::capture(tracing::Level::WARN);
+    let authority = Arc::new(OccupantReports {
+        inner: FakeAssignmentFence {
+            owner_session: SESSION_A.into(),
+            previous: Some("island-current".into()),
+            previous_expires_at: Some(1),
+            commits: Arc::new(Mutex::new(Vec::new())),
+            commit_error: false,
+        },
+        reports: Mutex::new(Vec::new()),
+        gateway: Mutex::new(None),
+        failed_generations: Mutex::new(Vec::new()),
+    });
+    let h = harness_with_fence(config(), Some(authority.clone()));
+    h.snapshot(WALLET, "current", SESSION_A);
+    *h.gateway.occupant_error.lock() = Some(503);
+    h.connect(WALLET, SESSION_A).await;
+    assert!(h.gateway.minted().is_empty());
+    assert_eq!(*authority.reports.lock(), vec![false]);
+    let logged = logs.text();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("cannot safely recover")
+                && line.contains("gateway failure")
+                && line.contains("livekit returned status 503")),
+        "{logged}"
+    );
+    *h.gateway.occupant_error.lock() = None;
+    h.connect(WALLET, SESSION_A).await;
+    assert_eq!(authority.reports.lock().first(), Some(&false));
+    assert!(authority.reports.lock()[1..].iter().all(|read| *read));
+    assert!(authority.reports.lock().len() > 1);
+}
+
+/// A stalled occupant read ends at its own deadline, inside the recovery budget, as a reported
+/// failure.
+#[tokio::test(start_paused = true)]
+async fn a_stalled_fenced_occupant_read_is_reported_failed_before_the_recovery_deadline() {
+    let authority = Arc::new(OccupantReports {
+        inner: FakeAssignmentFence {
+            owner_session: SESSION_A.into(),
+            previous: Some("island-current".into()),
+            previous_expires_at: Some(1),
+            commits: Arc::new(Mutex::new(Vec::new())),
+            commit_error: false,
+        },
+        reports: Mutex::new(Vec::new()),
+        gateway: Mutex::new(None),
+        failed_generations: Mutex::new(Vec::new()),
+    });
+    let h = harness_with_fence(config(), Some(authority.clone()));
+    h.snapshot(WALLET, "current", SESSION_A);
+    h.gateway.occupant_stalled.store(true, Ordering::Relaxed);
+    *authority.gateway.lock() = Some(h.gateway.clone());
+    let started = tokio::time::Instant::now();
+    h.connect(WALLET, SESSION_A).await;
+    assert!(started.elapsed() < Duration::from_millis(config().recovery_deadline_ms));
+    assert!(h.gateway.minted().is_empty());
+    assert_eq!(*authority.reports.lock(), vec![false]);
+    // The generation is the one from before the read began.
+    assert_eq!(*authority.failed_generations.lock(), vec![Some(0)]);
 }
 
 #[tokio::test]
@@ -1781,6 +1908,24 @@ async fn a_participant_lookup_that_fails_suppresses_the_re_announcement() {
         h.delivered().len(),
         1,
         "this lookup fails closed: announcing a peer that is still in its room ends its session"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_legacy_occupant_read_logs_its_error() {
+    let (logs, _guard) = LogBuffer::capture(tracing::Level::WARN);
+    let h = harness();
+    h.feed(WALLET, &change("c1", SESSION_A)).await;
+    *h.gateway.occupant_error.lock() = Some(503);
+    h.connect(WALLET, SESSION_A).await;
+    assert_eq!(h.delivered().len(), 1);
+    let logged = logs.text();
+    assert!(
+        logged
+            .lines()
+            .any(|line| line.contains("cannot tell whether")
+                && line.contains("livekit returned status 503")),
+        "{logged}"
     );
 }
 

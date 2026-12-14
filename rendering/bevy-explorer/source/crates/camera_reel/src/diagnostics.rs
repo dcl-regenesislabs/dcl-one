@@ -668,7 +668,6 @@ mod tests {
         .init_resource::<CursorLocks>()
         .init_resource::<CameraReelStorage>()
         .init_resource::<PhotoStats>()
-        .insert_resource(avatar::dynamic_nametag::NametagsVisible(true))
         .init_resource::<Time>()
         .add_systems(
             Update,

@@ -40,10 +40,11 @@ pub const CREDITS_MANA_SPLIT: &str = "shop-credits-mana-split";
 pub const OUTFIT_CREATORS: &str = "shop-outfit-creators";
 
 /// Buying Credits by card (Stripe), on or off for everyone. Off, this node starts and reopens no card payment:
-/// `POST /packs/{sku}/intent`, `POST /credits/checkout` and `POST /credits/orders/{id}/resume` refuse at every mount
-/// (403 `CARD_PURCHASES_PAUSED`), and the credits read tells the pages (`cardPurchases`) so they hide the purchase. A
-/// variant's payload is not read. The Stripe webhook is never gated: a payment already made is credited, refunded
-/// or disputed whatever the flag says.
+/// `POST /packs/{sku}/intent` and `POST /credits/checkout` refuse at every mount (403 `CARD_PURCHASES_PAUSED`), as
+/// does `POST /credits/orders/{id}/resume` for a session still payable (a paid or ended order answers what it is),
+/// and the credits read tells the pages (`cardPurchases`) so they hide the purchase. A variant's payload is not read.
+/// The Stripe webhook is never gated: a payment already made is credited, refunded or disputed whatever the flag
+/// says.
 pub const CREDITS_CARD: &str = "shop-credits-card";
 
 /// Whether a card purchase of Credits may start now ([`CREDITS_CARD`]), as the credits read answers it

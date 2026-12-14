@@ -12,24 +12,46 @@
 import { useReviewAttempts } from "@dcl/one-ui/apps/shop/checkout/useReviewAttempts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate } from "react-router";
 import type { Hex } from "viem";
 
 import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
-import { Button, Modal } from "@dcl/one-ui";
-import { chainLabel, type ChainId } from "@shop/model/chain";
+import { explorerTxUrl } from "@shop/checkout/chain/explorer";
+import { myItemsRouteFor } from "@shop/discovery/lib/routes";
+import { chainLabel, isPolygon, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
-import { purchaseFailure, type PurchaseFailure, type WaitOptions } from "../../market/lib/tx";
+import type { CartLineDisplay } from "@shop/model/purchase";
+import {
+  CompleteBody,
+  DialogAsset,
+  DialogBody,
+  DialogButton,
+  DialogCtas,
+  DialogHead,
+  DialogLinkButton,
+  DialogNote,
+  DialogShell,
+  DialogWarning,
+  ErrorBody,
+  PendingBody,
+  ProcessingBody,
+  useDialog,
+  type DialogBalance,
+} from "../../checkout/components/CheckoutDialog";
+import { useManaBalance } from "../../credits/hooks";
+import { APPROVAL_STILL_PENDING, purchaseFailure, SALE_STILL_PENDING, type PurchaseFailure, type WaitOptions } from "../../market/lib/tx";
 import { executeLegacyOrder, type OrderPhase } from "../../market/purchase/executeOrder";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { landCategoryOf } from "@shop/land/contracts";
 import { readEstateFingerprint } from "@shop/land/estate";
 import { rpcReader, type ChainReader } from "@dcl/one-ui/apps/shop/land/evm";
 import type { LegacyOrderRef } from "@shop/detail/api";
-import ConfirmingNotice from "./ConfirmingNotice";
-import "./legacyorderbuy.css";
 
 export type LegacyOrderBuyProps = {
   name: string;
+  /** How the page shows the token (its picture, rarity, category and creator): the dialog's item. Its name alone without it. */
+  display?: CartLineDisplay;
   contractAddress: string;
   tokenId: string;
   order: LegacyOrderRef;
@@ -54,8 +76,9 @@ const STEP_TEXT: Record<OrderPhase, string> = {
   pending: "Waiting for the transaction to confirm…",
 };
 
-export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, reader, changed = false }: LegacyOrderBuyProps) {
+export default function LegacyOrderBuy({ name, display, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, reader, changed = false }: LegacyOrderBuyProps) {
   const wallet = useShopWallet();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ kind: "review" });
   const [accepted, setAccepted] = useState(false);
@@ -98,7 +121,13 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
           : null;
   const ready = !changed && !blocked && !wrongNetwork && wallet.chainId === chainId && (!moved || accepted);
   const busy = phase.kind === "working";
-  const title = `Buy ${name}`;
+  // The MANA that pays, on the order's network: the head's balance.
+  const mana = useManaBalance(provider ? wallet.account : null, chainId);
+  const manaNetwork = isPolygon(chainId) ? "polygon" : "ethereum";
+  const close = () => {
+    if (!busy) onClose();
+  };
+  const dialog = useDialog(busy, close);
 
   async function buy() {
     if (!ready || !provider || busy) return;
@@ -131,75 +160,106 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
     }
   }
 
-  return (
-    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
-      <div className="shop-orderbuy">
-        {phase.kind === "success" ? (
-          <>
-            <p role="status">Purchase complete. {name} is on its way to your wallet.</p>
-            <Button size="md" onClick={onClose}>Done</Button>
-          </>
-        ) : phase.kind === "pending" || phase.kind === "approval-pending" ? (
-          <ConfirmingNotice outcome={phase} chainId={chainId} onClose={onClose} />
-        ) : (
-          <>
-            <dl className="shop-orderbuy__terms">
-              <div>
-                <dt>Price</dt>
-                <dd data-testid="order-price">{formatMana(price, { group: true })} MANA</dd>
-              </div>
-              <div>
-                <dt>Network</dt>
-                <dd>{network}</dd>
-              </div>
-              <div>
-                <dt>Paid with</dt>
-                <dd>MANA from your wallet; the network fee is paid by your wallet.</dd>
-              </div>
-            </dl>
-            {moved ? (
-              <label className="shop-orderbuy__moved" role="alert">
-                <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} disabled={busy} />
-                The price changed from {formatMana(quoted!, { group: true })} MANA to {formatMana(price, { group: true })} MANA. Buy at the new price.
+  const shown: CartLineDisplay = display ?? { name };
+  const amount = `${formatMana(price, { group: true })} MANA`;
+  const balance: DialogBalance = { mana: mana.data == null ? null : (mana.data as ManaWei), network: manaNetwork };
+  const confirming = phase.kind === "pending" || phase.kind === "approval-pending" ? phase : null;
+  // What is read out as the purchase moves: each wallet step, an approval or a sale still confirming, the purchase done.
+  // Failures and a moved price are announced as alerts where they are drawn.
+  const status =
+    phase.kind === "working"
+      ? STEP_TEXT[phase.step]
+      : phase.kind === "pending"
+        ? SALE_STILL_PENDING
+        : phase.kind === "approval-pending"
+          ? APPROVAL_STILL_PENDING
+          : phase.kind === "success"
+            ? `Purchase complete. ${name} is on its way to your wallet.`
+            : "";
+  const txUrl = confirming ? explorerTxUrl(chainId, confirming.txHash) : null;
+  const switching = wallet.pendingChainId !== null;
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <DialogShell dialog={dialog} label={`Buy ${name}`} testId="legacy-order-buy" busy={busy} onClose={close} tall={busy} phase={phase.kind} status={status}>
+      <DialogHead title={phase.kind === "success" ? "Purchase complete!" : "Buy Item"} balance={balance} busy={busy} onClose={close} testId="legacy-order-buy" />
+
+      {phase.kind === "review" ? (
+        <DialogBody>
+          {moved ? (
+            <DialogWarning alert testId="order-price-moved">
+              <label>
+                <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />{" "}
+                The price changed from <b>{formatMana(quoted!, { group: true })} MANA</b> to <b>{amount}</b>. Buy at the new price.
               </label>
-            ) : null}
-            {changed && phase.kind === "review" ? (
-              <p className="shop-orderbuy__note" role="status" data-testid="purchase-changed">
-                This listing changed. Close and review it again.
-              </p>
-            ) : null}
-            {blocked ? <p className="shop-orderbuy__note" role="status">{blocked}</p> : null}
+            </DialogWarning>
+          ) : null}
+          <DialogAsset display={shown} priceCredits={0} priceMana={{ network: manaNetwork, wei: price }} testId="order-asset" priceTestId="order-price" />
+          <DialogNote>
+            Paid with MANA from your wallet on <b>{network}</b>. Your wallet also pays the network fee.
+          </DialogNote>
+          {changed ? (
+            <DialogWarning status testId="purchase-changed">
+              This listing changed. Close and review it again.
+            </DialogWarning>
+          ) : null}
+          {blocked ? <DialogWarning status>{blocked}</DialogWarning> : null}
+          {!blocked && wrongNetwork ? (
+            <DialogWarning status testId="order-network">
+              Your wallet is on <b>{chainLabel(wallet.chainId!)}</b>. This purchase runs on <b>{network}</b>.
+            </DialogWarning>
+          ) : null}
+          <DialogCtas>
             {!blocked && wrongNetwork ? (
-              <div className="shop-orderbuy__note" role="status">
-                <p>
-                  Your wallet is on {chainLabel(wallet.chainId!)}. This purchase runs on {network}.
-                </p>
-                <Button size="sm" variant="secondary" disabled={wallet.pendingChainId !== null} onClick={() => void wallet.switchTo(chainId)}>
-                  {wallet.pendingChainId !== null ? "Confirm in your wallet…" : `Switch to ${network}`}
-                </Button>
-              </div>
+              <DialogButton variant="gradient" full disabled={switching} onClick={() => void wallet.switchTo(chainId)} data-testid="order-switch">
+                {switching ? "Confirm in your wallet…" : `Switch to ${network}`}
+              </DialogButton>
+            ) : (
+              <DialogButton variant="gradient" full onClick={() => void buy()} disabled={!ready} data-testid="order-buy">
+                Buy
+              </DialogButton>
+            )}
+          </DialogCtas>
+        </DialogBody>
+      ) : null}
+
+      {phase.kind === "working" ? <ProcessingBody text={STEP_TEXT[phase.step]} /> : null}
+
+      {confirming ? (
+        <PendingBody text={confirming.kind === "pending" ? SALE_STILL_PENDING : APPROVAL_STILL_PENDING} testId="order-pending">
+          <DialogCtas>
+            <DialogButton variant="outline" full={!txUrl} onClick={close}>
+              Close
+            </DialogButton>
+            {txUrl ? (
+              <DialogLinkButton variant="ruby" href={txUrl} target="_blank" rel="noreferrer">
+                View transaction
+              </DialogLinkButton>
             ) : null}
-            {phase.kind === "working" ? (
-              <p className="shop-orderbuy__note" role="status" aria-live="polite">
-                {STEP_TEXT[phase.step]}
-              </p>
-            ) : null}
-            {phase.kind === "error" ? (
-              <p className="shop-orderbuy__error" role="alert">
-                {phase.message}
-              </p>
-            ) : null}
-            <div className="shop-orderbuy__actions">
-              <Button size="md" onClick={() => void buy()} disabled={!ready || busy} data-testid="order-buy">
-                {busy ? "Working…" : `Buy for ${formatMana(price, { group: true })} MANA`}
-              </Button>
-              <Button size="md" variant="outline" onClick={onClose} disabled={busy}>
-                Cancel
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-    </Modal>
+          </DialogCtas>
+        </PendingBody>
+      ) : null}
+
+      {/* A listing that changed while the wallet asked can't be bought again from here: Close, and review it again. */}
+      {phase.kind === "error" ? <ErrorBody message={phase.message} onClose={close} onRetry={changed ? undefined : () => setPhase({ kind: "review" })} /> : null}
+
+      {phase.kind === "success" ? (
+        <CompleteBody
+          testId="order-complete"
+          ctas={
+            <DialogCtas stack>
+              <DialogButton variant="outline" onClick={() => navigate(myItemsRouteFor([shown.category]))}>
+                My items
+              </DialogButton>
+              <DialogButton variant="ruby" onClick={close}>
+                Continue shopping
+              </DialogButton>
+            </DialogCtas>
+          }
+        >
+          <b>Your purchase was successful!</b> {name} is on its way to your wallet.
+        </CompleteBody>
+      ) : null}
+    </DialogShell>,
+    document.body,
   );
 }

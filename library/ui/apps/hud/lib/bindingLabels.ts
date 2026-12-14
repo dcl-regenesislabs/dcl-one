@@ -13,22 +13,26 @@
 // prettified code name is the fallback elsewhere.
 
 import { useSyncExternalStore } from 'react'
+import { isComposingKey } from '@dcl/one-ui'
 import type { ActionWire, BindingEntry, InputIdentifierWire } from '@explorer-core/engine/protocol'
 
 export interface BindingsSnapshot {
   bindings: BindingEntry[]
+  /** The engine's default table (`InputMap::default()`), in the same shape. */
+  defaults: BindingEntry[]
   /** KeyboardEvent.code → the character that key produces in the viewer's layout, or null
    *  until (unless) getLayoutMap resolves. Covers writing-system keys only. */
   layout: Map<string, string> | null
 }
 
-let snapshot: BindingsSnapshot = { bindings: [], layout: null }
+let snapshot: BindingsSnapshot = { bindings: [], defaults: [], layout: null }
 const listeners = new Set<() => void>()
 const emit = (): void => listeners.forEach((l) => l())
 
-/** Mirror the engine's binding table (called by useEngineSession on every `bindings` message). */
-export function setBindingsSnapshot(bindings: BindingEntry[]): void {
-  snapshot = { ...snapshot, bindings }
+/** Mirror the engine's binding table and its defaults (called by useEngineSession on every
+ *  `bindings` message). */
+export function setBindingsSnapshot(bindings: BindingEntry[], defaults: BindingEntry[] = []): void {
+  snapshot = { ...snapshot, bindings, defaults }
   emit()
 }
 
@@ -48,6 +52,9 @@ const subscribe = (cb: () => void): (() => void) => {
   return () => listeners.delete(cb)
 }
 const getSnapshot = (): BindingsSnapshot => snapshot
+
+/** Calls `cb` whenever the table or the layout map changes; returns the unsubscribe. */
+export const onBindingsChange = subscribe
 
 /** The live binding table + layout map; re-renders on updates. */
 export function useBindingsSnapshot(): BindingsSnapshot {
@@ -76,6 +83,11 @@ const KEY_LABELS: Record<string, string> = {
   ArrowLeft: '←',
   ArrowRight: '→'
 }
+/** The engine's Super is Cmd on a Mac. */
+const MAC_KEY_LABELS: Record<string, string> = { SuperLeft: 'Cmd', SuperRight: 'R-Cmd' }
+
+/** The page runs on macOS, where the browser's shortcuts take Cmd, not Ctrl. */
+export const isMac = (): boolean => /^Mac/.test(navigator.platform)
 
 /** Human label for an InputIdentifier wire string ('KeyZ' | 'Mouse Left' | 'Gamepad South' |
  *  'MouseWheel Down' …), layout-aware for plain keys. */
@@ -90,6 +102,8 @@ export function labelForInput(snap: BindingsSnapshot, input: InputIdentifierWire
   // the code name (strip Key/Digit prefixes, split camelCase, shorten modifiers/arrows).
   const fromLayout = snap.layout?.get(input)
   if (fromLayout) return fromLayout.length === 1 ? fromLayout.toUpperCase() : fromLayout
+  const mac = MAC_KEY_LABELS[input]
+  if (mac && isMac()) return mac
   if (KEY_LABELS[input]) return KEY_LABELS[input]
   const numpad = input.match(/^Numpad(.+)$/)
   if (numpad) return `Num ${numpad[1]}`
@@ -141,7 +155,7 @@ export function bindingsForAction(snap: BindingsSnapshot, action: ActionWire): I
 }
 
 /** Is this wire string a plain keyboard KeyCode (vs mouse/gamepad/axis-direction)? */
-const isKeyWire = (input: InputIdentifierWire): boolean =>
+export const isKeyWire = (input: InputIdentifierWire): boolean =>
   !/^(Mouse|Gamepad)\s|\s(Up|Down|Left|Right)$/.test(input)
 
 /** The label of an action's first KEY binding — the sidebar/menu "[M]"-style hint. Undefined
@@ -191,8 +205,7 @@ export const isSliderTarget = (t: EventTarget | null | undefined): boolean =>
   t instanceof HTMLInputElement && t.type === 'range'
 
 /** Is this keydown part of an IME composition? Shortcuts in a text field skip it. */
-export const isComposingKey = (e: Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>>): boolean =>
-  e.isComposing === true || e.keyCode === 229
+export { isComposingKey }
 
 /** Does this keydown mean cancel? Matches the physical `code`; the `key` fallback keeps
  *  synthetic events that only set `key` (tests) working while Escape is the cancel key. */

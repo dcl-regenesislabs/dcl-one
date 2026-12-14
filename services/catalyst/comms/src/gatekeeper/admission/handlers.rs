@@ -351,6 +351,28 @@ pub async fn participants(
     state: &CommsState,
     q: ParticipantsQuery,
 ) -> Result<Vec<String>, ApiError> {
+    let room_name = participant_room(state, q).await?;
+    let identities = if state.livekit.configured {
+        state
+            .room_service()
+            .list_participant_identities(&room_name)
+            .await
+    } else {
+        Vec::new()
+    };
+    Ok(wallet_addresses(&identities))
+}
+
+fn wallet_addresses(identities: &[String]) -> Vec<String> {
+    identities
+        .iter()
+        .filter_map(|id| address_from_identity(id))
+        .collect()
+}
+
+/// The room of a roster query: a world scene by parcel, a Genesis scene by its pointer, or a
+/// world's room.
+async fn participant_room(state: &CommsState, q: ParticipantsQuery) -> Result<String, ApiError> {
     let pointer = q.pointer.as_deref().filter(|s| !s.is_empty());
     let mut realm_name = q.realm_name.or(q.room).filter(|s| !s.is_empty());
     if pointer.is_some() && realm_name.is_none() {
@@ -396,19 +418,7 @@ pub async fn participants(
             }
         }
     };
-    let identities = if state.livekit.configured {
-        state
-            .room_service()
-            .list_participant_identities(&room_name)
-            .await
-    } else {
-        Vec::new()
-    };
-    let addresses: Vec<String> = identities
-        .iter()
-        .filter_map(|id| address_from_identity(id))
-        .collect();
-    Ok(addresses)
+    Ok(room_name)
 }
 
 impl CommsState {
@@ -417,12 +427,13 @@ impl CommsState {
     /// `/scene-participants` (a Genesis scene by its pointer in realm `main`,
     /// a world by its room), `None` without LiveKit or when no scene stands at
     /// the pointer (the old route's 400/404, which the places client read as
-    /// unknown).
+    /// unknown). A room [`Self::listed_rooms`] does not list is empty without a call; a failed
+    /// listing, or a failed read of a listed room, is unknown.
     pub async fn live_participants(&self, world: bool, key: &str) -> Option<Vec<String>> {
         if !self.livekit.configured {
             return None;
         }
-        participants(
+        let room = participant_room(
             self,
             ParticipantsQuery {
                 pointer: (!world).then(|| key.to_string()),
@@ -431,9 +442,60 @@ impl CommsState {
             },
         )
         .await
-        .ok()
+        .ok()?;
+        if !self.listed_rooms().await?.contains(&room) {
+            return Some(Vec::new());
+        }
+        // The strict read: a room that closed after the listing is empty.
+        let answer = self.room_service().strict_identities(&room).await;
+        crate::gatekeeper::livekit::warn_if_unanswered(&room, &answer);
+        match answer {
+            Ok(identities) => Some(wallet_addresses(&identities)),
+            Err(error) => {
+                tracing::debug!(%error, %room, "ListParticipants failed; the roster is unknown");
+                None
+            }
+        }
+    }
+
+    /// Every room `ListRooms` lists, shared for [`LISTED_ROOMS_TTL`]; a failure, `None`, is kept
+    /// as long, so a LiveKit that is down is not listed in full on every request.
+    async fn listed_rooms(&self) -> Option<std::sync::Arc<std::collections::HashSet<String>>> {
+        let Ok(rooms) = self
+            .listed_rooms
+            .get_or_fetch_shared((), || async {
+                // `room_counts` refuses a 200 without the `rooms` array.
+                let listed = self.room_service().room_counts().await;
+                let failing = listed.is_err();
+                let was_failing = self
+                    .listing_failing
+                    .swap(failing, std::sync::atomic::Ordering::Relaxed);
+                Ok::<_, std::convert::Infallible>(match listed {
+                    Ok(counts) => {
+                        if was_failing {
+                            tracing::info!("ListRooms answers again; live rosters are known");
+                        }
+                        Some(std::sync::Arc::new(
+                            counts.into_iter().map(|(room, _)| room).collect(),
+                        ))
+                    }
+                    Err(error) if !was_failing => {
+                        tracing::warn!(%error, "ListRooms failed; live rosters are unknown until it answers");
+                        None
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "ListRooms still fails");
+                        None
+                    }
+                })
+            })
+            .await;
+        rooms
     }
 }
+
+/// How long one `ListRooms` answers the destinations feed's live rosters.
+pub(crate) const LISTED_ROOMS_TTL: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg(test)]
 mod tests {

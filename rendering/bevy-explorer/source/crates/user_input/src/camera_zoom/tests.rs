@@ -473,3 +473,34 @@ fn steps_with_no_frame_between_them_keep_the_camera_finite() {
     let pose = zoom.pose(FOCUS, yaw, pitch, 0.0).unwrap();
     assert!(pose.position.is_finite() && pose.rotation.is_finite() && pose.fov.is_finite());
 }
+
+/// Between first person and the drone, which only a scene's camera mode switches, each level
+/// comes back with the aim it was left with; through the third-person camera the view carries.
+#[test]
+fn first_person_and_the_drone_keep_their_own_aims() {
+    let mut zoom = settled(FirstPerson);
+    zoom.set_level(Some(ThirdPerson), 0.4, -0.2);
+    run(&mut zoom, 1.0);
+    zoom.set_level(Some(Drone), 1.0, 0.3);
+    run(&mut zoom, 1.0);
+    // first person was left at (0.4, -0.2)
+    assert_eq!(
+        zoom.set_level(Some(FirstPerson), 2.0, 0.6),
+        Some((0.4, -0.2))
+    );
+    run(&mut zoom, 1.0);
+    // the drone was left at (2.0, 0.6)
+    assert_eq!(zoom.set_level(Some(Drone), -1.0, 0.1), Some((2.0, 0.6)));
+    run(&mut zoom, 1.0);
+    // into the third-person camera the drone's view carries over
+    let (yaw, _) = zoom.set_level(Some(ThirdPerson), 0.9, 0.1).unwrap();
+    assert_eq!(yaw, 0.9);
+}
+
+/// A level never shown before carries the view over.
+#[test]
+fn a_level_not_left_before_carries_the_view() {
+    let mut zoom = settled(Drone);
+    let (yaw, pitch) = zoom.set_level(Some(FirstPerson), 0.7, -0.3).unwrap();
+    assert_eq!((yaw, pitch), (0.7, -0.3));
+}

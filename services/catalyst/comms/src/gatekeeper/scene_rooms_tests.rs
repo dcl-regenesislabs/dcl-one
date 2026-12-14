@@ -1,73 +1,18 @@
 //! The strict scene room reads through the mounted gatekeeper router, against a local Twirp
-//! fixture: anything but a complete LiveKit answer is a 503, never an empty room.
+//! fixture answering as LiveKit with psrpc participant reads: anything but a complete LiveKit
+//! answer is a 503, never an empty room.
 
 use super::*;
+use crate::shared::livekit::test_support::FakeLivekit;
 use crate::shared::test_keys::{Shape, signed_at};
 
-type Reply = (u16, String);
-
-const NO_ROOMS: &str = r#"{"rooms":[]}"#;
 const NO_PARTICIPANTS: &str = r#"{"participants":[]}"#;
 
-#[derive(Default)]
-struct Twirp {
-    rooms: parking_lot::Mutex<Option<Reply>>,
-    participants: parking_lot::Mutex<Option<Reply>>,
-    asked: parking_lot::Mutex<Vec<String>>,
-    /// Never answer, as a LiveKit that accepted the call and stalled.
-    hang: std::sync::atomic::AtomicBool,
-}
-
-fn reply((status, body): Reply) -> axum::response::Response {
-    axum::response::Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
-        .body(Body::from(body))
-        .unwrap()
-}
-
-/// A Twirp RoomService answering as LiveKit does when nothing is set: empty lists.
-async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
-    let rooms = fixture.clone();
-    let app = axum::Router::new()
-        .route(
-            "/twirp/livekit.RoomService/ListRooms",
-            axum::routing::post(move || {
-                let rooms = rooms.clone();
-                async move {
-                    if rooms.hang.load(std::sync::atomic::Ordering::Relaxed) {
-                        std::future::pending::<()>().await;
-                    }
-                    reply(rooms.rooms.lock().clone().unwrap_or((200, NO_ROOMS.into())))
-                }
-            }),
-        )
-        .route(
-            "/twirp/livekit.RoomService/ListParticipants",
-            axum::routing::post(move |Json(body): Json<serde_json::Value>| {
-                let fixture = fixture.clone();
-                async move {
-                    fixture
-                        .asked
-                        .lock()
-                        .push(body["room"].as_str().unwrap_or_default().to_owned());
-                    if fixture.hang.load(std::sync::atomic::Ordering::Relaxed) {
-                        std::future::pending::<()>().await;
-                    }
-                    reply(
-                        fixture
-                            .participants
-                            .lock()
-                            .clone()
-                            .unwrap_or((200, NO_PARTICIPANTS.into())),
-                    )
-                }
-            }),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+/// Serves `fixture` as the gatekeeper's LiveKit.
+async fn twirp(fixture: Arc<FakeLivekit>) -> (Settings, tokio::task::JoinHandle<()>) {
+    let (api_url, task) = fixture.serve().await;
     let mut settings = with_authoritative(AUTHORITATIVE_KEY);
-    settings.livekit.api_url = format!("http://{}", listener.local_addr().unwrap());
-    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    settings.livekit.api_url = api_url;
     (settings, task)
 }
 
@@ -122,8 +67,8 @@ async fn the_list_names_every_occupied_genesis_and_world_scene_room_and_nothing_
         &crate::world_identity::WorldName::parse("Boedo.dcl.eth").unwrap(),
         &crate::world_identity::SceneId::parse("bafkreiworld").unwrap(),
     );
-    let fixture = Arc::new(Twirp::default());
-    *fixture.rooms.lock() = Some((
+    let fixture = Arc::new(FakeLivekit::default());
+    *fixture.list_reply.lock() = Some((
         200,
         serde_json::json!({ "rooms": [
             { "name": "scene:main:bafkreigenesis", "sid": "RM_1", "num_participants": 2 },
@@ -157,7 +102,7 @@ async fn the_list_names_every_occupied_genesis_and_world_scene_room_and_nothing_
 
 #[tokio::test]
 async fn an_empty_room_list_is_an_empty_answer() {
-    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    let (settings, task) = twirp(Arc::new(FakeLivekit::default())).await;
     let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, serde_json::json!({ "rooms": [] }));
@@ -181,8 +126,8 @@ async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
             format!(r#"{{"rooms":[],"pad":"{}"}}"#, "x".repeat(8 << 20)),
         ),
     ] {
-        let fixture = Arc::new(Twirp::default());
-        *fixture.rooms.lock() = Some(answer.clone());
+        let fixture = Arc::new(FakeLivekit::default());
+        *fixture.list_reply.lock() = Some(answer.clone());
         let (settings, task) = twirp(fixture).await;
         let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
         assert_eq!(
@@ -200,8 +145,8 @@ async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
 #[tokio::test]
 async fn genesis_rooms_are_named_with_the_node_realm() {
     let wallet = address_of(KEY);
-    let fixture = Arc::new(Twirp::default());
-    *fixture.rooms.lock() = Some((
+    let fixture = Arc::new(FakeLivekit::default());
+    *fixture.list_reply.lock() = Some((
         200,
         serde_json::json!({ "rooms": [
             { "name": "scene:other:bafkreigenesis", "sid": "RM_1", "num_participants": 2 },
@@ -211,7 +156,8 @@ async fn genesis_rooms_are_named_with_the_node_realm() {
         ]})
         .to_string(),
     ));
-    *fixture.participants.lock() = Some((
+    fixture.host("scene:other:bafkreigenesis", Vec::new());
+    *fixture.participants_reply.lock() = Some((
         200,
         serde_json::json!({ "participants": [participant(&wallet, "PA_1")] }).to_string(),
     ));
@@ -230,7 +176,10 @@ async fn genesis_rooms_are_named_with_the_node_realm() {
     assert_eq!(body["room"], "scene:other:bafkreigenesis");
     assert_eq!(body["realm"], "main");
     assert_eq!(
-        fixture.asked.lock().last().map(String::as_str),
+        fixture
+            .rooms_asked("ListParticipants")
+            .last()
+            .map(String::as_str),
         Some("scene:other:bafkreigenesis")
     );
     let (status, body) = read(
@@ -247,8 +196,16 @@ async fn genesis_rooms_are_named_with_the_node_realm() {
 #[tokio::test]
 async fn the_roster_lists_each_wallet_once_and_never_the_server() {
     let wallet = address_of(KEY);
-    let fixture = Arc::new(Twirp::default());
-    *fixture.participants.lock() = Some((
+    let fixture = Arc::new(FakeLivekit::default());
+    fixture.host("scene:main:bafkreigenesis", Vec::new());
+    fixture.host(
+        &crate::rooms::worlds_service_scene_room(
+            &crate::world_identity::WorldName::parse("boedo.dcl.eth").unwrap(),
+            &crate::world_identity::SceneId::parse("bafkreiworld").unwrap(),
+        ),
+        Vec::new(),
+    );
+    *fixture.participants_reply.lock() = Some((
         200,
         serde_json::json!({ "participants": [
             participant(&wallet.to_uppercase().replacen("0X", "0x", 1), "PA_1"),
@@ -283,7 +240,10 @@ async fn the_roster_lists_each_wallet_once_and_never_the_server() {
     assert_eq!(body["realm"], "boedo.dcl.eth");
     assert!(body["room"].as_str().unwrap().starts_with("w1:"), "{body}");
     assert_eq!(
-        fixture.asked.lock().last().map(String::as_str),
+        fixture
+            .rooms_asked("ListParticipants")
+            .last()
+            .map(String::as_str),
         body["room"].as_str()
     );
     task.abort();
@@ -351,8 +311,9 @@ async fn only_a_complete_roster_reads_empty() {
             StatusCode::SERVICE_UNAVAILABLE,
         ),
     ] {
-        let fixture = Arc::new(Twirp::default());
-        *fixture.participants.lock() = Some(answer.clone());
+        let fixture = Arc::new(FakeLivekit::default());
+        fixture.host("scene:main:bafkreigenesis", Vec::new());
+        *fixture.participants_reply.lock() = Some(answer.clone());
         let (settings, task) = twirp(fixture).await;
         let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", ROSTER).await;
         assert_eq!(status, expected, "{answer:?}: {body}");
@@ -365,10 +326,44 @@ async fn only_a_complete_roster_reads_empty() {
     }
 }
 
+/// LiveKit lists a room while anyone is in it, so an unlisted room is empty without a
+/// participant read, which for a room no node hosts would wait for psrpc and answer 503.
+#[tokio::test]
+async fn an_unlisted_room_is_an_empty_roster_without_a_participant_read() {
+    let fixture = Arc::new(FakeLivekit::default());
+    fixture.host("scene:main:bafkreiother", Vec::new());
+    let (settings, task) = twirp(fixture.clone()).await;
+    for local in [ROSTER, "/v1/scene-rooms/boedo.dcl.eth/bafkreiworld"] {
+        let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", local).await;
+        assert_eq!(status, StatusCode::OK, "{local}: {body}");
+        assert_eq!(body["participants"], serde_json::json!([]), "{local}");
+    }
+    assert!(fixture.rooms_asked("ListParticipants").is_empty());
+    task.abort();
+}
+
+/// A failed `ListRooms` is an outage, and a listed room no node answers for is a leftover room:
+/// neither is an empty roster.
+#[tokio::test]
+async fn a_failed_room_list_or_a_listed_room_without_a_node_is_a_503() {
+    let down = Arc::new(FakeLivekit::default());
+    *down.list_reply.lock() = Some((500, r#"{"code":"internal","msg":"boom"}"#.into()));
+    let leftover = Arc::new(FakeLivekit::default());
+    leftover.list("scene:main:bafkreigenesis", 1);
+    for (fixture, asked) in [(down, 0), (leftover, 1)] {
+        let (settings, task) = twirp(fixture.clone()).await;
+        let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", ROSTER).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["error"], "livekit-unavailable");
+        assert_eq!(fixture.rooms_asked("ListParticipants").len(), asked);
+        task.abort();
+    }
+}
+
 /// Real time: a paused clock can fire the deadline before a live fixture answers.
 #[tokio::test]
 async fn a_livekit_that_never_answers_is_a_503_at_the_deadline() {
-    let fixture = Arc::new(Twirp::default());
+    let fixture = Arc::new(FakeLivekit::default());
     fixture
         .hang
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -388,7 +383,7 @@ async fn a_livekit_that_never_answers_is_a_503_at_the_deadline() {
 
 #[tokio::test]
 async fn answers_are_never_stored() {
-    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    let (settings, task) = twirp(Arc::new(FakeLivekit::default())).await;
     for local in [LIST, ROSTER] {
         let mut request = Request::builder()
             .method("GET")
@@ -462,7 +457,7 @@ async fn only_the_authoritative_key_reads_scene_rooms() {
 
 #[tokio::test]
 async fn the_list_requires_the_explicit_occupied_filter() {
-    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    let (settings, task) = twirp(Arc::new(FakeLivekit::default())).await;
     for local in [
         "/v1/scene-rooms",
         "/v1/scene-rooms?occupied=false",
@@ -482,7 +477,7 @@ async fn the_list_requires_the_explicit_occupied_filter() {
 /// A REALM_NAME that cannot name a Genesis room is the node's fault, never an empty room.
 #[tokio::test]
 async fn a_node_that_hosts_no_genesis_room_answers_503_for_genesis_only() {
-    let (mut settings, task) = twirp(Arc::new(Twirp::default())).await;
+    let (mut settings, task) = twirp(Arc::new(FakeLivekit::default())).await;
     settings.realm_name = " main".into();
     let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", ROSTER).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -567,7 +562,7 @@ async fn a_signature_opens_only_the_path_it_names() {
 /// route only when that path ends with the route's own.
 #[tokio::test]
 async fn the_proxy_original_path_is_a_candidate_only_for_the_same_route() {
-    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    let (settings, task) = twirp(Arc::new(FakeLivekit::default())).await;
     for (original, expected) in [
         (format!("/comms-gatekeeper{ROSTER}"), StatusCode::OK),
         (

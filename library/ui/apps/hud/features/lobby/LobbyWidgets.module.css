@@ -17,6 +17,16 @@
   margin-top: 10px;
   margin-bottom: 10px;
 }
+/* A row short of cards: the header ends over the last one (the cards are 11px apart), so VIEW ALL
+   stays above a card instead of over the empty rest of the row. A title wider than that keeps its width. */
+.headerShort {
+  --header-card: 256px;
+  width: calc(var(--header-cards) * (var(--header-card) + 11px) - 11px);
+  min-width: max-content;
+}
+.headerNarrow {
+  --header-card: 215px;
+}
 .title {
   flex: 1 1 auto;
   min-width: 0;

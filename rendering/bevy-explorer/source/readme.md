@@ -152,7 +152,7 @@ cargo build --release --bin headless --no-default-features --features headless,l
 
 `cargo run --release --bin decentra-bevy -- --help` lists every flag with its description.
 
-The launch parameters shared with the web build — realm, spawn parcel, ui scene, portables, preview, editor, content server, pulse server, imposter source, base domain, fps logging, gpu bytes per frame — are declared once, in `crates/system_api_types/src/launch_options.rs`: each field is the native `--flag`, the `engine_run` options key and the entry-url query param, and the react page's parameter table is generated from it. Which of those a link may set without a warning is the page's own policy (`react-web/src/lib/launchGate.ts`). The realm is one of them: a realm that is not Decentraland's or the deployment's own stops on the launch gate, on web before the engine loads and natively with the world held on the home realm (`crates/common/src/trusted_realm.rs`, `library/explorer-core/lib/trustedRealm.ts`; [Running](../docs/guidelines/running.md#native)). Native-only flags (rendering, imposters, debug, the `--builtin-*` ui pieces) live on `DecentralandArguments` in `src/lib.rs`.
+The launch parameters shared with the web build — realm, spawn parcel, ui scene, portables, preview, editor, content server, pulse server, imposter source, base domain, fps logging, gpu bytes per frame — are declared once, in `crates/system_api_types/src/launch_options.rs`: each field is the native `--flag`, the `engine_run` options key and the entry-url query param, and the react page's parameter table is generated from it. Which of those a link may set without a warning is the page's own policy (`react-web/src/lib/launchGate.ts`), less the exact values the player told the gate to always allow (`library/explorer-core/lib/launchAllowed.ts`). The realm is one of them: a realm that is not Decentraland's or the deployment's own stops on the launch gate, on web before the engine loads and natively with the world held on the home realm (`crates/common/src/trusted_realm.rs`, `library/explorer-core/lib/trustedRealm.ts`; [Running](../docs/guidelines/running.md#native)). Native-only flags (rendering, imposters, debug, the `--builtin-*` ui pieces) live on `DecentralandArguments` in `src/lib.rs`.
 
 ### Bevy variants (prototype)
 
@@ -355,6 +355,11 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   reserve, the waits' lateness and the scenes whose relays wake) and `/scene_loop_mode
   <both|relay|deadline|legacy>` switches its mode without a reload
   ([scheduling](../docs/guidelines/scheduling.md)).
+- `/auto_graphics_state`: Auto Graphics' reading (enabled, phase, rung, what it lowered: shadows, render
+  scale, bloom, and the messages raised); `/auto_graphics_notice` raises a sample message (shadows off,
+  70%) without changing any setting. The HUD shows each as a toast with a Dismiss and a `Settings` button
+  (named `Open graphics settings`, opening Settings on the Performance tab), closing itself after 15 s, only while
+  the player is in the world with the HUD's chrome up; a message arriving at any other time is dropped.
 - The HUD, by role and accessible name (`library/explorer-core/lib/hudAutomation.ts`): `/hud_list [role]`,
   `/hud_read`, `/hud_click`, `/hud_fill` (`{"name", "text"}`), `/hud_wait` (`"state"`: `visible`,
   `hidden`, `enabled`, `actionable`, `ready`; `"timeout"` ms). A selector is the name or JSON
@@ -411,8 +416,9 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   the finished clips reported to scenes; and up to 32 `clips`, each with its `scene` (the base
   parcel), `entity`, `clip`, `state`, `weight`, `speed`, `seekSeconds`, `durationSeconds` and
   `looping`).
-- Movement: `/movement_state` reads the locomotion settings, the last movement step and the
-  height over the ground. `/move_player_to <x> <y> <z> [duration] [--camera-target x y z]
+- Movement: `/movement_state` reads the locomotion settings, the last movement step, the
+  height over the ground and whether walking is toggled on.
+  `/move_player_to <x> <y> <z> [duration] [--camera-target x y z]
   [--avatar-target x y z] [--wait [--timeout-seconds S]]` moves the player as a scene's
   `movePlayerTo` does, aiming the camera and turning the avatar the same way; with `--wait` it
   replies JSON (`position`, `parcel`, `settled`, `settleMs`, `warning`) once the player has landed and is still,

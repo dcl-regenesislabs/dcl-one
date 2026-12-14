@@ -32,6 +32,11 @@ describe('TextInput', () => {
     expect(field.getAttribute('aria-invalid')).toBe('true')
   })
 
+  it("takes the box of a dropdown's control", () => {
+    render(<TextInput aria-label="Profession" variant="light" size="control" />)
+    expect(screen.getByRole('textbox', { name: 'Profession' }).className).toMatch(/hudControl/)
+  })
+
   it('draws its action as a named button sized from the icon, and runs it', () => {
     const onClick = vi.fn()
     const { container } = render(<TextInput aria-label="Name" action={{ icon: 'dice', label: 'Pick another', onClick, size: 28 }} />)

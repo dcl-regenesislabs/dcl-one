@@ -133,9 +133,9 @@ afterEach(() => {
 })
 
 describe('map page controls', () => {
-  it('offers the category chips, the search field and the map controls', () => {
+  it('offers the category chips, the search field and the map controls', async () => {
     serve()
-    renderMap()
+    await act(async () => { renderMap() })
     const chips = screen.getByRole('group', { name: 'Categories' })
     expect(within(chips).getAllByRole('button').map((chip) => chip.textContent)).toEqual([
       'All',
@@ -157,12 +157,12 @@ describe('map page controls', () => {
     }
   })
 
-  it("wraps the category chips only in the lobby's section modal", () => {
+  it("wraps the category chips only in the lobby's section modal", async () => {
     serve()
-    renderMap()
+    await act(async () => { renderMap() })
     expect(screen.getByRole('group', { name: 'Categories' }).parentElement).not.toHaveClass(chromeStyles.categoriesWrap)
     cleanup()
-    renderMap({}, true, { onTravel: vi.fn() })
+    await act(async () => { renderMap({}, true, { onTravel: vi.fn() }) })
     expect(screen.getByRole('group', { name: 'Categories' }).parentElement).toHaveClass(chromeStyles.categoriesWrap)
   })
 
@@ -191,9 +191,9 @@ describe('map page controls', () => {
     expect(screen.queryByText(/This is the Genesis City map/)).not.toBeInTheDocument()
   })
 
-  it('shows the player on the map in Genesis City, with no warning', () => {
+  it('shows the player on the map in Genesis City, with no warning', async () => {
     serve()
-    renderMap()
+    await act(async () => { renderMap() })
     expect(within(view()).getByRole('img', { name: 'You are here' })).toBeInTheDocument()
     expect(screen.queryByText(/This is the Genesis City map/)).not.toBeInTheDocument()
   })
@@ -567,7 +567,7 @@ describe('map place panel', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Share on X' })).toBeInTheDocument()
     // the focus stays where the player moved it when something else on the page changes
     const copy = within(menu).getByRole('menuitem', { name: 'Copy Link' })
-    copy.focus()
+    act(() => copy.focus())
     act(() => mapLayers.set('people', false))
     expect(copy).toHaveFocus()
     fireEvent.click(copy)
@@ -625,6 +625,35 @@ describe('map place panel', () => {
     await userEvent.click(within(panel()).getByRole('tab', { name: 'overview' }))
     await userEvent.click(within(panel()).getByRole('tab', { name: 'events' }))
     expect(await within(panel()).findByText('No Upcoming Events')).toBeInTheDocument()
+  })
+
+  it("offers JUMP IN on a live event's card and REMIND ME on one yet to start", async () => {
+    serve({ search: [CLUB], events: [event('party', 'Friday Party', -20, 60, { live: true }), event('later', 'Trivia Night', -20, 60)] })
+    const map = renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('tab', { name: 'events' }))
+    const live = (await within(panel()).findByRole('button', { name: 'Friday Party' })).closest('li') as HTMLElement
+    const later = within(panel()).getByRole('button', { name: 'Trivia Night' }).closest('li') as HTMLElement
+    expect(within(live).queryByRole('button', { name: 'remind me' })).not.toBeInTheDocument()
+    expect(within(live).getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    expect(within(later).getByRole('button', { name: 'remind me' })).toBeInTheDocument()
+    expect(within(later).queryByRole('button', { name: 'jump in' })).not.toBeInTheDocument()
+    await userEvent.click(within(live).getByRole('button', { name: 'jump in' }))
+    expect(vi.mocked(map.teleportToPlace)).toHaveBeenCalledWith(-20, 60)
+    expect(vi.mocked(map.toggle)).toHaveBeenCalledTimes(1)
+  })
+
+  it("jumps in to a live World event from its card through the World's realm", async () => {
+    serve({ search: [CLUB], events: [event('w', 'World Party', -20, 60, { live: true, world: true, server: 'party.dcl.eth' })] })
+    const map = renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('tab', { name: 'events' }))
+    const card = (await within(panel()).findByRole('button', { name: 'World Party' })).closest('li') as HTMLElement
+    await userEvent.click(within(card).getByRole('button', { name: 'jump in' }))
+    expect(vi.mocked(map.changeRealm)).toHaveBeenCalledWith('party.dcl.eth')
+    expect(vi.mocked(map.teleportToPlace)).not.toHaveBeenCalled()
   })
 
   it('names the live event of a place', async () => {
@@ -798,7 +827,7 @@ describe('map navigation', () => {
 })
 
 describe('map view size', () => {
-  it('follows the size of the view each time the map opens', () => {
+  it('follows the size of the view each time the map opens', async () => {
     const watched: Element[] = []
     const dropped: Element[][] = []
     class Observer {
@@ -826,7 +855,7 @@ describe('map view size', () => {
 
     rerender(<MapPage map={closed} {...rest} />)
     expect(dropped).toEqual([[first]])
-    rerender(<MapPage map={{ ...closed, open: true }} {...rest} />)
+    await act(async () => { rerender(<MapPage map={{ ...closed, open: true }} {...rest} />) })
     expect(watched).toEqual([first, view()])
     vi.unstubAllGlobals()
   })
@@ -918,13 +947,14 @@ describe('map sounds', () => {
     expect(played()).toEqual(['mapHover'])
     fireEvent.click(plaza)
     expect(played()).toEqual(['mapClick'])
-    fireEvent.click(view(), { clientX: 960 + 9.5 * 7.372, clientY: 505 + 5.5 * 7.372 })
+    await act(async () => { fireEvent.click(view(), { clientX: 960 + 9.5 * 7.372, clientY: 505 + 5.5 * 7.372 }) })
     expect(played()).toEqual(['mapClick'])
   })
 
-  it('a drag released on the map is silent, and the next click sounds', () => {
+  it('a drag released on the map is silent, and the next click sounds', async () => {
     serve()
-    const played = renderSounding()
+    let played!: () => string[]
+    await act(async () => { played = renderSounding() })
     const at = { clientX: 960 + 9.5 * 7.372, clientY: 505 + 5.5 * 7.372 }
     fireEvent.pointerDown(view(), { pointerId: 1, button: 0, clientX: 600, clientY: 400 })
     fireEvent.pointerMove(view(), { pointerId: 1, ...at })
@@ -932,7 +962,7 @@ describe('map sounds', () => {
     // the click the browser gives the release of a drag
     fireEvent.click(view(), at)
     expect(played()).toEqual([])
-    fireEvent.click(view(), at)
+    await act(async () => { fireEvent.click(view(), at) })
     expect(played()).toEqual(['mapClick'])
   })
 

@@ -71,10 +71,6 @@
   font-size: 20px;
   font-weight: 800;
 }
-.verified {
-  width: 18px;
-  height: 18px;
-}
 .walletLabel {
   margin-top: 6px;
   font-size: 11px;
@@ -157,7 +153,7 @@
   background: var(--white-10);
 }
 .exit {
-  color: var(--brand);
+  color: var(--dcl-system-red);
 }
 
 .footer {

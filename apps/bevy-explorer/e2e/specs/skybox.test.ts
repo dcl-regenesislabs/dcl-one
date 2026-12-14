@@ -15,7 +15,9 @@
 //   thumb, so the engine's `/time 18 0` stops the clock at 18:00 instead (the same 0.75 of the day).
 //   The assertions are Unity's: the label is an HH:mm time within 17:50 to 18:10, and the Auto
 //   switch reaches the state asked of it at each change. Added: the slider reads about 18 and is
-//   enabled. Unity restores the switch only; here the clock is put back as found too.
+//   enabled, and turning Auto on again puts the clock on the day cycle's time (`dayCycleHour` in
+//   `/sky_state`), not on from 18:00. Unity restores the switch only; here the clock is put back
+//   as found too.
 //   Where the scene sets the time of day the switch and the slider are disabled and `/time` does
 //   not move the sky, so every scenario first checks that the place it runs in does not hold it
 //   (`sceneLocked` in `/sky_state`) and fails with that reason otherwise.
@@ -140,6 +142,11 @@ scenario('with the day cycle off, the minimap footer shows the time the clock wa
       await press(explorer, AUTO)
       await waitAuto(explorer, true)
       await waitClock(explorer, true)
+      // Auto runs the day cycle from where it is, not from the hour the clock was stopped at
+      const { dayCycleHour } = await explorer.json<{ dayCycleHour: number }>('/sky_state')
+      const { hours } = await readClock(explorer)
+      const apart = Math.abs(hours - dayCycleHour)
+      assert.ok(Math.min(apart, 24 - apart) <= TOLERANCE_MINUTES / 60, `the clock should be on the day cycle's time (${dayCycleHour}): ${hours}`)
     }
     await closeSkybox(explorer)
   } finally {

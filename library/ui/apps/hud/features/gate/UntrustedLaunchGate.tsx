@@ -11,15 +11,26 @@
 //
 // Continuing is behind ADVANCED because the safe choice has to be the easy one — the user arrives
 // here having already clicked something the attacker gave them.
+//
+// Also behind Advanced, and off until the player ticks it: stop asking about the exact values
+// shown (lib/launchAllowed.ts). It covers only the rows the host lets the gate remember
+// (`canRemember`), each as the value on screen, so another value of the same parameter asks again.
+// Settings lists what is remembered and forgets it.
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ModalShell } from '../../design'
 import styles from './UntrustedLaunchGate.module.css'
 import type { UntrustedParam } from '@explorer-core/hostContract'
+import { allowLaunchValues, canRememberLaunchValue } from '@explorer-core/lib/launchAllowed'
 import { exitApplication } from './exitApplication'
-import { Button, DclLogo } from '@dcl/one-ui'
+import { Button, CheckboxLabel, DclLogo } from '@dcl/one-ui'
 
 const TITLE = 'This Launch Link Is Not Trusted'
+
+/** The option's label: it names every row it covers, so a row it leaves out is seen to be left out. */
+function rememberLabel(names: string[]): string {
+  return names.length === 1 ? `Always allow this exact ${names[0]} on this device` : `Always allow these exact values on this device: ${names.join(', ')}`
+}
 
 export function UntrustedLaunchGate({
   params,
@@ -29,6 +40,14 @@ export function UntrustedLaunchGate({
   onProceed: () => void
 }): React.JSX.Element {
   const [advanced, setAdvanced] = useState(false)
+  const [remember, setRemember] = useState(false)
+  const noteId = useId()
+  const rememberable = params.filter(canRememberLaunchValue)
+  const these = rememberable.length > 1 ? 'these values' : 'this value'
+  const proceed = (): void => {
+    if (remember) allowLaunchValues(rememberable)
+    onProceed()
+  }
 
   return (
     <div className={styles.layer}>
@@ -53,10 +72,27 @@ export function UntrustedLaunchGate({
             {advanced ? (
               <div className={styles.advanced}>
                 <p className={styles.advancedNote}>
-                  Continuing hands this address full control of your session for as long as this tab is
-                  open. Only do this if you recognise it as your own.
+                  {remember
+                    ? `Continuing hands this address full control of your session, now and each time a later link carries exactly ${these}.`
+                    : 'Continuing hands this address full control of your session for as long as this tab is open.'}{' '}
+                  Only do this if you recognise it as your own.
                 </p>
-                <Button appearance="hud" variant="ghost" className={styles.proceed} onClick={onProceed}>
+                {rememberable.length > 0 && (
+                  <div className={styles.remember}>
+                    <CheckboxLabel
+                      appearance="hud"
+                      label={rememberLabel(rememberable.map((p) => p.name))}
+                      checked={remember}
+                      onCheckedChange={setRemember}
+                      aria-describedby={noteId}
+                    />
+                    <p id={noteId} className={styles.rememberNote}>
+                      The next link with exactly {these} will not stop here. Any other value still will. Settings can
+                      forget it.
+                    </p>
+                  </div>
+                )}
+                <Button appearance="hud" variant="ghost" className={styles.proceed} onClick={proceed}>
                   Continue anyway
                 </Button>
               </div>

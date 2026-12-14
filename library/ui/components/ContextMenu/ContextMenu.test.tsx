@@ -21,6 +21,27 @@ describe('ContextMenu', () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
+  it('greys out a row that carries its reason, says it, and keeps the keys off it', () => {
+    const onClick = vi.fn()
+    render(
+      <ContextMenu
+        aria-label="Member options"
+        items={[{ label: 'View profile' }, { label: 'Make owner', onClick, disabledReason: 'Needs a NAME.' }, { label: 'Block' }]}
+      />
+    )
+    const row = screen.getByRole('menuitem', { name: 'Make owner' })
+    expect(row).toHaveAttribute('aria-disabled', 'true')
+    expect(row).not.toBeDisabled()
+    expect(row).toHaveAccessibleDescription('Needs a NAME.')
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Needs a NAME.')
+    fireEvent.click(row)
+    expect(onClick).not.toHaveBeenCalled()
+    const first = screen.getByRole('menuitem', { name: 'View profile' })
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(screen.getByRole('menuitem', { name: 'Block' })).toHaveFocus()
+  })
+
   it('draws nothing but the surface for an empty list', () => {
     render(<ContextMenu items={[]} />)
     expect(screen.getByRole('menu')).toBeEmptyDOMElement()
@@ -122,6 +143,27 @@ describe('ContextMenu', () => {
     const input = row.querySelector('input')
     expect(input).toBeChecked()
     expect(input?.closest('[inert]')).not.toBeNull()
+  })
+
+  it('names a switch row by its label alone when the label is not a string', () => {
+    render(
+      <ContextMenu
+        items={[
+          {
+            kind: 'toggle',
+            label: (
+              <>
+                <strong>Auto</strong>-Translate
+              </>
+            ),
+            checked: true
+          }
+        ]}
+      />
+    )
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Auto-Translate', checked: true })
+    expect(row).not.toHaveAttribute('aria-label')
+    expect(row.querySelector('label')?.textContent).not.toContain('Toggle')
   })
 
   it('toggles once for a held key: its repeats are taken and change nothing', () => {

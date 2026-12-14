@@ -49,6 +49,8 @@ pub enum Service {
     Reels,
     /// Map tile api — HUD only
     MapApi,
+    /// Genesis City satellite manifest and versioned JPEG tiles — HUD only
+    SatelliteMaps,
     /// Camera-reel api: user, community and place photos — HUD only
     CameraReel,
     /// Events api — HUD only
@@ -110,6 +112,7 @@ impl Service {
             Service::Opensea => ("https", "opensea", ""),
             Service::Reels => ("https", "", "/reels"),
             Service::MapApi => ("https", "api", ""),
+            Service::SatelliteMaps => ("https", "satellite-maps", ""),
             Service::CameraReel => ("https", "camera-reel-service", ""),
             Service::Events => ("https", "events", ""),
             Service::Badges => ("https", "badges", ""),
@@ -147,6 +150,7 @@ impl Service {
             Service::Opensea => "opensea",
             Service::Reels => "reels",
             Service::MapApi => "map_api",
+            Service::SatelliteMaps => "satellite_maps",
             Service::CameraReel => "camera_reel",
             Service::Events => "events",
             Service::Badges => "badges",
@@ -289,6 +293,10 @@ pub struct ServiceOverrides {
     #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
     pub map_api: Option<String>,
 
+    /// Genesis City satellite map; absent = `https://satellite-maps.<base>`
+    #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
+    pub satellite_maps: Option<String>,
+
     /// Camera-reel api, used by the HUD; absent = `https://camera-reel-service.<base>`
     #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
     pub camera_reel: Option<String>,
@@ -360,6 +368,7 @@ impl ServiceOverrides {
             Service::Opensea => &self.opensea,
             Service::Reels => &self.reels,
             Service::MapApi => &self.map_api,
+            Service::SatelliteMaps => &self.satellite_maps,
             Service::CameraReel => &self.camera_reel,
             Service::Events => &self.events,
             Service::Badges => &self.badges,

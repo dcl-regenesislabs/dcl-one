@@ -149,7 +149,10 @@ describe('confirmReelDelete', () => {
       [1, 'Are you sure you want to permanently delete this photo?'],
       [5, 'Are you sure you want to permanently delete 5 photos?']
     ] as const) {
-      const answer = confirmReelDelete(count)
+      let answer!: ReturnType<typeof confirmReelDelete>
+      act(() => {
+        answer = confirmReelDelete(count)
+      })
       expect(await screen.findByText(title)).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: 'DELETE' }))
       expect(await answer).toBe(true)
@@ -158,7 +161,10 @@ describe('confirmReelDelete', () => {
 
   it('resolves false when the player cancels', async () => {
     render(createElement(PopupHost))
-    const answer = confirmReelDelete(3)
+    let answer!: ReturnType<typeof confirmReelDelete>
+    act(() => {
+      answer = confirmReelDelete(3)
+    })
     await userEvent.click(await screen.findByRole('button', { name: 'CANCEL' }))
     expect(await answer).toBe(false)
   })

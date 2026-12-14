@@ -13,14 +13,14 @@ describe('sidebar auto-hide (Unity SidebarConfigPanel)', () => {
     await renderSettled(<Sidebar session={fakeSession()} />)
     expect(screen.getAllByRole('button')[0]).toHaveAccessibleName('Sidebar settings')
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    expect(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' })).not.toBeChecked()
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' })).not.toBeChecked()
   })
 
   it('hides 0.3s after the pointer leaves and returns 0.3s after reaching the left edge', async () => {
     vi.useFakeTimers()
     await renderSettled(<Sidebar session={fakeSession()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    fireEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
 
     fireEvent.pointerLeave(nav())
@@ -40,7 +40,7 @@ describe('sidebar auto-hide (Unity SidebarConfigPanel)', () => {
     fireEvent.pointerEnter(nav())
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
     fireEvent.pointerLeave(nav())
-    fireEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     fireEvent.pointerDown(document.body)
     act(() => vi.advanceTimersByTime(350))
     expect(nav()).toHaveAttribute('data-hidden', 'true')
@@ -50,7 +50,7 @@ describe('sidebar auto-hide (Unity SidebarConfigPanel)', () => {
     vi.useFakeTimers()
     await renderSettled(<Sidebar session={fakeSession()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    fireEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
 
     fireEvent.pointerEnter(nav())
@@ -69,10 +69,10 @@ describe('sidebar auto-hide (Unity SidebarConfigPanel)', () => {
   it('remembers the choice across remounts (the rail unmounts under full-screen pages)', async () => {
     const { unmount } = await renderSettled(<Sidebar session={fakeSession()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    fireEvent.click(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' }))
     unmount()
     await renderSettled(<Sidebar session={fakeSession()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Sidebar settings' }))
-    expect(screen.getByRole('switch', { name: 'Hide Sidebar Automatically' })).toBeChecked()
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Hide Sidebar Automatically' })).toBeChecked()
   })
 })

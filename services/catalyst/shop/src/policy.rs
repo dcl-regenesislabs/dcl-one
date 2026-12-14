@@ -6,7 +6,9 @@
 //!   also sees MANA as the second option;
 //! - LAND, estates, rentals and every secondary sale, NAME resales and a
 //!   creator reselling a token already minted included: MANA only, with
-//!   wallet/network guidance for a session without a web3 wallet.
+//!   wallet/network guidance for a session that can't pay it itself: signed
+//!   out, or a web2 account off Polygon or on a route the relay doesn't take
+//!   (a legacy order, a rental).
 //!
 //! The input is [`Authoritative`], which only [`Authoritative::derive`] builds,
 //! from indexed or mirrored records and a decoded offer. There is no field
@@ -444,8 +446,9 @@ pub enum Reason {
     UnsupportedCombination,
 }
 
-/// For a session without a web3 wallet on a MANA-only purchase: which network
-/// to fund and whether native gas is needed. It never suggests credits.
+/// For a session that can't pay a MANA-only purchase itself (signed out, or a
+/// web2 account off Polygon or on a route the relay doesn't take): which
+/// network to fund and whether native gas is needed. It never suggests credits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WalletGuidance {
@@ -505,19 +508,33 @@ fn restrictions(kind: AssetKind, sale: SaleKind, chain_id: ChainId, bundle: bool
     reasons
 }
 
-fn present(restricted: Vec<Reason>, session: Session, mana_chain: ChainId) -> Eligibility {
+/// `relayed`: whether the line's MANA settles through a call an in-app signer's relayed
+/// meta-transaction makes (a trade's `accept`, a store's `buy`). The clients send a legacy
+/// `executeOrder` or a rental from the buyer's own wallet, not through the relay, so only a
+/// web3 wallet pays its MANA, and with gas wherever it settles.
+fn present(
+    restricted: Vec<Reason>,
+    session: Session,
+    mana_chain: ChainId,
+    relayed: bool,
+) -> Eligibility {
     use PaymentMethod::{Credits, Mana};
     if restricted.is_empty() {
-        let (allowed, reasons) = match session {
-            Session::Web3 { .. } => (
+        // MANA second wherever the session can pay it ([`Session::pays_mana_on`]):
+        // a web3 wallet, or a web2 account on a gasless (Polygon) settlement.
+        let (allowed, reasons) = if session.pays_mana_on(mana_chain) {
+            (
                 vec![Credits, Mana],
                 vec![Reason::CreditsFirst, Reason::ManaSecond],
-            ),
-            Session::Web2 { .. } => (vec![Credits], vec![Reason::CreditsFirst]),
-            Session::SignedOut => (
+            )
+        } else if matches!(session, Session::SignedOut) {
+            (
                 vec![Credits],
                 vec![Reason::CreditsFirst, Reason::SignInForCredits],
-            ),
+            )
+        } else {
+            // a web2 account where MANA needs gas its in-app signer lacks
+            (vec![Credits], vec![Reason::CreditsFirst])
         };
         return Eligibility {
             allowed,
@@ -526,19 +543,20 @@ fn present(restricted: Vec<Reason>, session: Session, mana_chain: ChainId) -> El
             guidance: None,
         };
     }
-    let guidance = match session {
-        Session::Web3 { .. } => None,
-        Session::Web2 { account } => Some(WalletGuidance {
-            chain_id: mana_chain,
-            native_gas_required: mana_chain.native_gas_required(),
-            account: Some(account),
-        }),
-        Session::SignedOut => Some(WalletGuidance {
-            chain_id: mana_chain,
-            native_gas_required: mana_chain.native_gas_required(),
-            account: None,
-        }),
+    // a MANA-only line asks for a wallet only where the session can't pay MANA: a web3 wallet pays
+    // anywhere, a web2 account on a gasless (Polygon) settlement through the relay, as above, when
+    // the line settles through a relayed call
+    let pays = session.has_wallet() || (relayed && session.pays_mana_on(mana_chain));
+    let account = match session {
+        Session::Web2 { account } => Some(account),
+        Session::Web3 { .. } | Session::SignedOut => None,
     };
+    // the buyer's own transaction (a route that isn't relayed) needs gas wherever it settles
+    let guidance = (!pays).then(|| WalletGuidance {
+        chain_id: mana_chain,
+        native_gas_required: mana_chain.native_gas_required() || !relayed,
+        account,
+    });
     Eligibility {
         allowed: vec![Mana],
         default: Some(Mana),
@@ -557,15 +575,26 @@ fn allowed_methods(allowed: &[PaymentMethod]) -> String {
     }
 }
 
+/// Whether a line's Credits may leave a MANA remainder (Credits and MANA
+/// together): the rule allows MANA on it, and the session is a web3 wallet. A
+/// web2 account the rule lets pay MANA pays it alone; together stays a web3
+/// wallet's, as its clients follow the wallet's account changes, which an
+/// in-app signer doesn't report.
+fn mana_remainder_allowed(line: &Authoritative) -> bool {
+    line.session.has_wallet() && eligibility(line).allows(PaymentMethod::Mana)
+}
+
 /// THE rule: which payment methods a line offers, in presentation order.
 pub fn eligibility(line: &Authoritative) -> Eligibility {
     let mana_chain = line
         .venue(PaymentMethod::Mana)
         .map_or(line.asset.chain_id, |venue| venue.chain_id);
+    let relayed = !matches!(line.offer, Offer::LegacyOrder { .. } | Offer::Rental { .. });
     present(
         restrictions(line.kind, line.sale, line.asset.chain_id, line.bundle),
         line.session,
         mana_chain,
+        relayed,
     )
 }
 
@@ -589,8 +618,18 @@ pub fn guard_method(line: &Authoritative, method: PaymentMethod) -> Result<(), R
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "method", rename_all = "camelCase")]
 pub enum Quote {
-    Credits { quoted: UsdCents },
-    Mana { amount: ManaWei },
+    Credits {
+        quoted: UsdCents,
+    },
+    Mana {
+        amount: ManaWei,
+        /// A USD-pegged trade's price in cents, the very cents its credits
+        /// quote is (its signed USD amount, rounded up, then its coupon): the
+        /// USD price a buyer paying MANA confirms, so a wallet's signer can
+        /// hold the trade it signs to it. None for a price set in MANA.
+        #[serde(rename = "usdCents", skip_serializing_if = "Option::is_none")]
+        usd_cents: Option<UsdCents>,
+    },
 }
 
 /// The price an offer's source sets, in the unit it sets it.
@@ -640,7 +679,15 @@ pub fn quote(
     guard_method(line, method)?;
     match method {
         PaymentMethod::Credits => credits_quote(line, rate).map(|quoted| Quote::Credits { quoted }),
-        PaymentMethod::Mana => mana_quote(line, rate).map(|amount| Quote::Mana { amount }),
+        PaymentMethod::Mana => {
+            let amount = mana_quote(line, rate)?;
+            let usd_cents = if prices_in_usd(line) {
+                credits_quote(line, rate).ok()
+            } else {
+                None
+            };
+            Ok(Quote::Mana { amount, usd_cents })
+        }
     }
 }
 
@@ -808,7 +855,7 @@ pub fn split_price(line: &Authoritative) -> Result<ManaWei, Refusal> {
             kind: line.kind,
         });
     }
-    if !eligible.allows(PaymentMethod::Mana) {
+    if !mana_remainder_allowed(line) {
         return Err(Refusal::ManaRemainderNotAllowed { asset });
     }
     mana_quote(line, None)
@@ -1019,7 +1066,7 @@ fn add_quote(total: GroupTotal, quote: Quote) -> Option<GroupTotal> {
                 charged: charged.checked_add(line.charge_for_quote()?)?,
             })
         }
-        (GroupTotal::Mana { amount }, Quote::Mana { amount: line }) => Some(GroupTotal::Mana {
+        (GroupTotal::Mana { amount }, Quote::Mana { amount: line, .. }) => Some(GroupTotal::Mana {
             amount: amount.checked_add(line)?,
         }),
         _ => None,
@@ -1078,9 +1125,7 @@ pub fn partition(
         group.total = total;
         group.lines.push(index);
         group.quotes.push(quote);
-        if key.method == PaymentMethod::Credits
-            && !eligibility(&line.line).allows(PaymentMethod::Mana)
-        {
+        if key.method == PaymentMethod::Credits && !mana_remainder_allowed(&line.line) {
             group.mana_remainder_allowed = false;
         }
     }
@@ -1359,9 +1404,7 @@ pub fn guard_group_credit_spend(
                 });
             }
             if !max_uncredited.is_zero()
-                && let Some(line) = lines
-                    .iter()
-                    .find(|line| !eligibility(line).allows(PaymentMethod::Mana))
+                && let Some(line) = lines.iter().find(|line| !mana_remainder_allowed(line))
             {
                 return Err(Refusal::ManaRemainderNotAllowed { asset: line.asset });
             }
@@ -1449,7 +1492,9 @@ mod tests {
             for sale in SaleKind::ALL {
                 for chain_id in [ChainId::POLYGON, ChainId::ETHEREUM] {
                     for bundle in [false, true] {
-                        for session in sessions() {
+                        for (session, relayed) in
+                            sessions().into_iter().flat_map(|s| [(s, true), (s, false)])
+                        {
                             let eligible = !bundle
                                 && match (sale, kind) {
                                     (
@@ -1463,16 +1508,24 @@ mod tests {
                                 restrictions(kind, sale, chain_id, bundle),
                                 session,
                                 chain_id,
+                                relayed,
                             );
-                            let case =
-                                format!("{kind:?} {sale:?} {chain_id} bundle={bundle} {session:?}");
+                            let case = format!(
+                                "{kind:?} {sale:?} {chain_id} bundle={bundle} {session:?} relayed={relayed}"
+                            );
                             if eligible {
                                 assert_eq!(got.default, Some(Credits), "{case}");
                                 assert_eq!(got.guidance, None, "{case}");
-                                let want = if session.has_wallet() {
-                                    vec![Credits, Mana]
-                                } else {
-                                    vec![Credits]
+                                // written out rather than read from `pays_mana_on`: a web3 wallet
+                                // anywhere, a web2 account only on Polygon, signed out nowhere
+                                let want = match (session, chain_id) {
+                                    (Session::Web3 { .. }, _) => vec![Credits, Mana],
+                                    (Session::Web2 { .. }, ChainId::POLYGON) => vec![Credits, Mana],
+                                    (Session::Web2 { .. }, ChainId::ETHEREUM) => vec![Credits],
+                                    (Session::SignedOut, _) => vec![Credits],
+                                    (_, chain) => {
+                                        panic!("{case}: no expectation for chain {chain}")
+                                    }
                                 };
                                 assert_eq!(got.allowed, want, "{case}");
                             } else {
@@ -1488,7 +1541,24 @@ mod tests {
                                     )),
                                     "{case}: a MANA-only line never mentions credits"
                                 );
-                                assert_eq!(got.guidance.is_some(), !session.has_wallet(), "{case}");
+                                // a wallet is asked for where the session can't pay the MANA,
+                                // written out: never from web3, from web2 only off Polygon or on
+                                // a route the relay doesn't take (the buyer's own transaction)
+                                let asks = match (session, chain_id) {
+                                    (Session::Web3 { .. }, _) => false,
+                                    (Session::Web2 { .. }, ChainId::POLYGON) => !relayed,
+                                    (Session::Web2 { .. }, ChainId::ETHEREUM) => true,
+                                    (Session::SignedOut, _) => true,
+                                    (_, chain) => {
+                                        panic!("{case}: no expectation for chain {chain}")
+                                    }
+                                };
+                                assert_eq!(got.guidance.is_some(), asks, "{case}");
+                                // the buyer's own transaction needs gas wherever it settles
+                                if let Some(guidance) = &got.guidance {
+                                    let gas = chain_id == ChainId::ETHEREUM || !relayed;
+                                    assert_eq!(guidance.native_gas_required, gas, "{case}");
+                                }
                                 if matches!(
                                     kind,
                                     AssetKind::Parcel | AssetKind::Estate | AssetKind::Rental
@@ -1512,6 +1582,7 @@ mod tests {
             vec![Reason::SecondarySale],
             Session::Web2 { account: account() },
             ChainId::ETHEREUM,
+            true,
         );
         assert_eq!(
             got.guidance,
@@ -1525,6 +1596,7 @@ mod tests {
             vec![Reason::LandOrRental],
             Session::SignedOut,
             ChainId::POLYGON,
+            true,
         );
         assert_eq!(
             got.guidance,
@@ -1534,5 +1606,40 @@ mod tests {
                 account: None
             })
         );
+        // a web2 account pays a Polygon resale's MANA through the relay: no wallet asked for
+        let got = present(
+            vec![Reason::SecondarySale],
+            Session::Web2 { account: account() },
+            ChainId::POLYGON,
+            true,
+        );
+        assert_eq!(
+            (got.allowed, got.guidance),
+            (vec![PaymentMethod::Mana], None)
+        );
+        // a Polygon legacy order or rental is the buyer's own wallet's transaction: a wallet is asked
+        // for, which pays the gas itself
+        let got = present(
+            vec![Reason::SecondarySale],
+            Session::Web2 { account: account() },
+            ChainId::POLYGON,
+            false,
+        );
+        assert_eq!(
+            got.guidance,
+            Some(WalletGuidance {
+                chain_id: ChainId::POLYGON,
+                native_gas_required: true,
+                account: Some(account())
+            })
+        );
+        // and a web3 wallet pays it as before
+        let got = present(
+            vec![Reason::SecondarySale],
+            Session::Web3 { wallet: account() },
+            ChainId::POLYGON,
+            false,
+        );
+        assert_eq!(got.guidance, None);
     }
 }

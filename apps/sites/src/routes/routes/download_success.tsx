@@ -6,6 +6,7 @@ import {
   sitesFooterCopy,
   SITES_LANGUAGES,
   SitesLocaleContext,
+  type SitesLocaleHandle,
   saveSitesLocale,
   sitesLanguage,
 } from "@dcl/one-ui";
@@ -35,6 +36,8 @@ function linkText(message: string, link: ReactNode) {
   );
 }
 
+export const handle = { sitesLocalized: true } satisfies SitesLocaleHandle;
+
 // The card follows decentraland.org; the page itself stays out of the index.
 export function meta({ matches }: Route.MetaArgs) {
   return staticPageMeta("/download_success", publicBase(matches), { noindex: true });
@@ -62,9 +65,6 @@ export default function DownloadSuccessRoute({
   loaderData,
 }: Route.ComponentProps) {
   const { os, url: href, locale, year, queryReferrer } = loaderData;
-  useEffect(() => {
-    document.documentElement.lang = locale;
-  }, [locale]);
   const copy = successCopy[locale];
   const success = copy.success;
   const footer = sitesFooterCopy[locale];
@@ -165,8 +165,7 @@ export default function DownloadSuccessRoute({
           },
         ]}
         language={{
-          listLabel: "Languages",
-          triggerLabel: (label) => `Change language: ${label}`,
+          triggerLabel: (label) => `${footer.language.change}: ${label}`,
           locales: SITES_LANGUAGES,
           current: locale,
           onChange: (code) => {
@@ -179,10 +178,10 @@ export default function DownloadSuccessRoute({
           },
         }}
         legal={[
-          { label: "Privacy Policy", href: "/privacy" },
-          { label: "Terms of Use", href: "/terms" },
-          { label: "Content Policy", href: "/content" },
-          { label: "Code of Ethics", href: "/ethics" },
+          { label: footer.legal.privacy, href: "/privacy" },
+          { label: footer.legal.terms, href: "/terms" },
+          { label: footer.legal.content, href: "/content" },
+          { label: footer.legal.ethics, href: "/ethics" },
         ]}
         copyright={`© ${year} Decentraland`}
       />

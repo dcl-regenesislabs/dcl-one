@@ -1,36 +1,33 @@
-// from: shop@94584a5c:app/src/lib/suggestionReasons.ts
+// from: shop@71433483:app/src/lib/suggestionReasons.ts
 import type { SuggestionReasonKind } from "@catalyst-api/market/SuggestionReasonKind";
-import { itemRoute } from "@shop/discovery/lib/routes";
+import type { ShopSuggestedReasonCategory } from "@dcl/one-ui";
 
-const REASON_KEYS: Record<SuggestionReasonKind, string> = {
-  co_owned: "overview.suggested.reason.coOwned",
-  creator_affinity: "overview.suggested.reason.creatorAffinity",
-  favorite_similar: "overview.suggested.reason.favoriteSimilar",
-  equipped_similar: "overview.suggested.reason.equippedSimilar",
-  seed_similar: "overview.suggested.reason.seedSimilar",
-  trending: "overview.suggested.reason.trending",
+/**
+ * The four explanations a suggested card can carry.
+ *
+ * The server's reasons are finer than a reader needs, so several share one: an item worn is also an item owned.
+ * `trending` has none on purpose: a rail that is personal says why of every card, and "popular right now" is not a why.
+ */
+export type ReasonCategory = ShopSuggestedReasonCategory;
+
+const CATEGORY_BY_KIND: Record<SuggestionReasonKind, ReasonCategory | null> = {
+  co_owned: "owned",
+  equipped_similar: "owned",
+  favorite_similar: "favorites",
+  creator_affinity: "creator",
+  seed_similar: "activity",
+  trending: null,
 };
 
-export function reasonKey(kind: SuggestionReasonKind): string | undefined {
-  return REASON_KEYS[kind];
+/** The category a row is explained by, or undefined when it has none and so does not belong in the rail. */
+export function reasonCategory(kind: SuggestionReasonKind): ReasonCategory | undefined {
+  return CATEGORY_BY_KIND[kind] ?? undefined;
 }
 
-/** Only "Because you have {item}" names the item, so only it needs the name resolved. */
-export function reasonInterpolatesItemName(kind: SuggestionReasonKind): boolean {
-  return kind === "co_owned";
-}
-
-/** Every kind the server attaches an item to links to it. */
-export function reasonLinksToItem(kind: SuggestionReasonKind): boolean {
-  return kind !== "creator_affinity" && kind !== "trending";
-}
-
-/** `contract-itemId` -> the item page, or null when the id is not one the Shop routes. */
-export function triggerItemPath(triggerId: string): string | null {
-  const split = triggerId.lastIndexOf("-");
-  if (split <= 0) return null;
-  const contractAddress = triggerId.slice(0, split);
-  const itemId = triggerId.slice(split + 1);
-  if (!contractAddress.startsWith("0x") || !/^\d+$/.test(itemId)) return null;
-  return itemRoute(contractAddress, itemId);
+/**
+ * The rows the rail actually shows. The pages that decide whether to show their own row in its place read this too:
+ * counting the raw answer instead would have them stand down for a rail that then hides itself.
+ */
+export function explainedRows<T extends { reason: { kind: SuggestionReasonKind } }>(rows: T[]): T[] {
+  return rows.filter((row) => reasonCategory(row.reason.kind));
 }

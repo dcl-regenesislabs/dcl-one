@@ -2,7 +2,7 @@ import { ChromeNavContext } from "@dcl/one-ui";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, type Mock, type MockInstance, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -17,6 +17,11 @@ vi.mock("@/data/lib/catalyst/social/badges", async (original) => ({
   ...(await original<typeof import("@/data/lib/catalyst/social/badges")>()),
   fetchUserBadges: net.fetchUserBadges,
 }));
+
+import type { AvatarStatus } from "../wearable-preview/avatar";
+import WearablePreview from "../wearable-preview/WearablePreview";
+
+vi.mock("../wearable-preview/WearablePreview", () => ({ default: vi.fn(() => null) }));
 
 import { emptyProfile, type ProfileVM } from "@/data/lib/catalyst/social/profile";
 
@@ -412,6 +417,84 @@ describe("ProfileOverviewScreen About", () => {
 
     it("should show it in the avatar column", () => {
       expect(screen.getByAltText("Alice's avatar").getAttribute("src")).toBe("https://example.com/body.png");
+    });
+  });
+});
+
+describe("ProfileOverviewScreen avatar", () => {
+  const snapshot = "https://example.com/body.png";
+  const report = (status: AvatarStatus) =>
+    vi.mocked(WearablePreview).mock.lastCall?.[0].onStatus?.(status);
+
+  beforeEach(() => {
+    vi.mocked(WearablePreview).mockClear();
+  });
+
+  describe("when viewing another member", () => {
+    beforeEach(() => {
+      net.fetchUserBadges.mockResolvedValue([]);
+      show(profile({ bodyUrl: snapshot }), false, vi.fn(), true);
+    });
+
+    it("should load the viewed wallet's outfit", () => {
+      expect(vi.mocked(WearablePreview).mock.lastCall?.[0].profile).toBe(A);
+    });
+
+    it("should disable the portrait's camera controls", () => {
+      expect(vi.mocked(WearablePreview).mock.lastCall?.[0].controls).toBe(false);
+    });
+
+    it("should show the snapshot while the preview loads", () => {
+      expect(screen.getByRole("img", { name: "Alice's avatar" }).getAttribute("src")).toBe(snapshot);
+    });
+
+    it("should reveal the live avatar once the renderer reports ready", () => {
+      act(() => report("ready"));
+      expect(screen.getByRole("img", { name: "Alice's avatar" }).getAttribute("aria-hidden")).toBe("false");
+      expect(screen.queryByAltText("Alice's avatar")).toBeNull();
+    });
+
+    it.each(["error", "empty", "loading"] as const)("should restore the snapshot after a %s report", (status) => {
+      act(() => report("ready"));
+      act(() => report(status));
+      expect(screen.getByRole("img", { name: "Alice's avatar" }).getAttribute("src")).toBe(snapshot);
+    });
+  });
+
+  describe("when a wallet has no profile", () => {
+    beforeEach(() => {
+      show(profile());
+    });
+
+    it("should keep the avatar column without requesting an outfit", () => {
+      expect(screen.getByRole("complementary").firstElementChild).toBeTruthy();
+      expect(WearablePreview).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("when the viewed wallet changes after the avatar is ready", () => {
+    const otherAddress = "0x3be45f49b6c46e489dc89108bab84d0624903db2";
+    const otherSnapshot = "https://example.com/other-body.png";
+
+    beforeEach(() => {
+      client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      net.fetchUserBadges.mockResolvedValue([]);
+      const onTab = vi.fn();
+      const overview = (vm: ProfileVM) => (
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <ProfileOverviewScreen profile={vm} hasProfile own={false} tabs={tabs} onTab={onTab} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const view = render(overview(profile({ bodyUrl: snapshot })));
+      act(() => report("ready"));
+      view.rerender(overview(profile({ address: otherAddress, name: "Bob", bodyUrl: otherSnapshot })));
+    });
+
+    it("should show the new snapshot while loading the new wallet", () => {
+      expect(screen.getByRole("img", { name: "Bob's avatar" }).getAttribute("src")).toBe(otherSnapshot);
+      expect(vi.mocked(WearablePreview).mock.lastCall?.[0].profile).toBe(otherAddress);
     });
   });
 });

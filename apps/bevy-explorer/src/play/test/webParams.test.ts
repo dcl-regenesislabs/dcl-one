@@ -6,6 +6,7 @@ import { SERVICES, WEB_PARAMS } from '@explorer-core/engine/generated'
 import { launchOptionsFromUrl, webParam } from '@explorer-core/lib/webParams'
 import { untrustedLaunchParams } from '../lib/launchGate'
 import { normaliseServiceUrl } from '../lib/baseDomain'
+import { launchOmits } from '../lib/engineLaunch'
 
 describe('launchOptionsFromUrl', () => {
   it('reads every launch param, flags by presence, strings verbatim, absent = undefined', () => {
@@ -231,5 +232,15 @@ describe('the default portables', () => {
     expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
     expect(engineLaunch(new URLSearchParams('?portables=a;b')).options.portables).toBe('a;b')
     expect(engineLaunch(new URLSearchParams('?bundledPortables=a')).options.bundledPortables).toBe(MOVEMENT_SCENE)
+  })
+})
+
+describe('bounds on /play', () => {
+  it('goes to the engine only from the HUD-less embed; a page with the HUD never hands it over', () => {
+    const q = new URLSearchParams('bounds=0,0;1,0&logFps=true')
+    expect(launchOptionsFromUrl(q, launchOmits(true)).bounds).toBe('0,0;1,0')
+    expect('bounds' in launchOptionsFromUrl(q, launchOmits(false))).toBe(false)
+    // the other launch params still go
+    expect(launchOptionsFromUrl(q, launchOmits(false)).logFps).toBe(true)
   })
 })

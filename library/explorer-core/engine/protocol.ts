@@ -8,6 +8,7 @@
 // forward SystemApi results verbatim.
 
 import type {
+  AutoGraphicsNotice,
   Color3,
   CommunityVoiceStatus,
   ConnectivitySnapshot,
@@ -248,6 +249,7 @@ export type PageToScene =
   | PreviewPanRequest
   | PassportPreviewRequest
   | PassportPreviewDragRequest
+  | PassportPreviewZoomRequest
   | PassportPreviewEmoteRequest
   | GetOutfitsRequest
   | SaveOutfitRequest
@@ -284,9 +286,13 @@ export type PageToScene =
   | GetCommunityInvitesRequest
   | GetCommunityInvitesCountRequest
   | GetCommunityMemberSectionRequest
+  | GetCommunityMembersRequest
   | GetInvitableCommunitiesRequest
   | InviteToCommunityRequest
   | GetCommunityDetailRequest
+  | GetCommunityPhotosRequest
+  | GetCommunityNotificationsRequest
+  | SetCommunityNotificationsRequest
   | GetCommunityChannelsRequest
   | SetCommunityChannelsRequest
   | GetCommunityOnlineMembersRequest
@@ -718,6 +724,8 @@ export interface Badge {
   id: string
   name: string
   description?: string
+  /** The badges service's category for it ('Explorer', 'Collector', …): the Badges tab's sections. */
+  category?: string
   /** The latest reached tier's name, e.g. 'Bronze' — for the tier ring. */
   tier?: string
   image?: string
@@ -1279,6 +1287,13 @@ export interface PlatformBanMessage {
   ban: PlatformBanNotice
 }
 
+/** What Auto Graphics lowered for the session, when it starts lowering graphics and when it stops
+ *  (scene → page). Not repeated on `hello`. */
+export interface AutoGraphicsMessage {
+  kind: 'autoGraphics'
+  notice: AutoGraphicsNotice
+}
+
 /** Check the platform ban now (a click on a ban notification). Answered by a
  *  PlatformBanCheckedMessage once the engine's check ends. */
 export interface CheckPlatformBanRequest {
@@ -1713,6 +1728,7 @@ export type CommunityAction =
   | 'createPost'
   | 'deletePost'
   | 'likePost'
+  | CommunityNotificationsAction
 
 /** Lift a member's ban, from the card's Banned section (page → scene → signed DELETE
  *  /v1/communities/{id}/members/{address}/bans). */
@@ -1771,6 +1787,9 @@ export interface GetCommunityInvitesCountRequest {
 export interface CommunityInvitesCountMessage {
   kind: 'communityInvitesCount'
   count: number
+  /** The join requests each private community the user owns or moderates received, by community
+   *  id, for its My Communities row; a community whose read failed is left out. */
+  received?: Record<string, number>
 }
 /** The answer to GetCommunityInvitesRequest (scene → page). `failed` names the lists that could not
  *  be read; those are empty. */
@@ -1788,19 +1807,51 @@ export interface CommunityInvitesMessage {
  *  join requests (private communities) and invites sent. */
 export type CommunityMemberSection = 'banned' | 'requests' | 'invites'
 
-/** Read one Members tab section (page → scene → signed social-api GET). */
+/** Read a page of one Members tab section (page → scene → signed social-api GET,
+ *  COMMUNITY_MEMBERS_PAGE a page). */
 export interface GetCommunityMemberSectionRequest {
   kind: 'getCommunityMemberSection'
   id: string
   section: CommunityMemberSection
+  /** 1-based. */
+  page: number
 }
-/** One Members tab section (scene → page). A banned row's `requestId` is ''. */
+/** A page of one Members tab section (scene → page). A banned row's `requestId` is ''. */
 export interface CommunityMemberSectionMessage {
   kind: 'communityMemberSection'
   id: string
   section: CommunityMemberSection
+  page: number
   members: CommunityRequestMember[]
+  /** Every row the section has. */
   total: number
+  /** `members` are every page up to `page`, read again after a change: they replace the list. */
+  whole?: boolean
+  failed?: boolean
+}
+
+/** How many rows a page of the card's members, and of each Members tab section, holds. */
+export const COMMUNITY_MEMBERS_PAGE = 20
+
+/** Read a page of a community's members (page → scene → signed GET
+ *  /v2/communities/{id}/members, COMMUNITY_MEMBERS_PAGE a page). */
+export interface GetCommunityMembersRequest {
+  kind: 'getCommunityMembers'
+  id: string
+  /** 1-based. */
+  page: number
+}
+/** A page of a community's members (scene → page). */
+export interface CommunityMembersMessage {
+  kind: 'communityMembers'
+  id: string
+  page: number
+  members: CommunityMember[]
+  /** Every member the community has. */
+  total: number
+  /** `members` are every page up to `page`, read again after a change: they replace the list. */
+  whole?: boolean
+  /** The page could not be read: the list keeps what it has. */
   failed?: boolean
 }
 
@@ -1849,7 +1900,15 @@ export interface CommunityMember {
   role: string
   picture?: string
   hasClaimedName?: boolean
+  /** The colour a claimed name's owner chose for it, 0–1 floats. */
+  nameColor?: { r: number; g: number; b: number }
+  /** The signed-in user's friendship with them as the members service read it with the row; the
+   *  card uses it until the friends list has answered. */
+  friendship?: CommunityFriendship
 }
+
+/** The signed-in user's friendship with a community member, from the member's row. */
+export type CommunityFriendship = 'none' | 'requested' | 'incoming' | 'friend' | 'blocked'
 
 /** A place shared by a community (Places tab). */
 export interface CommunityPlace {
@@ -1961,11 +2020,25 @@ export interface CommunityEvent {
   startsAt: number
 }
 
-/** A camera-reel photo shared in the community (Photos tab). */
-export interface CommunityPhoto {
+/** A page of the public photos taken at a community's places, newest first (page → scene → signed
+ *  POST camera-reel /api/places/images with the community's place ids). */
+export interface GetCommunityPhotosRequest {
+  kind: 'getCommunityPhotos'
   id: string
-  url: string
-  thumbnail?: string
+  offset: number
+  limit: number
+}
+
+/** The answer to GetCommunityPhotosRequest, naming the offset it is for (scene → page). */
+export interface CommunityPhotosMessage {
+  kind: 'communityPhotos'
+  id: string
+  offset: number
+  photos: GalleryPhoto[]
+  /** How many photos the community's places have in all. */
+  total: number
+  /** The read failed; `photos` is empty. */
+  failed?: boolean
 }
 
 /** Request the per-community detail when the modal opens. */
@@ -1976,10 +2049,37 @@ export interface GetCommunityDetailRequest {
 export interface CommunityDetailMessage {
   kind: 'communityDetail'
   id: string
-  members: CommunityMember[]
   places: CommunityPlace[]
   events: CommunityEvent[]
-  photos: CommunityPhoto[]
+}
+
+/** The failures of the card's Notifications toggle, each with its own text: the read of whether the
+ *  user receives a community's notifications, and the switch on or off. */
+export type CommunityNotificationsAction = 'checkNotifications' | 'subscribeNotifications' | 'unsubscribeNotifications'
+
+/** Whether the user receives a community's notifications (page → scene → signed GET
+ *  {notifications}/subscription/opt-outs/community/{id}), read when its card opens for a member. */
+export interface GetCommunityNotificationsRequest {
+  kind: 'getCommunityNotifications'
+  id: string
+}
+
+/** Receive a community's notifications or stop (page → scene): on is a signed DELETE of the
+ *  opt-out, off a signed POST {notifications}/subscription/opt-outs with
+ *  `{scope: 'community', scopeId}`. */
+export interface SetCommunityNotificationsRequest {
+  kind: 'setCommunityNotifications'
+  id: string
+  subscribed: boolean
+}
+
+/** Whether the user receives a community's notifications (scene → page): the answer to the read,
+ *  and to a switch that went through. A read that failed answers `subscribed: true` beside its
+ *  `communityActionFailed`. */
+export interface CommunityNotificationsMessage {
+  kind: 'communityNotifications'
+  id: string
+  subscribed: boolean
 }
 
 // ---- community chat --------------------------------------------------------
@@ -2483,7 +2583,12 @@ export interface PreviewStageRequest {
   kind: 'previewStage'
   rect: { x: number; y: number; width: number; height: number } | null
   framing?: PreviewStageFraming
+  theme?: PreviewStageTheme
 }
+
+/** The stage image a campaign's theme puts behind the avatar: `holidays` is the night stage (the scene's
+ *  images/shop-stage-holidays.jpg, the in-world Shop's assets/stage-holidays.jpg). Absent, the Shop's own stage. */
+export type PreviewStageTheme = 'holidays'
 
 /** How the Shop's page draws its avatar: the catalogue's whole body, or Names' (smaller and lower, with room
  *  over the head for the nametag). */
@@ -2554,7 +2659,9 @@ export interface ScreenRect {
   height: number
 }
 
-export type PassportBackground = 'overview' | 'photos' | 'creations'
+/** The passport tab's background under its avatar, or `purchase`: the in-world purchase dialog's preview panel, the
+ *  Shop's dialog colour (Brand/Purple Dark) under the panel's 20% black. */
+export type PassportBackground = 'overview' | 'photos' | 'creations' | 'purchase'
 
 /** The passport's avatar: the scene draws `look` in `rect` (the passport's avatar column, which the page
  *  leaves see-through), over the part of the panel's `background` that lies there. It is a stage of its
@@ -2582,14 +2689,26 @@ export interface PassportPreviewDragRequest {
   seconds: number
 }
 
-/** Play an emote on the passport's avatar once; asked again, it plays again. */
+/** Zoom the passport's camera to `zoom` × its whole-body view (PREVIEW_MIN_ZOOM to PREVIEW_MAX_ZOOM; the purchase
+ *  dialog's wheel, as the Shop's TRY ON zooms). Zoomed in, the height at `anchor` (a height in the rect: 0 its top, 1 its
+ *  bottom) stays where it is, and the view stays inside the whole-body one; zoomed out, it widens about the feet, which
+ *  stay where they were. A new `id` starts at the whole body again. */
+export interface PassportPreviewZoomRequest {
+  kind: 'passportPreviewZoom'
+  id: number
+  zoom: number
+  anchor: number
+}
+
+/** Play an emote on the passport's avatar once; asked again, it plays again. `null` stops it (the purchase dialog's
+ *  STOP). */
 export interface PassportPreviewEmoteRequest {
   kind: 'passportPreviewEmote'
   id: number
-  urn: string
+  urn: string | null
 }
 
-export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewEmoteRequest
+export type PassportPreviewMessage = PassportPreviewRequest | PassportPreviewDragRequest | PassportPreviewZoomRequest | PassportPreviewEmoteRequest
 
 /** The passport's avatar has loaded and been drawn (`ready`), or cannot be (`failed`: its load ended in an
  *  error or never ended), so the page shows the picture it has instead. */
@@ -2840,10 +2959,12 @@ export interface SystemActionMessage {
   pressed: boolean
 }
 
-/** The engine's full binding table (sent on request and after every set/reset). */
+/** The engine's full binding table (sent on request and after every set/reset), and its default
+ *  table (`InputMap::default()`), which Settings reads for the inputs two actions share on purpose. */
 export interface BindingsMessage {
   kind: 'bindings'
   bindings: BindingEntry[]
+  defaults: BindingEntry[]
 }
 
 /** Result of a CaptureInputRequest: the input that was pressed, tagged with the request id. */
@@ -2990,11 +3111,14 @@ export type SceneToPage =
   | OutfitEquippedMessage
   | RequestFailedMessage
   | CommunityDetailMessage
+  | CommunityPhotosMessage
+  | CommunityNotificationsMessage
   | CommunityInvitesMessage
   | CommunityInvitesCountMessage
   | CommunityJoinRequestMessage
   | CommunityRequestSettledMessage
   | CommunityMemberSectionMessage
+  | CommunityMembersMessage
   | InvitableCommunitiesMessage
   | CommunityInviteSentMessage
   | CommunityChannelsMessage
@@ -3039,6 +3163,7 @@ export type SceneToPage =
   | ItemPurchaseRequestMessage
   | ShopRequestMessage
   | PlatformBanMessage
+  | AutoGraphicsMessage
   | PlatformBanCheckedMessage
   | SceneBanMessage
   | EditorSceneResultMessage

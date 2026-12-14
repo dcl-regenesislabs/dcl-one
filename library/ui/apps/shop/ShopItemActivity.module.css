@@ -1,0 +1,352 @@
+/* Figma pdp-activity (desktop): Black 20 at radius/lg, space/24 around, space/12 between its rows; as tall as a table of
+   five rows (547px) whichever tab shows, so the block does not jump between tabs. */
+.activity {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  box-sizing: border-box;
+  min-height: 547px;
+  padding: var(--dcl-space-24);
+  border-radius: var(--dcl-radius-lg);
+  background: var(--dcl-transparencies-black-20);
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  min-height: 0;
+}
+
+/* The sort sits in the tab bar on desktop: 200px, centred on the 64px tabs. */
+.sortSlot {
+  position: absolute;
+  top: calc(var(--dcl-space-24) + var(--dcl-space-8));
+  right: var(--dcl-space-24);
+  width: 200px;
+}
+
+.sort {
+  width: 100%;
+}
+
+/* table-header-cell: label/xs-caps in text/secondary, over the rows' columns. */
+.header,
+.row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 160px;
+  align-items: center;
+  column-gap: var(--dcl-space-16);
+}
+
+.header {
+  padding: 0 var(--dcl-space-16);
+  font-size: var(--dcl-font-size-label-xs-caps);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--dcl-text-secondary);
+}
+
+.header[data-chevron],
+.row[data-kind="owner"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+}
+
+.header:not([data-action], [data-chevron], [data-sales]),
+.row[data-kind="offer"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* listings-row / owners-row (desktop): Black 40 at radius/md, 60px, 12/16 padding, space/16 between the cells, whose
+   text is body/sm-strong. */
+.row {
+  box-sizing: border-box;
+  min-height: 60px;
+  padding: var(--dcl-space-12) var(--dcl-space-16);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-transparencies-black-40);
+  font-size: var(--dcl-font-size-body-sm-strong);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--dcl-text-primary);
+}
+
+.cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* user-cell: profile-pic 24, then the name as a link in body/md-strong, System/Blue Light 1. */
+.user {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  min-width: 0;
+  color: var(--dcl-system-blue-light-1);
+  text-decoration: none;
+}
+
+.userName {
+  overflow: hidden;
+  font-size: var(--dcl-font-size-body-md-strong);
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user:hover .userName {
+  text-decoration: underline;
+}
+
+.user:focus-visible,
+.chevron:focus-visible {
+  outline: 2px solid var(--dcl-neutrals-snow);
+  outline-offset: 2px;
+  border-radius: var(--dcl-radius-xs, 6px);
+}
+
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dcl-space-16);
+}
+
+.issue {
+  display: none;
+}
+
+/* The row's chevron (button-icon): 32px, radius/sm, the 20px glyph. */
+.chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--dcl-radius-sm);
+  color: var(--dcl-text-primary);
+}
+
+.chevron:hover {
+  background: var(--dcl-transparencies-white-10);
+}
+
+.mobileOnly {
+  display: none;
+}
+
+/* Figma pdp-sales-table: the activity block's look without its fixed height, the title in heading/4, and five equal
+   columns (From, To, Type, When, Price). */
+.sales {
+  min-height: 0;
+}
+
+.salesTitle {
+  margin: 0;
+  font-size: var(--dcl-font-size-heading-4, 20px);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dcl-text-primary);
+}
+
+.header[data-sales],
+.row[data-kind="sale"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* The sale's accounts: the seller on desktop, "seller → buyer" on a phone. */
+.parties {
+  gap: var(--dcl-space-4);
+}
+
+/* table-footer: "Showing 1-5 of 9" in body/sm text/secondary, the pagination on its right. */
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dcl-space-16);
+  margin-top: auto;
+}
+
+/* The latest sales' table role: no box of its own, so its header and rows stay in the block's layout. */
+.table {
+  display: contents;
+}
+
+/* A row's placeholder while its tab's reads haven't answered: one bar across the row, at the row's height. */
+.placeholder {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: var(--dcl-space-16);
+  border-radius: var(--dcl-radius-sm);
+}
+
+.summary {
+  margin: 0;
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1;
+  color: var(--dcl-text-secondary);
+  white-space: nowrap;
+}
+
+/* empty-state (EmptyState lg: the shop/offer glyph at 48px in a 96px White 10 wash), centred in the area under the tabs
+   as pdp-activity draws it, without the stand-alone empty state's 96px under it. */
+.empty {
+  --es-pad: 0 calc(var(--dcl-space-16) + var(--dcl-space-4));
+  margin-block: auto;
+}
+
+
+/* Figma pdp-activity (mobile, 390): full width, space/16 around, no radius; the tabs in label/xs-caps 35px high, the
+   sort under them across the width, and each row a stacked card. */
+@media (max-width: 767.98px) {
+  .activity {
+    width: 100vw;
+    min-height: 0;
+    margin-inline: calc(-50vw + 50%);
+    padding: var(--dcl-space-16);
+    border-radius: 0;
+  }
+
+  .sortSlot {
+    position: static;
+    width: 100%;
+  }
+
+  .header,
+  .desktopOnly {
+    display: none;
+  }
+
+  .mobileOnly {
+    display: inline-flex;
+  }
+
+  /* listings-row (mobile): the user and, on the right, the price and a 44px Buy; under them "# 1 · in 3 days". */
+  .row,
+  .row[data-kind="owner"],
+  .row[data-kind="offer"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "user action" "meta meta";
+    row-gap: var(--dcl-space-8);
+    column-gap: var(--dcl-space-8);
+    min-height: 0;
+  }
+
+  .row > .cell:first-child {
+    grid-area: user;
+  }
+
+  .row > .action {
+    grid-area: action;
+  }
+
+  .meta {
+    grid-area: meta;
+    font-size: var(--dcl-font-size-body-sm);
+    font-weight: 400;
+    line-height: 20px;
+    color: var(--dcl-text-secondary);
+  }
+
+  .price {
+    font-size: var(--dcl-font-size-body-md-strong);
+  }
+
+  .buy {
+    min-height: 44px;
+    padding: 0 var(--dcl-space-12);
+    font-size: var(--dcl-font-size-label-xs-caps);
+    font-weight: 600;
+  }
+
+  /* owners-row (mobile): one line, "# 1" in body/md-strong before the chevron, whose glyph is 32px there. */
+  .row[data-kind="owner"] {
+    grid-template-areas: "user action";
+  }
+
+  .row[data-kind="owner"] .chevron svg {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* sales-row (mobile): "seller → buyer" and the price (md) on one line, "Mint · 1 day ago" under them. */
+  .row[data-kind="sale"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .row[data-kind="sale"] .parties {
+    min-width: 0;
+  }
+
+  /* Figma's general/arrow-right sits in a 16px slot but draws its 24px glyph unscaled, so the glyph keeps its 24px
+     size and overhangs the slot by 4px a side. */
+  .row[data-kind="sale"] .parties > svg {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    margin-inline: calc(-1 * var(--dcl-space-4));
+    color: var(--dcl-text-primary);
+  }
+
+  /* The offers tab keeps the listings' phone height (Figma 689px), its empty state centred in it across the full width. */
+  .activity[data-tab="offers"] {
+    min-height: 689px;
+  }
+
+  .empty {
+    --es-pad: 0;
+  }
+
+  .row[data-kind="owner"] .issue {
+    display: inline;
+    font-size: var(--dcl-font-size-body-md-strong);
+  }
+
+  .row[data-kind="owner"] .action {
+    gap: var(--dcl-space-8);
+  }
+}
+
+/* A later page of the latest sales that failed: said so, with a retry, under the table. */
+.failed {
+  margin: 0;
+  padding: var(--dcl-space-32) 0;
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.43;
+  color: var(--dcl-text-secondary);
+  text-align: center;
+}
+
+.retry {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--dcl-text-primary);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}

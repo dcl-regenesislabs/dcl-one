@@ -129,7 +129,6 @@ pub fn build_co_ownership_neighbors(
     options: CoOwnershipOptions,
 ) -> Vec<NeighborRow> {
     let item_count = matrix.item_count;
-    let k = options.neighbors_per_item.max(1);
     let norms = compute_norms(matrix);
     let mut columns: Vec<usize> = Vec::new();
     let mut column_of = vec![-1i32; item_count];
@@ -145,6 +144,7 @@ pub fn build_co_ownership_neighbors(
     if columns.is_empty() {
         return Vec::new();
     }
+    let k = options.neighbors_per_item.clamp(1, columns.len());
     let mut heaps = TopKHeaps::new(item_count, k);
     let width = options.block_width.max(1).min(columns.len());
     let mut dot = vec![0.0f64; item_count * width];
@@ -1189,6 +1189,24 @@ mod tests {
         let rows = build_co_ownership_neighbors(&m, &[false, true], options(3));
         assert!(rows.iter().any(|r| r.item == 0 && r.neighbor == 1));
         assert!(rows.iter().all(|r| r.neighbor != 0));
+    }
+
+    #[test]
+    fn a_limit_above_the_candidate_count_keeps_every_eligible_neighbour() {
+        let m = matrix(&[&[0, 1, 2], &[0, 1, 2], &[0, 1, 2], &[0, 1]], 3);
+        let candidates = [false, true, true];
+        let rows = build_co_ownership_neighbors(
+            &m,
+            &candidates,
+            CoOwnershipOptions {
+                neighbors_per_item: usize::MAX,
+                ..options(3)
+            },
+        );
+        let default_rows = build_co_ownership_neighbors(&m, &candidates, options(3));
+        assert_eq!(rows, default_rows);
+        let pairs: Vec<_> = rows.iter().map(|row| (row.item, row.neighbor)).collect();
+        assert_eq!(pairs, [(0, 1), (0, 2), (1, 2), (2, 1)]);
     }
 
     #[test]

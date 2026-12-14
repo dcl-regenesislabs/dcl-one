@@ -1,8 +1,9 @@
 //! The satellite map's photo tiles as JPEG, `GET /satellite-maps/sections/{sx},{sy}/{version}/{level}/{x},{y}.jpg`,
 //! and the capture versions they are served at, `GET /satellite-maps/manifest.json`.
 //!
-//! The tiles exist upstream only as Basis Universal KTX2 (`SatelliteMaps/...ktx2` on the abgen CDN, which the explorer's
-//! map reads through its engine), and a browser cannot show KTX2. On a miss this route reads the KTX2 once and converts
+//! The Bevy capture worker publishes versioned JPEG files under `SATELLITE_MAPS_PUBLISHED_DIR`. Its manifest overlays
+//! the upstream sections. Previous local versions remain readable during a rollout or rollback. For an upstream
+//! section available as Basis Universal KTX2 (`SatelliteMaps/...ktx2` on the abgen CDN), this route reads and converts
 //! it with `dcl_satellite_tiles`, the code the engine runs. The JPEG is kept in a bounded file cache of its own,
 //! `<AB_CDN_CACHE_DIR>/satellite-maps` with the `SATELLITE_MAPS_CACHE_MAX_BYTES` budget, so tiles never evict asset
 //! bundles.
@@ -18,7 +19,7 @@
 //!   map panning does all the time, still leaves its tile in the cache.
 //!
 //! The upstream is `SATELLITE_MAPS_UPSTREAM_URL`, which the mirror posture sets to the public CDN. When it is blank, or
-//! the asset-bundle CDN is off (`AB_CDN_ENABLED`), every path answers 404.
+//! the asset-bundle CDN is off (`AB_CDN_ENABLED`), only locally published sections are available.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -31,6 +32,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use dcl_satellite_tiles::{SECTIONS, Tile};
+use tokio::io::AsyncReadExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 use tokio::time::Instant;
 
@@ -388,6 +390,69 @@ fn serves_tiles(state: &Shared) -> bool {
     state.settings.ab_cdn_enabled && !state.settings.sources.satellite_maps.is_empty()
 }
 
+// This namespace belongs to the Bevy publisher. Keep it within the shared 64-byte version limit.
+fn bevy_version(version: &str) -> bool {
+    version.strip_prefix("bevy-").is_some_and(|hash| {
+        hash.len() == 56
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+async fn published_sections(root: &std::path::Path) -> anyhow::Result<BTreeMap<String, String>> {
+    let file = match tokio::fs::File::open(root.join("manifest.json")).await {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(MANIFEST_CAP as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    anyhow::ensure!(
+        bytes.len() <= MANIFEST_CAP,
+        "published satellite manifest is too large"
+    );
+    #[derive(serde::Deserialize)]
+    struct Published {
+        sections: BTreeMap<String, String>,
+    }
+    let doc: Published = serde_json::from_slice(&bytes)?;
+    for (section, version) in &doc.sections {
+        let valid_section = matches!(section.as_bytes(), [b'0'..=b'7', b',', b'0'..=b'7']);
+        anyhow::ensure!(
+            valid_section && bevy_version(version),
+            "invalid published satellite section"
+        );
+    }
+    Ok(doc.sections)
+}
+
+async fn published_tile(root: &std::path::Path, tile: &Tile) -> std::io::Result<Response> {
+    let path = root
+        .join("sections")
+        .join(format!("{},{}", tile.sx, tile.sy))
+        .join(&tile.version)
+        .join(tile.level.to_string())
+        .join(format!("{},{}.jpg", tile.x, tile.y));
+    let file = tokio::fs::File::open(path).await?;
+    let len = file.metadata().await?.len();
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+            (header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE)),
+            (header::CONTENT_LENGTH, HeaderValue::from(len)),
+            (
+                axum::http::HeaderName::from_static("x-satellite-source"),
+                HeaderValue::from_static("bevy"),
+            ),
+        ],
+        axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file)),
+    )
+        .into_response())
+}
+
 fn plain(status: StatusCode, cache: &'static str, body: &'static str) -> Response {
     (
         status,
@@ -405,6 +470,24 @@ async fn tile(State(state): State<Shared>, Path(path): Path<String>) -> Response
             "no such satellite map tile",
         );
     };
+    if let Some(root) = &state.settings.satellite_maps_published_dir
+        && bevy_version(&tile.version)
+    {
+        return match published_tile(root, &tile).await {
+            Ok(response) => response,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                plain(StatusCode::NOT_FOUND, NO_STORE, "no such published tile")
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "published satellite tile read failed");
+                plain(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    NO_STORE,
+                    "published tile unavailable",
+                )
+            }
+        };
+    }
     if !serves_tiles(&state) {
         return plain(
             StatusCode::NOT_FOUND,
@@ -525,43 +608,63 @@ fn answer(served: &anyhow::Result<Served>, key: &str) -> Response {
 
 /// The capture versions this node serves tiles at: `{"sections": {"<sx>,<sy>": "<version>", ...}}`.
 async fn manifest(State(state): State<Shared>) -> Response {
-    if !serves_tiles(&state) {
+    let mut local = BTreeMap::new();
+    let mut cache = MANIFEST_CACHE;
+    if let Some(root) = &state.settings.satellite_maps_published_dir {
+        match published_sections(root).await {
+            Ok(sections) => local = sections,
+            Err(err) => {
+                tracing::warn!(error = %err, "published satellite manifest read failed");
+                if !serves_tiles(&state) {
+                    return plain(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        NO_STORE,
+                        "published satellite manifest unavailable",
+                    );
+                }
+                cache = NO_STORE;
+            }
+        }
+    }
+    if !serves_tiles(&state) && local.is_empty() {
         return plain(
             StatusCode::NOT_FOUND,
             NO_STORE,
             "satellite map tiles off on this node",
         );
     }
-    match state
-        .satellite_maps
-        .versions
-        .current(None, || read_manifest(&state))
-        .await
-    {
-        Ok(manifest) => {
-            let sections: BTreeMap<String, &String> = manifest
-                .sections
-                .iter()
-                .map(|((sx, sy), version)| (format!("{sx},{sy}"), version))
-                .collect();
-            (
-                [(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static(MANIFEST_CACHE),
-                )],
-                axum::Json(serde_json::json!({ "sections": sections })),
-            )
-                .into_response()
-        }
-        Err(err) => {
-            tracing::warn!(error = %format!("{err:#}"), "satellite map manifest failed");
-            plain(
-                StatusCode::BAD_GATEWAY,
-                NO_STORE,
-                "satellite map manifest upstream failed",
-            )
+    if serves_tiles(&state) && local.len() < (SECTIONS * SECTIONS) as usize {
+        match state
+            .satellite_maps
+            .versions
+            .current(None, || read_manifest(&state))
+            .await
+        {
+            Ok(manifest) => {
+                for ((sx, sy), version) in &manifest.sections {
+                    local
+                        .entry(format!("{sx},{sy}"))
+                        .or_insert_with(|| version.clone());
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %format!("{err:#}"), "satellite map manifest failed");
+                cache = NO_STORE;
+                if local.is_empty() {
+                    return plain(
+                        StatusCode::BAD_GATEWAY,
+                        NO_STORE,
+                        "satellite map manifest upstream failed",
+                    );
+                }
+            }
         }
     }
+    (
+        [(header::CACHE_CONTROL, HeaderValue::from_static(cache))],
+        axum::Json(serde_json::json!({ "sections": local })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]

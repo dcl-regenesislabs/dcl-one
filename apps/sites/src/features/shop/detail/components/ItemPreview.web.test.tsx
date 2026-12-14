@@ -538,6 +538,34 @@ describe("when Bevy fails", () => {
     mountsBevy();
   });
 
+  test("an item whose model fails after `started` falls back for this item only, as any Bevy error does; the next item draws with Bevy", () => {
+    const view = render(<ItemPreview item={item()} renderer="full" />);
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    fromBevy({ type: "error", payload: { message: `the requested item's model could not be loaded: ${URN}` } });
+    mountsUnity();
+
+    const next = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1";
+    view.rerender(<ItemPreview item={item({ id: "item-1", urn: next })} renderer="full" />);
+    mountsBevy();
+    expect(params().getAll("urn")).toEqual([next]);
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    bevyDraws();
+    expect(thumb()).toBeNull();
+  });
+
+  test("an error after Bevy drew gives way to Unity as before, `started` or not", () => {
+    const view = render(<ItemPreview item={item()} renderer="full" />);
+    fromBevy({ type: "ready" });
+    fromBevy({ type: "started" });
+    bevyDraws();
+    const next = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:1";
+    view.rerender(<ItemPreview item={item({ id: "item-1", urn: next })} renderer="full" />);
+    fromBevy({ type: "error", payload: { message: "could not load body" } });
+    mountsUnity();
+  });
+
   test("under Unity a drawn frame that boots again shows the thumbnail until its replacement draws", () => {
     render(<ItemPreview item={item()} renderer="full" />);
     bevyFails();

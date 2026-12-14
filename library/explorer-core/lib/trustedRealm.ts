@@ -174,7 +174,7 @@ export function launchRealmTrust(realm: string | null, launch: RealmLaunch): Pen
   if (realm == null || isStaticallyTrustedRealm(realm, { baseDomain: launch.baseDomain, customBaseDomain: launch.customBaseDomain, services })) return null
   const catalystTrusted = !launch.untrusted.some((param) => CATALYST_PARAMS.includes(param.name))
   return {
-    param: { name: 'realm', value: realm, warning: REALM_WARNING },
+    param: { name: 'realm', value: realm, warning: REALM_WARNING, canRemember: true },
     trusted: catalystTrusted ? fetchRealmInServerList(realm, `${launch.serviceUrl('catalyst')}${SERVER_LIST_PATH}`) : Promise.resolve(false)
   }
 }

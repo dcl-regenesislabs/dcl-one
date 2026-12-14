@@ -75,6 +75,57 @@ DO $lock$ BEGIN
     ORDER BY u.part;
 END $lock$;
 
+-- With --keep-node-rows, an item of the node's own (adopted, and not in this batch) that holds the
+-- item part a written upstream item needs gives way to it, unless another holder of that part is
+-- not the node's own.
+CREATE TEMP TABLE item_displaced ON COMMIT DROP AS
+WITH parts AS MATERIALIZED (
+  SELECT s.id, c.third_party_id AS provider, lower(substr(s.urn_suffix, char_length(c.urn_suffix) + 2)) AS part,
+         (NOT s.imported OR s.id IN (SELECT id FROM changed_item)) AND NOT s.lost
+         AND pg_temp.builder_item_urn_fits(s.urn_suffix, s.collection_id) AS asked
+    FROM incoming_item s JOIN builder.collections c ON c.id = s.collection_id
+   WHERE pg_temp.builder_keep_node_rows() AND c.third_party_id IS NOT NULL AND s.urn_suffix IS NOT NULL
+     AND left(s.urn_suffix, char_length(c.urn_suffix) + 1) = c.urn_suffix || ':'),
+held AS MATERIALIZED (
+  SELECT x.id, cx.third_party_id AS provider,
+         substr(lower(x.urn_suffix), char_length(lower(cx.urn_suffix)) + 2) AS part
+    FROM builder.items x JOIN builder.collections cx ON cx.id = x.collection_id
+   WHERE pg_temp.builder_keep_node_rows() AND cx.third_party_id IS NOT NULL AND x.urn_suffix IS NOT NULL
+     AND left(lower(x.urn_suffix), char_length(lower(cx.urn_suffix)) + 1) = lower(cx.urn_suffix) || ':'),
+holders AS MATERIALIZED (
+  SELECT a.id AS upstream_id, h.id, a.part
+    FROM parts a JOIN held h ON h.provider = a.provider AND h.part = a.part AND h.id <> a.id
+   WHERE a.asked
+     AND NOT EXISTS (SELECT 1 FROM parts y WHERE y.provider = a.provider AND y.part = a.part AND y.id <> a.id))
+SELECT h.* FROM holders h
+WHERE NOT EXISTS (SELECT 1 FROM holders o
+                   WHERE o.upstream_id = h.upstream_id
+                     AND (o.id IN (SELECT id FROM incoming_item) OR NOT pg_temp.builder_adopted('item', o.id::text)));
+
+DO $displace$ DECLARE r record; BEGIN
+  PERFORM pg_temp.builder_lock_units('{}', ARRAY(SELECT DISTINCT id FROM item_displaced));
+  SELECT d.id, d.upstream_id INTO r FROM item_displaced d
+   WHERE EXISTS (SELECT 1 FROM builder.validation_requests v WHERE d.id = ANY(v.item_ids))
+   ORDER BY d.id LIMIT 1;
+  IF FOUND THEN RAISE EXCEPTION
+    'builder-server/item: the node''s own item % holds the URN item part of upstream item %, and a validation request names it, which the import does not delete; resolve it on the node, then run again',
+    r.id, r.upstream_id;
+  END IF;
+  SELECT d.id, d.upstream_id INTO r FROM item_displaced d JOIN builder.items i ON i.id = d.id
+   WHERE i.is_published OR i.in_catalyst OR i.blockchain_item_id IS NOT NULL
+      OR EXISTS (SELECT 1 FROM builder.item_curations k WHERE k.item_id = d.id)
+   ORDER BY d.id LIMIT 1;
+  IF FOUND THEN RAISE EXCEPTION
+    'builder-server/item: the node''s own item % holds the URN item part of upstream item %, and it was submitted or published (a curation, or published or deployed), which the import does not delete; resolve it on the node, then run again',
+    r.id, r.upstream_id;
+  END IF;
+  FOR r IN SELECT d.id, d.upstream_id, d.part FROM item_displaced d ORDER BY d.id, d.upstream_id LOOP
+    RAISE NOTICE 'builder-server/item: displaced builder.items % (the node''s own), which held the item part % of upstream item %; deleted with its contents and curations; if upstream also holds it, a run with --restart brings it back',
+      r.id, r.part, r.upstream_id;
+  END LOOP;
+  PERFORM pg_temp.builder_displace('{}', ARRAY(SELECT DISTINCT id FROM item_displaced));
+END $displace$;
+
 CREATE TEMP TABLE item_urn_taken ON COMMIT DROP AS
 WITH parts AS MATERIALIZED (
   SELECT s.id, c.third_party_id AS provider, lower(substr(s.urn_suffix, char_length(c.urn_suffix) + 2)) AS part,
@@ -135,7 +186,7 @@ WITH refreshed AS (
   RETURNING i.id, pg_temp.builder_item_fingerprint(i) AS fingerprint)
 INSERT INTO dcl_migration.builder_imported (step, id, fingerprint)
 SELECT 'item', id::text, fingerprint FROM refreshed
-ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint;
+ON CONFLICT (step, id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, adopted = false;
 
 WITH inserted AS (
   INSERT INTO builder.items AS i

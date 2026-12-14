@@ -962,6 +962,143 @@ fn sources_from_env_strip_trailing_slashes() {
 }
 
 #[tokio::test]
+async fn published_bevy_sections_are_readable_without_an_upstream_and_survive_a_version_switch() {
+    let dir = TempDir(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let current = format!("bevy-{}", "a".repeat(56));
+    let previous = format!("bevy-{}", "b".repeat(56));
+    let image = dcl_satellite_tiles::tile_jpeg(include_bytes!(
+        "../../../../../library/dcl-satellite-tiles/testdata/etc1s_ru.ktx2"
+    ))
+    .unwrap();
+    for version in [&previous, &current] {
+        let level = dir.0.join(format!("sections/3,3/{version}/5"));
+        std::fs::create_dir_all(&level).unwrap();
+        std::fs::write(level.join("12,12.jpg"), &image).unwrap();
+    }
+    let mut settings = Settings::for_tests(Sources::defaults());
+    settings.ab_cdn_enabled = false;
+    settings.satellite_maps_published_dir = Some(dir.0.clone());
+    let node = node_without_db(settings).await;
+    let app = router(node.state.clone());
+    for version in [&previous, &current] {
+        let doc = serde_json::json!({"sections": {"3,3": version}});
+        std::fs::write(dir.0.join("manifest.json"), doc.to_string()).unwrap();
+        let (status, _, body) = call(&app, "GET", "/satellite-maps/manifest.json", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), doc);
+    }
+    for version in [&previous, &current] {
+        let path = format!("/satellite-maps/sections/3%2C3/{version}/5/12%2C12.jpg");
+        let (status, headers, body) = call(&app, "GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+        assert!(
+            headers[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        assert_eq!(body, image);
+    }
+}
+
+#[tokio::test]
+async fn published_bevy_sections_overlay_the_bootstrap_manifest() {
+    let mock = mock();
+    let addr = serve_mock(mock.clone()).await;
+    let dir = TempDir(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    std::fs::create_dir(&dir.0).unwrap();
+    let mut settings = Settings::for_tests(sources_at(addr));
+    settings.satellite_maps_published_dir = Some(dir.0.clone());
+    let node = node_without_db(settings).await;
+    let app = router(node.state.clone());
+    let path = "/satellite-maps/manifest.json";
+    let (status, _, body) = call(&app, "GET", path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let baseline: Value = serde_json::from_slice(&body).unwrap();
+    let version = format!("bevy-{}", "c".repeat(56));
+    let local = serde_json::json!({"sections":{"3,3":version}});
+    std::fs::write(dir.0.join("manifest.json"), local.to_string()).unwrap();
+    let (_, _, merged) = call(&app, "GET", path, None).await;
+    let mut expected = baseline;
+    expected["sections"]["3,3"] = serde_json::json!(version);
+    assert_eq!(serde_json::from_slice::<Value>(&merged).unwrap(), expected);
+    let missing = format!("/satellite-maps/sections/3,3/{version}/3/3,3.jpg");
+    let (status, _, _) = call(&app, "GET", &missing, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(mock.hits(&format!("satellite:3,3/{version}/3/3,3.ktx2")), 0);
+}
+
+#[tokio::test]
+async fn satellite_partial_manifests_use_the_healthy_source_without_caching() {
+    let addr = serve_mock(mock()).await;
+    let dir = TempDir(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    std::fs::create_dir(&dir.0).unwrap();
+    let document = dir.0.join("manifest.json");
+    let path = "/satellite-maps/manifest.json";
+    let mut settings = Settings::for_tests(sources_at(addr));
+    settings.satellite_maps_published_dir = Some(dir.0.clone());
+    std::fs::write(&document, b"invalid").unwrap();
+    let node = node_without_db(settings).await;
+    let (status, headers, body) = call(&router(node.state.clone()), "GET", path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["sections"]["3,3"],
+        "2026-11-09-143044"
+    );
+
+    let mut settings = Settings::for_tests(sources_at(addr));
+    settings.sources.satellite_maps.push_str("/unavailable");
+    settings.satellite_maps_published_dir = Some(dir.0.clone());
+    let local = serde_json::json!({"sections":{"3,3":format!("bevy-{}", "c".repeat(56))}});
+    std::fs::write(document, local.to_string()).unwrap();
+    let node = node_without_db(settings).await;
+    let (status, headers, body) = call(&router(node.state.clone()), "GET", path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), local);
+}
+
+/// Run against the output of the capture publisher to check the HTTP contract at every zoom.
+#[tokio::test]
+#[ignore = "requires SATELLITE_MAPS_PUBLISHED_DIR containing a complete canary section"]
+async fn satellite_publisher_output_serves_its_advertised_jpegs() {
+    let root = std::env::var_os("SATELLITE_MAPS_PUBLISHED_DIR")
+        .unwrap()
+        .into();
+    let mut settings = Settings::for_tests(Sources::defaults());
+    settings.ab_cdn_enabled = false;
+    settings.satellite_maps_published_dir = Some(root);
+    let node = node_without_db(settings).await;
+    let app = router(node.state.clone());
+    let (status, _, body) = call(&app, "GET", "/satellite-maps/manifest.json", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let manifest: Value = serde_json::from_slice(&body).unwrap();
+    let (section, version) = manifest["sections"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap();
+    let (sx, sy) = section.split_once(',').unwrap();
+    let (sx, sy) = (sx.parse::<u32>().unwrap(), sy.parse::<u32>().unwrap());
+    for level in 3..=8 {
+        let x = sx << (level - 3);
+        let y = sy << (level - 3);
+        let path = format!(
+            "/satellite-maps/sections/{section}/{}/{level}/{x},{y}.jpg",
+            version.as_str().unwrap()
+        );
+        let (status, headers, body) = call(&app, "GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(headers["x-satellite-source"], "bevy");
+        assert!(body.starts_with(&[0xff, 0xd8, 0xff]) && body.ends_with(&[0xff, 0xd9]));
+    }
+}
+
+#[tokio::test]
 async fn satellite_map_shares_a_failed_read_across_a_burst_and_retries_the_next_request() {
     let mock = mock();
     let addr = serve_mock(mock.clone()).await;

@@ -33,7 +33,7 @@ const TIMED_FIRST_USES = 2000
 const SPARES = 50
 
 function lookups(bindings: BindingEntry[]): number {
-  const snap: BindingsSnapshot = { bindings, layout: null }
+  const snap: BindingsSnapshot = { bindings, defaults: [], layout: null }
   let found = 0
   for (const action of LOOKUPS) found += bindingsForAction(snap, action).length
   return found
@@ -45,7 +45,7 @@ const LISTED_ROWS = TABLE.slice(0, LISTED.length)
 function conflictChecks(bindings: BindingEntry[]): number {
   let found = 0
   for (const [action, inputs] of LISTED_ROWS) {
-    for (const input of inputs) found += conflictsFor(bindings, action, input).length
+    for (const input of inputs) found += conflictsFor(bindings, [], action, input).length
   }
   return found
 }

@@ -3823,16 +3823,6 @@ async fn the_card_switch_gates_starting_and_reopening_a_card_payment_and_nothing
             Some(json!({"packId":"credits_usd_5"})),
             StatusCode::SERVICE_UNAVAILABLE,
         ),
-        (
-            "/credits/credits/orders/ord_none/resume",
-            None,
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            "/shop-api/v1/pack-orders/ord_none/resume",
-            None,
-            StatusCode::NOT_FOUND,
-        ),
     ];
     let expect = async |w: &Wallet, open: bool, case: &str| {
         for (path, body, past) in &routes {
@@ -3843,6 +3833,15 @@ async fn the_card_switch_gates_starting_and_reopening_a_card_payment_and_nothing
                 assert_eq!(status, StatusCode::FORBIDDEN, "{case} {path}: {out}");
                 assert_eq!(out["code"], "CARD_PURCHASES_PAUSED", "{case} {path}");
             }
+        }
+        // Resuming is gated only where it would hand back a payable session
+        // (`a_paused_switch_refuses_reopening_…`): an unknown order is not found either way.
+        for path in [
+            "/credits/credits/orders/ord_none/resume",
+            "/shop-api/v1/pack-orders/ord_none/resume",
+        ] {
+            let (status, out) = call(&api, w, "post", path, &[], None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{case} {path}: {out}");
         }
         let read = format!("/credits/users/{}/credits", w.address);
         let (status, out) = call(&api, w, "get", &read, &[], None).await;
@@ -12697,6 +12696,13 @@ async fn replica_pack_purchases_use_fresh_offers_and_settle_original_terms() {
     assert_eq!(intent["priceCents"], 250);
     assert_eq!(intent["currency"], "eur");
     assert_eq!(intent["credits"], "25");
+    let unix_now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let asked_from = unix_now();
     let (status, checkout) = call(
         &app,
         &wallet,
@@ -12706,6 +12712,7 @@ async fn replica_pack_purchases_use_fresh_offers_and_settle_original_terms() {
         Some(json!({"packId":"fresh-offer"})),
     )
     .await;
+    let asked_by = unix_now();
     assert_eq!(status, StatusCode::OK, "{checkout}");
     let (status, mock) = call(
         &app,
@@ -12726,6 +12733,12 @@ async fn replica_pack_purchases_use_fresh_offers_and_settle_original_terms() {
         assert_eq!(sent[0]["metadata[credits]"], "25");
         assert_eq!(sent[1]["line_items[0][price_data][unit_amount]"], "250");
         assert_eq!(sent[1]["line_items[0][price_data][currency]"], "eur");
+        let expires_at: u64 = sent[1]["expires_at"].parse().unwrap();
+        let ttl = super::stripe::CHECKOUT_SESSION_TTL_SECS;
+        assert!(
+            (asked_from + ttl..=asked_by + ttl).contains(&expires_at),
+            "the session expires one TTL after the order asked for it: {expires_at}"
+        );
     }
     let terms: Vec<(String, i64, String)> = sqlx::query_as(
         "SELECT credits::text, amount_cents, currency FROM credits.purchases WHERE address = $1",
@@ -13666,6 +13679,114 @@ mod card_admission_tests {
     }
 
     #[tokio::test]
+    async fn a_paused_switch_refuses_reopening_a_payable_checkout_but_answers_a_paid_or_ended_one()
+    {
+        use crate::market::features::{CREDITS_CARD, DappsFlags};
+        let Some(db) = crate::db::scratch::OwnedDatabase::new(
+            "card_resume_paused",
+            crate::db::scratch::Schema::Full,
+            5,
+        )
+        .await
+        else {
+            return;
+        };
+        // Stripe: each new session gets its own id, and a read answers what the test last set for it.
+        let sessions = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let (created, read) = (sessions.clone(), sessions.clone());
+        let stripe = Router::new()
+            .route(
+                "/v1/checkout/sessions",
+                axum::routing::post(move || {
+                    let created = created.clone();
+                    async move {
+                        let mut all = created.lock().unwrap();
+                        let id = format!("cs_resume_{}", all.len());
+                        all.push(json!({"id": id, "status": "open", "payment_status": "unpaid", "url": "https://example.com/pay"}));
+                        axum::Json(json!({"id": id, "url": "https://example.com/pay"}))
+                    }
+                }),
+            )
+            .route(
+                "/v1/checkout/sessions/{id}",
+                axum::routing::get(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                    let read = read.clone();
+                    async move {
+                        let all = read.lock().unwrap();
+                        axum::Json(all.iter().find(|s| s["id"] == id.as_str()).unwrap().clone())
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, stripe).await.unwrap() });
+        let mut state = webhook_state(&db.pool);
+        let flags = DappsFlags::for_tests(&[(CREDITS_CARD, true)]);
+        let mutable = Arc::get_mut(&mut state).unwrap();
+        mutable.card_profiles = Arc::new(Profile(None));
+        mutable.settings.checkout_success_url = "https://example.com/success".into();
+        mutable.settings.checkout_cancel_url = "https://example.com/cancel".into();
+        mutable.stripe = Some(super::super::stripe::StripeClient::new(
+            "placeholder".into(),
+            base,
+            Outbound::for_tests(),
+        ));
+        mutable.dapps_flags = Some(flags.clone());
+        let api = card_app(state.clone());
+        let wallet = scratch_wallet();
+
+        // Three checkouts while the switch is on: one gets paid, one expires unpaid, one stays open.
+        let mut orders = Vec::new();
+        for metadata in [r#"{"n":0}"#, r#"{"n":1}"#, r#"{"n":2}"#] {
+            let path = "/shop-api/v1/pack-orders";
+            let headers = signed_headers_with(&wallet, "post", path, metadata).await;
+            let body = Some(json!({"packId":"credits_usd_5","source":"website"}));
+            let (status, _, out) = send(&api, "POST", path, headers, body).await;
+            assert_eq!(status, StatusCode::OK, "{out}");
+            orders.push(out["orderId"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(sessions.lock().unwrap().len(), 3);
+        let paid = json!({"id":"evt_resume_paid","type":"checkout.session.completed","data":{"object":{"id":"cs_resume_0","payment_intent":"pi_resume_0","payment_status":"paid","amount_total":500,"currency":"usd"}}}).to_string();
+        assert_eq!(deliver(&api, &paid).await.0, StatusCode::OK);
+        sessions.lock().unwrap()[1] =
+            json!({"id": "cs_resume_1", "status": "expired", "payment_status": "unpaid"});
+
+        let resume = async |order: &str| {
+            let path = format!("/shop-api/v1/pack-orders/{order}/resume");
+            let headers = signed_headers(&wallet, "post", &path).await;
+            let (status, _, out) = send(&api, "POST", &path, headers, None).await;
+            (status, out)
+        };
+
+        // Paused: a paid order and an ended one answer what they are, the ended one retired; only the payable
+        // session is refused.
+        flags.set_for_tests(CREDITS_CARD, false);
+        let (status, out) = resume(&orders[0]).await;
+        assert_eq!(status, StatusCode::CONFLICT, "paid: {out}");
+        assert_eq!(out["status"], "credited");
+        let (status, out) = resume(&orders[1]).await;
+        assert_eq!(status, StatusCode::CONFLICT, "expired: {out}");
+        assert_eq!(out["status"], "abandoned");
+        let retired: String =
+            sqlx::query_scalar("SELECT status FROM credits.purchases WHERE order_id = $1")
+                .bind(&orders[1])
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(retired, "abandoned");
+        let (status, out) = resume(&orders[2]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "payable: {out}");
+        assert_eq!(out["code"], "CARD_PURCHASES_PAUSED");
+
+        // On again, the same session is handed back.
+        flags.set_for_tests(CREDITS_CARD, true);
+        let (status, out) = resume(&orders[2]).await;
+        assert_eq!(status, StatusCode::OK, "{out}");
+        assert_eq!(out["url"], "https://example.com/pay");
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn card_checkout_retry_keeps_the_session_and_counts_one_purchase() {
         let Some(db) = crate::db::scratch::OwnedDatabase::new(
             "card_retry",
@@ -13725,6 +13846,36 @@ mod card_admission_tests {
         let body = Some(json!({"packId":"credits_usd_5","source":"website"}));
         let (status, _, one) = send(&api, "POST", path, headers.clone(), body.clone()).await;
         assert_eq!(status, StatusCode::OK, "{one}");
+        // Both calls fall in the same second, so a replay that rebuilt the form, or only its
+        // `expires_at`, would match the first call by chance. Move the saved expiry to a sentinel,
+        // in the saved form and in what Stripe holds under the key: only a replay that sends the
+        // saved form as it is matches it.
+        let saved: String =
+            sqlx::query_scalar("SELECT card_provider_params FROM credits.purchases")
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        let expires_at: u64 = saved
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("expires_at="))
+            .expect("the saved form carries its expiry")
+            .parse()
+            .unwrap();
+        let sentinel = saved.replace(
+            &format!("expires_at={expires_at}"),
+            &format!("expires_at={}", expires_at - 7),
+        );
+        assert_ne!(sentinel, saved);
+        sqlx::query("UPDATE credits.purchases SET card_provider_params = $1")
+            .bind(&sentinel)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        {
+            let mut calls = seen.lock().unwrap();
+            assert_eq!(calls[0].1, saved, "the first call sends the form it saves");
+            calls[0].1 = sentinel.clone();
+        }
         sqlx::query("UPDATE credits.packs SET title='Renamed pack' WHERE sku='credits_usd_5'")
             .execute(&db.pool)
             .await
@@ -13739,6 +13890,10 @@ mod card_admission_tests {
             assert_eq!(
                 calls[0], calls[1],
                 "Stripe receives identical parameters and key"
+            );
+            assert_eq!(
+                calls[1].1, sentinel,
+                "the replay sends the saved form, byte for byte"
             );
         }
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM credits.purchases")

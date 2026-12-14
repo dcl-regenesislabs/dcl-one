@@ -5,7 +5,7 @@ import { extname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { INTER_FILES, SHARED_ALIASES, SHARED_DEDUPE, SHARED_SOURCES, SHARED_TREES } from './vite.shared'
+import { INTER_FILES, SHARED_ALIASES, SHARED_DEDUPE, SHARED_SOURCES, SHARED_TREES } from './vite.shared.ts'
 
 // Dev-only: run the in-tree scenes' live previews (`sdk-commands start`, each hot-reloading) alongside
 // vite, so `pnpm run dev` is the ONE command: the bridge scene on :8100, the engine's systemScene in

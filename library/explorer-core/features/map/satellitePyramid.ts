@@ -16,7 +16,7 @@ export const ORIGIN_Y = 152 // parcel y at the atlas top edge
 // Over the base chunks the same 8×8 grid has a pyramid of satellite tiles: level L splits it into
 // 2^L × 2^L tiles, `i` counting east and `j` south from the atlas's top-left corner. Level 3 covers
 // one base chunk with a newer capture than the chunk's own image; level 8 is 1.25 parcels per tile. The tiles are
-// Basis KTX2 files the engine decodes, listed per section (one section per base chunk) in a
+// listed per section (one section per base chunk) in a
 // manifest. Rects here are in parcel space — the atlas's own axes, x east and y north — and a
 // parcel-space unit is exactly one map unit divided by atlas.ts's `PARCEL_UNITS`.
 
@@ -157,15 +157,15 @@ export function parseSatelliteManifest(json: unknown): SatelliteManifest | null 
   if (typeof sections !== 'object' || sections === null || Array.isArray(sections)) return null
   const out = new Map<string, string>()
   for (const [key, version] of Object.entries(sections)) {
-    if (/^\d+,\d+$/.test(key) && typeof version === 'string' && version !== '') out.set(key, version)
+    if (/^[0-7],[0-7]$/.test(key) && typeof version === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(version) && !/^\.+$/.test(version)) out.set(key, version)
   }
   return out
 }
 
 /** The tile's path under the tile source, or null when its section has no tiles. */
-export function satelliteTilePath(manifest: SatelliteManifest, tile: TileId): string | null {
+export function satelliteTilePath(manifest: SatelliteManifest, tile: TileId, extension: 'jpg' | 'ktx2' = 'jpg'): string | null {
   const { sx, sy } = tileSection(tile)
   const version = manifest.get(`${sx},${sy}`)
   if (version === undefined) return null
-  return `sections/${sx}%2C${sy}/${encodeURIComponent(version)}/${tile.level}/${tile.i}%2C${tile.j}.ktx2`
+  return `sections/${sx}%2C${sy}/${encodeURIComponent(version)}/${tile.level}/${tile.i}%2C${tile.j}.${extension}`
 }

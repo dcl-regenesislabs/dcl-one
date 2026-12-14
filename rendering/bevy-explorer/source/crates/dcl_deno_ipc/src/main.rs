@@ -118,6 +118,33 @@ impl ReplyChannels {
     }
 }
 
+fn parse_host_options(mut args: impl Iterator<Item = String>) -> Result<(SandboxMode, bool, bool)> {
+    let mut asked_for_v8 = false;
+    let mut sandbox = SandboxMode::Off;
+    let mut saw_sandbox = false;
+    let mut prewarm = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            dcl_deno_ipc::V8_ARGUMENT if !asked_for_v8 => asked_for_v8 = true,
+            dcl_deno_ipc::PREWARM_ARGUMENT if !prewarm => prewarm = true,
+            "--sandbox" if !saw_sandbox => {
+                saw_sandbox = true;
+                sandbox = args
+                    .next()
+                    .context("--sandbox takes off, on or require")?
+                    .parse()?;
+            }
+            _ => anyhow::bail!("unknown argument {arg}"),
+        }
+    }
+
+    anyhow::ensure!(
+        !prewarm || (sandbox == SandboxMode::Require && !asked_for_v8),
+        "capture prewarming requires a confined Wasmtime host"
+    );
+    Ok((sandbox, asked_for_v8, prewarm))
+}
+
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let name_str = args.next().context("No socket name provided")?;
@@ -132,22 +159,7 @@ fn main() -> Result<()> {
         }
         std::process::exit(sandbox_self_test(mode));
     }
-    let mut asked_for_v8 = false;
-    let mut sandbox = SandboxMode::Off;
-    let mut saw_sandbox = false;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            dcl_deno_ipc::V8_ARGUMENT if !asked_for_v8 => asked_for_v8 = true,
-            "--sandbox" if !saw_sandbox => {
-                saw_sandbox = true;
-                sandbox = args
-                    .next()
-                    .context("--sandbox takes off, on or require")?
-                    .parse()?;
-            }
-            _ => anyhow::bail!("unknown argument {arg}"),
-        }
-    }
+    let (sandbox, asked_for_v8, prewarm) = parse_host_options(args)?;
 
     let name = name_str.to_fs_name::<GenericFilePath>()?;
 
@@ -213,7 +225,14 @@ fn main() -> Result<()> {
         dcl_deno::init_runtime();
     }
 
-    // Wasmtime initializes lazily when the first scene needs it.
+    // Compilation can start threads. They must inherit the policy, and capture
+    // must not start a scene's first-tick deadline until the interpreter is ready.
+    if prewarm {
+        anyhow::ensure!(
+            dcl_wasmtime::prewarm_interpreter(),
+            "could not prepare the scene interpreter"
+        );
+    }
     rt.block_on(write_msg(
         &mut send_half,
         &SceneToEngine::HostReady { sandbox },

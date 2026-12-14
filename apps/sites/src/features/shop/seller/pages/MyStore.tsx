@@ -254,8 +254,8 @@ export function MyStoreView({ address }: { address: string }) {
   const data = useStoreStats(address, range);
   const names = useMemo(() => Object.fromEntries((data.catalogue ?? []).map((i) => [i.contractAddress.toLowerCase(), i.collectionName])), [data.catalogue]);
   const items = data.catalogue?.length ?? 0;
-  // A public store (the account page) is the Marketplace's (market/access.tsx).
-  const marketplace = useMarketplace();
+  // A public store (the account page) is the Marketplace's (market/access.tsx), for anyone to see.
+  const marketplace = useMarketplace("everyone");
   return (
     <div className="mk-section">
       <div className="mk-page__head">
@@ -313,8 +313,8 @@ function OrderFromLink({ address }: { address: string }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const orderId = params.get("order")?.trim() || null;
-  // The link opens a resale listing's cancel page, which is the Marketplace's (market/access.tsx).
-  const access = useMarketplaceAccess();
+  // The link opens a resale listing's cancel page, which is the Marketplace's (market/access.tsx) and a seller's.
+  const access = useMarketplaceAccess("web3");
   const [state, setState] = useState<"looking" | "gone" | "failed" | null>(orderId ? "looking" : null);
   useEffect(() => {
     if (!orderId || access !== "on") return;

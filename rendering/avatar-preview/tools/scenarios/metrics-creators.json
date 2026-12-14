@@ -1,0 +1,15 @@
+{
+  "query": "disableBackground=true&disableAutoRotate=true&projection=orthographic&debug=1",
+  "steps": [
+    {"call": ["scene", "getMetrics"]},
+    {"probe": "(() => { window.__loadsBefore = window.__messages.filter((m) => m.type === 'load').length; return true; })()"},
+    {"update": {}, "blob": "tooling/creators-e2e/fixtures/files/hat.glb"},
+    {"probe": "new Promise((done) => { const start = Date.now(); const tick = () => { const loaded = window.__messages.filter((m) => m.type === 'load').length > window.__loadsBefore; if (loaded || Date.now() - start > 60000) done(loaded); else setTimeout(tick, 200); }; tick(); })"},
+    {"call": ["scene", "getMetrics"]}
+  ],
+  "expect": [
+    {"step": 0, "rejects": "No requested item is loaded"},
+    {"step": 3, "equals": true},
+    {"step": 4, "equals": {"triangles": 540, "materials": 1, "textures": 1, "meshes": 1, "bodies": 1, "entities": 1}}
+  ]
+}

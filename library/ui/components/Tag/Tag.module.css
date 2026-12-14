@@ -321,15 +321,27 @@
    * body/sm-strong in text/primary; `secondary` is body/sm regular in text/secondary. The `light` surface is white at
    * 10%, `dark` black at 40%, and `none` has none. */
   .root[data-variant='label'] {
+    gap: var(--dcl-space-4);
     min-height: var(--dcl-space-24);
     padding: 0 var(--dcl-space-8);
     border-radius: var(--dcl-radius-sm);
     line-height: 1.5;
   }
 
+  /* The tag's icon (Figma's icon on): 16px in the 24px tag, 18px in the 26px one. */
+  .root[data-variant='label'] .itemIcon {
+    width: 16px;
+    height: 16px;
+  }
+
   @media (min-width: 1024px) {
     .root[data-variant='label'] {
       min-height: 26px;
+    }
+
+    .root[data-variant='label'] .itemIcon {
+      width: 18px;
+      height: 18px;
     }
   }
 

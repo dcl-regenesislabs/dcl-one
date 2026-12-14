@@ -14,6 +14,7 @@ import {
   GeneralBell,
   GeneralCopy,
   GeneralEdit,
+  GeneralExternalLink,
   GeneralZoomIn,
   GeneralRightArrow,
   HintsButton,
@@ -133,6 +134,7 @@ const variants = [
   'primary',
   'secondary',
   'secondaryLight',
+  'secondaryDark',
   'outline',
   'dark',
   'text',
@@ -262,6 +264,43 @@ export const actionEntries: GalleryEntry[] = [
         )
       },
       {
+        id: 'square',
+        title: "Square icon-only (Figma's button-icon), every size",
+        note: 'square is xl 56, lg 48, md 40, sm 32, xs 22 or xxs 16px, in the translucent look; tooltip shows the aria-label on hover and focus.',
+        render: () => (
+          <div className={layout.row}>
+            {(['xl', 'lg', 'md', 'sm', 'xs', 'xxs'] as const).map((square) => (
+              <Button
+                key={square}
+                variant="translucent"
+                iconOnly
+                square={square}
+                aria-label={`Edit (${square})`}
+                tooltip="top"
+              >
+                <GeneralEdit />
+              </Button>
+            ))}
+          </div>
+        )
+      },
+      {
+        id: 'square-disabled',
+        title: 'Square icon-only, disabled',
+        render: () => (
+          <Button
+            variant="translucent"
+            iconOnly
+            square="sm"
+            aria-label="Edit"
+            tooltip="top"
+            disabled
+          >
+            <GeneralEdit />
+          </Button>
+        )
+      },
+      {
         id: 'hud',
         title: 'Explorer HUD',
         render: () => (
@@ -317,6 +356,18 @@ export const actionEntries: GalleryEntry[] = [
               <Button appearance="hud" size="sm" radius="md">
                 radius md
               </Button>
+              <Button appearance="hud" size="card">
+                Buy
+              </Button>
+              <Button
+                appearance="hud"
+                variant="secondary"
+                size="cardIcon"
+                href="#item"
+                aria-label="Open the item on the web"
+              >
+                <GeneralExternalLink size={20} />
+              </Button>
             </div>
             <div className={layout.strip}>
               {(
@@ -371,7 +422,7 @@ export const actionEntries: GalleryEntry[] = [
               </Button>
             </div>
             <div className={layout.strip}>
-              {(['sm', 'md', 'lg'] as const).map((size) => (
+              {(['xs', 'sm', 'md', 'lg'] as const).map((size) => (
                 <Button
                   key={size}
                   appearance="hud"
@@ -550,7 +601,8 @@ export const actionEntries: GalleryEntry[] = [
     examples: [
       {
         id: 'variants',
-        title: 'Light and dark, at rest, selected, and selected with a clear button',
+        title:
+          'Light and dark, at rest, selected, and selected with a clear button; then dark pills with the plain label',
         render: () => (
           <div className={layout.rows}>
             <div className={layout.strip}>
@@ -573,6 +625,11 @@ export const actionEntries: GalleryEntry[] = [
                 icon={<GeneralStar size={24} aria-hidden="true" />}
                 selected
               />
+            </div>
+            <div className={layout.strip}>
+              <Chip variant="dark" labelStyle="plain" label="All" selected />
+              <Chip variant="dark" labelStyle="plain" label="Explorer" />
+              <Chip variant="dark" labelStyle="plain" label="Collector" />
             </div>
           </div>
         )
@@ -1083,6 +1140,17 @@ export const actionEntries: GalleryEntry[] = [
           <div className={layout.row}>
             <FriendCTA status="add" viewport="mobile" />
             <FriendCTA status="sent" viewport="mobile" loading />
+          </div>
+        )
+      },
+      {
+        id: 'fixed-width',
+        title: 'Fixed width',
+        note: 'Stays 170px when hover or focus shows the longer text, so nothing beside it moves.',
+        render: () => (
+          <div className={layout.row}>
+            <FriendCTA status="sent" fixedWidth />
+            <FriendCTA status="friend" fixedWidth />
           </div>
         )
       }

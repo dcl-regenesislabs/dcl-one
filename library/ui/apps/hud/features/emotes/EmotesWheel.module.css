@@ -26,16 +26,16 @@
   pointer-events: none;
 }
 
-/* Each slot card positioned at its angle; content stays upright (EmoteSlot rotate). */
+/* Each slot card positioned at its angle; content stays upright (EmoteSlot rotate). A slot that
+   holds an emote grows under the pointer; its thumbnail and rim are EmoteSlot's `highlighted`. */
 .slotPos {
   position: absolute;
   transform: translate(-50%, -50%);
   cursor: pointer;
-  transition: transform var(--dur-fast) ease, filter var(--dur-fast) ease;
+  transition: transform var(--dur-hover) var(--ease-inout);
 }
 .slotHover {
-  transform: translate(-50%, -50%) scale(1.08);
-  filter: brightness(1.05);
+  transform: translate(-50%, -50%) scale(1.04);
   z-index: 2;
 }
 .slotEmpty {
@@ -43,16 +43,43 @@
   cursor: default;
 }
 
-/* Centre label, over the hole: EMOTES sits just above the wheel's centre, Customise just below it
-   and the hint under that; the hovered emote's name goes above the title. */
+/* The centre is one button over the whole hole, up to the cards' inner edge, and above a grown
+   card's box. Its label keeps the place it has on the plate: EMOTES sits just above the wheel's
+   centre, Customise just below it and the hint under that; the hovered emote's name goes above
+   the title. The label's box is wider than the circle at its top and bottom, and a long name
+   grows it upward over the cards, so the label takes no pointer: the circle is the button, and
+   a click beyond it is the card's. */
 .center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 3;
+  /* its width and height are CENTER_SIZE (EmotesWheel.tsx), from the ring's radius and the card */
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  font-family: inherit;
+  color: var(--text);
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  transition: background-color var(--dur-hover) var(--ease-inout);
+}
+.center:hover {
+  background: var(--white-10);
+}
+.center:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+.centerText {
   position: absolute;
   left: 50%;
   top: calc(50% - 19px);
   transform: translateX(-50%);
+  display: block;
   width: 200px;
   text-align: center;
-  color: var(--text);
   pointer-events: none;
 }
 .hoverName {
@@ -64,39 +91,34 @@
   font-weight: 700;
 }
 .title {
+  display: block;
   font-size: 16px;
   font-weight: 700;
   line-height: 20px;
 }
 .customise {
   display: block;
-  margin: 0 auto;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--r-pill);
-  background: transparent;
-  font-family: inherit;
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
-  color: var(--text);
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background-color var(--dur-fast) ease;
-}
-.customise:hover {
-  background: var(--white-10);
 }
 .hint {
+  display: block;
   margin: 20px auto 0;
   max-width: 190px;
   font-size: 12.5px;
   font-weight: 600;
   line-height: 15px;
-  color: var(--text);
 }
 .hint b {
   font-weight: 800;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slotPos,
+  .center {
+    transition: none;
+  }
 }
 
 .close {

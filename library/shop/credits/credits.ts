@@ -45,17 +45,20 @@ export type HeldCredits = {
  */
 export type CardPurchases = "open" | "paused";
 
+/** The `usd` block of a credits read. */
+export type UsdBlock = { balanceCents: UsdCents; credits: number; held?: HeldCredits };
+
 /**
- * `balanceCents`, `credits` and `held` are the `usd` block; `cardPurchases` is the read's own field, absent from a node
- * that has no card switch, where card purchases stay as they were (open).
+ * The `usd` block with the read's own `cardPurchases`, decoded: a node that has no card switch sends none, and card
+ * purchases stay as they were there (open).
  */
-export type UsdBalance = { balanceCents: UsdCents; credits: number; held?: HeldCredits; cardPurchases?: CardPurchases };
+export type UsdBalance = UsdBlock & { cardPurchases: CardPurchases };
 
 export type UserCreditsResponse = {
   credits: ServerCredit[];
   totalCredits: number;
   totals: { expiring: number; nonExpiring: number };
-  usd?: UsdBalance;
+  usd?: UsdBlock;
   cardPurchases: CardPurchases;
 };
 
@@ -74,9 +77,16 @@ export function cardRefusal(e: unknown): Exclude<CardPurchases, "open"> | null {
   return (e as { code?: unknown } | null)?.code === "CARD_PURCHASES_PAUSED" ? "paused" : null;
 }
 
+/**
+ * How long a surface waits for the card switch's read before it lets a pack be bought anyway (/play's question to the
+ * app, the Shop's Buy): a read that is slow answers `open`, as a failed one does, and the node refuses a payment itself
+ * while the switch is off. Well under the app's 10 s for a shell request.
+ */
+export const CARD_READ_BOUND_MS = 5_000;
+
 /** Whether a pack may be offered for this balance's wallet: unknown until its read lands, then `open` only. */
 export function cardPurchasesOf(balance: UsdBalance | undefined): CardPurchases | undefined {
-  return balance ? (balance.cardPurchases ?? "open") : undefined;
+  return balance?.cardPurchases;
 }
 
 type Json = Record<string, unknown>;
@@ -119,7 +129,7 @@ function decodeHeld(v: unknown): HeldCredits | undefined {
 }
 
 /** The `usd` block: whole credits are the balance's floor; `held` only when something is held. */
-export function decodeUsdBalance(v: unknown): UsdBalance {
+export function decodeUsdBalance(v: unknown): UsdBlock {
   const u = obj(v);
   if (!u) return { balanceCents: ZERO_CENTS, credits: 0 };
   const balanceCents = cents(u.balanceCents);

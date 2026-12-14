@@ -40,7 +40,7 @@ const FACELESS: &str = "0x00000000000000000000000000000000000000a5";
 /// A profile the content denylist withholds.
 const DENIED: &str = "0x00000000000000000000000000000000000000a6";
 const STRANGER: &str = "0x00000000000000000000000000000000000000ff";
-const CREATORS: [&str; 6] = [HOARDER, SPACED, CASED, OUTBID, FACELESS, DENIED];
+pub(super) const CREATORS: [&str; 6] = [HOARDER, SPACED, CASED, OUTBID, FACELESS, DENIED];
 
 async fn exec(pool: &PgPool, sql: &str) {
     sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
@@ -83,7 +83,7 @@ async fn name(pool: &PgPool, network: &str, token: i64, owner: &str, label: &str
     .unwrap();
 }
 
-async fn seed(pool: &PgPool) {
+pub(super) async fn seed(pool: &PgPool) {
     for (i, creator) in CREATORS.iter().enumerate() {
         sqlx::query(
             "INSERT INTO shop.items (network, contract_address, item_id, chain_id, item_type, urn, creator, rarity, total_supply, max_supply, available, price, \

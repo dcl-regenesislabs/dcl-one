@@ -229,6 +229,9 @@ export async function initEngine() {
   // Versioned CDN base in prod (set by the host before boot); fall back to this module's own
   // directory — NOT the page path, which is the React app's URL in same-document mode.
   const publicUrl = window.PUBLIC_URL || new URL(".", import.meta.url).href.replace(/\/$/, "");
+  // A host may have started this download already (preloadEngine in the HUD's EngineHost.tsx, whose
+  // ENGINE_WASM_PATH names the same file: change both together); the fetch below then takes that
+  // response.
   const wasmUrl = `${publicUrl}/pkg/webgpu_build_bg.wasm`;
 
   // Fetch manifest for expected WASM size (used when Content-Length is missing due to CDN compression)

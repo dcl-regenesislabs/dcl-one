@@ -3,6 +3,34 @@ use bevy::ecs::entity::Entity;
 use common::rpc::{RpcCall, RpcResultSender};
 use tokio::io::AsyncRead;
 
+#[test]
+fn capture_prewarm_requires_the_sandbox_and_the_wasm_runtime() {
+    let parse = |args: &[&str]| parse_host_options(args.iter().map(|arg| arg.to_string()));
+    let warm = dcl_deno_ipc::PREWARM_ARGUMENT;
+    for args in [
+        ["--sandbox", "require", warm],
+        [warm, "--sandbox", "require"],
+    ] {
+        assert_eq!(parse(&args).unwrap(), (SandboxMode::Require, false, true));
+    }
+    assert_eq!(parse(&[]).unwrap(), (SandboxMode::Off, false, false));
+    assert_eq!(
+        parse(&["--v8", "--sandbox", "on"]).unwrap(),
+        (SandboxMode::On, true, false)
+    );
+    for args in [
+        &[warm][..],
+        &["--sandbox", "off", warm],
+        &["--sandbox", "on", warm],
+        &["--sandbox", "require", warm, warm],
+        &["--sandbox", "require", warm, "--v8"],
+        &["--sandbox", "require", "--sandbox", "off"],
+        &["--sandbox", "require", "--unknown"],
+    ] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+}
+
 async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
     let length = stream.read_u64_le().await.unwrap();
     let mut bytes = vec![0; usize::try_from(length).unwrap()];

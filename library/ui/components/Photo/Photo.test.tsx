@@ -49,6 +49,40 @@ describe('Photo', () => {
     expect(onOpen).toHaveBeenCalledOnce()
   })
 
+  it('keeps the Figma frame unless the host asks for the HUD tile', () => {
+    const { container, rerender } = render(<Photo src="/thumbnail.jpg" label="Photo" />)
+    expect(container.firstElementChild).not.toHaveAttribute('data-appearance')
+    rerender(<Photo src="/thumbnail.jpg" label="Photo" appearance="hud" />)
+    expect(container.firstElementChild).toHaveAttribute('data-appearance', 'hud')
+  })
+
+  it('offers the same viewer and options controls as a HUD tile', async () => {
+    const onOpen = vi.fn()
+    const onMenu = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <Photo
+        appearance="hud"
+        src="/thumbnail.jpg"
+        label="Open photo"
+        waitForImage
+        onOpen={onOpen}
+        menu={{ label: 'Photo options', expanded: true, onClick: onMenu }}
+      />
+    )
+    const open = screen.getByRole('button', { name: 'Open photo' })
+    expect(open).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Photo options' })).not.toBeInTheDocument()
+    fireEvent.load(open.querySelector('img')!)
+    const options = screen.getByRole('button', { name: 'Photo options' })
+    expect(options).toHaveAttribute('aria-expanded', 'true')
+    expect(options.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    await user.click(options)
+    expect(onMenu).toHaveBeenCalledOnce()
+    await user.click(open)
+    expect(onOpen).toHaveBeenCalledOnce()
+  })
+
   it('waits for the new thumbnail if the previous source was already ready', () => {
     const onOpen = vi.fn()
     const { rerender } = render(

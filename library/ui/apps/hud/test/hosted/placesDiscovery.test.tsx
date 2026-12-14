@@ -15,7 +15,7 @@ describe('when browsing additional destinations', () => {
   let resolveLatePage: (response: Response) => void
   let firstEvent: number
 
-  beforeEach(() => {
+  beforeEach(async () => {
     firstPage = Array.from({ length: 48 }, (_, index) => ({
       id: `page-one-${index}`, title: `Place ${index}`, description: '', image: 'cover.png', positions: ['0,0'], owner: null
     }))
@@ -29,7 +29,9 @@ describe('when browsing additional destinations', () => {
       return Promise.resolve(new Response(JSON.stringify({ ok: true, total: filtered ? 1 : 49, data })))
     }))
     firstEvent = pending().length
-    hook = renderHook(({ account }) => usePlaces(account, true), { initialProps: { account: null as string | null } })
+    await act(async () => {
+      hook = renderHook(({ account }) => usePlaces(account, true), { initialProps: { account: null as string | null } })
+    })
   })
 
   afterEach(() => {
@@ -239,7 +241,7 @@ describe('when reading personal favourites', () => {
     let view: { result: { current: UsePlaces }; rerender: (props: { account: string }) => void }
     let nextLogin: auth.StoredLogin
 
-    beforeEach(() => {
+    beforeEach(async () => {
       nextLogin = { ...login, address: '0x3333333333333333333333333333333333333333', identity: { ...login.identity, authChain: [{ type: 'SIGNER', payload: '0x3333333333333333333333333333333333333333', signature: '' }] } }
       vi.spyOn(auth, 'getLogin').mockResolvedValue(login)
       request.mockImplementation((input: string, init?: RequestInit) => {
@@ -249,7 +251,9 @@ describe('when reading personal favourites', () => {
         const data = personal ? [{ id: owner, title: 'Saved place', description: '', image: '', positions: [], owner }] : []
         return Promise.resolve(new Response(JSON.stringify({ ok: true, total: data.length, data })))
       })
-      view = renderHook(({ account }) => usePlaces(account), { initialProps: { account: login.address } })
+      await act(async () => {
+        view = renderHook(({ account }) => usePlaces(account), { initialProps: { account: login.address } })
+      })
     })
 
     afterEach(() => cleanup())

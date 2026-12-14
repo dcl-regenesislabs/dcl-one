@@ -4,11 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { UiSoundRoot } from '../../features/sound/UiSoundRoot'
 import { SearchField, WearableCard } from '../../design'
 import { PopupHost, resetPopups, showConfirm } from '../../design/popups'
-import { FakeDriver, renderSession } from '../harness'
+import { FakeDriver, renderSession, type Harness } from '../harness'
 
 // DOMAIN: the HUD's control sounds, from the controls under the HUD's root to the engine.
 describe('HUD sound root', () => {
-  afterEach(() => resetPopups())
+  afterEach(() => act(() => resetPopups()))
 
   const sounding = (ui: React.ReactNode): (() => string[]) => {
     const play = vi.fn()
@@ -151,11 +151,20 @@ describe('HUD sounds reaching the engine', () => {
 
   const sounds = (driver: FakeDriver): string[] => driver.sent.filter((m) => m.kind === 'playUiSound').map((m) => m.sound)
 
-  it('a sound from before the bridge scene answers is dropped, not held to play late', () => {
+  // The session reads the stored sign-in as it mounts.
+  async function mountSession(driver?: FakeDriver): Promise<Harness> {
+    let h!: Harness
+    await act(async () => {
+      h = renderSession(undefined, driver)
+    })
+    return h
+  }
+
+  it('a sound from before the bridge scene answers is dropped, not held to play late', async () => {
     const driver = new FakeDriver()
     let ready = false
     driver.bridgeReady = () => ready
-    const h = renderSession(undefined, driver)
+    const h = await mountSession(driver)
     act(() => h.session().playSound('buttonHover'))
     act(() => h.session().playSound('buttonPress'))
     expect(sounds(driver)).toEqual([])
@@ -164,10 +173,10 @@ describe('HUD sounds reaching the engine', () => {
     expect(sounds(driver)).toEqual(['buttonPress'])
   })
 
-  it('a friend coming online sounds with their toast, once for several arriving together', () => {
+  it('a friend coming online sounds with their toast, once for several arriving together', async () => {
     let now = 1_000
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    const h = renderSession()
+    const h = await mountSession()
     act(() => h.driver.emit({ kind: 'friendOnline', address: '0x' + '1'.repeat(40) }))
     act(() => h.driver.emit({ kind: 'friendOnline', address: '0x' + '2'.repeat(40) }))
     expect(sounds(h.driver)).toEqual(['toastFriendOnline'])
@@ -176,10 +185,10 @@ describe('HUD sounds reaching the engine', () => {
     expect(sounds(h.driver)).toEqual(['toastFriendOnline', 'toastFriendOnline'])
   })
 
-  it('typing in a search field repeats no faster than it can be heard', () => {
+  it('typing in a search field repeats no faster than it can be heard', async () => {
     let now = 1_000
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    const h = renderSession()
+    const h = await mountSession()
     for (let i = 0; i < 3; i++) {
       now += 10
       act(() => h.session().playSound('searchInput'))
@@ -190,10 +199,10 @@ describe('HUD sounds reaching the engine', () => {
     expect(sounds(h.driver)).toEqual(['searchInput', 'searchInput'])
   })
 
-  it('a slider step repeats no faster than it can be heard; a highlight and a press always sound', () => {
+  it('a slider step repeats no faster than it can be heard; a highlight and a press always sound', async () => {
     let now = 1_000
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    const h = renderSession()
+    const h = await mountSession()
     // a drag's steps, and the pointer crossing a row of buttons, 10 ms apart
     for (let i = 0; i < 3; i++) {
       now += 10

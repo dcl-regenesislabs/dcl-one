@@ -6,7 +6,7 @@
 import type { AssetKind, SaleKind } from "../model/asset";
 import { isPolygon, nativeGasRequired, type ChainId } from "../model/chain";
 import type { PurchaseOffer } from "../model/purchase";
-import type { Eligibility, Reason, Session } from "../model/settlement";
+import { hasWallet, paysManaOn, type Eligibility, type Reason, type Session } from "../model/settlement";
 
 /** The restrictions that make a line MANA only; empty means credits-eligible. */
 export function restrictions(kind: AssetKind, sale: SaleKind, chainId: ChainId, bundle: boolean): Reason[] {
@@ -23,25 +23,32 @@ export function restrictions(kind: AssetKind, sale: SaleKind, chainId: ChainId, 
   return reasons;
 }
 
-export function present(restricted: Reason[], session: Session, manaChain: ChainId): Eligibility {
+/**
+ * `relayed`: whether the line's MANA settles through a call an in-app signer's relayed meta-transaction makes (a trade's
+ * `accept`, a store's `buy`). The clients send a legacy `executeOrder` or a rental (a `one` call) from the buyer's own
+ * wallet, not through the relay, so only a web3 wallet pays its MANA, and with gas wherever it settles. The server works
+ * it out from the offer's type and this mirror from the settlement call, which differ on a NAME registration (relayed on
+ * the server, a `one` call here): no answer differs, since a registration settles on Ethereum, where a web2 account is
+ * asked for a wallet either way. Keep the two in step if that changes.
+ */
+export function present(restricted: Reason[], session: Session, manaChain: ChainId, relayed = true): Eligibility {
   if (restricted.length === 0) {
-    switch (session.kind) {
-      case "web3":
-        return { allowed: ["credits", "mana"], default: "credits", reasons: ["creditsFirst", "manaSecond"], guidance: null };
-      case "web2":
-        return { allowed: ["credits"], default: "credits", reasons: ["creditsFirst"], guidance: null };
-      case "signedOut":
-        return { allowed: ["credits"], default: "credits", reasons: ["creditsFirst", "signInForCredits"], guidance: null };
-    }
+    // MANA second wherever the session can pay it (`paysManaOn`): a web3 wallet, or a web2 account on a gasless settlement.
+    if (paysManaOn(session, manaChain)) return { allowed: ["credits", "mana"], default: "credits", reasons: ["creditsFirst", "manaSecond"], guidance: null };
+    if (session.kind === "signedOut") return { allowed: ["credits"], default: "credits", reasons: ["creditsFirst", "signInForCredits"], guidance: null };
+    // a web2 account where MANA needs gas its in-app signer lacks
+    return { allowed: ["credits"], default: "credits", reasons: ["creditsFirst"], guidance: null };
   }
-  const guidance =
-    session.kind === "web3"
-      ? null
-      : {
-          chainId: manaChain,
-          nativeGasRequired: nativeGasRequired(manaChain),
-          account: session.kind === "web2" ? session.account : null,
-        };
+  // A MANA-only line asks for a wallet only where the session can't pay MANA (`paysManaOn`): a web3 wallet pays anywhere,
+  // a web2 account on a gasless (Polygon) settlement through the relay.
+  const guidance = hasWallet(session) || (relayed && paysManaOn(session, manaChain))
+    ? null
+    : {
+        chainId: manaChain,
+        // the buyer's own transaction (a route that isn't relayed) needs gas wherever it settles
+        nativeGasRequired: nativeGasRequired(manaChain) || !relayed,
+        account: session.kind === "web2" ? session.account : null,
+      };
   return { allowed: ["mana"], default: "mana", reasons: [...restricted], guidance };
 }
 
@@ -68,7 +75,12 @@ export function manaChainOf(offer: Pick<PurchaseOffer, "asset" | "settlement">):
 export function ruleFor(
   offer: Pick<PurchaseOffer, "asset" | "kind" | "sale" | "bundle" | "settlement">,
   session: Session,
+  /** For an unpriced line (no settlement yet): whether its listing names a relayed route (a trade, a store), not a
+   * legacy order or a rental. Unknown counts as the buyer's own wallet's. */
+  relayedIfUnpriced = false,
 ): Eligibility {
   const sale = identitySale(offer);
-  return present(restrictions(offer.kind, sale, offer.asset.chainId, offer.bundle), session, manaChainOf(offer));
+  const call = offer.settlement.find((s) => s.method === "mana")?.key.call.kind;
+  const relayed = call === undefined ? relayedIfUnpriced : call !== "one";
+  return present(restrictions(offer.kind, sale, offer.asset.chainId, offer.bundle), session, manaChainOf(offer), relayed);
 }

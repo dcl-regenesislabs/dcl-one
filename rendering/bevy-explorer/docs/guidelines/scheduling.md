@@ -29,7 +29,7 @@ flowchart LR
   end
   subgraph PostUpdate
     direction LR
-    ETP[EarlyTransformPropagate] --> EBB[EarlyBillboard] --> CU[ColliderUpdate] --> PU[PlayerUpdate] --> CAM[CameraUpdate] --> IK[InverseKinematics] --> SB[SpringBones] --> NT[Nametag] --> AS[AttachSync] --> BB[Billboard] --> TP[bevy TransformPropagate]
+    ETP[EarlyTransformPropagate] --> EBB[EarlyBillboard] --> CU[ColliderUpdate] --> PU[PlayerUpdate] --> PH[PlayerHold] --> CAM[CameraUpdate] --> IK[InverseKinematics] --> SB[SpringBones] --> NT[Nametag] --> AS[AttachSync] --> BB[Billboard] --> TP[bevy TransformPropagate]
   end
   Update --> PostUpdate
 ```
@@ -52,7 +52,7 @@ must be ordered.
 | `PostInit` | Adding data to scenes that just appeared | scene collider data, gltf readiness, scene UI root, avatar colliders |
 | `Input` | Systems that produce this frame's engine-to-scene messages | pointer results, raycasts, trigger areas, pointer lock, camera mode, time and FOV into the CRDT |
 | `RunLoop` | The scene loop (below), the partitions it ranks by, and the download priorities published from them | `update_scene_partitions`, `publish_download_priorities`, `update_scene_priority`, `run_scene_loop` |
-| `PostLoop` | Reacting to scene state the loop wrote: by far the largest set. The mesh renderer and materials charge an entity's first mesh and first material to the frame's instantiation slice (`InstantiationBudget`), and leave what does not fit marked for the next frame | materials, mesh renderer, gltf container, lights, animation, fonts, scene UI, tween, audio, NFT, texture camera, avatar attach and animate, world UI |
+| `PostLoop` | Reacting to scene state the loop wrote: by far the largest set. The mesh renderer and materials charge an entity's first mesh and first material to the frame's instantiation slice (`InstantiationBudget`), and leave what does not fit marked for the next frame | materials, mesh renderer, gltf container, lights, animation, fonts, scene UI, tween, audio, NFT, texture camera, avatar attach and animate |
 | `RestrictedActions` | Anything that may move the player, change realm, or alter engine-level state on a scene's behalf | teleport and move player, settings, profile updates, emote reports, imposter render |
 
 `run_raycasts` runs each request in three phases. Prepare is serial: it sets `last_run`, resolves
@@ -123,7 +123,14 @@ Each pass of the loop runs four chained sets (`SceneLoopSets`):
    stamped with the scene's origin, and the scene's in-flight slot is freed.
 3. **`Lifecycle`**: `process_scene_entity_lifecycle` spawns bevy entities for the scene's
    newborn entity ids and despawns the dead, recording the dead in `DeletedSceneEntities` for
-   this pass.
+   this pass. In the same set, and in no order against it, `send_scene_messages` queues the
+   scenes' outgoing comms messages and `comms::publish_outgoing_messages` (chained after it)
+   publishes what is queued on the connected LiveKit rooms. They sit in `Lifecycle` so that they
+   read the `RpcCallEvent`s `ReceiveFromScene` wrote in this pass. Natively the messages then
+   leave before the loop's sleep to the frame deadline; on the web the publish tasks still
+   advance in `First`. Websocket and archipelago transports still flush in `Update`. Another
+   crate adds a system to the loop with `SceneLoopSchedule::add_systems`, while building its
+   plugin.
 4. **`UpdateWorld`**: one generated system per registered SDK component converts each delta
    into a bevy component (`C: TryFrom<D>`) on the matching entity. Registration is
    `add_crdt_lww_component` or `add_crdt_go_component` in `update_world`; the registration adds
@@ -163,6 +170,13 @@ a system in this set); see the
 while in flight, broken, or blocked (unless it is the system scene), and is not sent twice in
 one frame. A scene that has not replied for ten seconds is marked broken and its slot freed.
 
+Inbound LiveKit messages can reach the loop the frame they arrive: the room systems (room
+events, then participant payloads into the transport channels) run in `Init`, and the transport
+update that turns them into players and scene messages runs in `Input`. A payload goes straight
+into the channel only when every earlier send into the channels has completed and the channel
+has room; otherwise a task sends it, which can land a frame later (on the web, always).
+Websocket and Pulse transports are not covered by this.
+
 Everything downstream of the loop reads bevy components. A system that needs scene data never
 reads the CRDT store directly; it queries the component the `UpdateWorld` system wrote.
 
@@ -178,6 +192,7 @@ index of every ordering point around the avatar, camera and collider transform p
 | `EarlyBillboard` | Re-applies billboard rotations a scene transform write replaced, facing the previous frame's camera, so local transforms read below (a virtual camera parented to a billboard) are billboarded. Globals keep the scene's write until `TransformPropagate` |
 | `ColliderUpdate` | Collider transforms and the scene qbvh |
 | `PlayerUpdate` | Player movement and ground resolution |
+| `PlayerHold` | A run held to its parcels (`--bounds`) puts back on the set a player that something moved off it. Readers of the player's position this frame (its parcel report, the second floor pass, the jump marker) run after it |
 | `CameraUpdate` | Camera follow and modes. The camera's tween (`update_system_tween`) runs after it and before `InverseKinematics`: a scene camera's pose is written to the tween's target here, and the tween copies it to the camera in the same frame |
 | `InverseKinematics` | Foot and head IK, plus a propagate of the avatar subtree |
 | `SpringBones` | Spring-bone simulation of wearables' own bones, from post-IK poses computed from local transforms |

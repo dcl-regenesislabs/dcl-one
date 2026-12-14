@@ -13,6 +13,7 @@ const place = {
   jumpHref: '#jump',
   coords: '100,91',
   live: true,
+  liveEventName: 'Live event',
   featured: true,
   rating: 87,
   players: 24,
@@ -77,6 +78,15 @@ root.render(
         openAction={() => {
           document.getElementById('picker')!.dataset.selected = 'true'
         }}
+      />
+    </div>
+    <div id="live" style={{ width: 405, flex: 'none', alignSelf: 'start' }}>
+      <PlaceCard
+        variant="live"
+        title="Live place"
+        href="#live-details"
+        jumpHref="#live-jump"
+        creator={{ name: 'Ada', profileHref: '#live-profile' }}
       />
     </div>
   </div>

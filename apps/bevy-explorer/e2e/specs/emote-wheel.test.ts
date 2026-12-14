@@ -1,7 +1,8 @@
 // explorer-automation `EmoteWheelTests` (3): the wheel opens from the rail or with B, shows its ten
 // slots, and a slot plays its emote and closes the wheel. The Bevy wheel is a set of controls
 // named `Emote slot <n>` (`: <emote name>` once a slot holds one; slots 1 to 9, then 0) with a
-// `Close emotes` button and `Customise [E]`; its title is text without a role.
+// `Close emotes` button and `Customise [E]`, the button over the wheel's centre; its title is text
+// inside that button, without a role.
 //
 // | Unity test                                        | Here                                                                             | Class   |
 // | TestOpenEmoteWheelFromSidebar                     | the rail's Emotes button opens it; Customise [E] stands in for the Emotes title  | Partial |

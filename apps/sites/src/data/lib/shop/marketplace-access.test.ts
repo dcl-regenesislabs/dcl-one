@@ -31,10 +31,10 @@ afterEach(() => {
 });
 
 describe("the Marketplace on sites' own pages", () => {
-  it("is on only for a web3 sign-in while the rollout is on", () => {
+  it("is on for any signed-in visitor while the rollout is on, whatever the wallet: LAND's page is for everyone", () => {
     for (const [flags, kind, expected] of [
       [ON, "web3", true],
-      [ON, "managed", false],
+      [ON, "managed", true],
       [{}, "web3", false],
     ] as const) {
       primeRemoteFlags(flags);
@@ -46,15 +46,9 @@ describe("the Marketplace on sites' own pages", () => {
     }
   });
 
-  it("is off for a web3 kind only guessed (a shared identity never signed in here), and for an expired one", () => {
+  it("is off for an anonymous visitor, whose page reads no flags", () => {
     primeRemoteFlags(ON);
-    facts.kind = "web3";
-    facts.identity = { signer: ACCOUNT, expiration: LATER };
-    facts.usable = false;
-    expect(renderHook(() => useMarketplaceHere(ACCOUNT)).result.current).toBe(false);
-    facts.usable = true;
-    facts.identity = { signer: ACCOUNT, expiration: new Date(Date.now() - 1000).toISOString() };
-    expect(renderHook(() => useMarketplaceHere(ACCOUNT)).result.current).toBe(false);
+    expect(renderHook(() => useMarketplaceHere(null)).result.current).toBe(false);
   });
 
   it("reads the flags once from this server on mount and focus, never from the service", async () => {

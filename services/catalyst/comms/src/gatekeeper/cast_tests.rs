@@ -47,6 +47,10 @@ struct LiveKitFixture {
     fail_rooms: std::sync::atomic::AtomicBool,
     /// ListParticipants and RemoveParticipant answer 500 while set.
     fail_participants: std::sync::atomic::AtomicBool,
+    /// ListParticipants calls; a room not in `rooms` answers 503, as an unhosted one does.
+    participant_reads: AtomicUsize,
+    /// A room `ListRooms` lists but no node hosts: its participant reads answer 503.
+    list_unhosted: Mutex<Option<String>>,
     ingresses: AtomicUsize,
     deleted_ingresses: AtomicUsize,
     /// DeleteIngress answers after six seconds while set: LiveKit waits for
@@ -78,7 +82,9 @@ impl LiveKitFixture {
         self.join_session(room, identity, joined_at, &format!("PA_{}", Uuid::new_v4()));
     }
 
+    /// A join creates the room, as LiveKit does, so `ListRooms` lists it.
     fn join_session(&self, room: &str, identity: &str, joined_at: i64, sid: &str) {
+        self.rooms.lock().entry(room.to_owned()).or_default();
         let mut all = self.participants.lock();
         let participants = all.entry(room.to_owned()).or_default();
         participants.retain(|(id, _, _)| id != identity);
@@ -229,6 +235,9 @@ impl LiveKitFixture {
                 axum::routing::post(move |Json(body): Json<Value>| {
                     let room = body["room"].as_str().unwrap().to_owned();
                     let failing = f.fail_participants.load(Ordering::SeqCst);
+                    f.participant_reads.fetch_add(1, Ordering::SeqCst);
+                    let unhosted = !f.rooms.lock().contains_key(&room)
+                        || f.list_unhosted.lock().as_deref() == Some(room.as_str());
                     let states = f.participant_states.lock().clone();
                     let listed: Vec<Value> = f
                         .participants
@@ -250,7 +259,13 @@ impl LiveKitFixture {
                         if failing {
                             return Err(StatusCode::INTERNAL_SERVER_ERROR);
                         }
-                        Ok(Json(json!({ "participants": listed })))
+                        if unhosted {
+                            return Ok((
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                Json(json!({"code":"unavailable","msg":"no response from servers"})),
+                            ));
+                        }
+                        Ok((StatusCode::OK, Json(json!({ "participants": listed }))))
                     }
                 }),
             )
@@ -5918,8 +5933,8 @@ async fn credential_revocation_prunes_sql_with_missing_inventory_and_repairs_a_l
         .unwrap();
     h.livekit.join(&room, &old, 100);
     h.livekit.join(&room, &kept, 100);
-    // Capture a real old projection request, then let inventory omit the still
-    // active room while its in-flight UpdateRoomMetadata remains delayed.
+    // Capture a real old projection request, then let the room close (inventory
+    // omits it, nobody is in it) while its in-flight UpdateRoomMetadata remains delayed.
     h.livekit.set_metadata(&room, json!({"other":"retained"}));
     let gate = Arc::new(tokio::sync::Notify::new());
     *h.livekit.metadata_gate.lock() = Some(gate.clone());
@@ -5933,6 +5948,7 @@ async fn credential_revocation_prunes_sql_with_missing_inventory_and_repairs_a_l
     .await
     .unwrap();
     h.livekit.rooms.lock().remove(&room);
+    h.livekit.participants.lock().remove(&room);
     evict_revoked_publishers(&h.state, &room, revoked)
         .await
         .unwrap();
@@ -5951,7 +5967,7 @@ async fn credential_revocation_prunes_sql_with_missing_inventory_and_repairs_a_l
             .await
             .unwrap()
     );
-    assert_eq!(h.livekit.connected(&room), vec![kept.clone()]);
+    assert!(h.livekit.connected(&room).is_empty());
     let pending: bool = sqlx::query_scalar(
         "SELECT revision>applied_revision FROM social.room_metadata_projection WHERE room_name=$1",
     )
@@ -5996,6 +6012,68 @@ async fn credential_revocation_prunes_sql_with_missing_inventory_and_repairs_a_l
             .await
             .is_empty()
     );
+}
+
+/// The Cast room of a replaced scene version: LiveKit no longer lists it, so its revoked
+/// publishers are gone and cleanup completes without reading its participants.
+#[tokio::test]
+async fn revocation_in_an_unlisted_room_completes_without_a_participant_read() {
+    use crate::gatekeeper::{room_metadata as metadata, streaming::cast::evict_revoked_publishers};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let revoked = Uuid::new_v4();
+    let old = format!("stream:place:{revoked}:{}", Uuid::new_v4());
+    seed_presenter_credential(&pool, &room, revoked).await;
+    h.livekit.set_metadata(&room, json!({"presenters":[old]}));
+    metadata::observe(&h.state, &room, None, true)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE social.scene_stream_access SET active=false WHERE id=$1")
+        .bind(revoked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    h.livekit.rooms.lock().remove(&room);
+    let reads = h.livekit.participant_reads.load(Ordering::SeqCst);
+    evict_revoked_publishers(&h.state, &room, revoked)
+        .await
+        .unwrap();
+    assert_eq!(h.livekit.participant_reads.load(Ordering::SeqCst), reads);
+    assert!(
+        !metadata::is_presenter(&pool, &room, "RM_cast", &old)
+            .await
+            .unwrap()
+    );
+    // A listed room is still read, and a revoked publisher in it removed.
+    h.livekit.join(&room, &old, 100);
+    evict_revoked_publishers(&h.state, &room, revoked)
+        .await
+        .unwrap();
+    assert!(h.livekit.participant_reads.load(Ordering::SeqCst) > reads);
+    assert!(h.livekit.connected(&room).is_empty());
+}
+
+/// A listed room no node answers for (its node stopped without closing it) keeps the cleanup
+/// failing, so it retries.
+#[tokio::test]
+async fn revocation_in_a_listed_room_no_node_answers_for_stays_retryable() {
+    use crate::gatekeeper::streaming::cast::evict_revoked_publishers;
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let h = harness(pool.clone(), None, PermissionDecision::Allowed, None).await;
+    let room = format!("scene:preview:{}", tag());
+    let revoked = Uuid::new_v4();
+    seed_presenter_credential(&pool, &room, revoked).await;
+    h.livekit.set_metadata(&room, json!({}));
+    *h.livekit.list_unhosted.lock() = Some(room.clone());
+    let error = evict_revoked_publishers(&h.state, &room, revoked)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("503"), "{}", error.message);
 }
 
 #[tokio::test]

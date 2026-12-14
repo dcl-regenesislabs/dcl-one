@@ -200,6 +200,15 @@ fn union(rect: Option<(IVec2, IVec2)>, min: IVec2, max: IVec2) -> Option<(IVec2,
 }
 
 impl TerrainTargets {
+    /// A fixed city grid for offline rendering. Its scale is the same in every batch, including
+    /// after a parcel on the opposite side of the city changes occupancy.
+    pub fn fixed_city(bounds: (IVec2, IVec2), occupancy: impl Fn(IVec2) -> Occupancy) -> Self {
+        let mut targets = Self::default();
+        targets.resolve(occupancy, [bounds.0, bounds.1].into_iter());
+        targets.max_steps = MAX_STEPS;
+        targets
+    }
+
     /// Drop all state, e.g. on realm change.
     pub fn reset(&mut self, world: bool) {
         let epoch = self.epoch.wrapping_add(1);

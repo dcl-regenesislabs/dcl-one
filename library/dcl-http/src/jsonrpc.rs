@@ -79,8 +79,20 @@ impl<'a> Rpc<'a> {
 
     /// The whole envelope of one call (`result` or `error` left to the caller).
     pub async fn envelope(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.envelope_with_status(method, params)
+            .await
+            .map(|(_, v)| v)
+    }
+
+    /// Preserve both the status and a usable RPC envelope. A range refusal can
+    /// carry a hint on HTTP 400, while a gateway can throttle with HTTP 429.
+    pub async fn envelope_with_status(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(u16, Value), RpcError> {
         let (status, bytes) = self.post(&request(1, method, params), false).await?;
-        parse_envelope(status, &bytes)
+        Ok((status, parse_envelope(status, &bytes)?))
     }
 
     /// The `result` of one call.

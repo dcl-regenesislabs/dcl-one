@@ -254,7 +254,7 @@ APEX_API_ROOTS = """
     livekit-webhook market media metrics mirrors notifications onboarding opensea outfits parcels
     peers ping places pointer-changes pois poster poster-vertical presence price profile-images
     profiles queries realm-provider-ea realms rental-listings rentals-index rentals-listings
-    report-user rpc satellite scene-admin scene-bans scene-participants scene-state scenes set-email
+    report-user rpc satellite satellite-maps scene-admin scene-bans scene-participants scene-state scenes set-email
     snapshot snapshots social-rpc stats status subscription translate twirp unsubscribe usage-index
     voice-calls wallet wallets world world-storage worlds writes ws
 """.split()

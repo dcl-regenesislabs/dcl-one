@@ -9,8 +9,4 @@ workspace = true
 [lib]
 
 [dependencies]
-common = { workspace = true }
-scene_material = { workspace = true }
-
 bevy = { workspace = true }
-boimp = { workspace = true }

@@ -13,6 +13,11 @@ mod gait;
 pub mod global_crdt;
 #[cfg(feature = "livekit")]
 pub mod livekit;
+/// Publishes the messages queued on the LiveKit rooms; without LiveKit there is none to publish.
+#[cfg(feature = "livekit")]
+pub use livekit::room::plugin::process_network_message as publish_outgoing_messages;
+#[cfg(not(feature = "livekit"))]
+pub fn publish_outgoing_messages() {}
 pub mod moderation;
 mod movement_animation;
 pub mod nearby_mutes;
@@ -101,14 +106,36 @@ pub mod chat_marker_things {
     pub const ALL: [char; 3] = [EMOTE, '␑', '␆'];
 }
 
-pub struct CommsPlugin;
+/// The local state shared by scene runners with and without network transports.
+/// Offline renderers install only this plugin and never start account or room services.
+pub struct LocalSceneCommsPlugin;
 
-impl Plugin for CommsPlugin {
+impl Plugin for LocalSceneCommsPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<SetCurrentScene>()
             .init_resource::<SceneRoomConnection>()
             .init_resource::<SceneAdmission>()
             .init_resource::<ServerSceneRooms>()
+            .init_resource::<MicState>()
+            .init_resource::<global_crdt::NearbyPanning>()
+            .init_resource::<nearby_mutes::NearbyMutes>()
+            .init_resource::<profile::CurrentUserProfile>()
+            .add_event::<common::structs::PreviewCommand>()
+            .add_event::<common::structs::PlayerTeleported>()
+            .add_event::<common::runtime_analytics::RuntimeAnalytics>()
+            .add_plugins((
+                GlobalCrdtPlugin,
+                chat_reaction::ChatReactionPlugin,
+                scene_topics::SceneTopicsPlugin,
+            ));
+    }
+}
+
+pub struct CommsPlugin;
+
+impl Plugin for CommsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(LocalSceneCommsPlugin)
             .init_resource::<DisableSceneRoomGatekeeper>()
             .insert_resource(SceneRoomAdapterOverride(
                 std::env::var("DCL_SCENE_ROOM_ADAPTER").ok(),
@@ -121,13 +148,10 @@ impl Plugin for CommsPlugin {
             SignedLoginPlugin,
             ArchipelagoPlugin,
             BroadcastPositionPlugin,
-            GlobalCrdtPlugin,
-            chat_reaction::ChatReactionPlugin,
             UserProfilePlugin,
             PreviewPlugin,
             automation::CommsAutomationPlugin,
             nearby_mutes::NearbyMutesPlugin,
-            scene_topics::SceneTopicsPlugin,
             speaking::SpeakingPlugin,
         ));
 
@@ -137,9 +161,6 @@ impl Plugin for CommsPlugin {
             private_chat::PrivateChatPlugin,
             voice_chat::VoiceChatPlugin,
         ));
-        app.init_resource::<MicState>()
-            .init_resource::<global_crdt::NearbyPanning>();
-
         // Pulse movement transport. Inert until a `pulse::plugin::PulseConfig` resource is
         // inserted; the driver (native ENet thread / wasm no-op) is selected at compile time.
         app.add_plugins(pulse::plugin::PulsePlugin);

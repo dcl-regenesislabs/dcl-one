@@ -84,9 +84,10 @@ export type TagProps = TagCommon &
         container?: 'none' | 'light' | 'dark'
         /** `primary` (the default): semibold primary text. `secondary`: regular secondary text. */
         emphasis?: 'primary' | 'secondary'
+        /** Figma's icon on: a decorative mark before the text, 18px (16px below 1024px), in the text's colour. */
+        icon?: ReactNode
         tone?: never
         size?: never
-        icon?: never
         viewport?: never
       }
     | {
@@ -234,7 +235,7 @@ export function Tag({
       {...(variant === 'label' ? { 'data-container': container ?? 'light', 'data-emphasis': emphasis ?? 'primary' } : null)}
       {...(variant === 'item' ? { 'data-viewport': viewport ?? 'desktop' } : null)}
     >
-      {variant === 'item' ? (icon != null ? <span className={styles.itemIcon} aria-hidden="true">{icon}</span> : null) : mark(variant)}
+      {variant === 'item' || variant === 'label' ? (icon != null ? <span className={styles.itemIcon} aria-hidden="true">{icon}</span> : null) : mark(variant)}
       {variant === 'role' ? text : text != null && <span className={styles.text}>{text}</span>}
       {WITH_COUNT.has(variant) && count != null ? (
         <span className={styles.count}>

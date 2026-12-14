@@ -46,6 +46,13 @@ describe('ProgressBar', () => {
       expect(bar).toHaveAttribute('aria-valuenow', '12')
     })
 
+    it('keeps the default 10px track unmarked, and marks the 8px small one', () => {
+      render(<ProgressBar aria-label="Default" value={1} max={2} />)
+      render(<ProgressBar aria-label="Small" value={1} max={2} size="sm" />)
+      expect(screen.getByRole('progressbar', { name: 'Default' })).not.toHaveAttribute('data-size')
+      expect(screen.getByRole('progressbar', { name: 'Small' })).toHaveAttribute('data-size', 'sm')
+    })
+
     it('renders on the server without a browser', () => {
       expect(renderToString(<ProgressBar aria-label="Upload" value={1} max={3} />)).toContain(
         'role="progressbar"'

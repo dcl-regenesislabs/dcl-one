@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-05
+- Superseded in part by: [Pulse is the online authority](2026-12-10-pulse-is-the-online-authority.md) (proposed), for the mirrored headcount that stands in without a presence snapshot.
 
 The explore crate answers `/api` for the Explorer, the old places website and the old
 events website. The reference is the pinned source of the services it replaces,

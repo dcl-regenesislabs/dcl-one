@@ -56,6 +56,23 @@ describe('Tabs', () => {
     })
   })
 
+  describe('when it is plain', () => {
+    // jsdom applies no CSS, so this only checks the class. The look itself (underline, type, the selected colour, the
+    // phone size) is measured by the item activity's browser test.
+    it('applies the plain class, whichever tab is selected', () => {
+      render(
+        <>
+          <Tabs label="Listings" variant="plain" selected />
+          <Tabs label="Owners" variant="plain" />
+        </>
+      )
+      for (const name of ['Listings', 'Owners']) {
+        const tab = screen.getByRole('tab', { name })
+        expect(tab.className).toMatch(/plain/)
+      }
+    })
+  })
+
   describe('when a tab index is given', () => {
     it('keeps it', () => {
       render(<Tabs label="Overview" tabIndex={0} />)

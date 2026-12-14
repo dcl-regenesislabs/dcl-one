@@ -157,7 +157,8 @@ export function createDemo(s: DemoScenario) {
 
   const resolvers: SettlementResolvers = {
     trade: async (line) => (line.listing.tradeId === "trade-resale-1" ? resaleTrade() : line.listing.tradeId ? creatorTrade({ id: line.listing.tradeId }) : null),
-    store: async () => ({ priceWei: (2_300n * 10n ** 15n).toString(), available: 10 }),
+    // A store item re-priced (`bump`) asks its new price: settlement holds the mint to the MANA quote the buyer accepted.
+    store: async () => ({ priceWei: ((offersMode === "repriced" ? 2_400n : 2_300n) * 10n ** 15n).toString(), available: 10 }),
     coupon: async () => undefined,
     ...s.resolvers,
   };

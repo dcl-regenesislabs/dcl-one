@@ -12,7 +12,7 @@ use catalyst::comms::gatekeeper::admission::cluster::fence::TokenFence;
 use catalyst::comms::gatekeeper::admission::cluster::peer_state::ClusterPeerState;
 use catalyst::comms::gatekeeper::admission::cluster::sockets::{IslandDelivery, IslandSockets};
 use catalyst::comms::gatekeeper::admission::cluster::subscriber::{
-    ClusterGateway, ClusterSubscriber, GatewayError, IslandOccupant,
+    ClusterGateway, ClusterSubscriber, GatewayError, IslandOccupant, OccupantError,
 };
 use catalyst::comms::gatekeeper::bus::{InProcessBus, RequestError};
 use catalyst::comms::gatekeeper::livekit::Removal;
@@ -95,7 +95,7 @@ impl ClusterGateway for RecordingGateway {
         Ok(true)
     }
 
-    async fn island_occupant(&self, _: &str, _: &str) -> Result<IslandOccupant, GatewayError> {
+    async fn island_occupant(&self, _: &str, _: &str) -> Result<IslandOccupant, OccupantError> {
         Ok(self
             .occupant
             .lock()

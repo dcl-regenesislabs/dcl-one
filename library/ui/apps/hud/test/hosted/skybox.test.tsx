@@ -93,7 +93,8 @@ describe('skybox', () => {
     expect(h.session().skybox.hours).toBe(19)
     act(() => h.session().skybox.setHours(20))
     act(() => h.session().skybox.setProgressing(true))
-    expect(h.driver.commands.filter(command => command.startsWith('/time'))).toEqual(['/time 19.00 0', '/time 20.00 0', '/time 20.00 12'])
+    // Auto on asks for the day cycle's own time, not for the hour the slider was left on
+    expect(h.driver.commands.filter(command => command.startsWith('/time'))).toEqual(['/time 19.00 0', '/time 20.00 0', '/time --day-cycle'])
     expect(h.driver.sentOf('consoleCommand')).toHaveLength(0)
 
     act(() => stop())
@@ -151,6 +152,29 @@ describe('skybox', () => {
     act(() => h.session().skybox.toggle())
     h.driver.emit({ kind: 'skyTime', state: { hours: 11, locked: false, speed: 0, followsClock: true } })
     expect(h.session().skybox.hours).toBe(11)
+  })
+
+  it('goes back to the time of the day cycle when Auto is turned on again', async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => void h.session().skybox.watch())
+    h.driver.emit({ kind: 'skyTime', state: { hours: 10, locked: false, speed: 12, followsClock: true } })
+    act(() => h.session().skybox.setProgressing(false))
+    act(() => h.session().skybox.setHours(22))
+    await new Promise((r) => setTimeout(r, 350))
+    h.driver.emit({ kind: 'skyTime', state: { hours: 22, locked: false, speed: 0, followsClock: true } })
+    expect(h.session().skybox.hours).toBe(22)
+
+    act(() => h.session().skybox.setProgressing(true))
+    expect(h.session().skybox.progressing).toBe(true)
+    expect(h.driver.commands.at(-1)).toBe('/time --day-cycle')
+    await new Promise((r) => setTimeout(r, 350))
+    // the sky skips from the hour picked to where the cycle is, and the footer follows it
+    h.driver.emit({ kind: 'skyTime', state: { hours: 16, locked: false, speed: 12, followsClock: true } })
+    expect(h.session().skybox.hours).toBe(16)
+    h.driver.emit({ kind: 'skyTime', state: { hours: 10.5, locked: false, speed: 12, followsClock: true } })
+    expect(h.session().skybox.hours).toBe(10.5)
+    expect(h.session().skybox.progressing).toBe(true)
   })
 
   it("shows a scene's hour over a stopped clock where overriding is allowed", async () => {

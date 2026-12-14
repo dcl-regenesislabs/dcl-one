@@ -28,6 +28,12 @@ pub const FAMILIES: &[Descriptor] = &[
         &["source"],
     ),
     Descriptor::counter(
+        "badges_relay_forward_expired_total",
+        "Paid relay purchases passed without a badge because they aged out before the nft index published their forward.",
+        Some(Unit::Count),
+        &["source"],
+    ),
+    Descriptor::counter(
         "badges_presence_grants_total",
         "Badge grants from presence processing.",
         Some(Unit::Count),

@@ -29,6 +29,7 @@ import { campaignFixture, catalogClient, catalogTransport, ShopHarness, type Ses
 import ChromeNavBridge from "@/features/components/chrome/ChromeNavBridge";
 import ShopChrome, { navSetFor, sectionFor, shopTabs } from "./ShopChrome";
 import ShopCreditsChip from "./ShopCreditsChip";
+import { HOLIDAY_DECORATIONS_COOKIE, holidayDecorationsOffIn } from "./holidayDecorations";
 import shopThemeCss from "./shoptheme.css?raw";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
 
@@ -188,7 +189,7 @@ describe("the Shop frame", () => {
     await chrome("/shop/items", "web2", createShopClient({ base: "http://shop.test", mode: "canonical", transport, signer: async () => signer }), true);
     const chip = await screen.findByTestId("navbar-credits");
     expect(chip).toHaveTextContent("12,345");
-    expect(chip.getAttribute("aria-label")).toBe("12,345 shop credits");
+    expect(chip).toHaveAccessibleName("12,345");
     expect(chip.getAttribute("href")).toBe("/shop/credits");
     expect(chip.compareDocumentPosition(screen.getByRole("button", { name: "Notifications" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -211,6 +212,15 @@ describe("the Shop frame", () => {
     await chrome("/shop/items", "web2", createShopClient({ base: "http://shop.test", mode: "canonical", transport, signer: async () => signer }), true);
     expect(await screen.findByTestId("navbar-credits")).toHaveTextContent("100");
     await waitFor(() => expect(within(screen.getAllByTestId("subnav")[0]!).queryByRole("link", { name: /buy credits/i })).toBeNull());
+  });
+
+  it("keeps the subnav's Buy Credits while the node's card switch is on", async () => {
+    const balance = { credits: [], totalCredits: 0, totals: { expiring: 0, nonExpiring: 0 }, usd: { balanceCents: 1_000, credits: 100 }, cardPurchases: "open" };
+    const transport = catalogTransport("ok", { "/v1/users/0x0000000000000000000000000000000000000b0b/credits": balance });
+    const signer = { address: "0x0000000000000000000000000000000000000001", sign: async () => ({}) };
+    await chrome("/shop/items", "web2", createShopClient({ base: "http://shop.test", mode: "canonical", transport, signer: async () => signer }), true);
+    expect(await screen.findByTestId("navbar-credits")).toHaveTextContent("100");
+    expect(within(screen.getAllByTestId("subnav")[0]!).getByRole("link", { name: /buy credits/i }).getAttribute("href")).toBe("/shop/credits");
   });
 
   it("shows no credits chip signed out", async () => {
@@ -343,5 +353,36 @@ describe("the holiday campaign's decorations", () => {
     await screen.findByRole("link", { name: "JollyDays" });
     expect(screen.queryByTestId("holiday-lights")).toBeNull();
     expect(screen.queryByTestId("snowfall-front")).toBeNull();
+  });
+
+  describe("when the visitor turns them off from the bar", () => {
+    afterEach(() => {
+      document.cookie = `${HOLIDAY_DECORATIONS_COOKIE}=; path=/; max-age=0`;
+    });
+
+    it("takes the lights and the snow away, remembers it in a cookie, and brings them back", async () => {
+      await chrome("/shop/items", "signedOut", withTheme("holidays"));
+      await screen.findByTestId("holiday-lights");
+      fireEvent.click(screen.getByRole("button", { name: "Turn off holiday decorations" }));
+      expect(screen.queryByTestId("holiday-lights")).toBeNull();
+      expect(screen.queryByTestId("snowfall-back")).toBeNull();
+      expect(holidayDecorationsOffIn(document.cookie)).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Turn on holiday decorations" }));
+      expect(screen.getByTestId("holiday-lights")).toBeInTheDocument();
+      expect(holidayDecorationsOffIn(document.cookie)).toBe(false);
+    });
+
+    it("keeps them off on the next visit", async () => {
+      document.cookie = `${HOLIDAY_DECORATIONS_COOKIE}=off; path=/`;
+      await chrome("/shop/items", "signedOut", withTheme("holidays"));
+      await screen.findByRole("button", { name: "Turn on holiday decorations" });
+      expect(screen.queryByTestId("holiday-lights")).toBeNull();
+    });
+
+    it("offers no switch without the holiday campaign", async () => {
+      await chrome("/shop/items", "signedOut", withTheme("halloween"));
+      await screen.findByRole("link", { name: "JollyDays" });
+      expect(screen.queryByTestId("subnav-holiday-decorations")).toBeNull();
+    });
   });
 });

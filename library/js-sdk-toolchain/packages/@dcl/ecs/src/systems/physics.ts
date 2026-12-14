@@ -1,10 +1,11 @@
 import type { Entity, IEngine } from '../engine'
 import type { Vector3Type } from '../schemas'
-import type { KnockbackFalloff } from './physics-impulse'
+import type { KnockbackFalloff, PushOptions } from './physics-impulse'
 import { createPhysicsImpulseHelper } from './physics-impulse'
 import { createPhysicsForceHelper } from './physics-force'
 
 export { KnockbackFalloff } from './physics-impulse'
+export type { PushOptions } from './physics-impulse'
 
 /**
  * @public
@@ -16,9 +17,10 @@ export interface PhysicsSystem {
    *
    * @param vector - a single `vector` whose length encodes the strength.
    * or use overload for `direction` with a separate `magnitude` — the direction will be normalized before scaling.
+   * @param options - how the push acts (default: the legacy push rules), see {@link PushOptions}
    */
-  applyImpulseToPlayer(vector: Vector3Type): void
-  applyImpulseToPlayer(direction: Vector3Type, magnitude: number): void
+  applyImpulseToPlayer(vector: Vector3Type, options?: PushOptions): void
+  applyImpulseToPlayer(direction: Vector3Type, magnitude: number, options?: PushOptions): void
 
   /**
    * Apply a continuous force to the player from a given source entity.
@@ -29,9 +31,10 @@ export interface PhysicsSystem {
    * @param source - Entity key identifying this force source
    * @param vector - single `vector` whose length encodes the strength
    * or use overload for `direction` with a separate `magnitude` — the direction will be normalized before scaling.
+   * @param options - how the push acts (default: the legacy push rules), see {@link PushOptions}
    */
-  applyForceToPlayer(source: Entity, vector: Vector3Type): void
-  applyForceToPlayer(source: Entity, direction: Vector3Type, magnitude: number): void
+  applyForceToPlayer(source: Entity, vector: Vector3Type, options?: PushOptions): void
+  applyForceToPlayer(source: Entity, direction: Vector3Type, magnitude: number, options?: PushOptions): void
 
   /**
    * Remove a continuous force from the player. Remaining sources are
@@ -70,9 +73,16 @@ export interface PhysicsSystem {
    * @param duration - how long the force lasts, in seconds
    * @param vector - single `vector` whose length encodes the strength
    * or use overload for `direction` with a separate `magnitude` — the direction will be normalized before scaling.
+   * @param options - how the push acts (default: the legacy push rules), see {@link PushOptions}
    */
-  applyForceToPlayerForDuration(source: Entity, duration: number, vector: Vector3Type): void
-  applyForceToPlayerForDuration(source: Entity, duration: number, direction: Vector3Type, magnitude: number): void
+  applyForceToPlayerForDuration(source: Entity, duration: number, vector: Vector3Type, options?: PushOptions): void
+  applyForceToPlayerForDuration(
+    source: Entity,
+    duration: number,
+    direction: Vector3Type,
+    magnitude: number,
+    options?: PushOptions
+  ): void
 
   /**
    * Apply a continuous repulsion force that pushes the player away from a point,

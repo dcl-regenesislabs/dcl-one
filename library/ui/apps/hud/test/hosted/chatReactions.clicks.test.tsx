@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { dispatchCancelLayer, registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { CHAT_REACTIONS_SETTING } from '@explorer-core/features/chat/reactions'
@@ -33,6 +33,14 @@ function renderChat(over: Partial<ChatState> = {}, session?: EngineSession): { c
 const reactions = (): HTMLElement => screen.getByRole('button', { name: 'Reactions' })
 const bar = (): HTMLElement | null => screen.queryByRole('dialog', { name: 'Reactions' })
 const sent = (chat: ChatState): string[] => vi.mocked(chat.sendReaction).mock.calls.map((c) => c[0])
+// The engine's Cancel: it reaches the chat with no DOM event.
+function cancel(): boolean {
+  let taken = false
+  act(() => {
+    taken = dispatchCancelLayer()
+  })
+  return taken
+}
 
 function reactionsSetting(value: number): Setting {
   return { name: CHAT_REACTIONS_SETTING, category: 'Chat', description: '', minValue: 0, maxValue: 1, namedVariants: [{ name: 'Off', description: '' }, { name: 'On', description: '' }], value, default: 0, stepSize: 1, disabled: false }
@@ -115,13 +123,13 @@ describe('the reactions bar', () => {
     expect(screen.getByRole('dialog', { name: 'Emoji picker' })).toBeInTheDocument()
 
     // Cancel takes the picker first, then the bar, which now offers the emoji picked
-    expect(dispatchCancelLayer()).toBe(true)
+    expect(cancel()).toBe(true)
     expect(await screen.findByRole('dialog', { name: 'Reactions' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Emoji picker' })).not.toBeInTheDocument()
     expect(within(bar()!).getByRole('button', { name: emoji.emoji })).toBeInTheDocument()
-    expect(dispatchCancelLayer()).toBe(true)
+    expect(cancel()).toBe(true)
     await vi.waitFor(() => expect(bar()).not.toBeInTheDocument())
-    expect(dispatchCancelLayer()).toBe(false)
+    expect(cancel()).toBe(false)
   }, 20_000)
 
   it('the cancel key closes the full picker with a picked emoji focused, and that press leaves the bar', async () => {
@@ -137,12 +145,12 @@ describe('the reactions bar', () => {
     expect(screen.queryByRole('dialog', { name: 'Emoji picker' })).not.toBeInTheDocument()
     expect(await screen.findByRole('dialog', { name: 'Reactions' })).toBeInTheDocument()
     // an engine that saw the press too sends its Cancel: the picker took it already
-    expect(dispatchCancelLayer()).toBe(true)
+    expect(cancel()).toBe(true)
     expect(bar()).toBeInTheDocument()
 
     // the next press is the bar's
     await new Promise((resolve) => setTimeout(resolve, 350))
-    expect(dispatchCancelLayer()).toBe(true)
+    expect(cancel()).toBe(true)
     await vi.waitFor(() => expect(bar()).not.toBeInTheDocument())
   }, 20_000)
 
@@ -154,7 +162,7 @@ describe('the reactions bar', () => {
     try {
       await userEvent.click(within(bar()!).getByRole('button', { name: 'More emoji' }))
       expect(screen.getByRole('dialog', { name: 'Emoji picker' })).toBeInTheDocument()
-      expect(dispatchCancelLayer()).toBe(true)
+      expect(cancel()).toBe(true)
       expect(later).toHaveBeenCalledTimes(1)
       expect(screen.getByRole('dialog', { name: 'Emoji picker' })).toBeInTheDocument()
     } finally {

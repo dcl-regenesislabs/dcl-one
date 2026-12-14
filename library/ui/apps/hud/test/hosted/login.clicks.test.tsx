@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PopupHost, resetPopups } from '../../design'
 import { BootProgress } from '../../features/engine/BootProgress'
@@ -34,7 +34,7 @@ function startup(f: LoginFlow, m: LoginMusic = music(), session: EngineSession =
 
 describe('startup screens', () => {
   afterEach(() => {
-    resetPopups()
+    act(() => resetPopups())
     isNative = false
     vi.unstubAllGlobals()
     vi.mocked(exitApplication).mockClear()

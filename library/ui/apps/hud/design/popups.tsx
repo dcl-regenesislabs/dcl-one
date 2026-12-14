@@ -4,7 +4,7 @@ import { useFocusTrap } from '../lib/useFocusTrap'
 import { isInputLocked, subscribeInputLock } from '@explorer-core/lib/inputLock'
 import { nextLayerOrder } from '@explorer-core/lib/cancelLayers'
 import { subscribeHudScale } from '@explorer-core/lib/hudScale'
-import { useEngineWindow, windowClip, type EngineWindow } from '../lib/engineWindow'
+import { OVER_EVERY_POPUP, useEngineWindow, windowClip, type EngineWindow } from '../lib/engineWindow'
 import { Button, ModalBackdrop } from '@dcl/one-ui'
 
 /** A popup is a render function given its own `close` callback; it returns the overlay to render. */
@@ -227,7 +227,8 @@ export function PopupHost(): React.JSX.Element {
   const snap = useSyncExternalStore(subscribe, getSnapshot)
   const locked = useSyncExternalStore(subscribeInputLock, isInputLocked)
   const engineWindow = useEngineWindow()
-  const owner = engineWindow == null ? -1 : snap.findIndex((n) => n.id === engineWindow.popup)
+  // A window over every popup (the shell's dialog) cuts every layer whole: each is under its owner.
+  const owner = engineWindow == null ? -1 : engineWindow.popup === OVER_EVERY_POPUP ? snap.length : snap.findIndex((n) => n.id === engineWindow.popup)
   // No DOM cancel handler here: the cancel key flows to the engine like any other input,
   // resolves to the 'Cancel' system action, and the session closes the top popup from the
   // action stream (one layered close for keyboard and gamepad alike). Pre-world, where the

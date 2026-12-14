@@ -26,7 +26,7 @@ function PlaceCardSlot(props: PlaceCardSlotProps) {
   if (props.skeleton) {
     return (
       <li className={props.listItemClassName} aria-hidden="true">
-        <PlaceCard loading />
+        <PlaceCard loading={props.skeleton} />
       </li>
     )
   }

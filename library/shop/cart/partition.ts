@@ -22,6 +22,7 @@ import {
 } from "../model/money";
 import { offerQuote, offerSettlementKey, type CartLine, type CartTotals, type PurchaseOffer } from "../model/purchase";
 import {
+  hasWallet,
   MAX_CREDIT_LINES_PER_GROUP,
   settlementKeyId,
   type GroupTotal,
@@ -45,7 +46,10 @@ export type CartGroup = {
   /** Units the group settles (a mint line of quantity 3 is three). */
   units: number;
   total: GroupTotal;
-  /** A credits group whose every line also offers MANA (a web3 wallet) may top up with MANA. */
+  /**
+   * A credits group whose every line also offers MANA may top up with MANA: a web3 wallet's only, as Credits and MANA
+   * together stay (library/shop/payment/present.ts); a web2 account holding MANA pays MANA alone.
+   */
   manaRemainderAllowed: boolean;
 };
 
@@ -82,6 +86,8 @@ export type CartPartition = {
 export type PartitionOptions = {
   creditsBalance?: UsdCents | null;
   manaBalance?: ManaWei | null;
+  /** Checks each line's chosen method against every method the rule offers, none hidden for a balance (PaymentContext). */
+  everyMethod?: boolean;
   report?: (issue: Inconsistency) => void;
 };
 
@@ -126,6 +132,7 @@ export function partitionCart(priced: PricedLine[], session: Session, opts: Part
     const view = presentPayment(offer, session, {
       creditsBalance: opts.creditsBalance,
       manaBalance: opts.manaBalance,
+      everyMethod: opts.everyMethod,
       report: opts.report,
     });
     const allowed = view.options.map((o) => o.method);
@@ -165,7 +172,7 @@ export function partitionCart(priced: PricedLine[], session: Session, opts: Part
         quotes: [],
         units: 0,
         total: emptyTotal(method),
-        manaRemainderAllowed: method === "credits",
+        manaRemainderAllowed: method === "credits" && hasWallet(session),
       };
     }
     const total = addLine(group.total, option.quote, units);

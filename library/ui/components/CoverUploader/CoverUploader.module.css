@@ -1,0 +1,125 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+/* Figma's cover-uploader, vertical. Its 5% white fill has no token. */
+@layer dcl.components {
+  .root {
+    --cover-rim: var(--dcl-transparencies-white-40);
+    --cover-fill: color-mix(in srgb, var(--dcl-neutrals-white) 5%, transparent);
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    width: 320px;
+    height: 480px;
+    border-radius: var(--dcl-radius-lg);
+    overflow: hidden;
+    background: var(--cover-fill);
+    color: var(--dcl-text-primary);
+  }
+  /* The 2px rim, dashed 8px on and 8px off, inside the box's edge. */
+  .rim {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .rim rect {
+    x: 1px;
+    y: 1px;
+    width: calc(100% - 2px);
+    height: calc(100% - 2px);
+    rx: 15px;
+    fill: none;
+    stroke: var(--cover-rim);
+    stroke-width: 2px;
+    stroke-dasharray: 8px 8px;
+  }
+  .root:is(:hover, [data-dragging]):not([data-disabled], [data-filled]) {
+    --cover-rim: var(--dcl-transparencies-white-60);
+    --cover-fill: var(--dcl-transparencies-white-10);
+  }
+  .root[data-state='error'] {
+    --cover-rim: var(--dcl-feedback-error);
+  }
+  .root[data-filled] {
+    background: var(--cover-image) center / cover no-repeat;
+  }
+  .root[data-disabled] {
+    opacity: 0.4;
+  }
+  .pick {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    margin: 0;
+    padding: var(--dcl-space-24);
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .pick:disabled {
+    cursor: not-allowed;
+  }
+  .pick:focus-visible {
+    outline: 2px solid var(--dcl-neutrals-white);
+    outline-offset: -4px;
+  }
+  .content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    min-width: 0;
+    text-align: center;
+  }
+  .icon {
+    display: inline-flex;
+    width: 48px;
+    height: 48px;
+    color: var(--dcl-icon-default);
+  }
+  .icon > svg {
+    width: 100%;
+    height: 100%;
+  }
+  .title {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-primary);
+  }
+  .description {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary);
+    line-height: 20px;
+  }
+  .hint {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-secondary);
+  }
+  .error {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-8);
+    color: var(--dcl-feedback-error);
+    line-height: 20px;
+  }
+  .error > svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+  /* The edit button, 12px from the top and right edges. */
+  .actions {
+    position: absolute;
+    top: var(--dcl-space-12);
+    right: var(--dcl-space-12);
+    display: flex;
+    gap: var(--dcl-space-8);
+  }
+}

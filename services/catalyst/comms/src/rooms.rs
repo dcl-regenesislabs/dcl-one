@@ -311,6 +311,8 @@ impl ActiveDeployment {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
+    #[error("the World avatar realm catalogue is unavailable")]
+    AvatarCatalogueUnavailable,
     #[error("unknown or ambiguous canonical room {0}")]
     UnresolvedRoom(String),
     #[error("Scene \"{scene}\" not found in world \"{world}\".")]

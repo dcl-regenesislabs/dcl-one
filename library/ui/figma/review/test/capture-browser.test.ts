@@ -746,6 +746,72 @@ describe('when the startup fixtures have finished', () => {
 const PORT_BROWSER =
   'const dir = process.argv.find(x=>x.startsWith("--user-data-dir=")).slice(16); require("node:fs").writeFileSync(dir + "/DevToolsActivePort", "1\\n"); setInterval(()=>{},1000)'
 
+describe('when the browser publishes its own DevTools socket', () => {
+  const published = (record: string) =>
+    `const dir = process.argv.find(x=>x.startsWith("--user-data-dir=")).slice(16); require("node:fs").writeFileSync(dir + "/DevToolsActivePort", ${JSON.stringify(record)}); setInterval(()=>{},1000)`
+  it('should give the browser target socket from the second line of the port record', async () => {
+    const open = await stubbedOpenSession()
+    const { file } = await script(published('1\n/devtools/browser/0f3c-b2'))
+    const session = await open(file)
+    try {
+      assert.equal(session.browserSocketUrl, 'ws://127.0.0.1:1/devtools/browser/0f3c-b2')
+    } finally {
+      await session.close()
+    }
+  })
+  it('should give none for a record without one, or with anything else there', async () => {
+    const open = await stubbedOpenSession()
+    for (const record of ['1\n', '1\n/devtools/page/0f3c', '1\n/devtools/browser/../x']) {
+      const { file } = await script(published(record))
+      const session = await open(file)
+      try {
+        assert.equal(session.browserSocketUrl, undefined, record)
+      } finally {
+        await session.close()
+      }
+    }
+  })
+})
+
+describe('when a capture session is opened with launch flags of its own', () => {
+  it('should launch the browser with them after the shared ones, and with the shared ones alone without them', async () => {
+    const open = await stubbedOpenSession()
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'capture-browser-args-'))
+    try {
+      const launched = async (options?: { args?: readonly string[] }) => {
+        const record = path.join(folder, `argv-${options ? 'with' : 'without'}.json`)
+        // It writes how it was launched before it publishes its port, so the session opens after the record exists.
+        const { file } = await script(
+          `require("node:fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv)); ${PORT_BROWSER}`
+        )
+        const session = await open(file, options)
+        try {
+          const argv = JSON.parse(await readFile(record, 'utf8')) as string[]
+          const profile = argv.find((arg) => arg.startsWith('--user-data-dir='))!.slice(16)
+          return {
+            args: argv.slice(argv.indexOf(browserArgs(profile)[0]!)),
+            shared: browserArgs(profile)
+          }
+        } finally {
+          await session.close()
+        }
+      }
+      const given = await launched({
+        args: ['--disable-partial-raster', '--disable-checker-imaging']
+      })
+      assert.deepEqual(given.args, [
+        ...given.shared,
+        '--disable-partial-raster',
+        '--disable-checker-imaging'
+      ])
+      const plain = await launched()
+      assert.deepEqual(plain.args, plain.shared)
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('when a command is sent on a capture session that can no longer answer', () => {
   it('should reject a send after close at once instead of waiting out the CDP timeout', async () => {
     const open = await stubbedOpenSession()

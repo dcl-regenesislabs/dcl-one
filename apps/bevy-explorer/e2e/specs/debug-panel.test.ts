@@ -4,6 +4,7 @@ import { readTarget, spec, until } from '../driver/index.ts'
 const scenario = spec(import.meta.url)
 const panel = { role: 'dialog', name: 'Debug panel' } as const
 const button = (name: string) => ({ role: 'button', name } as const)
+const openDebugPanel = { role: 'menuitem', name: 'Open Debug Panel' } as const
 const imposterDebug = { role: 'switch', name: 'Debug imposters' } as const
 
 scenario('every registered debug reading resolves or explains what it is waiting for', async ({ explorer }) => {
@@ -50,7 +51,7 @@ scenario('the debug panel shows live plugin data and can play an avatar emote', 
   }
   if (nativeHud) {
     await explorer.hud.click(sidebarSettings)
-    await explorer.hud.wait(button('Debug panel'))
+    await explorer.hud.wait(openDebugPanel)
     const cef = await until(() => explorer.json<{
       paintSize: [number, number] | null
       bitmapMiBPerSecond: number | null
@@ -67,7 +68,7 @@ scenario('the debug panel shows live plugin data and can play an avatar emote', 
     await explorer.hud.click(launcher)
   } else {
     if (!nativeHud) await explorer.hud.click(sidebarSettings)
-    await explorer.hud.click(button('Debug panel'))
+    await explorer.hud.click(openDebugPanel)
   }
   try {
     await explorer.hud.wait(panel)
@@ -144,10 +145,10 @@ scenario('the debug panel shows live plugin data and can play an avatar emote', 
     const open = await explorer.hud.get(panel)
     await explorer.clickAt(open.x / 2, open.y + 10)
     await explorer.hud.click(sidebarSettings)
-    await explorer.hud.wait(button('Debug panel'))
+    await explorer.hud.wait(openDebugPanel)
     // Escape closes the popup first, and the debug panel stays
     await explorer.escape()
-    await explorer.hud.waitHidden(button('Debug panel'))
+    await explorer.hud.waitHidden(openDebugPanel)
     assert.equal(await explorer.hud.isVisible(panel), true)
     await expand('Avatar')
     // a scene's movement animation outranks a triggered emote while it is not idle (the scene

@@ -14,7 +14,7 @@ export const headers = shopHeaders;
 export default function ShopTokenTransferRoute() {
   return (
     <ShopPage>
-      <MarketplaceGate>
+      <MarketplaceGate audience="everyone">
         <Page />
       </MarketplaceGate>
     </ShopPage>

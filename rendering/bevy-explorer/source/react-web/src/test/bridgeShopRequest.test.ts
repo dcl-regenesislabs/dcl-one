@@ -6,7 +6,7 @@ const api = vi.hoisted(() => ({
   getShopRequestStream: vi.fn() as ReturnType<typeof vi.fn> | undefined,
   setShopRequestRefused: vi.fn(),
   setUiFocus: vi.fn(),
-  getInputBindings: vi.fn(async () => ({ bindings: [] }))
+  getInputBindings: vi.fn(async () => ({ bindings: [], defaults: [] }))
 }))
 const relay = vi.hoisted(() => vi.fn())
 vi.mock('../../bridge-scene/src/bevy-api', () => ({ BevyApi: api }))

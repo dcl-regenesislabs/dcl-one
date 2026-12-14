@@ -13,3 +13,9 @@
 .canvas[data-depth='front'] {
   z-index: 35;
 }
+
+/* In its parent's box, the sheet stacks where the host places that box, under or over the page. */
+.canvas[data-area='parent'] {
+  position: absolute;
+  z-index: auto;
+}

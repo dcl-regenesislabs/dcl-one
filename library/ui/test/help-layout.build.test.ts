@@ -244,6 +244,17 @@ type BannerState = {
   hintText: string | null
 }
 
+describe('when chat is the only Help action', () => {
+  it('should keep the action group spacing below the subtitle', async () => {
+    await open(1440, 700)
+    const gap = await evaluate<number>(`(() => {
+      const banner = document.querySelector('main aside')
+      return banner.querySelector('button').getBoundingClientRect().top - banner.querySelector('p').getBoundingClientRect().bottom
+    })()`)
+    expect(gap).toBeCloseTo(28, 0)
+  }, 30_000)
+})
+
 describe('when the banner shows Email support, Copy email and Chat now together', () => {
   // A phone, where the banner ends the page, and a short desktop, where it stays pinned over the FAQ.
   describe.each([
@@ -285,6 +296,12 @@ describe('when the banner shows Email support, Copy email and Chat now together'
         expect(action.bottom).toBeLessThanOrEqual(height)
         expect(action.right).toBeLessThanOrEqual(width)
       }
+    })
+
+    it('should separate the copy hint and chat by the same gap as the email actions', () => {
+      const { chat, hint, copy, email } = states.failed
+      if (!hint) throw new Error('Expected the copy failure hint')
+      expect(chat.top - hint.bottom).toBeCloseTo(copy.top - email.bottom, 0)
     })
 
     it('should keep the failure hint after the announcement clears, without resizing the banner', () => {

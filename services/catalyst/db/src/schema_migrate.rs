@@ -3950,6 +3950,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn schema_migrate_installs_the_pulse_world_avatar_admission_objects() {
+        let Some(pool) = crate::scratch::isolated_pool(2).await else {
+            return;
+        };
+        // Reconstruct the prior layout in the isolated fixture. No step is
+        // added to the ledger for a table created by the additive object pass.
+        sqlx::raw_sql(
+            "DROP TABLE social.pulse_world_password_admissions;
+             DROP INDEX worlds.worlds_realm_name_override_idx;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        migrate(&pool, crate::SCHEMA_SQL, crate::MIGRATIONS_SQL)
+            .await
+            .unwrap();
+        let indexes_exist: bool = sqlx::query_scalar(
+            "SELECT to_regclass('social.pulse_world_password_admissions_expiry_idx') IS NOT NULL
+                 AND to_regclass('worlds.worlds_realm_name_override_idx') IS NOT NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(indexes_exist);
+        let replay = migrate(&pool, crate::SCHEMA_SQL, crate::MIGRATIONS_SQL)
+            .await
+            .unwrap();
+        assert!(replay.created.is_empty());
+    }
+
+    #[tokio::test]
     async fn existing_catalogue_migration_installs_removal_triggers_and_seeds_once() {
         let Some(pool) = crate::scratch::pool(2).await else {
             return;

@@ -59,16 +59,19 @@ describe('the dev server', () => {
   })
 
   it("starts the bridge scene's and the movement scene's live previews, each on its own port", async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     startDevServer()
     await settle()
     expect(started()).toEqual([
       { scene: 'bridge-scene', port: '8100' },
       { scene: 'movement-scene', port: '8101' }
     ])
+    expect(log.mock.calls).toEqual([['[bridge-scene] starting live preview on :8100'], ['[movement-scene] starting live preview on :8101']])
   })
 
   it('reuses a preview already serving its port and starts the other', async () => {
     serving = [8100]
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     startDevServer()
     await settle()
     expect(started()).toEqual([{ scene: 'movement-scene', port: '8101' }])
@@ -77,16 +80,19 @@ describe('the dev server', () => {
     startDevServer()
     await settle()
     expect(started()).toEqual([])
+    expect(log.mock.calls).toEqual([['[movement-scene] starting live preview on :8101']])
   })
 
   it("warns that the player will not move when the movement scene's preview cannot start", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.mocked(fs.readFileSync).mockImplementation(() => {
       throw new Error('ENOENT')
     })
     startDevServer()
     await settle()
     expect(spawn).not.toHaveBeenCalled()
+    expect(log.mock.calls).toEqual([['[bridge-scene] starting live preview on :8100'], ['[movement-scene] starting live preview on :8101']])
     const [bridge, movement] = warn.mock.calls.map(([message]) => String(message))
     expect(bridge).toMatch(/^\[bridge-scene\] cannot start @dcl\/sdk-commands \(run pnpm install in .*\): Error: ENOENT\.$/)
     expect(movement).toMatch(/^\[movement-scene\] cannot start @dcl\/sdk-commands/)

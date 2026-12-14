@@ -47,7 +47,13 @@ type PlaceCardHandlers = {
 type PlaceCardSlotProps = { listItemClassName?: string } & (
   | ({ skeleton?: false; card: PlaceCardData; labels: PlaceCardLabels } & PlaceCardHandlers)
   /** A loading placeholder with the card's footprint. */
-  | { skeleton: true; card?: never; labels?: never; onOpen?: never; onJumpIn?: never }
+  | {
+      skeleton: true | 'with-actions'
+      card?: never
+      labels?: never
+      onOpen?: never
+      onJumpIn?: never
+    }
 )
 
 export type {

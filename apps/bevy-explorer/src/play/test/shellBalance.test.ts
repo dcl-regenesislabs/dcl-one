@@ -29,7 +29,7 @@ const keyless = (): StoredLogin => {
 function reads(credits = 123) {
   const signers: Array<() => ShopSigner | null> = []
   const client = {} as ShopClient
-  const balance = vi.fn(async () => ({ balanceCents: (credits * 10) as UsdCents, credits }))
+  const balance = vi.fn(async () => ({ balanceCents: (credits * 10) as UsdCents, credits, cardPurchases: 'open' as const }))
   return { signers, balance, client, svc: { client: (signer: () => ShopSigner | null) => (signers.push(signer), client), balance } }
 }
 

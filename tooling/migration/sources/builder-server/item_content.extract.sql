@@ -3,10 +3,13 @@ SELECT i.id AS item_id,
        f.value AS hash,
        i.eth_address AS owner,
        (f.position - 1)::integer AS position,
-       i.updated_at AS item_updated_at
+       i.updated_at AS item_updated_at,
+       -- item.extract.sql's watermark, so this step reads an item whenever `item` does
+       GREATEST(i.created_at, i.updated_at, c.updated_at, ic.created_at, ic.updated_at) AT TIME ZONE 'UTC' AS changed_at
 FROM items i
+LEFT JOIN collections c ON c.id = i.collection_id
 LEFT JOIN LATERAL (
-    SELECT content_hash
+    SELECT content_hash, created_at, updated_at
     FROM item_curations
     WHERE item_id = i.id
     ORDER BY created_at DESC, id DESC
